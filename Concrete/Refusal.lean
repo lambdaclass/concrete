@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Carriers
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Spec.Manifest
+import ConcreteSpec.Spec.Transition
 
 def Concrete.Interfaces.FailureClass.exitCode : Concrete.Interfaces.FailureClass → UInt32
   | .refused => 1
@@ -283,6 +284,114 @@ structure Diagnostic where
 instance : Repr Refusal where
   reprPrec refusal prec := reprPrec refusal.message prec
 
+/-! ## Source positions
+
+A position is printed `path:line:col`, the form of the trap line
+(docs/decisions.md#decided-project-runtime-2026-11-06): the path is relative to the project root, the
+line and the column are 1-based, and the column counts UTF-8 bytes, a tab being one
+(docs/decisions.md#foundation-q10). The line and the column are the specification's
+(`SourceText.lineAt`, `SourceText.columnAt`), the ones the trap line prints. -/
+
+/-- The number of line endings in `bytes`: each CRLF, each other CR and each other LF is one. -/
+def lineEndings : List Nat → Nat
+  | 13 :: 10 :: rest => lineEndings rest + 1
+  | byte :: rest => lineEndings rest + if byte = 13 ∨ byte = 10 then 1 else 0
+  | [] => 0
+
+private theorem lineEndings_cons {byte : Nat} (h : byte ≠ 13) (rest : List Nat) :
+    lineEndings (byte :: rest) = lineEndings rest + if byte = 10 then 1 else 0 := by
+  rw [lineEndings]
+  · simp [h]
+  · intro _ same; exact absurd same h
+
+private theorem lineEndings_cr {rest : List Nat} (h : ∀ tail, rest ≠ 10 :: tail) :
+    lineEndings (13 :: rest) = lineEndings rest + 1 := by
+  rw [lineEndings]
+  · simp
+  · intro tail _ same; exact h tail same
+
+private theorem advance_line (bytes : List Nat) : ∀ pos : Position,
+    (pos.afterCR = false →
+      (bytes.foldl Position.advanceByte pos).line = pos.line + lineEndings bytes) ∧
+    (pos.afterCR = true →
+      (bytes.foldl Position.advanceByte pos).line + 1 = pos.line + lineEndings (13 :: bytes)) := by
+  induction bytes with
+  | nil => intro pos; simp [lineEndings]
+  | cons byte rest ih =>
+    intro pos
+    rw [List.foldl_cons]
+    by_cases cr : byte = 13
+    · subst cr
+      have next := (ih (pos.advanceByte 13)).2 rfl
+      have line : (pos.advanceByte 13).line = pos.line + 1 := rfl
+      rw [line] at next
+      refine ⟨fun _ => by omega, fun _ => ?_⟩
+      rw [lineEndings_cr (by intro _ same; cases same)]
+      omega
+    · by_cases lf : byte = 10
+      · subst lf
+        have next := (ih (pos.advanceByte 10)).1 rfl
+        refine ⟨fun after => ?_, fun after => ?_⟩
+        · have line : (pos.advanceByte 10).line = pos.line + 1 := by
+            simp [Position.advanceByte, Position.step, after]
+          rw [next, line, lineEndings_cons cr]; simp; omega
+        · have line : (pos.advanceByte 10).line = pos.line := by
+            simp [Position.advanceByte, Position.step, after]
+          rw [next, line, lineEndings]; omega
+      · have same : pos.advanceByte byte = ⟨pos.byte + 1, pos.line, pos.column + 1, false⟩ := by
+          simp [Position.advanceByte, Position.step, cr, lf]
+        have next := (ih (pos.advanceByte byte)).1 (by rw [same])
+        have line : (pos.advanceByte byte).line = pos.line := by rw [same]
+        refine ⟨fun _ => ?_, fun _ => ?_⟩
+        · rw [next, line, lineEndings_cons cr]; simp [lf]
+        · rw [next, line, lineEndings_cr (by intro _ eq; cases eq; exact lf rfl),
+            lineEndings_cons cr]
+          simp [lf]; omega
+
+private theorem advance_column (bytes : List Nat) :
+    (bytes.reverse.foldr (fun byte pos => Position.advanceByte pos byte) {}).column =
+      (bytes.reverse.takeWhile fun byte => byte != 13 && byte != 10).length + 1 := by
+  induction bytes.reverse with
+  | nil => rfl
+  | cons byte rest ih =>
+    rw [List.foldr_cons, List.takeWhile_cons]
+    by_cases cr : byte = 13
+    · subst cr; rfl
+    · by_cases lf : byte = 10
+      · subst lf; rfl
+      · have step (pos : Position) : (pos.advanceByte byte).column = pos.column + 1 := by
+          simp [Position.advanceByte, Position.step, cr, lf]
+        rw [step, ih]
+        simp [cr, lf]
+
+/-- **What a printed line and column say.** For every source and offset, the line is one more than
+the number of line endings in the bytes before the offset, and the column is one more than the
+number of bytes between the last CR or LF before the offset (or the start of the source) and the
+offset. An offset past the end of the source is read as its end. -/
+theorem lineAt_columnAt_prefix (source : SourceText) (offset : Nat) :
+    source.lineAt offset = lineEndings (source.bytes.take offset) + 1 ∧
+    source.columnAt offset = ((source.bytes.take offset).reverse.takeWhile
+      fun byte => byte != 13 && byte != 10).length + 1 := by
+  refine ⟨?_, ?_⟩
+  · have line := (advance_line (source.bytes.take offset) {}).1 rfl
+    have start : ({} : Position).line = 1 := rfl
+    unfold SourceText.lineAt SourceText.positionAt
+    omega
+  · have column := advance_column (source.bytes.take offset)
+    rw [List.foldr_reverse] at column
+    exact column
+
+/-- `path:line:col`. -/
+def locationText (location : ConcreteSpec.Transition.DiagnosticLocation) : String :=
+  s!"{location.path}:{location.line}:{location.col}"
+
+/-- The trap line prints its location as `locationText` does. -/
+theorem renderTrapLine_locationText (kind : TrapKind)
+    (site : ConcreteSpec.Transition.DiagnosticSite) :
+    ConcreteSpec.Transition.renderTrapLine kind site =
+      s!"concrete: trap: {kind.name} at {locationText site.location} (site {site.id.id})\n" := by
+  simp [ConcreteSpec.Transition.renderTrapLine, locationText, String.append_assoc, toString]
+
 /-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, bytes of
 `Concrete.toml`, or a backend's policy check. -/
 inductive Refusal.Site where
@@ -308,23 +417,109 @@ def Refusal.reference : Refusal → Option (RegisteredRule × Refusal.Site)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
-/-- The public renderer consumes the same citation as diagnostic validation. `source` is the
-source the refusal's spans index, when the caller read it (`Refusal.messageIn`). -/
-def Refusal.renderIn (source : Option ConcreteSpec.StageInterface.Source) (r : Refusal) :
-    String := Id.run do
-  let message := r.messageIn source
+/-- The position of byte `offset` of `text`, the file at `path`. -/
+def positionIn (path : String) (text : SourceText) (offset : Nat) :
+    ConcreteSpec.Transition.DiagnosticLocation :=
+  ⟨path, text.lineAt offset, text.columnAt offset⟩
+
+/-- The files a command read before it refused, which a refusal's spans index: the source and the
+bytes of `Concrete.toml`, each `none` when it was not read. -/
+structure FilesRead where
+  source : Option ConcreteSpec.StageInterface.Source := none
+  manifest : Option ByteArray := none
+
+/-- The position in a file where a citation starts: in the source file its span names, when the
+source read has that file, or in `Concrete.toml`, when its bytes were read. The `SOURCE` argument and
+a policy check are not files and have none. -/
+def Refusal.Site.position (read : FilesRead) :
+    Refusal.Site → Option ConcreteSpec.Transition.DiagnosticLocation
+  | .file span => do
+    let file ← (← read.source).project.fileAt span.file
+    return positionIn file.path.render.text file.source span.startOffset
+  | .manifest span => read.manifest.map fun bytes =>
+    positionIn "Concrete.toml" (.ofBytes bytes.data.toList) span.start
+  | .path .. | .policy _ => none
+
+/-- A citation's site: its position in a file (`Refusal.Site.position`) as `path:line:col`, then its
+half-open byte range. Without the file, a source span is named by its file index and a manifest span
+by `Concrete.toml`. -/
+def Refusal.Site.renderIn (read : FilesRead) (site : Refusal.Site) : String :=
+  let place := (site.position read).map locationText
+  match site with
+  | .file s => s!"{place.getD s!"file {s.file.index}"}, bytes {s.startOffset}..{s.endOffset}"
+  | .path start stop => s!"path, bytes {start}..{stop}"
+  | .manifest span => s!"{place.getD "Concrete.toml"}, bytes {span.start}..{span.stop}"
+  | .policy backend => backend
+
+/-- A cited span of a file that the source read has is printed at that file's path, with the line and
+column `lineAt_columnAt_prefix` states of the span's start. -/
+theorem Refusal.Site.renderIn_file {read : FilesRead}
+    {source : ConcreteSpec.StageInterface.Source} (loaded : read.source = some source)
+    {span : FileSpan} {file : SourcePathSpan.File}
+    (found : source.project.fileAt span.file = some file) :
+    let before := file.source.bytes.take span.startOffset
+    (Refusal.Site.file span).renderIn read =
+      locationText ⟨file.path.render.text, lineEndings before + 1,
+        (before.reverse.takeWhile fun byte => byte != 13 && byte != 10).length + 1⟩ ++
+      s!", bytes {span.startOffset}..{span.endOffset}" := by
+  obtain ⟨line, column⟩ := lineAt_columnAt_prefix file.source span.startOffset
+  simp [Refusal.Site.renderIn, Refusal.Site.position, positionIn, loaded, found, line, column,
+    String.append_assoc, toString]
+
+/-- A cited span of a `Concrete.toml` that was read is printed at `Concrete.toml`, with the line and
+column `lineAt_columnAt_prefix` states of the span's start. -/
+theorem Refusal.Site.renderIn_manifest {read : FilesRead} {bytes : ByteArray}
+    (loaded : read.manifest = some bytes) (span : Manifest.ByteSpan) :
+    let before := (SourceText.ofBytes bytes.data.toList).bytes.take span.start
+    (Refusal.Site.manifest span).renderIn read =
+      locationText ⟨"Concrete.toml", lineEndings before + 1,
+        (before.reverse.takeWhile fun byte => byte != 13 && byte != 10).length + 1⟩ ++
+      s!", bytes {span.start}..{span.stop}" := by
+  obtain ⟨line, column⟩ := lineAt_columnAt_prefix (.ofBytes bytes.data.toList) span.start
+  simp [Refusal.Site.renderIn, Refusal.Site.position, positionIn, loaded, line, column,
+    String.append_assoc, toString]
+
+/-- A span bound to its file carries the line and column its citation prints, which are the ones the
+messages and the trap line take from the span. -/
+theorem Refusal.Site.position_of_binds {read : FilesRead}
+    {source : ConcreteSpec.StageInterface.Source} (loaded : read.source = some source)
+    {span : FileSpan} {specSpan : ConcreteSpec.Core.Span}
+    (binds : span.Binds source.project specSpan) :
+    ∃ file, source.project.files[span.file.index]? = some file ∧
+      (Refusal.Site.file span).position read =
+        some ⟨file.path.render.text, span.line, span.col⟩ := by
+  obtain ⟨file, found, _, ⟨_, line, column⟩, start, _, sameLine, sameCol⟩ := binds
+  have resolved : source.project.fileAt span.file = some file := by
+    simpa [SourcePathSpan.Project.files, SourcePathSpan.Project.fileAt] using found
+  refine ⟨file, found, ?_⟩
+  have sameLine : span.line = file.source.lineAt span.startOffset := by rw [sameLine, start, line]
+  have sameCol : span.col = file.source.columnAt span.startOffset := by rw [sameCol, start, column]
+  simp [Refusal.Site.position, loaded, resolved, positionIn, sameLine, sameCol]
+
+/-- The public renderer consumes the same citation as diagnostic validation. `read` holds the
+files the refusal's spans index, as far as the caller read them. -/
+def Refusal.renderIn (read : FilesRead) (r : Refusal) : String :=
+  let message := r.messageIn read.source
   let detail := if r.code == "SYNTAX" then s!"{r.code.toLower} error: {message}" else message
   let base := s!"{r.code}: {detail}"
-  let some (rule, location) := r.reference | return base
-  let whereAt := match location with
-    | .file s => s!", file {s.file.index}, bytes {s.startOffset}..{s.endOffset}"
-    | .path start stop => s!", path, bytes {start}..{stop}"
-    | .manifest span => s!", Concrete.toml, bytes {span.start}..{span.stop}"
-    | .policy backend => s!", {backend}"
-  return s!"{base} [rule {rule.val.name}@{rule.val.rev}{whereAt}]"
+  match r.reference with
+  | none => base
+  | some (rule, site) => s!"{base} [rule {rule.val.name}@{rule.val.rev}, {site.renderIn read}]"
 
-/-- The renderer without the source: a `LocalsUsed@1` refusal gives the binding's position only. -/
-def Refusal.render (r : Refusal) : String := r.renderIn none
+/-- A refusal with a citation prints it last: the rule, then the site as `Refusal.Site.renderIn`
+prints it. -/
+theorem Refusal.renderIn_reference (read : FilesRead)
+    {r : Refusal} {rule : RegisteredRule} {site : Refusal.Site}
+    (cited : r.reference = some (rule, site)) :
+    ∃ base : String, r.renderIn read =
+      s!"{base} [rule {rule.val.name}@{rule.val.rev}, {site.renderIn read}]" := by
+  unfold Refusal.renderIn
+  rw [cited]
+  exact ⟨_, rfl⟩
+
+/-- The renderer without the files: a `LocalsUsed@1` refusal gives the binding's position only, and
+a citation gives its byte range without a line and column. -/
+def Refusal.render (r : Refusal) : String := r.renderIn {}
 
 /-- A transported citation must equal the producer's exact rule and revision. -/
 def Refusal.diagnosticAt (refusal : Refusal) (rule : RuleId) : Option Diagnostic := do

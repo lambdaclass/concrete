@@ -905,7 +905,7 @@ fi
 
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
-  echo "ok   CLI refusal causes, revisions and byte spans"
+  echo "ok   CLI refusal causes, revisions, positions and byte spans"
   project_dir="$work/project-control"
   mkdir -p "$project_dir"
   printf 'fn main() -> u8 { return 42; }\n' >"$project_dir/answer.con"
@@ -1108,7 +1108,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       encoding) span=2..3; rule=EncodingAccepted ;;
       bom) span=0..3; rule=SyntaxAccepted; revision=3 ;;
     esac
-    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
+    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml:$(python3 -I scripts/checks/lib/line_column.py "$project_file" "${span%%..*}"), bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
@@ -1245,7 +1245,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     head -c "$1" /dev/zero | tr '\0' ')'
     printf '; }\n'
   }
-  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]\n' \
+  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, nested.con:1:281, bytes 280..281]\n' \
     >"$project_dir/expected-nesting"
   for parens in 255 256 899999; do
     nested_source "$parens" >"$project_dir/nested.con"
@@ -1321,15 +1321,15 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       [ "$status" = llvm0-lcb2 ] && { expect=0; [ "$backend" = lcb ] && expect=2; }
       case "$bytes" in
         core)
-          printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..16393 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, file 0, bytes 28..16393]\n' ;;
+          printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..16393 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, tokens.con:1:29, bytes 28..16393]\n' ;;
         slice)
-          printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 18..20]\n' ;;
+          printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, tokens.con:1:19, bytes 18..20]\n' ;;
         values)
           [ "$backend" = lcb ] && printf 'BACKEND-LIMIT: incomplete (LCB backend: values: 16360 exceeds limit 488)\n' ;;
         built) ;;
         *)
-          printf 'RESOURCE: token count at byte %s exceeds limit 8,192 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes %s]\n' \
-            "${bytes%%..*}" "$bytes" ;;
+          printf 'RESOURCE: token count at byte %s exceeds limit 8,192 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, tokens.con:1:%s, bytes %s]\n' \
+            "${bytes%%..*}" "$((${bytes%%..*} + 1))" "$bytes" ;;
       esac >"$project_dir/expected-tokens"
       rc=0
       bounded_tool -c cli_class -l "$project_dir/stderr" tests:token-limit \
@@ -1401,13 +1401,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$name" in
       name) : ;;
       string)
-        printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 25..1000027]\n' ;;
+        printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, long.con:1:26, bytes 25..1000027]\n' ;;
       unterminated)
-        printf 'SYNTAX: syntax error: unterminated string at byte 1000001 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 1000001..1000001]\n' ;;
+        printf 'SYNTAX: syntax error: unterminated string at byte 1000001 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, long.con:1:1000002, bytes 1000001..1000001]\n' ;;
       label)
-        printf 'SYNTAX: syntax error: unexpected token at byte 0 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 0..1000001]\n' ;;
+        printf 'SYNTAX: syntax error: unexpected token at byte 0 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, long.con:1:1, bytes 0..1000001]\n' ;;
       suffix)
-        printf "SYNTAX: syntax error: invalid integer suffix '%s' at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 26..1000026]\n" \
+        printf "SYNTAX: syntax error: invalid integer suffix '%s' at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, long.con:1:27, bytes 26..1000026]\n" \
           "$(repeat 1000000 a)" ;;
       path)
         printf 'SYNTAX: syntax error: expected a canonical project-relative source path [rule ConcreteSpec.Core.SourcePath.NoSingleDot@1, path, bytes 0..1]\n' ;;
@@ -1516,22 +1516,22 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         case "$refused" in
           missing)
             printf '[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]" ;;
+            expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:1, bytes 0..0]" ;;
           unsupported)
             printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           future)
             printf 'language-rules-version = "0.2"\n[policy]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           future_values)
             printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\nwhen = 1979-05-27T07:32:00Z\n[[workspace.members]]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           malformed)
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
+            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml:1:26, bytes 25..32]" ;;
           unknown)
             printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[assumptions]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-KEY: Concrete.toml has unknown table '[assumptions]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml, bytes 69..80]" ;;
+            expected="MANIFEST-KEY: Concrete.toml has unknown table '[assumptions]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:4:2, bytes 69..80]" ;;
         esac
         rc=0
         bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-manifest-refusal \

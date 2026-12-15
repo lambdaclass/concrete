@@ -298,10 +298,10 @@ def BuildBytes.cliLocate (source : FilePath) : ExceptT Refusal IO (FilePath × F
   return (path, root)
 
 /-- The CLI's read of the root manifest at the located root: `Concrete.toml`'s bytes or its
-absence (`Project.readManifest`). -/
-def BuildBytes.cliReadManifest (place : FilePath × FilePath) :
+absence (`Project.readManifest`). `onRead` is told the bytes read. -/
+def BuildBytes.cliReadManifest (onRead : ByteArray → IO Unit) (place : FilePath × FilePath) :
     ExceptT Refusal IO (Option ByteArray) :=
-  ExceptT.mk do return (← Driver.Project.readManifest (place.2 / "Concrete.toml")).mapError Refusal.manifest
+  ExceptT.mk do return (← Driver.Project.readManifest onRead (place.2 / "Concrete.toml")).mapError Refusal.manifest
 
 /-- The CLI's read of the source file at the located path. -/
 def BuildBytes.cliReadSource (place : FilePath × FilePath) : ExceptT Refusal IO ByteArray :=
@@ -313,13 +313,13 @@ in turn from the world `w₀`, return the place of the file, `manifest` (the byt
 `selectBuild` runs it, returns `load` of `SOURCE`'s UTF-8 bytes, `manifest` and `source`. What
 stays outside Lean is that the runtime runs these reads as their definitions state (the catalog's
 Lean runtime premise). -/
-theorem BuildBytes.loadCli_reads (source : FilePath) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
+theorem BuildBytes.loadCli_reads (source : FilePath) (onRead : ByteArray → IO Unit) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
     {place : FilePath × FilePath} {manifest : Option ByteArray} {bytes : ByteArray}
     (located : (BuildBytes.cliLocate source).run w₀ = .ok (.ok place) w₁)
-    (manifestRead : (BuildBytes.cliReadManifest place).run w₁ = .ok (.ok manifest) w₂)
+    (manifestRead : (BuildBytes.cliReadManifest onRead place).run w₁ = .ok (.ok manifest) w₂)
     (sourceRead : (BuildBytes.cliReadSource place).run w₂ = .ok (.ok bytes) w₃) :
     ∃ w, (BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-        BuildBytes.cliReadManifest BuildBytes.cliReadSource).run w₀ =
+        (BuildBytes.cliReadManifest onRead) BuildBytes.cliReadSource).run w₀ =
       .ok (BuildBytes.load ⟨source.toString.toUTF8, manifest, bytes⟩) w :=
   BuildBytes.loadVia_reads _ located manifestRead sourceRead
 

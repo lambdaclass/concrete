@@ -202,7 +202,17 @@ are not covered. Neither are the source limits: before the driver entry, `concre
 the source and refuses one with more than 8,192 tokens (`Driver.tokenLimit`) or whose `(` and `{`
 nest deeper than 256 (`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1`
 (`RESOURCE`, exit 2). It cites the first token past either limit, for example
-`RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]`.
+`RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, main.con:1:281, bytes 280..281]`.
+
+A refusal that cites a rule at a place in a source file or in `Concrete.toml` names it as
+`path:line:col`, followed by the byte range: the path is relative to the project root, the line and
+the column are 1-based, and the column counts UTF-8 bytes, as in the trap line. CRLF, a lone CR and
+a lone LF each end one line. `lineAt_columnAt_prefix` in [Refusal.lean](../../Concrete/Refusal.lean)
+states what the line and column are for every source and offset, and
+`Refusal.Site.renderIn_file` and `Refusal.Site.renderIn_manifest` that the citation prints them. A
+refused `SOURCE` argument is cited by bytes of the argument (`path, bytes 0..1`), which is not a
+file; a stack-policy refusal cites its backend.
+
 The registered parser is not tail recursive: its stack grows with the token count, even at
 delimiter depth 1, and with the nesting. Without the limits a long enough source (for example
 `return 1 + 0 + … + 0;` with two million terms) aborted the process (status 134). The limits are

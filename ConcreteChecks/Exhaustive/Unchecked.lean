@@ -40,8 +40,10 @@ private def requiredEnv (name : String) : IO String := do
   return value
 
 /-- The selection of `concrete build SOURCE -o DIR` with both backends' outputs taken from the
-registered unchecked route, LCB first as in `selectBuild`. -/
-def select (source : FilePath) : ExceptT Refusal IO Selection := do
+registered unchecked route, LCB first as in `selectBuild`. `read` receives the
+files read, as the CLI's callbacks do, so a later refusal is rendered against them. -/
+def select (read : IO.Ref FilesRead) (source : FilePath) :
+    ExceptT Refusal IO Selection := do
   let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
   unless source.extension == some "con" do
     throw (.usageError "expected a project-relative .con path")
@@ -49,11 +51,13 @@ def select (source : FilePath) : ExceptT Refusal IO Selection := do
   let root ← toolIO "resolve project root" (IO.FS.realPath ".")
   unless path == root / source do
     throw (.usageError "source path must be canonical and project-relative")
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
+  let resolution ← liftExcept <| (← Driver.Project.checkInvocation
+    (fun bytes => read.modify ({ · with manifest := some bytes }))
+    (root / "Concrete.toml")).mapError Refusal.manifest
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
+  read.modify ({ · with source := some input.stageSource })
   let target ← toolIO "detect native target" do
     IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
   let unchecked (backend : Interfaces.BackendKind) :=
@@ -68,8 +72,9 @@ def select (source : FilePath) : ExceptT Refusal IO Selection := do
     some llvm, some ⟨lcb, body⟩, input, resolution.identity⟩
 
 /-- `concrete build SOURCE -o DIR` on the unchecked route. -/
-def build (source dir : FilePath) : ExceptT Refusal IO Unit := do
-  let selection ← select source
+def build (read : IO.Ref FilesRead) (source dir : FilePath) :
+    ExceptT Refusal IO Unit := do
+  let selection ← select read source
   let policy ← toolIO "load the development native tool policy" do
     let path ← requiredEnv "CONCRETE_NATIVE_POLICY"
     discard (IO.ofExcept (storeRoot path))
@@ -82,11 +87,12 @@ def build (source dir : FilePath) : ExceptT Refusal IO Unit := do
 /-- The process behaviour of `concrete build` (`Main.main`): exit 0, or the refusal's line on
 stderr and its exit status. -/
 def main (source dir : FilePath) : IO UInt32 := do
-  let result ← try (build source dir).run catch e => pure (.error (.internal (toString e)))
+  let read ← IO.mkRef {}
+  let result ← try (build read source dir).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok () => return 0
   | .error refusal =>
-    match ← (writeOutput "stderr" IO.getStderr (refusal.render.push '\n')).run with
+    match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn (← read.get)).push '\n')).run with
     | .ok () => return refusal.exitCode
     | .error outputFailure => return outputFailure.exitCode
 

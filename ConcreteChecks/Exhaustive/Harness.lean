@@ -672,9 +672,9 @@ def judge (e : Expected) (o : ObservationTrace) : Verdict :=
   | .exit n => judgeImages o fun r => r.ending == .exited n && some r.stdout == empty && some r.stderr == empty
   | .trap n bytes => judgeImages o fun r =>
     r.ending == .exited n && some r.stdout == empty && some r.stderr == Concrete.NativePolicy.hexDigest bytes
-  | .refuse rule start stop =>
+  | .refuse rule start stop line col =>
     let err := text o.buildStderr
-    let cite := s!" [rule {rule}, file 0, bytes {start}..{stop}]\n"
+    let cite := s!" [rule {rule}, main.con:{line}:{col}, bytes {start}..{stop}]\n"
     let ok := o.build.ending == .exited 1 && some o.build.stdout == empty && !o.outputExists &&
       err.endsWith cite && (err.splitOn "\n").length == 2
     if ok then .pass else .mismatch
@@ -1109,7 +1109,7 @@ def count (args : List String) : IO UInt32 := do
     let cls := match expect c with
       | .ok (.exit _) => "exit"
       | .ok (.trap ..) => "trap"
-      | .ok (.refuse rule _ _) => s!"refuse {rule}"
+      | .ok (.refuse rule ..) => s!"refuse {rule}"
       | .ok (.gap why) => s!"gap {why}"
       | .error e => s!"harness error {e}"
     if cls.startsWith "harness" || cls.startsWith "gap" then failures := failures + 1
@@ -1474,10 +1474,10 @@ def selftest (args : List String) : IO UInt32 := do
   let et ← IO.ofExcept (expect ⟨.unchecked, overflow⟩)
   let ew ← IO.ofExcept (expect ⟨.unchecked, wide⟩)
   check s!"spec, checked: return 20 + 22 → {ea.render}" (ea == .exit 42)
-  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse additionFits 35 36)
+  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse additionFits 35 36 2 16)
   check s!"spec, unchecked: return 20 + 22 → {eu.render}" (eu == .exit 42)
   check s!"spec, unchecked: return 200 + 100 → {et.render}" (et == .trap 134 trapBytes)
-  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse literalTyped 31 34)
+  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse literalTyped 31 34 2 12)
   -- An observation's verdict as `run` gives it: `judge` on its trace as a log line records it
   -- (`Observation.trace`); `none` when it has no such trace.
   let judged (e : Expected) (o : Observation) : Option Verdict := o.trace.toOption.map (judge e)
@@ -1494,9 +1494,11 @@ def selftest (args : List String) : IO UInt32 := do
     check s!"observed {o.render} matches {e.render}" (judged e o == some .pass)
   -- Planted wrong answers on the expectation side.
   for (label, planted, o) in [("exit 43 for the accepted program", Expected.exit 43, oa),
-      ("a refusal for the accepted program", .refuse additionFits 35 36, oa),
-      ("another span for the refused program", .refuse additionFits 31 34, or_),
-      ("another rule for the refused program", .refuse literalTyped 35 36, or_),
+      ("a refusal for the accepted program", .refuse additionFits 35 36 2 16, oa),
+      ("another span for the refused program", .refuse additionFits 31 34 2 12, or_),
+      ("another column for the refused program", .refuse additionFits 35 36 2 17, or_),
+      ("another line for the refused program", .refuse additionFits 35 36 1 16, or_),
+      ("another rule for the refused program", .refuse literalTyped 35 36 2 16, or_),
       ("exit 44 for the refused program", .exit 44, or_),
       ("exit 134 for the trapping program", .exit 134, ot),
       ("another trap line for the trapping program",

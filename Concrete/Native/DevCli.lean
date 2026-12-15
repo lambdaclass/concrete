@@ -27,14 +27,13 @@ private def requiredEnv (name : String) : IO String := do
     | throw (IO.userError s!"{name} is missing; run concrete in the Nix development shell")
   return value
 
-/-- Report a refusal, rendered against the source `build` read, if it read one. -/
-private def report (source : Option ConcreteSpec.StageInterface.Source) (refusal : Refusal) :
-    IO UInt32 := do
-  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn source).push '\n')).run with
+/-- Report a refusal, rendered against the files `build` read. -/
+private def report (read : FilesRead) (refusal : Refusal) : IO UInt32 := do
+  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn read).push '\n')).run with
   | .ok () => return refusal.exitCode
   | .error outputFailure => return outputFailure.exitCode
 
-private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+private def build (publish : Publish) (read : IO.Ref FilesRead)
     (source dir : FilePath) (backend : Option String) : ExceptT Refusal IO Unit := do
   let kind : Option Interfaces.BackendKind := backend.bind fun
     | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
@@ -45,7 +44,8 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
         IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
       selectedTarget.set (some target)
       return target.lcb)
-    (fun input => read.set (some input.stageSource))
+    (fun bytes => read.modify ({ · with manifest := some bytes }))
+    (fun input => read.modify ({ · with source := some input.stageSource }))
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
   let policy ← toolIO "load the development native tool policy" do
     let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
@@ -55,7 +55,7 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  let read ← IO.mkRef none
+  let read ← IO.mkRef {}
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run

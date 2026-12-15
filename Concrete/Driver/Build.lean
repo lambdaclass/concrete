@@ -99,13 +99,15 @@ theorem stackPolicyRefusal_spec (settings : ConcreteSpec.Project.Manifest.Settin
 `none`). `target` runs only after the source phase, so a source refusal wins over installation and
 target failures. `onLoad` is told the loaded input once, after loading and before the source limits
 and the source phase, so a CLI can render every later refusal against the source it read
-(`Refusal.renderIn`); it returns nothing the selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
+(`Refusal.renderIn`), and `onManifest` the manifest's bytes when they are read, for a manifest
+refusal; neither returns anything the selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
 (`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09 interim
 Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's internal
 `planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays fixed at
 8 MiB (`P_image_stack` is never instantiated with `policyMaxStackBytes`). -/
 def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) (onLoad : Stages.Input → IO Unit) :
+    (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
+    (onLoad : Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
   -- The loading is `BuildBytes.loadVia` with the CLI's reads, the one definition the byte roots
   -- load through (`BuildBytes.load`, `BuildBytes.loadCli_reads`): admission of the argument's
@@ -115,7 +117,7 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- `[policy] max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`), then
   -- the source file's bytes as the project's only file.
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-    BuildBytes.cliReadManifest BuildBytes.cliReadSource
+    (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
