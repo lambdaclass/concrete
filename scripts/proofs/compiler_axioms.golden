@@ -3482,6 +3482,9 @@ Concrete.Evidence.instDecidableEqDigest._proof_1	propext
 Concrete.Evidence.instDecidableEqDigest._proof_2	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_1	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_2	
+Concrete.FilesRead.mk.inj	Quot.sound propext
+Concrete.FilesRead.mk.injEq	Quot.sound propext
+Concrete.FilesRead.mk.sizeOf_spec	Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb	Classical.choice Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb_bytes	Classical.choice Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb_image	Classical.choice Quot.sound propext
@@ -10532,6 +10535,17 @@ Concrete.Refusal.Site.path.sizeOf_spec
 Concrete.Refusal.Site.policy.inj	
 Concrete.Refusal.Site.policy.injEq	propext
 Concrete.Refusal.Site.policy.sizeOf_spec	
+Concrete.Refusal.Site.position.eq_1	Quot.sound propext
+Concrete.Refusal.Site.position.eq_2	Quot.sound propext
+Concrete.Refusal.Site.position.eq_3	Quot.sound propext
+Concrete.Refusal.Site.position.eq_4	Quot.sound propext
+Concrete.Refusal.Site.position_of_binds	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_1	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_2	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_3	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_4	Quot.sound propext
+Concrete.Refusal.Site.renderIn_file	Classical.choice Quot.sound propext
+Concrete.Refusal.Site.renderIn_manifest	Classical.choice Quot.sound propext
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext
 Concrete.Refusal.backendProfile.sizeOf_spec	
@@ -10555,6 +10569,7 @@ Concrete.Refusal.path.sizeOf_spec
 Concrete.Refusal.reference._proof_1	Quot.sound propext
 Concrete.Refusal.reference._proof_2	Quot.sound propext
 Concrete.Refusal.reference._proof_3	Quot.sound propext
+Concrete.Refusal.renderIn_reference	Classical.choice Quot.sound propext
 Concrete.Refusal.source.inj	
 Concrete.Refusal.source.injEq	propext
 Concrete.Refusal.source.sizeOf_spec	
@@ -11093,6 +11108,7 @@ Concrete.admissionMissingLocation_exitCode	propext
 Concrete.admissionRefused_exitCode	propext
 Concrete.groupTable.eq_1	Classical.choice Quot.sound propext
 Concrete.groupTable_getD	Classical.choice Quot.sound propext
+Concrete.groupedDigits.group._sparseCasesOn_1.else_eq	propext
 Concrete.instDecidableEqManifestRefusal.decEq._proof_1	
 Concrete.instDecidableEqManifestRefusal.decEq._proof_10	
 Concrete.instDecidableEqManifestRefusal.decEq._proof_11	
@@ -11172,6 +11188,14 @@ Concrete.instDecidableEqRefusal.decEq._proof_8
 Concrete.instDecidableEqRefusal.decEq._proof_9	
 Concrete.instDecidableEqSourceMeasure._proof_1	
 Concrete.instDecidableEqSourceMeasure._proof_2	
+Concrete.lineAt_columnAt_prefix	Classical.choice Quot.sound propext
+Concrete.lineAt_columnAt_prefix._proof_1_1	Quot.sound propext
+Concrete.lineEndings.eq_1	propext
+Concrete.lineEndings.eq_2	propext
+Concrete.lineEndings.eq_3	propext
+Concrete.lineEndings.eq_def	propext
+Concrete.locationText.eq_1	propext
+Concrete.positionIn.eq_1	
 Concrete.prepareSurface0_project	Classical.choice Quot.sound propext
 Concrete.prepareSurface0_refines	Classical.choice Quot.sound propext
 Concrete.prepareSurface0_terminal_agrees	Classical.choice Quot.sound propext
@@ -11180,6 +11204,7 @@ Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0ParsedAdmitted_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_project	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
+Concrete.renderTrapLine_locationText	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
@@ -18708,6 +18733,26 @@ _private.Concrete.Parse.0.List.filterMap.match_1.eq_2
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.inj	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.injEq	propext
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.sizeOf_spec	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_1	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_2	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_3	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_4	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_1	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_2	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_3	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_4	
+_private.Concrete.Refusal.0.Concrete.advance_column	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line	Classical.choice Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_5	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_6	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_7	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_8	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_9	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_1	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_2	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_3	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings_cons	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings_cr	propext
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_1	
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_2	
 _private.Concrete.SSA.0.Concrete.SSA.Above.eq_1	Classical.choice Quot.sound propext
