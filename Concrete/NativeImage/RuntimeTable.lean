@@ -205,9 +205,9 @@ theorem toList_object (i : Nat) (m : String) : (object (i, m)).toList =
     'd' :: 'a' :: 't' :: 'a' :: ' ' :: '$' :: 's' :: 'i' :: 't' :: 'e' ::
       ((toString i).toList ++ ' ' :: '=' :: ' ' :: '{' :: ' ' :: ((qbeBytes m).toList ++ [' ']) ++
         '}' :: ['\n']) := by
-  show ("data $site" ++ toString i ++ " = { " ++ qbeBytes m ++ " }\n").toList = _
+  show ("data $site" ++ toString i ++ r" = { " ++ qbeBytes m ++ " }\n").toList = _
   have e₁ : "data $site".toList = ['d', 'a', 't', 'a', ' ', '$', 's', 'i', 't', 'e'] := by decide
-  have e₂ : " = { ".toList = [' ', '=', ' ', '{', ' '] := by decide
+  have e₂ : r" = { ".toList = [' ', '=', ' ', '{', ' '] := by decide
   have e₃ : " }\n".toList = [' ', '}', '\n'] := by decide
   simp only [String.toList_append, e₁, e₂, e₃, List.append_assoc, List.cons_append, List.nil_append]
 
