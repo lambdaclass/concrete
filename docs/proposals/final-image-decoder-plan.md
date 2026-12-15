@@ -505,7 +505,7 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    Both are owed by milestone 3. On the committed images the kernel computes the call site, and on
    the LCB images the dispatched table (four lines in the `trap` image, none in the `answer`
    image); on those images a run-ready launch returns from the body into the site under the
-   registered policy (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
+   registered policy (`ReturnCheckControls.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
    `suppressed_unreached`, `undemanded_unreached` and `trapLcb_returnWords_tight`), and
    `TableControls` refuses a redirected dispatch arm (Codex's round-6 probe), an overlapping, a
    duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol, and a
@@ -615,3 +615,303 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
   a certificate bound to another source, project, route, backend or target, and a transferred LLVM
   certificate naming a different LCB image.
+#### Part A, round 1 (2026-12-14): the first statement is false over the handoff
+
+**Finding A1 (blocking for the statement as written).** The first statement above is false for every
+output that any build's handoff consumes. `Premises.RegistryLCBHandoffs` constrains `build.image`
+only through `NativeTools.link`, an opaque tool's attested proposition, so a handoff stays a handoff
+when any image is linked in its place (`Arm64Claim.handoffs_relink`). The image with no bytes has no
+call site (`Arm64Claim.callSite_empty`), so the statement "every build whose handoff consumes
+`output` links an image with a call site" holds only if no handoff consumes `output`
+(`Arm64Claim.siteObligation_vacuous`). `ImageReceipt.answer_siteObligation_refuted` gives the same
+result for the `answer` source's registered run, at the handoff `Native.lcb_handoffs` derives from
+every trace its plan accepts. The production trace check accepts relinked images too (the census's
+`zero`/`answer` swap; `P_build_orchestration`). No layout lemma of the LCB emitter can repair this.
+The emitter produces the body's assembly text, and an opaque runtime lowering, assembler and linker
+stand between that text and the image. So `callSite` and `TableLinked` cannot be derived from the
+producer. They must be read from the image's own bytes, as the checked route already reads
+`check_sound`.
+
+**Finding A2.** `returnWords_of_simulation` and `ImageReturnWords` take any `n : Models profile
+aarch64`. `Reaches` is false under a model that admits no launch (`ImageClaims.suppressed_unreached`),
+so a registered discharge must fix the registered policy (`aarch64LinuxPolicy.models views`).
+
+**Plan for part A on the checked route** (each step lands separately; sizes are estimates):
+
+1. *Restate the discharge at the checked image* (~150 lines). Keep `ImageReturnWords`. State the
+   registered theorem at `aarch64LinuxPolicy.models views` for an image whose bytes the checker
+   accepts (`check bytes cert = true`, `agree`). The image-validated binding already supplies both
+   (`ImageBindingReplays`).
+2. *`callSite` and `TableLinked` from the bytes* (~400 lines). Both functions are already computable
+   from the bytes. `TableLinked` quantifies over every table that renders to `output.runtimeInput`,
+   so it needs `(qbeDiagnostics ·).toUTF8` to be injective, proved outside the sealed
+   `Concrete/Backend/Runtime.lean`. The check then compares `linkedTable` with the lines that
+   `RuntimeMatches` gives.
+3. *`Reaches` from the check* (~300 lines). Generalize `ImageClaims.returned_of` and `reached_of`
+   from the fixture launch to the ready launch the image claim already assumes, using
+   `RunsRefine` and the reference run's body return (`Arm64Claim.bodyReturnAt`).
+4. *Every return is the reference run's* (~800 to 1200 lines). Extend `Arm64Launch`'s cover lemmas
+   to every admitted launch, provisioned or not. Every state an execution reaches is either
+   `Shifted`-related to a reference state or stopped by a fault whose successor is not at the return
+   site. So every `BodyReturn` happens at the reference run's body return and carries that run's
+   word. The body makes no `svc` (the certificate's rows), so no write outcome branches before the
+   return.
+5. *The word bound.* Two routes:
+   - (a) The plan's route, `BodySimulation`: a decidable run of the LCB body
+     (`LeanCompilerBackend.Verified.Source.step`) from the output's initial state within fuel. It
+     must return the reference run's word. Its soundness gives the `finite` judgment of `LCBInput.Execution` and the
+     step, and `returnWords_of_simulation` closes it (~600 lines).
+   - (b) Check directly that the reference run's word is below 256 or indexes `linkedTable`. This
+     gives `ReturnWords` without `BodySimulation` (~100 lines), but departs from the plan, so the
+     owner must rule on it.
+   (a) relates the image's word to the LCB semantics; (b) bounds it only by the table the image
+   dispatches. Recommended: (a), as the plan states it.
+6. *Wire into the image claim* (~300 lines). Add O-IW as a conjunct of the image-validated claim's
+   replay. The premise's status changes through the catalog's equality-checked gate
+   (`ImagePremiseUse` gains a discharge by the image check), not by prose. Controls go through the
+   same route: an image whose handler dispatches another table (`TableControls`' redirected
+   dispatch arm), an image with no call site (`callSite_empty`, the planted-`svc` image), and a
+   body whose returned word does not simulate the LCB body (a patched `trap` body that returns
+   `256 + n`), each refused by the check that targets it.
+
+Landed this round: findings A1 and A2 with their theorems. Steps 1 to 6 remain.
+
+#### Part A, round 2 (2026-12-14): steps 1 to 3 on the checked image
+
+The coordinator accepted findings A1 and A2 and moved part A to the checked image; step 5 takes
+route (a).
+
+1. *Step 1.* `Arm64Claim.ImageReturnWords views output file` is stated for an image file under the
+   registered policy (`aarch64LinuxPolicy.models views`), with no build or handoff. The body
+   simulation splits into `Reaches` and `ReturnsSimulate` (`Arm64Claim.BodySimulation`), and
+   `returnWords_of_simulation` takes `TableLinked`, the call site and both.
+2. *Step 2.* `RuntimeTable.runtimeInput_injective` proves that `(qbeDiagnostics ·).toUTF8` is
+   injective, outside the sealed `Concrete/Backend/Runtime.lean`. `ReturnCheck.tableCheckWith`
+   reads the linked table from the bytes, decodes each line as UTF-8 and compares their rendering
+   with the runtime input. `tableCheck_sound` gives the call site and `TableLinked` for every table
+   the runtime input renders.
+3. *Step 3.* `ReturnCheck.reachCheck` accepts an image when the final-image checker accepts the
+   certificate its bytes determine and the reference launch (`ImageReplay.referenceLaunch`) is
+   admissible and provisions the certificate's window. It also requires that the reference run, from
+   the reference state with that window, return from the image's `concrete_body` into its call site
+   within `demandFuel` steps, with the launch argument covering every state up to that return
+   (`Arm64Launch.stepOk`). `follow_return` carries that run to the launch's own execution
+   (`Arm64Launch.Shifted`). `reachCheck_sound` then gives `Reaches` under the registered policy for
+   every image the check accepts, with no fixture launch. That generalizes `ImageClaims.reached_of`,
+   which is removed. The fixture images' `Reaches` (`ReturnCheckControls.answerLcb_site_reached`,
+   `trapLcb_site_reached`) now come from the check.
+
+`ReturnCheck.imageReturnWords`: for every successful registered run on an LCB profile, an image
+whose bytes `returnCheck` (the table check and the reach check) accepts against the output's runtime
+input satisfies `ImageReturnWords` under the registered policy, given `ReturnsSimulate` at its call
+site. That premise is the one input the check does not supply; steps 4 (every return is the reference
+run's) and 5 (route (a), the fuelled LCB body run) owe it. `ReturnCheckControls` runs the check on
+the committed `answer` and `trap` LCB images against their registered runs' runtime inputs (accepted)
+and against each other's (refused at the table, with the reach accepted), and refuses the
+overwritten-handler image at the table.
+
+Landed this round: steps 1 to 3. Steps 4 to 6 remain, and no premise status changes.
+
+#### Part A, round 3 (2026-12-14): step 4, parts a and b
+
+**Finding A3 (the plan's step 4 as written is incomplete).** Step 4 assumed that an execution of a
+launch that provisions less than the window either stays related to the reference run or stops at a
+fault. That holds only for stores. Below an admissible launch's stack mapping, `LinuxEntry.cellAt`
+places the vDSO (readable, any bytes) or a segment's page (readable, possibly writable): `vdsoOk`
+and `aboveSegments` allow both to touch the stack mapping. A load of a stack slot the run never
+stored therefore reads a byte the reference does not know, without a fault, and a store to a
+writable segment byte succeeds and can change what a later image load reads. Step 4 also has to
+cover every return, not only the first: `ReturnsSimulate` quantifies over every return of every
+execution, so the executions after the reference return (the dispatch, `write_all` with its
+nondeterministic `write` outcomes, and `_exit`) must be covered too. The reach run stops at the
+first return.
+
+What landed this round:
+
+- *Step 4a* (`Arm64AnyLaunch`). The lazy reference state (`lazyState`) is `Arm64Launch.refState`
+  with every window byte read-write and `lazyFree`. The vendored memory refuses loads of a
+  `lazyFree` byte, and a store clears the flag. So a reference run that does not fault loads only
+  bytes it stored. The relation `Loose` keeps only the window bytes that the reference stored, and
+  the image bytes that no store can change. The step check `looseOk` is `Arm64Launch.stepOk` plus
+  `freshOk`: a stack load reads stored bytes, an image load reads bytes no store can change, and no
+  store goes through a register other than the stack pointer. `step_loose` shows that every step of
+  a related launch state is a reference step to a related state, or a store that the launch's
+  memory refuses, stopped at the same program counter. `entry_loose` shows that every admissible
+  launch's entry state is related, with no provisioning premise. `Arm64Launch.entry_shifted` is
+  split into `entry_sp`, `entry_image`, `ref_nx` and `entry_nx`, which both use.
+- *Step 4b* (`ReturnCheck`). `returnsCheck` runs the lazy reference under every arm64 profile to
+  the first return from the body into the call site (`returnsIn`, `looseStop`). It requires the
+  same word under every profile and a return site outside the body (`retOutside`). `follow_cover`
+  and `returnsCheck_sound` show that for every launch Linux admits for the image (provisioned or
+  not), every return from the body into the site in every execution returns that word, given
+  `NoLaterReturn`. Controls (`ReturnCheckControls`): the committed `answer` and `trap` LCB images
+  are accepted, with words 42 and 257. The `answer` image with the body's `str w9, [sp]` replaced by
+  `nop` (`unstored`) is accepted by the checker and the reach check, which read the zero window,
+  and refused by the returns check (`unstored_refused`).
+
+**Owed by step 4c**, consumed by `ReturnCheck.returnsCheck_sound` (round 4 discharged it by a
+different route and removed the definition; see below):
+
+```lean
+ReturnCheck.NoLaterReturn bytes cert.window body ret :=
+  ∀ p ∈ arm64Profiles, ∀ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h →
+    ∀ q, returnsIn p h bytes.get cert.window body ret = some q →
+    ∀ d t, Arm64AnyLaunch.Fits (imgAt p h) (p.userLimit - cert.window) p.userLimit d →
+      Arm64AnyLaunch.Loose (imgAt p h) (p.userLimit - cert.window) p.userLimit d q t →
+      ∀ u v, Arm64Run.Steps p.pageSize t u → ¬BodyReturn p.pageSize body ret u v
+```
+
+Remaining plan for step 4 as written in round 3 (round 4 replaced items 1 to 3; see below):
+
+1. *4c-1: the run past the return* (~250 lines). Continue the returns run from the return state to
+   the ending the checker reaches (`.stop`, or the entry of `write_all`). Check every state with
+   `looseOk` and require no second return from the body into the site (`bodyReturnAt = none`).
+   `follow_cover` extends to these states.
+2. *4c-2: the write loop under `Loose`* (~500 lines). At a `write_all` ending, carry
+   `Arm64Launch.writeAll_end`'s loop theorems (`Arm64WriteAll`) from `Shifted` to `Loose`. The
+   frame's stores may fault in an unprovisioned launch, which stops the execution. Show that no
+   state of the loop, of `write` or of the `_exit` tail returns from the body into the site: their
+   program counters lie in the fixed code the ending checks, and the check requires that code to lie
+   outside the body.
+3. *4c-3: discharge `NoLaterReturn`* (~100 lines) from 4c-1 and 4c-2, and drop the premise from
+   `returnsCheck_sound`. Step 4 is then closed: `returnsCheck_sound` states, with no premise, that
+   every return in every admitted execution carries the reference word.
+4. *Simplification, optional.* The reach run (zero window, `Shifted`) and the returns run (lazy
+   window, `Loose`) could become one. That needs a forward step lemma for `Loose` at a launch
+   whose stack mapping holds the window. It would cost about 150 lines and remove one kernel run
+   per image.
+
+Steps 5 and 6 follow as planned. Step 5 consumes the reference word that `returnsCheck` returns.
+Step 6 also owes the acceptance premises: no registered route runs `returnCheck` or `returnsCheck`
+today, so `ReturnCheck.imageReturnWords` takes `returnCheck output.runtimeInput bytes = true` and
+`returnsCheck_sound` takes `returnsCheck bytes = some w` from the caller. Step 6 must make the
+image-validated route run both checks and have its replay (`ImageBindingReplays`) supply those two
+equalities.
+
+Landed this round: step 4, parts a and b. Part c and steps 5 and 6 remain, and no premise status
+changes.
+
+#### Part A, round 4 (2026-12-14): step 4c and step 5
+
+**Finding A4 (step 4c by a different route).** The round-3 plan for 4c continued the reference
+run past the return and carried `Arm64WriteAll`'s loop theorems from `Shifted` to `Loose`
+(about 850 lines). That covers only the endings the checker knows (`.stop`, `write_all`), and it
+duplicates the loop proofs under a second relation. Round 4 instead bounds where every execution can
+go after the return with one generic check, so it covers the dispatch, `write_all` under every
+`write` outcome, the `write` stub and `_exit` without proofs specific to those routines:
+
+- *Step 4c* (`Arm64Confine`). `confineCheck C body q` is an abstract interpreter over the image's
+  code, run from the returns run's return state `q`. Its abstract state (`Abs`) holds the program
+  counter, the stack pointer, `x30` if known, the 8-byte stack slots known to hold a word, and the
+  stack ranges stored since the return. `Approx` relates an abstract state to a launch state. The
+  launch state's words at stored, clean slots are `q`'s, and its executable words are those of `C`,
+  the lazy reference state's memory, read in place of `q`'s (`code_step`, `follow_code`).
+  `step_sound` gives the per-step transfer's soundness for every covered form and every `svc`
+  outcome of the vendored model. `closed` is the closure check over a table of states grouped by
+  program counter. `explore` is an untrusted worklist. `confineCheck_sound`: if
+  `confineCheck C body q` accepts and `C`'s executable words are `q`'s, no running state an
+  execution reaches from a state `Loose`-related to `q` has its program counter in the body's
+  extent. `returnsWordIn` runs the check after `returnsIn`, and `returnsCheck_sound` now holds for
+  every admitted launch with no premise. `NoLaterReturn` is removed.
+
+  The check is sound, not a decision procedure. It refuses a `ret` through an unknown link
+  register or another register, a store through a register other than the stack pointer, a
+  branch into the body, and a worklist over `confineFuel` visits. The kernel evaluates it on the
+  committed `trap` image (650 abstract states) in about 40 s at 10.8 GB.
+- *Control* (`ReturnCheckControls.reentry`). The `answer` image whose `main` tests an unstored
+  slot of its frame and whose trap block branches to the body's `ret`. The final-image checker and
+  the reach check accept it (the zero window takes the exit path). `reentry_unconfined` shows that
+  under every profile the returns run returns 42 and, within the returns check, only the confinement
+  check refuses. No execution that enters the body again is exhibited.
+- *Step 5, route (a)* (`ReturnCheck`). `bodyWord` runs the LCB body (`Source.step`) from its
+  initial state with no arguments for at most `bodyFuel` steps. `bodyWord_sound` gives
+  the `finite` judgment of `LCBInput.Execution` and the returning step. `simulateCheck body bytes` requires
+  `bodyWord body` to be the returns check's word, and `simulateCheck_sound` gives `ReturnsSimulate`.
+  The step took about 120 lines, not the estimated 600: `LCBInput.Execution` is a thin wrapper over
+  `Source.step`. `imageReturnWords` now takes `returnCheck output.runtimeInput bytes = true` and
+  `simulateCheck output.body bytes = true` in place of the `ReturnsSimulate` premise.
+  `ReturnCheckControls.answer_imageReturnWords` and `trap_imageReturnWords` prove `ImageReturnWords`
+  for the committed LCB images and their registered runs under the registered policy.
+  `answer_trapBody_refused` and `trap_answerBody_refused` refuse each image against the other
+  source's body.
+
+Remaining (each lands separately):
+
+1. *Step 6: wire into the image claim* (~300 lines, as planned). The image-validated route must run
+   `returnCheck` and `simulateCheck` and have its replay (`ImageBindingReplays`) supply the two
+   equalities `imageReturnWords` takes. The premise's status then changes through the catalog's
+   equality-checked gate. Planned controls: the redirected-dispatch image, the no-call-site image,
+   and a patched `trap` body returning `256 + n`. Each must be refused by the check that targets
+   it. The cross-source refusals above already isolate the simulation check.
+2. *Simplification, optional* (as in round 3, item 4): merge the reach run and the returns run.
+
+Landed this round: step 4c and step 5. Step 6 remains, and no premise status changes.
+
+#### Part A, round 5 (2026-12-14): step 6 on the receipt route
+
+**Finding A5 (step 6 wired at the receipt checker, not in the image claim).** The plan said to add
+O-IW as a conjunct of the image-validated claim's replay and to change an `ImagePremiseUse`. Neither
+fits the existing interfaces. `Certificate.ImageBindingReplays` and `ImageClaim.proposition` are
+target-generic and see the input, the profile and the executable, not the registered output whose
+runtime input and body O-IW compares against. O-IW is also not one of the catalog's external image
+premises (`ExternalPremise`), so no `ImagePremiseUse` names it. Round 5 therefore wires the checks
+into the image-validated route's checker and registers the result as a catalog discharge:
+
+- *The route* (`Receipt.checkReceipt`). After the evidence check and before the replay, the checker
+  runs `ReturnCheck.wordsCheck` on the linked image against the output of the input's registered
+  checked run (`returnCheck` against its runtime input, `simulateCheck` against its body). It refuses
+  with `.returnWords`. `checkReceipt_sound` now also gives the two acceptances.
+  `checkReceipt_returnWords` passes them to `ReturnCheck.imageReturnWords`: the image of every build
+  the checker accepts satisfies `Arm64Claim.ImageReturnWords` for that output, under the registered
+  policy at the receipt's profile, with any intermediate views. No caller supplies an acceptance.
+- *The status* (`Concrete.Premises.discharges`). The catalog registers `checkReceipt_returnWords` as
+  the discharge of `Receipt.RouteReturnWords`. `scripts/checks/compiler/premise_catalog.lean`
+  compares the theorem's type with that proposition by equality (`stageDischargeMatches`). It also
+  compares the proposition with the gate's own statement (`routeReturnWordsContract`), and it
+  refuses two controls. The first states O-IW from the replay check alone (`replayReturnWords`). The
+  second is `ReturnCheck.imageReturnWords` offered as the proof. `concrete facts` and the trusted-base
+  report print the discharge line from the catalog.
+- *Controls through the route* (`ConcreteChecks.NativeImage.ImageReceipt`). Each control is refused at
+  `.returnWords`:
+  - `trapImage_refused`, the wrong table: the `answer` build linking the `trap` image is refused by
+    the table check, and the reach check accepts. The simulation check refuses this pair too
+    (`ReturnCheckControls.trap_answerBody_refused`), so the control does not isolate the table check.
+  - `otherSource_refused`, a body that does not simulate: the `zero` build linking the `answer`
+    image passes the table and reach check, and the simulation check refuses it.
+  - `reentryImage_refused`: the simulation check refuses `reentry`, through its returns check, and
+    so does the combined checker. The table check, which runs first, also refuses `reentry` (no
+    theorem states this), so the control does not isolate the simulation check. The controls exhibit
+    no execution of `reentry` that enters the body again.
+  - `unnamedImage_refused`, no call site: the `answer` image with `concrete_body` renamed is refused
+    by the table check. The simulation check needs a call site too, so the control does not isolate
+    the table check.
+
+  The replay check also refuses the first two. It accepts `reentry` and `unnamed`, so without the
+  O-IW checks the receipt checker would accept those two.
+
+What step 6 does not cover: `concrete build` does not issue the image-validated receipt (as before),
+and only the checked route's runs are traced. The receipt checker therefore discharges O-IW for the
+images of checked-route builds. The committed `trap` image, from the unchecked route, has O-IW only
+through `ReturnCheckControls.trap_imageReturnWords`.
+
+**Follow-up (ISS-0185).** None of these affects the soundness theorems, which quantify over every
+accepted input:
+
+1. *Isolating controls.* Add a wrong-table image that the simulation, reach and replay checks accept,
+   and an image that the table, reach and replay checks accept and the simulation check refuses
+   through its confinement check. Until then, dropping the table check from `wordsCheck` would leave
+   every negative route control refused.
+2. *Missing negative controls*: the reach check, the freshness check (`Arm64AnyLaunch.freshOk`) on
+   accesses through a register other than the stack pointer, and two confinement refusals (a store
+   through a register other than the stack pointer, and a `ret` whose target is not known).
+3. *Scope of the discharge.* Generic binding replay (`Certificate.ImageBindingReplays`) does not run
+   the O-IW checks, and the replay check alone accepts `reentry` and `unnamed`. A consumer
+   that needs O-IW must use `Receipt.checkReceipt_returnWords`.
+4. *Duplication.* `ReturnCheckControls.runtimeInput_of_lines` repeats the proof of
+   `Receipt.registered_of`; `ReturnCheck.bodyRun` is a second evaluator beside the LCB library's
+   `Source.evaluateFunction`; `Arm64Confine.mem_of_lookup` proves its lookup fact by its own
+   induction; `reachCheck` and `returnsCheck` each check the certificate; and the reach run and the
+   returns run are separate.
+
+Landed this round: step 6. Part A of milestone 3 is complete. Optionally, the reach run and the
+returns run can still be merged (round 4, item 2).

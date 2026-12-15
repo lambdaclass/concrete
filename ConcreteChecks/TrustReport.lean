@@ -920,7 +920,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " (s!"Also proved ({s.claims.length} theorems in all, appendix A): " ++
+    wrap "" "  " (s!"Also proved ({s.claims.length} theorems, appendix A): " ++
       ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
         some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map

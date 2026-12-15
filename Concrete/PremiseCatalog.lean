@@ -223,7 +223,9 @@ structure PremiseDischarge where
 
 def discharges : List PremiseDischarge := [
   ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩,
-  ⟨"P_memory_ssa", `Concrete.Premises.P_memory_ssa, `Concrete.Premises.registeredMemorySSA_refines⟩
+  ⟨"P_memory_ssa", `Concrete.Premises.P_memory_ssa, `Concrete.Premises.registeredMemorySSA_refines⟩,
+  ⟨"P_image_return_words", `Concrete.NativeImage.Receipt.RouteReturnWords,
+    `Concrete.NativeImage.Receipt.checkReceipt_returnWords⟩
 ]
 
 /-- A theorem composed from registered edge theorems, the proposition it proves, and

@@ -216,9 +216,9 @@ the diagnostic table its runtime renders, a table with one line per trap-table e
 target safety of `registered_refines`: a state at which the body returns does not step, so it is
 safe only if the runtime convention projects its word. `Arm64Claim.returnWords_of_simulation`
 carries it to the native image's `w0` at every return from the image's `concrete_body` into `main`
-(`Arm64Claim.ImageReturnWords`, for the image the registered build links from the output), given
-that the rendered table is the one the image's return handler dispatches (`Arm64Claim.TableLinked`)
-and the body simulation relating the image's `concrete_body` to the LCB body
+(`Arm64Claim.ImageReturnWords`, for an image under the registered aarch64-linux policy), given that
+the rendered table is the one the image's return handler dispatches (`Arm64Claim.TableLinked`) and
+the body simulation relating the image's `concrete_body` to the LCB body
 (`Arm64Claim.BodySimulation`), both owed by milestone 3. -/
 
 open LeanCompilerBackend.Verified in

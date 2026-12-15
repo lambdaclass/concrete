@@ -325,6 +325,37 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 Concrete.Interfaces.SSA.Execution Concrete.Interfaces.Memory.Execution.result
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
+- `Concrete.NativeImage.Receipt.checkReceipt_returnWords` :
+  `Concrete.NativeImage.Receipt.RouteReturnWords` [de6be93d9e1a] (library Concrete)
+  **O-IW at every image the receipt checker accepts** (plan step 6). For every input, policy, stage
+  directory, trace, file and evidence `checkReceipt` accepts, the registered checked run of the
+  input succeeds, its output's native plan accepts the trace, and the image the trace links
+  satisfies O-IW for that output (`Arm64Claim.ImageReturnWords`) under the registered aarch64-linux
+  policy at the receipt's profile, with any intermediate views: the checker's own O-IW checks
+  (`checkReceipt_sound`) give `ReturnCheck.imageReturnWords` its two acceptances. The premise
+  catalog pairs this theorem with `RouteReturnWords`.
+  Hypotheses: checked (=). Carried by its arguments: input.loaded (=).
+  Statement:
+    ∀ {policy : Concrete.NativePolicy.Policy} {cwd : System.FilePath}
+      {input : Concrete.Stages.Input} {trace : Concrete.Native.Trace} {file : List UInt8}
+      {evidence : Concrete.NativeImage.Arm64Check.Certificate},
+      Concrete.NativeImage.Receipt.checkReceipt policy cwd input trace file evidence =
+          Except.ok () →
+        ∃ c,
+          Concrete.Driver.carriers
+                (Concrete.Driver.production Concrete.NativeImage.Receipt.lcbProfile)
+                Concrete.Interfaces.Route.checked input.stageSource =
+              Except.ok c ∧
+            ∃ plan,
+              Concrete.Native.lcbPlan policy cwd c.output = Except.ok plan ∧
+                Concrete.Native.check plan trace = Except.ok () ∧
+                  ∀
+                    (views :
+                      Concrete.NativeImage.Arm64Claim.Models
+                        (Concrete.NativeImage.Receipt.receiptProfile plan) ⋯),
+                    Concrete.NativeImage.Arm64Claim.ImageReturnWords views c.output
+                      trace.lcbBuild.image
+
 - `Concrete.Native.lcb_tracedImage` [eb8ba5aeee4b] (library Concrete)
   **The traced LCB image.** For a run of a registered LCB chain from a ready input, the image an
   accepted trace of the run's plan linked corresponds with the source program (`Chain.SourceImage`)
