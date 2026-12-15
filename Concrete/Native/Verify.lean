@@ -24,10 +24,12 @@ The term, on LCB (`lcb`):
    encoding (step 4), hashing neither.
 2. **Replay** (`Replay.check` under the receipts' registration `Receipt.registry`, at Slice 0's
    checked route and the verifier's target): decode the receipt within the record limits, rerun
-   the registered compiler on the source, and check every recorded digest against the run and the
-   published `lcb_body.s` and `lcb_rt.s` (`Replay.Checks`), the production profile with its pins
-   among them (`Certificate.ProductionProfile`: one pin for each handoff role of the plan, in order,
-   `Certificate.lcbRoles`).
+   the registered compiler on the source, and check the run's carrier digests against the receipt
+   and the published `lcb_body.s` and `lcb_rt.s` (`Replay.Checks`), and the production profile
+   (`Certificate.ProductionProfile`: the BIR-slot and image-stack bounds, and one pinned invocation
+   for each handoff role of the plan, in order, `Certificate.lcbRoles`). The kernel checks the
+   pins' invocations and roles, not the tool binaries' recorded digests: the compiled reproduction
+   compares the published pins with the loaded policy's pins (`Reproduce.check`).
 3. **Published carriers** (`Receipt.lcbCarriers`): the published `lcb_rt.ssa` has the receipt's
    runtime-input digest, which step 2 checks against the run's runtime input.
 4. **Certificate file**: the published `lcb.certificate` is exactly the record file of the
