@@ -6,7 +6,7 @@ for review procedure and [LANDING.md](LANDING.md) for the merge path.
 
 <a id="the-cap"></a>
 The review caps are two rounds for docs and roadmap, three for scripts and
-five for compiler and spec.
+three for compiler and spec ([2026-12-14 round limit](decisions.md#decided-2026-12-14-review-rounds)).
 
 ## What blocks a review
 
