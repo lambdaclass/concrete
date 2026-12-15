@@ -595,4 +595,7 @@ theorem stackDemand_spec {file : ByteArray} {bytes : LEBytes} {k : Nat}
     ∃ cert, certificateOf bytes = some cert ∧ check bytes cert = true ∧ cert.window = k :=
   demand_spec.mp ((stackDemand_of_agree agree).symm.trans h)
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Check.follow.eq_def
+
 end Concrete.NativeImage.Arm64Check

@@ -1,9 +1,9 @@
-import Concrete.NativeImage.ImageReplay
+import Concrete.NativeImage.ReturnCheck
 import Concrete.Native.Handoff
 import Concrete.Evidence.Produce
 
 /-!
-# The image-validated receipt of a traced aarch64-linux LCB build (R-0754, milestone 2)
+# The image-validated receipt of a traced aarch64-linux LCB build (R-0754, milestones 2 and 3)
 
 The receipt of a checked Slice 0 LCB build on aarch64-linux whose binding is image-validated, its
 producer (`issue`) and its checker (`checkReceipt`). `scripts/checks/compiler/native_image_census.lean`
@@ -30,11 +30,15 @@ controls, a stale receipt, corrupted evidence and traces with another linked ima
   bytes determine, which `check` accepts: a binding with another digest does not replay;
 - the binding replays the conditional-stack claim of the build's linked image through
   `nativeReference` over the program the registered frontend reads, as `ImageReplay.replayCheck`
-  decides.
+  decides;
+- **the return words** (milestone 3, plan step 6): the linked image passes the O-IW checks against
+  the registered output (`ReturnCheck.wordsCheck`: the table and reach check `ReturnCheck.returnCheck`
+  against the output's runtime input, and the simulation check `ReturnCheck.simulateCheck` against
+  its body).
 
 `checkReceipt policy cwd input trace file evidence` refuses, in order: the run, the plan, the trace;
-`.evidence` unless `evidence` is the certificate the image's bytes determine; `.replay` unless the
-replay check accepts; `.digest` if a payload of the receipt is outside SHA-256's domain; `.receipt`
+`.evidence` unless `evidence` is the certificate the image's bytes determine; `.returnWords` unless
+the O-IW checks accept the image against the run's output; `.replay` unless the replay check accepts; `.digest` if a payload of the receipt is outside SHA-256's domain; `.receipt`
 unless `file` is the encoding of the receipt the build and that evidence determine (`receiptFor`);
 `.limits` unless that file is within the record limits (`Records.within`). `checks_iff_replay`
 reduces the checks of every such receipt to its binding's replay: every other conjunct holds for
@@ -42,8 +46,11 @@ every accepted trace, whatever image it links. `checkReceipt_sound` gives, for e
 stage directory, trace, file and evidence it accepts, that the file decodes within the record limits
 to the build's receipt, which passes the selected receipt checks with the binding's replay
 (`Certificate.SelectedValidatedReceiptChecks`)
-under the image's evidence reader. `checkReceipt_issue`: the checker accepts what the producer issues
-exactly when the replay check does.
+under the image's evidence reader, and that the O-IW checks accept the image. `checkReceipt_issue`:
+the checker accepts what the producer issues exactly when the O-IW checks and the replay check do.
+`checkReceipt_returnWords`: the image of every build the checker accepts satisfies O-IW for the
+output of its input's registered checked run (`Arm64Claim.ImageReturnWords`) under the registered
+aarch64-linux policy; the premise catalog pairs it with `RouteReturnWords`.
 
 **What is not the production route.** The evidence's bytes are its certificate's `Repr` rendering
 (`certificateBytes`), not a canonical encoding of the certificate, and the evidence passes between
@@ -379,6 +386,7 @@ inductive Refusal where
   | plan
   | trace (reason : Native.Reason)
   | evidence
+  | returnWords
   | replay
   | digest
   | receipt
@@ -433,6 +441,9 @@ def checkReceipt (policy : NativePolicy.Policy) (cwd : System.FilePath) (input :
   | .ok (c, plan) =>
     if Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) ≠ some evidence then
       .error .evidence
+    else if ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+        (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = false then
+      .error .returnWords
     else if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image = false then
       .error .replay
     else
@@ -471,8 +482,9 @@ theorem traced_ok {policy : NativePolicy.Policy} {cwd : System.FilePath} {input 
 /-- **The checker past the traced build.** On an input whose registered run is `c`, a plan of its
 output and a trace the plan accepts whose image's bytes determine the certificate `cert`, for which
 the build's receipt is `r`, `checkReceipt` with the file `file` and the evidence `cert` refuses at
-the replay unless the replay check of the image accepts, and otherwise accepts exactly `r`'s
-encoding, when it is within the record limits. -/
+the return words unless the O-IW checks accept the image against `c`'s output, then at the replay
+unless the replay check of the image accepts, and otherwise accepts exactly `r`'s encoding, when it
+is within the record limits. -/
 theorem checkReceipt_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
     (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
@@ -481,33 +493,58 @@ theorem checkReceipt_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {
     (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
     {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) (file : List UInt8) :
     checkReceipt policy cwd input trace file cert =
-      if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then
-        if file = Evidence.Records.receiptFile.encode r then
-          if Evidence.Records.within file then .ok () else .error .limits
-        else .error .receipt
-      else .error .replay := by
+      if ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+          (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) then
+        if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then
+          if file = Evidence.Records.receiptFile.encode r then
+            if Evidence.Records.within file then .ok () else .error .limits
+          else .error .receipt
+        else .error .replay
+      else .error .returnWords := by
   unfold checkReceipt
   rw [traced_eq ran planned accepted]
   simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, recorded]
-  cases ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image <;>
+  cases ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+      (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) <;>
+    cases ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image <;>
     by_cases same : file = Evidence.Records.receiptFile.encode r <;>
     cases Evidence.Records.within file <;> simp [same]
 
+/-- **An image the O-IW checks refuse is refused at the return words.** On an input whose registered
+run is `c`, a plan of its output and a trace the plan accepts whose image's bytes determine the
+certificate `cert`, `checkReceipt` with `cert` refuses at the return words whatever the file, when
+the O-IW checks (`ReturnCheck.wordsCheck`) refuse the image against `c`'s output. -/
+theorem checkReceipt_returnWords_refused {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {input : Stages.Input} {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan}
+    {trace : Native.Trace}
+    (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
+    (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
+    {cert : Arm64Check.Certificate}
+    (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
+    (refused : ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+      (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = false)
+    (file : List UInt8) : checkReceipt policy cwd input trace file cert = .error .returnWords := by
+  unfold checkReceipt
+  rw [traced_eq ran planned accepted]
+  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, refused]
+
 /-- **An image the replay check refuses is refused at the replay.** On an input whose registered run
 is `c`, a plan of its output and a trace the plan accepts whose image's bytes determine the
-certificate `cert`, `checkReceipt` with `cert` refuses at the replay whatever the file, when the
-replay check refuses the image. -/
+certificate `cert` and the O-IW checks accept against `c`'s output, `checkReceipt` with `cert`
+refuses at the replay whatever the file, when the replay check refuses the image. -/
 theorem checkReceipt_replay {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
     (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
     (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
     {cert : Arm64Check.Certificate}
     (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
+    (words : ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+      (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = true)
     (refused : ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image = false)
     (file : List UInt8) : checkReceipt policy cwd input trace file cert = .error .replay := by
   unfold checkReceipt
   rw [traced_eq ran planned accepted]
-  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, refused]
+  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, words, Bool.true_eq_false, refused]
 
 /-- **Evidence the image does not determine is refused.** On an input whose registered run is `c`,
 a plan of its output and a trace the plan accepts, `checkReceipt` with evidence other than the
@@ -539,14 +576,18 @@ theorem issue_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input :
     issue policy cwd input trace = .ok (Evidence.Records.receiptFile.encode r, cert) := by
   simp only [issue, traced_eq ran planned accepted, derived, recorded, within, ↓reduceIte]
 
-/-- **The checker accepts what the producer issues exactly when the replay check does.** -/
+/-- **The checker accepts what the producer issues exactly when the O-IW checks and the replay check
+do.** -/
 theorem checkReceipt_issue {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {trace : Native.Trace} {file : List UInt8} {cert : Arm64Check.Certificate}
     (issued : issue policy cwd input trace = .ok (file, cert)) :
     ∃ c plan, traced policy cwd input trace = .ok (c, plan) ∧
       checkReceipt policy cwd input trace file cert =
-        if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok ()
-        else .error .replay := by
+        if ReturnCheck.wordsCheck (c.output : Interfaces.LCBInput lcbProfile)
+            (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) then
+          if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok ()
+          else .error .replay
+        else .error .returnWords := by
   unfold issue at issued
   split at issued
   · cases issued
@@ -569,8 +610,9 @@ theorem checkReceipt_issue {policy : NativePolicy.Policy} {cwd : System.FilePath
 /-- **The receipt checker is sound.** For every input, policy, stage directory, trace, file and
 evidence it accepts: the registered checked run of the input succeeds, its output's native plan
 accepts the trace, the evidence is the certificate the linked image's bytes determine and `check`
-accepts it, and the file decodes within the record limits to the receipt of the traced build by
-that evidence, which passes the selected checks under the verifier's reference registry and the
+accepts it, the O-IW check accepts the linked image against the output's runtime input and the
+simulation check against its body (the two acceptances `ReturnCheck.imageReturnWords` takes), and
+the file decodes within the record limits to the receipt of the traced build by that evidence, which passes the selected checks under the verifier's reference registry and the
 image's evidence reader at its recorded profile (the plan's): the claim and evidence reader the
 certificate selects are the checked Slice 0 LCB instance's, and the binding, whose evidence digest
 is the evidence's, replays the linked image's conditional-stack claim over the program the
@@ -582,6 +624,10 @@ theorem checkReceipt_sound {policy : NativePolicy.Policy} {cwd : System.FilePath
       ∃ plan, Native.lcbPlan policy cwd c.output = .ok plan ∧ Native.check plan trace = .ok () ∧
         Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some evidence ∧
         Arm64Check.check (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) evidence = true ∧
+        ReturnCheck.returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
+          (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = true ∧
+        ReturnCheck.simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body
+          (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = true ∧
         ∃ r, Evidence.Records.receiptFile.readBounded Evidence.Records.within file = some r ∧
           receiptFor trace input c plan evidence = some r ∧
           ∃ same : r.certificate.profile = receiptProfile plan,
@@ -597,6 +643,10 @@ theorem checkReceipt_sound {policy : NativePolicy.Policy} {cwd : System.FilePath
     · cases checked
     · next derived =>
       simp only [ne_eq, Decidable.not_not] at derived
+      split at checked
+      · cases checked
+      · next words =>
+      simp only [Bool.not_eq_false, ReturnCheck.wordsCheck, Bool.and_eq_true] at words
       split at checked
       · cases checked
       · next replayed =>
@@ -622,8 +672,57 @@ theorem checkReceipt_sound {policy : NativePolicy.Policy} {cwd : System.FilePath
                 exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, evidence, derived, ok, hd⟩
               obtain ⟨sameProfile, checks⟩ :=
                 (checks_iff_replay nativeReference input ran planned accepted recorded).mpr replay
-              exact ⟨c, ran, plan, planned, accepted, derived, ok, r,
+              exact ⟨c, ran, plan, planned, accepted, derived, ok, words.1, words.2, r,
                 (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩, recorded, sameProfile,
                 lcbSelection _, by rw [(receiptFor_certificate recorded).1]; rfl, checks⟩
+
+/-! ## O-IW on the route -/
+
+/-- **The registered run of the driver is the registry's** (`Driver.run_erase`). -/
+theorem registered_of {route : Interfaces.Route} {input : Source}
+    {c : Driver.Carriers slice0 lcbProfile}
+    (ran : Driver.carriers (Driver.production lcbProfile) route input = .ok c) :
+    (Interfaces.Registry.pipeline (Slice0EndToEnd.passes lcbProfile) route).run input = .ok c.output := by
+  have output : Driver.run (Driver.production lcbProfile) route input = .ok c.output := by
+    rw [← Driver.carriers_output, ran]; rfl
+  have erased := Driver.run_erase (Driver.production lcbProfile) route input
+  rw [output] at erased
+  exact erased.symm
+
+/-- **Per-program O-IW on the image-validated route**, the proposition the premise catalog pairs
+with `checkReceipt_returnWords`: for every input,
+policy, stage directory, trace, file and evidence the receipt checker accepts, the registered checked
+run of the input succeeds with carriers `c`, a native plan of its output accepts the trace, and under
+the registered aarch64-linux policy at the receipt's profile, with any intermediate views, the image
+the trace links satisfies O-IW for `c`'s output (`Arm64Claim.ImageReturnWords`). -/
+abbrev RouteReturnWords : Prop :=
+  ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input} {trace : Native.Trace}
+    {file : List UInt8} {evidence : Arm64Check.Certificate},
+    checkReceipt policy cwd input trace file evidence = .ok () →
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c ∧
+      ∃ plan, Native.lcbPlan policy cwd c.output = .ok plan ∧ Native.check plan trace = .ok () ∧
+        ∀ views : Arm64Claim.Models (receiptProfile plan) rfl,
+          Arm64Claim.ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile)
+            trace.lcbBuild.image
+
+/-- **O-IW at every image the receipt checker accepts** (plan step 6). For every input, policy,
+stage directory, trace, file and evidence `checkReceipt` accepts, the registered checked run of the
+input succeeds, its output's native plan accepts the trace, and the image the trace links satisfies
+O-IW for that output (`Arm64Claim.ImageReturnWords`) under the registered aarch64-linux policy at
+the receipt's profile, with any intermediate views: the checker's own O-IW checks
+(`checkReceipt_sound`) give `ReturnCheck.imageReturnWords` its two acceptances. The premise
+catalog pairs this theorem with `RouteReturnWords`. -/
+theorem checkReceipt_returnWords {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {input : Stages.Input} {trace : Native.Trace} {file : List UInt8} {evidence : Arm64Check.Certificate}
+    (checked : checkReceipt policy cwd input trace file evidence = .ok ()) :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c ∧
+      ∃ plan, Native.lcbPlan policy cwd c.output = .ok plan ∧ Native.check plan trace = .ok () ∧
+        ∀ views : Arm64Claim.Models (receiptProfile plan) rfl,
+          Arm64Claim.ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile)
+            trace.lcbBuild.image := by
+  obtain ⟨c, ran, plan, planned, accepted, -, -, table, simulated, -⟩ := checkReceipt_sound checked
+  exact ⟨c, ran, plan, planned, accepted, fun views =>
+    ReturnCheck.imageReturnWords views .checked (registered_of ran) table simulated
+      fun i => (Elf64.LEBytes.get_ofByteArray trace.lcbBuild.image i).symm⟩
 
 end Concrete.NativeImage.Receipt
