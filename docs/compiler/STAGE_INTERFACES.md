@@ -2388,8 +2388,12 @@ What is missing, with estimates (Lean lines unless stated):
    cheaper kernel SHA-256 or a budget per build size. Estimate 200–500 lines over item 1, after
    that.
 10. **ISS-0157 items 2 and 3.** Item 2 is the image-validated replay. `ImageClaim.proposition` is
-    stated over the scalar `Elab.Output` core, so `RegistryReceiptChecks` does not compose into a
-    `ReceiptValid`. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
+    stated over a source project and Surface0 program (the Slice 0 source semantics); the
+    image-validated receipt checks (`Certificate.ValidatedReceiptChecks`, which add
+    `Certificate.ImageBindingReplays` to `RegistryReceiptChecks`) replay it, and the separate image
+    checker establishes the selected validated checks for the receipts it accepts
+    (`NativeImage.Receipt.checkReceipt_sound`). What stays open is that `concrete build` does not
+    issue the image-validated receipt. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
     not consume the 7d.2 trace (`RegistryLLVMHandoffs`). Estimate 800–1,500 lines; image validation
     is R-0505.
 
