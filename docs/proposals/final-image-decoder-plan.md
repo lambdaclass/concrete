@@ -645,11 +645,16 @@ image twice in the kernel. `source-path` records the bytes of the source's path
 (`Stages.Input.path`), which the build identity also binds. `profiles` records the page sizes of
 `Elf64.arm64Profiles`, the profiles `check` runs under.
 
-**Backend and route (rounds 3 and 4).** Neither comes from the caller or from a label. The verifier
+**Backend and route (rounds 3 to 5).** Neither comes from the caller or from a label. The verifier
 derives the backend from the image's code (`ImageBackend.imageBackend`): the one backend whose
 `concrete_rt_write_all`, the instruction tables `check` compares at a `writeAll` ending, with the
-`write` stub its `bl` reaches, is at a word-aligned address of the file bytes of the image's
-executable segments (`imageBackend_iff`). The four committed images all hold
+`write` stub its `bl` reaches, is at some address, any address, of the image loaded under one of the
+arm64 profiles `check` runs under (`imageBackend_iff`, over `Holds`). The search is over the
+word-aligned addresses of the executable segments' mapped pages below where the file ends
+(`codeAddresses`, exactly that interval by `mem_codeAddresses`), not over the segments' own file
+ranges: the loader maps whole pages, so file bytes on either side of `[p_vaddr, p_vaddr + p_filesz)`
+run too (the round 4 review's counterexample). `decodedAt_mem` proves that every address where an
+instruction decodes is searched. The four committed images all hold
 it, `answer` too, whose run never calls it (the controls' `*_backend`); that every image a backend
 builds holds it is not proved, and an image holding neither code, or both, is refused
 (`.backend`). Three labels are compared with the derived backend: the inventory's, the
@@ -732,7 +737,10 @@ faithful `answer` LCB certificate with that inventory (`.mislabelled`); the roun
 the `answer` LCB certificate relabelled `backend llvm` and `route unchecked`
 (`.binding .backend`); the `trap` LCB certificate with its ending at LLVM's `write_all` (`.ending`);
 the `answer` LCB image with one byte of its unreached `write_all` changed, which `check` still
-accepts (`.backend`); the `answer` LCB certificate with an inventory listing the image under both
+accepts (`.backend`); the round 4 review's counterexample, the `answer` LCB image with LLVM's
+`write_all` written into its executable segment's page, all but the first byte past the segment's
+file range, by `issue` and by `verify` (`.backend`; every other check passes,
+`both_bodies_only_backend`); the `answer` LCB certificate with an inventory listing the image under both
 names (`.inventory`) and with one more line in its inventory (`.binding .inventory`); a transfer naming the `answer` LCB image with those files, and one naming the `trap` LCB
 image with the `trap` files (`.transfer`); the first verified without the LCB files
 (`.binding .lcbImage`); and the reader's refusals listed above.
@@ -740,7 +748,7 @@ image with the `trap` files (`.transfer`); the first verified without the LCB fi
 **Not done here.** Part B fills `Transfer` from an equivalence proof and verifies it; until then
 `verify` refuses every transfer (`.transfer`), and no producer writes one.
 
-**Tracked follow-up (ISS-0186).** From the round 3 review, none of them an
+**Tracked follow-up (ISS-0186).** From the round 3 and 4 reviews, none of them an
 input the verifier wrongly accepts:
 - the controls' inventories are one line each, rendered by the publication's own line function
   (`inventoryFor`), not the inventory of a real build: run a build, then `verify-image` on its
@@ -748,4 +756,6 @@ input the verifier wrongly accepts:
 - `flipped_byte_refused` changes the inventory's digest with the image's, so it does not isolate the
   image digest: keep the inventory binding fixed and vary the image digest alone;
 - derive the length bound `inventory_lists` takes as its `listedDigest ... = some d` hypothesis from
-  the production route, and prove that `issue` gives a genuine build's image the build's backend.
+  the production route, and prove that `issue` gives a genuine build's image the build's backend;
+- the `route` field is always `checked` and reuses `Interfaces.Route`, the compilation route, for
+  another meaning, the image checker's verdict: give it its own name and type, or drop it.

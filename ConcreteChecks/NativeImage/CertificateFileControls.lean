@@ -23,43 +23,57 @@ observation reads as the source semantics' observation of the program the regist
 reads from the image's source (`ImageClaims.answer_reads`, `trap_reads`), and `verify` accepts that
 text with that certificate.
 
-**Refused**, each changing one thing in an accepted text or input, and refused for that reason:
-- `answer_under_trap_refused`: the `answer` LCB image claimed as the `trap` source's: `issue`
-  refuses it and `verify` refuses the writer's output of its certificate under that claim, both at
-  the source claim (`.observation`: `ImageClaims.answer_not_trap`), though `check` accepts the
-  image with the certificate and the binding is the one the claim determines;
+**Refused**, each for the reason named. An entry says what it changes of an accepted image, claim
+(source, project, inventory) and text; a line of the binding the change rewrites changes with it, and
+where more than one thing changes, or another check would refuse the input too, the entry says so:
+- `answer_under_trap_refused`: the source claimed, and the text's source digest and path with it:
+  the `answer` LCB image claimed as the `trap` source's: `issue` refuses it and `verify` refuses the
+  writer's output of its certificate under that claim, both at the source claim (`.observation`:
+  `ImageClaims.answer_not_trap`), though `check` accepts the image with the certificate and the
+  binding is the one the claim determines;
 - `flipped_byte_refused`: the `answer` LCB image with ELF identification padding byte 9 changed,
-  which `check` still accepts with the certificate (`flipped_checked`), with the inventory listing
-  it, is refused at its digest (`.binding .image`); `unlisted_refused`: the original image with
-  that inventory, which does not list it (`.inventory`);
+  which `check` still accepts with the certificate (`flipped_checked`), and the inventory, which
+  lists the changed image, with the text unchanged: both its digests differ from the text's, and it
+  is refused at the image's (`.binding .image`); `unlisted_refused`: the original image and text
+  with that inventory, which does not list the image (`.inventory`; its digest differs too);
 - `reordered_row_refused`: rows 0 and 1 swapped (`.order 0`); `reordered_renumbered_refused`: the
-  certificate with those rows swapped, written by the writer, passes the reader and `check`
-  refuses it (`.check`);
+  certificate with those rows swapped, written by the writer, passes the reader and `check` refuses
+  it (`.check`);
 - `missing_row_refused`: row 1's line deleted (`.count`); `missing_renumbered_refused`: the
   certificate without row 1, written by the writer, is refused by `check`;
-- `other_source_refused`: the certificate written for the `trap` source's bytes at the `answer`
-  path (`.binding .source`); `other_path_refused`: the `trap` LCB certificate verified with the
-  `trap` source's bytes loaded at another path (`.binding .path`); `other_project_refused`: written
-  for a project whose root manifest the resolver admits (`otherProject_admitted`,
-  `.binding .project`); `other_route_refused`, `other_backend_refused`, `other_target_refused`,
-  `other_profiles_refused`: written with the binding's route `unchecked`, backend LLVM,
-  x86_64-linux and the 4 KiB profile alone, each refused at that binding field;
-- the backend labels, each against the backend the image's code shows:
-  `answer_relabelled_refused` and `trap_relabelled_refused`, the round 3 review's counterexamples:
-  an LCB image with an inventory naming it `llvm.exe` and the certificate issued before that
-  comparison existed, whose `backend llvm` and `inventory` lines agree with that inventory (for
-  `trap` its ending is `writeAll lcb 0x86`), refused by `issue` and by `verify` (`.mislabelled`);
-  `answer_only_label` and `trap_only_label`: every other check passes, so only that comparison
-  refuses them. `renamed_image_refused`, the faithful `answer` LCB certificate with that inventory
-  (`.mislabelled`); `relabelled_refused`, the round 2 review's probe, the certificate labelled
-  `backend llvm` and `route unchecked` with its faithful inventory (`.binding .backend`);
-  `other_ending_refused`, the `trap` LCB certificate with its ending at LLVM's `write_all`
-  (`.ending`, before `check`, which would refuse it too); `unrecognized_refused`, the `answer` LCB
-  image with one byte of its `write_all`, which its run never reaches, changed: `check` accepts it
-  (`unrecognized_checked`), but its code is neither backend's (`.backend`);
+- `other_source_refused`: the certificate written for the `trap` source's bytes at the `answer` path
+  (`.binding .source`); `other_path_refused`: the `trap` LCB certificate verified with the `trap`
+  source's bytes loaded at another path (`.binding .path`); `other_project_refused`: written for a
+  project whose root manifest the resolver admits (`otherProject_admitted`, `.binding .project`); in
+  each the binding's fields of that input alone change; `other_route_refused`,
+  `other_backend_refused`, `other_target_refused`, `other_profiles_refused`: written with the
+  binding's route `unchecked`, backend LLVM, x86_64-linux and the 4 KiB profile alone, each refused
+  at that binding field;
+- the backend labels, each against the backend the image's code shows: `answer_relabelled_refused`
+  and `trap_relabelled_refused`, the round 3 review's counterexamples: an LCB image with its
+  inventory naming it `llvm.exe` and the certificate issued before that comparison existed, whose
+  `backend llvm` and `inventory` lines agree with that inventory (for `trap` its ending is `writeAll
+  lcb 0x86`), refused by `issue` and by `verify` (`.mislabelled`); `answer_only_label` and
+  `trap_only_label`: every other check passes, so only that comparison refuses them.
+  `renamed_image_refused`, the faithful `answer` LCB certificate with that inventory
+  (`.mislabelled`; the inventory's digest differs from the text's too); `relabelled_refused`, the
+  round 2 review's probe, the certificate labelled `backend llvm` and `route unchecked` with its
+  faithful inventory (`.binding .backend`); `other_ending_refused`, the `trap` LCB certificate with
+  its ending at LLVM's `write_all` (`.ending`, before `check`, which would refuse it too);
+  `unrecognized_refused`, the `answer` LCB image with one byte of its `write_all`, which its run
+  never reaches, changed, and the inventory listing it, with the text unchanged: `check` accepts it
+  (`unrecognized_checked`), but its code is neither backend's (`.backend`, before the two digests,
+  which differ too);
+- `both_bodies_refused`, the round 4 review's counterexample: the `answer` LCB image with LLVM's
+  `write_all` and `write` stub, from the `answer` LLVM image, written into the part of the file its
+  executable segment's page maps, and the segment's two sizes raised so that its file range ends one
+  byte into that body (`both_bodies_held`: both bodies are in it, LLVM's first instruction not
+  within the file range). The inventory lists it and the text is the writer's under its digests:
+  `issue` and `verify` refuse it (`.backend`), and every other check passes
+  (`both_bodies_only_backend`);
 - the inventory: `both_names_refused`, an inventory listing the image under both names
-  (`.inventory`); `other_inventory_refused`, its inventory with one more line, which still lists it
-  as `lcb.exe` (`.binding .inventory`);
+  (`.inventory`; its digest differs from the text's too); `other_inventory_refused`, its inventory
+  with one more line, which still lists it as `lcb.exe` (`.binding .inventory`);
 - transfers (`verify_transfer`): `transfer_refused`, the `answer` LLVM certificate naming the
   `answer` LCB image and its certificate file, verified with those files; `other_lcb_image_refused`,
   the `answer` LLVM certificate naming the `trap` LCB image, verified with the `trap` LCB image and
@@ -67,15 +81,15 @@ text with that certificate.
   `transfer_fields_refused`: the first text verified without the LCB files is refused at
   `.binding .lcbImage`;
 - reader refusals: a leading zero (`.noncanonical`), a version 2 (`.version`), an instruction that
-  is not a form (`system true 0x0`, `.form 3`), a row repeating an address (`.duplicate`), an
-  extra line (`.count`), bytes after the last newline (`.text`).
+  is not a form (`system true 0x0`, `.form 3`), a row repeating an address (`.duplicate`), an extra
+  line (`.count`), bytes after the last newline (`.text`).
 -/
 
 namespace ConcreteChecks.NativeImage.CertificateFileControls
 
 open Concrete Concrete.NativeImage Concrete.NativeImage.Elf64 Concrete.NativeImage.CertificateText
 open Concrete.NativeImage.CertificateFile
-open Concrete.NativeImage.ImageBackend (imageBackend)
+open Concrete.NativeImage.ImageBackend (imageBackend writeAllCode)
 open Concrete.NativeImage.Arm64Check (Certificate check certificateOf)
 open Concrete.Certificate (frontend sourceObservation)
 open ConcreteChecks.NativeImage.Fixtures
@@ -228,7 +242,8 @@ digests, the image's and its inventory's, refuse it, the image's first. -/
 theorem flipped_checked : check flipped answerLcbCert = true := by decide +kernel
 
 theorem flipped_byte_refused :
-    verify flipped (answerClaim flipped .lcb) none answerLcbText = .error (.binding .image) := by decide +kernel
+    verify flipped (answerClaim flipped .lcb) none answerLcbText = .error (.binding .image) := by
+  decide +kernel
 
 /-- The original image with the inventory of the flipped image's build, which does not list it. -/
 theorem unlisted_refused :
@@ -412,6 +427,78 @@ theorem unrecognized_checked : check unrecognized answerLcbCert = true := by dec
 theorem unrecognized_refused :
     verify unrecognized (answerClaim unrecognized .lcb) none answerLcbText = .error .backend := by
   decide +kernel
+
+/-- **The image of the round 4 review**: the `answer` LCB image with LLVM's `write_all` and `write`
+stub (`0xd8` bytes at file offset `0x1b4` of the `answer` LLVM image) written at file offset `0x400`,
+and the file and memory sizes of its executable segment (at offsets 208 and 216, the header table's
+third row) set to `0x2a9`. The segment starts at address `0x210158` and file offset `0x158`, so its
+file range ends at `0x210401`, one byte into LLVM's body at `0x210400`; its page maps the rest. -/
+def bothBodies : LEBytes :=
+  ElfControls.patch (ElfControls.patch
+    (ElfControls.patch aarch64Linux_answer_lcb 0x400 0xd8 (aarch64Linux_answer_llvm.value / 256 ^ 0x1b4))
+    208 8 0x2a9) 216 8 0x2a9
+
+/-- Both backends' `write_all` are in it, LLVM's at an address whose instruction runs past the
+executable segments' file ranges. -/
+theorem both_bodies_held :
+    (match parseWith aarch64Linux bothBodies.length (readLEFrom bothBodies.get) with
+      | .ok h =>
+        let M := Arm64Check.imageMemory aarch64Linux h bothBodies.get
+        writeAllCode M .lcb 0x2101ac && writeAllCode M .llvm 0x210400 &&
+          h.segments.all fun s => !(s.executable && s.fileContains 0x210403)
+      | .error _ => false) = true := by decide +kernel
+
+theorem bothBodies_derived : certificateOf bothBodies = some answerLcbCert := by decide +kernel
+theorem bothBodies_checked : check bothBodies answerLcbCert = true := by decide +kernel
+
+/-- The `answer` LCB binding with the digests of another image and of the inventory listing that
+image as `lcb.exe`. -/
+def rebind (image : LEBytes) (b : Binding) : Binding :=
+  { b with
+    image := (imageDigest image).getD b.image
+    inventory := (Evidence.Digest.shaList .inventory (inventoryFor image .lcb)).getD b.inventory }
+
+/-- The text a verifier that took it for an LCB image would accept. -/
+def bothBodiesText : Bytes :=
+  writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert (rebind bothBodies)
+
+/-- **An image holding both backends' `write_all` is refused**, by `issue` and by `verify`. -/
+theorem both_bodies_refused :
+    issue bothBodies (answerClaim bothBodies .lcb) = .error .backend ∧
+      verify bothBodies (answerClaim bothBodies .lcb) none bothBodiesText = .error .backend :=
+  binding_refused bothBodies_derived (by decide +kernel) _
+
+theorem answerLcb_bound :
+    (bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb)).toOption.isSome = true := by
+  decide +kernel
+theorem bothBodies_digest : (imageDigest bothBodies).isSome = true := by decide +kernel
+theorem bothBodies_inventory :
+    (Evidence.Digest.shaList .inventory (inventoryFor bothBodies .lcb)).isSome = true := by decide +kernel
+theorem bothBodies_listed : listedBackend bothBodies (inventoryFor bothBodies .lcb) = some .lcb := by
+  decide +kernel
+
+/-- **Only the backend refuses it**: its digests are defined, its inventory names it as LCB's, and
+the text reads as its certificate under the binding of its digests, which passes
+`certificateChecks` for LCB. -/
+theorem both_bodies_only_backend :
+    listedBackend bothBodies (inventoryFor bothBodies .lcb) = some .lcb ∧
+      ∃ b, bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) = .ok b ∧
+        imageDigest bothBodies = some (rebind bothBodies b).image ∧
+        Evidence.Digest.shaList .inventory (inventoryFor bothBodies .lcb) = some (rebind bothBodies b).inventory ∧
+        CertificateFile.read (rebind bothBodies b) bothBodiesText = .ok answerLcbCert ∧
+        certificateChecks bothBodies .lcb answerInput answerLcbCert = .ok () := by
+  refine ⟨bothBodies_listed, ?_⟩
+  have defined := answerLcb_bound
+  cases hb : bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) with
+  | error e => simp [hb, Except.toOption] at defined
+  | ok b =>
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp bothBodies_digest
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp bothBodies_inventory
+    refine ⟨b, rfl, by simp [rebind, hd], by simp [rebind, hv], ?_,
+      by simp [certificateChecks_eq (backend := .lcb) rfl bothBodies_checked answer_frontend,
+        answer_sourceReads (cert := answerLcbCert) rfl]⟩
+    simp only [bothBodiesText, writeFor, hb]
+    exact read_write_of_check _ bothBodies_checked
 
 /-- An inventory listing the image under both image names names no backend. -/
 theorem both_names_refused :

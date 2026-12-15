@@ -42,8 +42,8 @@ line holds the raw SHA-256 of the image's bytes:
 - `target`: the checked target; `profiles`: the page sizes of the profiles `check` runs under
   (`Elf64.arm64Profiles`);
 - `backend`: the backend the image's code shows (`ImageBackend.imageBackend`): the one backend
-  whose `write_all`, the code `check` compares at a `writeAll` ending, the image's executable
-  segments hold. No label is its source: the labels are compared with it. The build's published
+  whose `write_all`, the code `check` compares at a `writeAll` ending, the loaded image holds, at
+  any address. No label is its source: the labels are compared with it. The build's published
   `sha256sum` inventory (`<backend>.link.sha256`, `Native.Trace.inventory`) must name the same
   backend for the image (`listedBackend`: the one backend whose image name, `llvm.exe` or
   `lcb.exe`, it lists with the SHA-256 of the image's bytes), and so must a `writeAll` ending
