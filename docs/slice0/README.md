@@ -65,8 +65,10 @@ importer can read for the modules it imports (`.olean`, `.olean.server`,
 `.olean.private`, `.ir.sig`, `.ir`) once, hashes those bytes and writes them into
 a fresh directory only its user can open, and imports from that copy alone. The
 library identity is its executable's digest and the digest of the manifest of
-those files, each with its SHA-256, so a library file replaced while the command
-runs changes neither the identity nor what the kernel imports. It finds the
+those files, each with its SHA-256. Once a library file has been read, replacing
+it changes neither the identity nor what the kernel imports, since both come
+from the bytes read. A file replaced before the command reads it is read in its
+new state, and both reflect that state. It finds the
 library from its own build tree, ignoring `LEAN_PATH`. For each backend, in two
 layers, and the verdict is the conjunction of both:
 
@@ -74,12 +76,16 @@ layers, and the verdict is the conjunction of both:
    `Concrete.Native.Verify.lcb p = true` (or
    `Concrete.Native.Verify.llvm p = true`), where `p` is what it read, given to
    the kernel as literals. The kernel evaluates the term itself. It reruns the
-   registered compiler on the source, hashes the files it is given (the source,
-   the manifest, the receipt, the certificate, and the assembly or modules), and
-   compares the receipt's build identity with the library identity. It is not
-   given the trace, the link inventory or `runtime-premises.txt`. From the compiled
-   executable it takes only the files' bytes, the digests of the native
-   objects, link inputs and executable, and the library identity.
+   registered compiler on the source and hashes the source, the manifest, and
+   the assembly or modules. It decodes the receipt within the record limits,
+   hashes the canonical encoding of the certificate inside it and compares that
+   digest with the receipt's. It compares the published certificate file byte
+   for byte with the record-file encoding of that certificate. It hashes
+   neither the receipt nor the certificate file. It compares the receipt's
+   build identity with the library identity. It is not given the trace, the
+   link inventory or `runtime-premises.txt`. From the compiled executable it
+   takes only the files' bytes, the digests of the native objects, link inputs
+   and executable, and the library identity.
 2. **The reproduction.** It reruns the build's own plan over the files it read,
    under the loaded, digest-checked tool policy, without starting a process or
    writing a file. It requires every file the build would derive to be the

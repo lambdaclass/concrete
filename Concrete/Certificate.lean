@@ -183,7 +183,7 @@ theorem ProductionProfile.llvm_invocations {profile : ImageTheorem.Profile}
 /-- **The tool pins' consistency is not left to the resolver**: at a production profile with its
 pins, `ToolPinsMatch` is exactly that the context resolves each pin to bytes with the pinned digest;
 its first conjunct holds. -/
-theorem ToolPinsMatch.iff_resolved {roles : List ToolRole} {ctx : ReplayContext} {c : PreLinkCertificate}
+theorem ToolPinsMatch.iff_pinned {roles : List ToolRole} {ctx : ReplayContext} {c : PreLinkCertificate}
     (production : ProductionProfile roles c.profile c.tools) :
     ToolPinsMatch ctx c ↔ ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
       Digest.sha .tool bytes = some pin.binary :=

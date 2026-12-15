@@ -2056,7 +2056,7 @@ at the branch's last commit.
    term (`:754`), with `check_sound`, `sound`, `soundLLVM` and `check_unadmitted` (`:441`). The
    record format admits SSA-pass nodes as the only certificate nodes (`Replay.Attested`, `:143`).
 3. **Correspondence through the registered passes' endpoints.** `ssaPassCorrespondence_of_admitted`
-   (`Concrete/Certificate.lean:1182`) takes an `ssaPassCorrespondence` fact to `SSAPassExact`. It
+   (`Concrete/Certificate.lean:1389`) takes an `ssaPassCorrespondence` fact to `SSAPassExact`. It
    holds for every instance at a Slice 1 key, whatever bundle that instance runs. Admission accepts
    a payload only when its fields are those `ssaFieldsOf` computes, and those are computed only when
    the run's SSA endpoints are the registered bundle's (`registeredEndpoints`). So
@@ -2087,10 +2087,11 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `6` (`Concrete/Evidence/Records.lean:49`). This
-   branch and main each numbered a change to format `4` as `5`; the merged library is `6`. The CLI's
-   registration records format `0` (`Driver.cliClaims`). The refusal-certificate controls refuse
-   formats `1`, `3`, `4` and `5` (`ConcreteChecks/Evidence/ReplayRefusal.lean:145`).
+5. **A fresh format number.** `Records.format` is `7` (`Concrete/Evidence/Records.lean:52`). This
+   branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
+   format `5` as `6`; the merged library is `7`. The CLI's registration records format `0`
+   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1`, `3`, `4`, `5` and `6`
+   (`ConcreteChecks/Evidence/ReplayRefusal.lean:146`).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
    the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
    kernel) and states every conjunct the checked term decides (`outcome`). The cases:
@@ -2140,7 +2141,7 @@ has four parts:
 Each part is decided by the receipt alone. The terms already bind the target to the verifier's and
 the SSA work limit to the project's. With those two, `ProductionProfile` fixes the whole profile
 (`ProductionProfile.iff`, `:105`). `sound` (`Replay.lean:606`) and `soundLLVM` (`:921`) conclude it.
-`ToolPinsMatch.iff_resolved` (`Certificate.lean:177`) reduces the pin check under it to resolving
+`ToolPinsMatch.iff_pinned` (`Certificate.lean:186`) reduces the pin check under it to resolving
 each pin. Each plan's roles are distinct, so no two pins name one invocation and no invocation is
 pinned to two digests (`ProductionProfile.pins_unique`, `:140`). Without the role part, two pins of
 one invocation with two digests passed both terms while `ToolPinsMatch` held at no resolver, and an
@@ -2151,7 +2152,7 @@ of the four roles `RegistryLCBHandoffs` reads is now listed exactly once
 previously checked only the stack bound.
 
 The producer's guards and completeness lemmas carry the same premise (`Produce.lcbOn`, `lcbReceipt`,
-`llvmReceipt`). `lcbRecord_check_profile` (`Concrete/Evidence/Produce.lean:495`) and
+`llvmReceipt`). `lcbRecord_check_profile` (`Concrete/Evidence/Produce.lean:499`) and
 `llvmRecord_check_profile` (`:968`) state what each term decides of a receipt the unguarded producer
 records (`lcbRecord`, `llvmRecord`, `:817`): the record limits, `kernelBody` on LCB, and
 `ProductionProfile`. `ConcreteChecks/Evidence/ReplayProfile.lean` has the controls. Each receipt is
@@ -2191,7 +2192,7 @@ What exists:
 
 * The Lean SHA-256 and canonical framing (`Concrete/Artifact/Sha256.lean`,
   `Concrete/Artifact/Encoding.lean`), domain-separated digests with a kernel route proved equal to
-  the executable one (`Digest.shaList_eq`, `Concrete/Evidence/Digest.lean:227`), and kernel-evaluable
+  the executable one (`Digest.shaList_eq`, `Concrete/Evidence/Digest.lean:228`), and kernel-evaluable
   carrier codecs (`Concrete/Evidence/Carriers.lean`).
 * The checked replay terms and their soundness: LCB (`Replay.check`, `Concrete/Evidence/Replay.lean:347`;
   `sound`, `:606`), LLVM (`soundLLVM`, `:921`) and refusals (`checkRefusal`, `:1067`). Each re-runs
@@ -2199,7 +2200,7 @@ What exists:
   parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean:721`) and compares the
   recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones.
 * The producer and completeness for its receipts (`Produce.lcbPublish`,
-  `Concrete/Evidence/Produce.lean:283`; `lcbPublish_check`, `:688`; `llvmReceipt_check`, `:932`).
+  `Concrete/Evidence/Produce.lean:287`; `lcbPublish_check`, `:692`; `llvmReceipt_check`, `:936`).
 * A planted difference between a published body and the kernel's assembly is refused by the body
   check alone (`ConcreteChecks/Evidence/Replay.lean`, `otherBody_refused`), and the carrier
   substitution controls (`ConcreteChecks/Certificate/Substitution.lean`).
@@ -2207,7 +2208,7 @@ What exists:
 What is missing, with estimates (Lean lines unless stated):
 
 1. **`concrete verify`: built in rounds 3 to 5.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
-   (`Main.lean:68`, `Concrete/Native/VerifyCommand.lean:327`) selects the source's build itself
+   (`Concrete/Native/DevCli.lean:93`, `Concrete/Native/VerifyCommand.lean:331`) selects the source's build itself
    (`Driver.selectBuild`) and requires the published inventory to be exactly that build's files. It
    reads every file once into a snapshot, each within a bound: a receipt or certificate beyond the
    record limits is refused, a text file beyond 1 MiB or a native output beyond 1 GiB is incomplete.
@@ -2215,9 +2216,13 @@ What is missing, with estimates (Lean lines unless stated):
    * **The kernel's term.** The command adds the theorem `Verify.lcb p = true` (or
      `Verify.llvm p = true`) in process to an environment imported from its copy of the compiler's
      library (below), with `p` as literals in 64-byte chunks (`Concrete/Native/Verify.lean`). The
-     kernel is given the source, the root manifest, the receipt, the certificate and the assembly or
-     modules (`lcb_body.s`, `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`, `launcher.ll`) as bytes it
-     hashes, and the objects, link inputs and executable as compiled digests (item 9). It
+     kernel is given the source, the root manifest and the assembly or modules (`lcb_body.s`,
+     `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`, `launcher.ll`) as bytes it hashes. It is given the
+     receipt's bytes, which it decodes within the record limits; it hashes the canonical encoding
+     of the certificate inside the receipt and compares that digest with the receipt's (`Replay.EnvelopeChecks`).
+     It is given the certificate file's bytes, which it compares byte for byte with the record-file
+     encoding of that certificate (`Verify.LCBRead.published`); it does not hash the receipt or the
+     certificate file. The objects, link inputs and executable are given as compiled digests (item 9). It
      re-derives the body only on `aarch64-macos`; it accepts `lcb_rt.s`, and the Linux `lcb_body.s`,
      by the receipt's digests (item 7). On a refusal, a compiled evaluation of the same checks names
      one that fails (`Verify.Refusal`). What the kernel's acceptance establishes is
@@ -2255,7 +2260,7 @@ What is missing, with estimates (Lean lines unless stated):
    other sources, is refused. The installed package has no `.olean` files and records its
    executable's digest for both.
 
-   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:72`).
+   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:75`).
    Measured on `tests/slice0/answer.con` with its pin-only `Concrete.toml` on `x86_64-linux` in
    round 5:
    * LLVM: 219,275,229 heartbeats in 28 s; the command 37 s, 8.0 GB peak;
@@ -2301,7 +2306,7 @@ What is missing, with estimates (Lean lines unless stated):
    * the native objects, link inputs and executable are given by compiled digests (item 9);
    * the reproduction of `lcb_rt.s` and the compatibility-path body is compiled (item 7).
 2. **Receipt writing in `concrete build`: built in rounds 3 and 4.** The publication transaction
-   (`Native.publicationIO`, `Concrete/Native/Build.lean:322`, through `receiptRecords`, `:256`)
+   (`Native.publicationIO`, `Concrete/Native/Build.lean:319`, through `receiptRecords`, `:257`)
    writes `<backend>.receipt` and `<backend>.certificate` beside the executable, from
    `Native.Receipt.files` (`Concrete/Native/Receipt.lean:319`). It does so under the registration
    `Receipt.registry`, in `Records.format`.
@@ -2355,9 +2360,11 @@ What is missing, with estimates (Lean lines unless stated):
    * a recorded witness the kernel checks.
 
    Estimate 1,500–4,000 lines, depending on which. Coordinator ruling (2026-12-14, 7d.4 round
-   limit): slice 0 does not require it. The compiled reproduction stays, and the published native
-   claim rests on the final-image checker, which checks the image in the kernel; R-0764 removes the
-   LCB lowering premises. The kernel-reducible lowering (the `Std.HashMap` state on this path
+   limit): slice 0 does not require it in 7d.4. The compiled reproduction stays: for these two files
+   `concrete verify`'s verdict rests on the receipt replay and that reproduction, under
+   `P_lean_compiler`. `concrete verify` does not run the final-image checker
+   ([R-0754](../../ROADMAP.md#r-0754)); that checker is a separate Slice 0 closure requirement
+   ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up, to be filed with an
    issue id after landing.
 8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt
@@ -2368,7 +2375,7 @@ What is missing, with estimates (Lean lines unless stated):
    three parts:
    * an envelope version ahead of the certificate;
    * a typed extension point for item 5's evidence;
-   * a new format number with refusal controls for format `6`.
+   * a new format number with refusal controls for format `7`.
 
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and

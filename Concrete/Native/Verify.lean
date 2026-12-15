@@ -19,7 +19,9 @@ The term, on LCB (`lcb`):
 1. **Read** (`LCBRead.inputs`): load the source at its path (`Stages.Input.load`), and form the
    replay environment from the verifier's executable digest (`Receipt.environment`'s form) and the
    native digests the verifier computed of the published `lcb_body.o`, `lcb_rt.o` and `lcb.exe` and
-   of the link inputs (`Replay.NativeDigests`). The kernel hashes every other file it is given.
+   of the link inputs (`Replay.NativeDigests`). The kernel hashes the source, the manifest and the
+   assembly or modules; it decodes the receipt (step 2) and compares the certificate file with an
+   encoding (step 4), hashing neither.
 2. **Replay** (`Replay.check` under the receipts' registration `Receipt.registry`, at Slice 0's
    checked route and the verifier's target): decode the receipt within the record limits, rerun
    the registered compiler on the source, and check every recorded digest against the run and the

@@ -22,7 +22,7 @@ receipt naming only the executable would not name what the kernel checked agains
   line each. Each file is read once; its digest is of the bytes read.
 * **Its identity** (`environment`): `Receipt.environment` of the executable's bytes and the
   manifest, so a receipt's specification digest is the digest of the manifest of the library its
-  verifier imports. `concrete build` records it of the library in place (`Main.lean`).
+  verifier imports. `concrete build` records it of the library in place (`Native.DevCli`).
 * **The copy the kernel's environment is imported from** (`snapshot`, `importSnapshot`):
   `concrete verify` copies every file of the manifest, as it reads and hashes it, into a fresh
   directory only its user can open (`IO.FS.createTempDir`), and then imports from that directory

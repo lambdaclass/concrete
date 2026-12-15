@@ -498,7 +498,7 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
   discard <| IO.ofExcept (walk env all worker startup)
   let (_, reachedFromMain) ← IO.ofExcept (walk env all worker #[`main])
   IO.ofExcept (checkCoverage reachedFromMain)
-  -- `concrete verify` exists in the development CLI (`Main`) only.
+  -- `concrete verify` exists in the development CLI (`Main`, through `Native.DevCli`) only.
   let allowlist := if moduleName == `Main then permittedRuntimePrimitives
     else verifyPrimitives.foldl (·.erase ·) permittedRuntimePrimitives
   let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist (scanBodies := true))

@@ -46,11 +46,14 @@ import that failed, or a declaration the kernel did not decide within its budget
 `Refusal.toolFailure`, exit 2).
 
 What each layer reads. The kernel's term (`Verify.lcb`, `Verify.llvm`) is given the source, the
-root manifest, the executable's and the library's identity, the receipt, the certificate, the
-assembly or modules (`lcb_body.s`, `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`, `launcher.ll`) as
-bytes it hashes, and the native objects, the link inputs and the executable as the verifier's
-digests (`Digest.sha`, compiled); `Concrete.Native.Verify`, header, gives the kernel's hashing
-cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`) and
+root manifest and the assembly or modules (`lcb_body.s`, `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`,
+`launcher.ll`) as bytes it hashes; the receipt's bytes, which it decodes within the record limits,
+hashing the canonical encoding of the certificate inside it against the receipt's certificate
+digest (`Replay.EnvelopeChecks`); the certificate file's bytes, which it compares byte for byte
+with the record-file encoding of that certificate (`Verify.LCBRead.published`,
+`Verify.LLVMRead.published`), hashing neither file; the executable's and the library's identity;
+and the native objects, the link inputs and the executable as the verifier's digests
+(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`) and
 `runtime-premises.txt` are not given to the kernel: the reproduction compares them byte for byte
 with the files it derives (`Reproduce.check`), as it compares `lcb_rt.s` and, on Linux,
 `lcb_body.s`, in compiled code under `P_lean_compiler`. The command's verdict is the conjunction of

@@ -597,7 +597,7 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
 a receipt whose recorded claim selects an instance at the verifier's slice and route
 (`Driver.selectClaim`), whose recorded profile is the production profile of its target and SSA work
 limit with its tool pins (`ProductionProfile`, so the first conjunct of the tool handoff's
-`ToolPinsMatch` holds, `ToolPinsMatch.iff_resolved`) and whose recorded target is the verifier's;
+`ToolPinsMatch` holds, `ToolPinsMatch.iff_pinned`) and whose recorded target is the verifier's;
 that instance's run at the recorded profile gives a BIR carrier and output, on the verified LCB path of the verifier's target
 the published body is the kernel's assembly of that output (`KernelBody`), and at every replay
 context the environment identifies, every native build the verifier read, and every native tools
@@ -911,7 +911,7 @@ theorem registryLLVMPreLinkChecks_of {i : LLVMBuildInputs} {c : PreLinkCertifica
 /-- **LLVM replay soundness.** A passing check decodes the receipt file within the record limits
 to a receipt whose recorded claim selects an instance at the verifier's slice and route, whose
 recorded profile is the production profile with its tool pins (`ProductionProfile`, so
-`ToolPinsMatch` is exactly the resolution of the pins, `ToolPinsMatch.iff_resolved`), whose
+`ToolPinsMatch` is exactly the resolution of the pins, `ToolPinsMatch.iff_pinned`), whose
 recorded target is the verifier's and whose recorded note digest, if any, is that of its expected
 note (`NoteDigest`); that instance's run at the LLVM profile the recorded profile selects gives a
 BIR carrier and output, and at every replay context the environment identifies and every native

@@ -13,9 +13,13 @@ accepts only when both pass:
   accepts by the receipt's digests (`P_lean_compiler`; the kernel-reducible LCB lowering is a
   tracked follow-up).
 
-The record format (`Records.format`) is `6`: this branch's SSA-pass node and main's manifest-value
-encoding were each numbered `5` from format `4`, and a record of format `5` is refused by its
-number. The library identity covers every file the importer reads, including `.ir.sig` and `.ir`.
+The kernel hashes the source, the manifest and the assembly or modules. It decodes the receipt,
+hashes the canonical certificate payload inside it against the receipt's certificate digest, and
+compares the published certificate file byte for byte with that certificate's encoding.
+
+The record format (`Records.format`) is `7`. This branch's SSA-pass node and main's image premises
+`stackProvision` and `processFidelity` were each numbered `6` from format `5`, after both sides had
+numbered a change to format `4` as `5`. A record of format `5` or `6` is refused by its number. The library identity covers every file the importer reads, including `.ir.sig` and `.ir`.
 The process-start audit follows `finalizeImport`'s extension loading only from a call whose
 `loadExts` is not the literal `false`, so imported `[init]` declarations stay unreachable from the
 verifier.
