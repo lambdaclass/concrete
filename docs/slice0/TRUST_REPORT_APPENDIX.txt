@@ -1130,13 +1130,15 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
   re-check `Concrete.FinalRoots`, the published statements' roots (R-0762), not the libraries; a
   checker's acceptance counts only when, in the same run, it gives no wrong verdict on the Lean
   Kernel Arena's CI set rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, `nix/arena.nix`: no
-  rejection of a test prescribed accept, no acceptance of one prescribed reject; declines, time-outs
-  and exhausted resources are incomplete) and gives at least one correct acceptance and rejection
-  there; the job fails while a qualified checker rejects the roots or a checker of the original five
-  that the arena does not disqualify has no counted acceptance; CI job "Final roots, eight checkers
-  (${{ matrix.arch }})" (`final-roots`, job [78f963a372ed]) of `.github/workflows/final-roots.yml`,
-  on x86-64 and aarch64 Linux: main pushes, pull requests changing the files its path filter lists,
-  and manual dispatch; in no required check, so it gates no landing. Its step:
+  rejection of a test prescribed accept, no acceptance of one prescribed reject; declines,
+  axiom-policy refusals, time-outs and exhausted resources are incomplete) and gives at least one
+  correct acceptance and rejection there; the job fails while a qualified checker rejects the roots,
+  a checker of the original five that the arena does not disqualify has no counted acceptance, or a
+  control (a corrupted proof, a weakened statement, a nonstandard axiom) has no counted refusal; CI
+  job "Final roots, eight checkers (${{ matrix.arch }})" (`final-roots`, job [de3eace5a9d4]) of
+  `.github/workflows/final-roots.yml`, on x86-64 and aarch64 Linux: main pushes, pull requests
+  changing the files its path filter lists, and manual dispatch; in no required check, so it gates
+  no landing. Its step:
         - name: Eight checkers on the final roots, qualified on the arena's tests, with negative controls (scripts/proofs/final_roots.lean)
           run: |
             nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \

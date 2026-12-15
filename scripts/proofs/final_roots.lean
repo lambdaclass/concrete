@@ -84,7 +84,7 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      and kefir with every declared axiom permitted and nano-lean without `--axioms` (the tests
      declare axioms of their own; axiom policy is what A tests), and the comparator in its mode
      without a challenge, `lake check --from-export`, in the same sandbox (Lean's kernel replays the
-     export and the axioms are held to the standard three, for which Lake has no setting). Each run
+     export, then the axioms are held to the standard three, for which Lake has no setting). Each run
      is limited (`arenaSeconds`: five times the arena's time limit for the test, two minutes where
      it sets none; for an `either` test the arena's limit, one minute where it sets none) and to
      `arenaMemory` of address space, and read by the arena's exit-code protocol (`Verdict`): 0
@@ -92,10 +92,12 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      an error; nanoda's nonzero exits but 2 below 128 are rejections and Tenet's 4 a decline, as
      the arena's entries for them read them; lean4lean runs with the arena's settings (its default
      fuel) and its stop at a fuel bound (`lean4leanExhausted`) is no rejection; the comparator's exit
-     1 is a rejection only with the kernel's or the axiom check's reason and no message from bwrap
-     (a sandbox that fails to set up makes Lake report the kernel rejecting the solution). Q
+     1 is a rejection only with the kernel's reason and no message from bwrap (a sandbox that fails
+     to set up makes Lake report the kernel rejecting the solution), and a policy refusal when its
+     kernel accepts the export and its axiom check then refuses an axiom. Q
      judges each verdict (`judge`): wrong when the checker rejects a test the arena prescribes
-     `accept` for or exits 0 on one it prescribes `reject` for; incomplete when it declines, times
+     `accept` for or exits 0 on one it prescribes `reject` for; incomplete when it declines, refuses
+     by its axiom policy (the arena prescribes kernel verdicts, not a policy on axioms), times
      out, exhausts a bound or errs (resource exhaustion included), which cannot make a wrong proof
      pass; tests the arena prescribes no outcome for (`either`) are recorded, not judged. One
      wrong verdict disqualifies a checker; with none it is qualified when it gave at least one
@@ -103,8 +105,11 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      passes every qualified checker and reports the others; it fails no run by itself.
      Controls, on leanchecker's own verdicts of this Q with one replaced by a real run of
      leanchecker through the same route: a reject test answered by its acceptance of an accept
-     test's export disqualifies it, naming that test alone; the accept test it took longest on
-     (three seconds at least), run again limited to one second, times out and leaves it qualified.
+     test's export disqualifies it, naming that test alone; of the accept tests it accepted, the
+     one it took longest on (three seconds at least), run again limited to one second, times out,
+     is judged incomplete and leaves it qualified. On the comparator's own verdicts, unless Q finds
+     it unexercised: it refuses at least one accept test by its axiom policy, and those verdicts
+     read as rejections would disqualify it on exactly those tests.
 
 THE ROOTS' VERDICTS. Each checker's run on the roots (L, 4, C, K, F, N, V, P) is read by the same
 protocol, an acceptance needing the completeness its row names: an acceptance counts only when Q
@@ -160,6 +165,13 @@ that did not accept them it does not run):
      of counted refusals is tried for every checker whose roots verdict counts (`controlTargets`). nanoda's and
      kefir's X reasons name no declaration and would hold for Y, so they do not run Y: their X
      attribution rests on the stream differing from the accepted one only at the root.
+  enforcement: once every control has run, the run fails unless (`controlGaps`) each checker whose
+     acceptance of the roots counts refused every control it targets (`controlTargets`), and each
+     of X, Y, W and A has a counted refusal by some checker. Only the comparator targets W, so no
+     run passes without its counted refusal of the weakened statement, whatever Q says of it.
+     Controls, on this run's own outcomes: with the comparator's run on W replaced by its run on
+     the honest roots' stream (T, which it accepts), the gaps are W's alone; with the comparator's
+     acceptance not counted, as if Q had disqualified it, the gap is W without a counted refusal.
   T  P on the honest roots' stream, given by `--solution-from-export` as the controls are: the
      comparator runs a control only under the challenge with which it accepts this, so its
      verdicts are the controls' own and not a sandbox that failed to start.
@@ -384,11 +396,14 @@ def parseManifest (text : String) : Except String (List ArenaTest) := do
 /-- What a checker did on one export, by the exit-code protocol the arena gives each checker (0
 accept, 1 reject, 2 decline, anything else an error; nanoda and Tenet as their arena entries map
 them), an acceptance counting only with the checker's own acceptance line, and a stop at the
-checker's own resource bound (lean4lean's fuel) `exhausted`. -/
+checker's own resource bound (lean4lean's fuel) `exhausted`. `policyRefused` is no kernel verdict on
+the test: the checker's kernel accepted the export and its axiom policy then refused an axiom (the
+comparator, whose axiom policy has no setting in the mode Q runs). -/
 inductive Verdict
   | accepted
   | rejected
   | declined
+  | policyRefused
   | timedOut
   | exhausted
   | error (code : UInt32)
@@ -398,6 +413,7 @@ def Verdict.label : Verdict → String
   | .accepted => "accepted"
   | .rejected => "rejected"
   | .declined => "declined"
+  | .policyRefused => "refused by its axiom policy"
   | .timedOut => "timed out"
   | .exhausted => "exhausted its resource bound"
   | .error c => s!"error (exit {c})"
@@ -417,7 +433,7 @@ def arenaSeconds (t : ArenaTest) : Nat :=
 /-- Q's judgement of one verdict. `wrong`: the checker rejected a test the arena prescribes
 `accept` for, or claimed to accept one it prescribes `reject` for (exit 0, with or without its
 acceptance line: the arena's protocol reads exit 0 as acceptance). `incomplete`: no verdict, a
-decline, a time-out, an exhausted bound or an error (resource exhaustion included), which cannot make
+decline, an axiom-policy refusal, a time-out, an exhausted bound or an error (resource exhaustion included), which cannot make
 a wrong proof pass. `recorded`: an `either` test, which the arena prescribes no outcome for. -/
 inductive Judgement
   | correct
@@ -472,6 +488,28 @@ def controlTargets : List (String × List String) :=
   [("leanchecker", ["X"]), ("lean4lean", ["X"]), ("con-leche", ["X", "Y", "A"]), ("nanoda", ["X", "A"]),
    ("comparator", ["X", "Y", "W", "A"]), ("kefir", ["X"]), ("nano-lean", ["X", "Y", "A"]),
    ("Tenet", ["X", "Y"])]
+
+/-- One control's run for a checker whose acceptance of the roots counts, with the exit code and the
+reasons its refusal must give. -/
+structure ControlOutcome where
+  control : String
+  checker : String
+  run : Run
+  code : Option UInt32
+  reasons : List String
+
+def ControlOutcome.refused (o : ControlOutcome) : Bool := refusedFor o.run o.code o.reasons
+
+/-- What the controls' outcomes leave unenforced, for the checkers whose acceptance of the roots
+counts: `(c, some k)` when the counted checker `k` has no refusal of a control `c` it targets, and
+`(c, none)` when no counted checker refused `c`. The run fails unless there is none. The second
+kind does not depend on Q: a control only one checker targets (W, the comparator's) is required
+even when that checker's verdict does not count. -/
+def controlGaps (counted : List String) (outcomes : List ControlOutcome) : List (String × Option String) :=
+  let refusedBy (c k : String) := outcomes.any fun o => o.control == c && o.checker == k && o.refused
+  let targeted := controlTargets.filter (counted.contains ·.1)
+  targeted.flatMap (fun (k, cs) => (cs.filter (!refusedBy · k)).map (·, some k)) ++
+    ((controlTargets.flatMap (·.2)).eraseDups.filter fun c => !targeted.any fun (k, _) => refusedBy c k).map (·, none)
 
 /-- lean4lean's stop at one of its fuel bounds (`Lean4Lean.FuelConfig`, the arena's defaults): its
 last line is the uncaught kernel exception `deterministic timeout` or `deep recursion detected`
@@ -861,15 +899,19 @@ def main (args : List String) : IO UInt32 := do
       ⟨"nanoda", fun f s => nanodaRun f (allAxioms := true) (seconds := s) (memory := arenaMemory),
         nanodaVerdict (has ·.out " declarations with no errors")⟩,
       -- The comparator's mode without a challenge, `lake check --from-export`: in the same sandbox,
-      -- Lean's kernel replays the export and the axioms are held to the standard three (Lake has
-      -- no setting for others). A refusal counts with the kernel's or the axiom check's reason and
-      -- no message from bwrap: a sandbox that fails to set up makes the kernel run exit 1, which
-      -- Lake reports as the kernel rejecting the solution, and is an error here.
+      -- Lean's kernel replays the export, and once it accepts, the axioms are held to the standard
+      -- three (Lake has no setting for others). The kernel's refusal is a rejection, with no
+      -- message from bwrap: a sandbox that fails to set up makes the kernel run exit 1, which Lake
+      -- reports as the kernel rejecting the solution, and is an error here. The axiom check's
+      -- refusal, after the kernel's acceptance, is `policyRefused`.
       ⟨"comparator", fun f s => timed tmp "lake" #["check", s!"--from-export={f}"]
           (env := #[("COMPARATOR_BWRAP", some bwrap)]) (cwd := root) (seconds := s) (memory := arenaMemory),
-        fun r => byCode r (has r.out "Lean default kernel accepts the solution" && !has r.out "Sandbox disabled")
-          (rejects := fun c => c == 1 && !has r.out "bwrap:" &&
-            (has r.out "kernel rejected the solution" || has r.out "is not permitted"))⟩,
+        fun r =>
+          let kernelAccepts := has r.out "Lean default kernel accepts the solution"
+          if r.code == 1 && kernelAccepts && has r.out "error: Axiom '" && has r.out "' is not permitted; it is used by '" then
+            .policyRefused
+          else byCode r (kernelAccepts && !has r.out "Sandbox disabled")
+            (rejects := fun c => c == 1 && !has r.out "bwrap:" && has r.out "kernel rejected the solution")⟩,
       ⟨"kefir", fun f s => kefirRun f (allAxioms := true) (seconds := s) (memory := arenaMemory),
         fun r => byCode r ((kefirReport r.out).any (·.1 == "accept"))⟩,
       ⟨"nano-lean", fun f s => nanoleanRun f (allAxioms := true) (seconds := s) (memory := arenaMemory),
@@ -883,6 +925,7 @@ def main (args : List String) : IO UInt32 := do
     let arenaRuns ← IO.mkRef 0
     let mut standings : List (String × Standing) := []
     let mut leancheckerResults : List (ArenaTest × Verdict × Run) := []
+    let mut comparatorVerdicts : List (ArenaTest × Verdict) := []
     let tests (rs : List (ArenaTest × Verdict)) : String := ", ".intercalate (rs.map fun (t, v) => s!"{t.name} ({t.outcome}, {v.label})")
     for c in arenaCheckers do
       let mut results : Array (ArenaTest × Verdict × Run) := #[]
@@ -895,6 +938,7 @@ def main (args : List String) : IO UInt32 := do
         arenaRuns.modify (· + 1)
       if c.name == "leanchecker" then leancheckerResults := results.toList
       let verdicts := results.toList.map fun (t, v, _) => (t, v)
+      if c.name == "comparator" then comparatorVerdicts := verdicts
       let of (j : Judgement) := verdicts.filter fun (t, v) => judge t v == j
       let incomplete := of .incomplete
       let recorded := of .recorded
@@ -913,8 +957,9 @@ def main (args : List String) : IO UInt32 := do
     -- Q's controls, on leanchecker's own runs of this Q with one test's verdict replaced by a real
     -- run of leanchecker through the same route. A wrong verdict: a reject test answered by
     -- leanchecker's run of an accept test's export (it accepts) disqualifies, naming that test
-    -- alone. An incomplete one: the accept test leanchecker took longest on, run again limited to
-    -- one second (it times out), leaves leanchecker qualified, that test incomplete.
+    -- alone. An incomplete one: of the accept tests leanchecker accepted, the one it took longest
+    -- on, run again limited to one second (it times out, so the replacement changes its verdict),
+    -- is judged incomplete and leaves leanchecker qualified.
     let base := leancheckerResults.map fun (t, v, _) => (t, v)
     let replaced (t : ArenaTest) (v : Verdict) := base.map fun (u, w) => if u.name == t.name then (u, v) else (u, w)
     let wholeSeconds (r : Run) : Nat := ((r.seconds.splitOn ".").headD "").toNat?.getD 0
@@ -928,7 +973,7 @@ def main (args : List String) : IO UInt32 := do
           ok tally s!"Q: leanchecker with {bad.name} answered by its acceptance of {good.name}'s export is disqualified, naming that test alone"
         else no tally s!"Q: the wrong-verdict control disqualifies on {t.name} ({v.label}), not on {bad.name}"
       | _ => no tally s!"Q: leanchecker with {bad.name} answered by its run of {good.name} ({w.label}) is not disqualified on that test alone"
-      let slowest := leancheckerResults.filter (·.1.outcome == "accept") |>.foldl (init := none)
+      let slowest := leancheckerResults.filter (fun (t, v, _) => t.outcome == "accept" && v == .accepted) |>.foldl (init := none)
         fun acc (t, _, r) => match acc with
           | some (_, best) => if wholeSeconds r > best then some (t, wholeSeconds r) else acc
           | none => some (t, wholeSeconds r)
@@ -936,12 +981,32 @@ def main (args : List String) : IO UInt32 := do
       | some (slow, secs) =>
         let v := leancheckerVerdict (← timed tmp "leanchecker" #["--from-export", (testPath slow).toString]
           (seconds := some 1) (memory := arenaMemory))
-        if secs ≥ 3 && v == .timedOut && (standing (replaced slow v)).isQualified then
-          ok tally s!"Q: leanchecker with {slow.name} ({secs}s in Q) timed out at one second stays qualified, that test incomplete"
-        else no tally s!"Q: the time-out control: {slow.name} ({secs}s in Q) at one second gave {v.label}; \
+        let incomplete := (replaced slow v).filter fun (t, v) => judge t v == .incomplete
+        let before := base.filter fun (t, v) => judge t v == .incomplete
+        let added := incomplete.filter fun (t, _) => !before.any (·.1.name == t.name)
+        if secs ≥ 3 && v == .timedOut && added.map (·.1.name) == [slow.name] &&
+            (standing (replaced slow v)).isQualified then
+          ok tally s!"Q: leanchecker with {slow.name} (accepted in {secs}s in Q) timed out at one second stays qualified, that test alone newly incomplete"
+        else no tally s!"Q: the time-out control: {slow.name} (accepted in {secs}s in Q) at one second gave {v.label}, \
+          judged {(judge slow v).label}; newly incomplete {added.map (·.1.name)}; \
           qualified {(standing (replaced slow v)).isQualified}"
-      | none => no tally "Q: no accept test for the time-out control"
+      | none => no tally "Q: leanchecker accepted no accept test for the time-out control"
     | _, _, _ => no tally "Q: the controls need leanchecker qualified and an accept and a reject test"
+    -- The comparator's axiom policy is not its kernel's verdict: its policy refusals of accept tests
+    -- (the arena has such tests, so there is at least one) are judged incomplete, and only reading
+    -- them as rejections would disqualify it, on exactly those tests.
+    let policy := comparatorVerdicts.filter fun (t, v) => t.outcome == "accept" && v == .policyRefused
+    let asRejections := comparatorVerdicts.map fun (t, v) => (t, if v == .policyRefused then .rejected else v)
+    match standing comparatorVerdicts, standing asRejections with
+    | .unexercised, _ => note "Q: the comparator is unexercised, so its axiom-policy control does not run"
+    | .qualified, .disqualified wrong =>
+      if !policy.isEmpty && wrong.map (·.1.name) == policy.map (·.1.name) &&
+          policy.all fun (t, v) => judge t v == .incomplete then
+        ok tally s!"Q: the comparator's axiom-policy refusals of accept tests ({tests policy}) are incomplete; \
+          read as rejections they alone would disqualify it"
+      else no tally s!"Q: the comparator's axiom-policy refusals of accept tests ({tests policy}) are not the \
+        tests that disqualify it read as rejections ({tests wrong})"
+    | _, _ => no tally s!"Q: the comparator is disqualified, or refuses no accept test by its axiom policy ({tests policy})"
     let standingOf (checker : String) : Standing := ((standings.find? (·.1 == checker)).map (·.2)).getD .unexercised
 
     -- A checker's verdict on the roots (L, 4, C, K, F, N, V, P): an acceptance, which counts only
@@ -1024,16 +1089,20 @@ def main (args : List String) : IO UInt32 := do
     IO.println "=== P, T: comparator, sandboxed ==="
     -- The challenge under which the comparator accepts the honest roots' stream (T).
     let mut honestCh : Option (Challenge goldenText) := none
+    let mut honestRun : Option Run := none
     if let some ch := pinnedRef then
       let p ← comparator ch none
       rootsRow "comparator" s!"lake comparator ({lakeVersion})" "olean (built beforehand), exported in bwrap" p
         (byCode p (comparatorOk p) (rejects := fun c => c == 1 && !has p.out "bwrap:" &&
-          (has p.out "kernel rejected the solution" || has p.out "is not permitted" ||
-           has p.out "statement do not match")))
+          (has p.out "kernel rejected the solution" || has p.out "Illegal axiom detected: '" ||
+           has p.out "theorem statement do not match: '" ||
+           has p.out "Const does not match between challenge and target '")))
         s!"against the pinned reference, exit {p.code}: {lastLines p.out}"
       if rootsOk then
         let t ← comparator ch rootsPath
-        if comparatorOk t then honestCh := some ch
+        if comparatorOk t then
+          honestCh := some ch
+          honestRun := some t
         let msg := if honestCh.isSome then "T: the comparator accepts the honest roots' stream given as an export"
           else s!"T: the comparator on the honest roots' stream: {t.code} {lastLines t.out}"
         if ← countedAccept "comparator" then (if honestCh.isSome then ok tally msg else no tally msg)
@@ -1065,19 +1134,20 @@ def main (args : List String) : IO UInt32 := do
     -- A control is judged for a checker whose acceptance of the honest roots counts (Q qualified it
     -- and it accepted them in this run): a refusal counts only with its reason. For a checker that
     -- accepted the roots without the acceptance counting it is run and reported; for one that did
-    -- not accept them it is not run. Each counted refusal is kept for the attribution check below.
-    let counted ← IO.mkRef (#[] : Array (String × String × Run × Option UInt32 × List String))
+    -- not accept them it is not run. Each judged run is kept for the enforcement and attribution
+    -- checks below.
+    let judged ← IO.mkRef (#[] : Array ControlOutcome)
     let refuses (control checker label : String) (run : IO Run) (code : Option UInt32)
         (reasons : List String) : IO Unit := do
       unless (← rootsVerdicts.get).any fun (k, v) => k == checker && v == .accepted do
         note s!"{control} {label}: not run, {checker} does not accept the honest roots in this run"
         return
       let r ← run
-      let refused := refusedFor r code reasons
+      let outcome : ControlOutcome := { control, checker, run := r, code, reasons }
+      let refused := outcome.refused
       if ← countedAccept checker then
-        if refused then
-          ok tally s!"{control} {label}: refused ({" / ".intercalate reasons})"
-          counted.modify (·.push (control, checker, r, code, reasons))
+        judged.modify (·.push outcome)
+        if refused then ok tally s!"{control} {label}: refused ({" / ".intercalate reasons})"
         else no tally s!"{control} {label}: expected a refusal with {reasons}, got {r.code}: {lastLines r.out}"
       else note s!"{control} {label}: {if refused then "refused with" else "NOT refused with"} {reasons} \
         (exit {r.code}); {checker}'s verdict on the roots does not count"
@@ -1163,6 +1233,32 @@ def main (args : List String) : IO UInt32 := do
       refuses "A" "con-leche" "con-leche" (conlecheRun a) (some 2) [s!"non-standard axiom ({axiomName})"]
       refuses "A" "nano-lean" "nano-lean" (nanoleanRun a) (some 1) [s!"axiom {axiomName} is not permitted"]
 
+    -- Enforcement: every counted checker refused each control it targets, and each control has a
+    -- counted refusal, whatever Q made of the checkers that target it (`controlGaps`).
+    let outcomes := (← judged.get).toList
+    let showGaps (gs : List (String × Option String)) : String := ", ".intercalate (gs.map fun
+      | (c, some k) => s!"{c} by {k}"
+      | (c, none) => s!"{c} by any checker whose acceptance counts")
+    let gaps := controlGaps countedNames outcomes
+    if gaps.isEmpty then
+      ok tally "controls: every checker whose acceptance counts refuses each control it targets, and each of X, Y, W, A has a counted refusal"
+    else no tally s!"controls: not refused: {showGaps gaps}"
+    -- Its controls, on this run's outcomes. W failing: the comparator's run on W is replaced by its
+    -- run on the honest roots' stream (T), which it accepts. W not counted: the comparator's
+    -- acceptance is dropped, as Q's disqualification would, with every outcome kept.
+    match honestRun with
+    | some t =>
+      let wAccepted := outcomes.map fun o => if o.control == "W" && o.checker == "comparator" then { o with run := t } else o
+      let failed := controlGaps countedNames wAccepted
+      if gaps.isEmpty && failed == [("W", some "comparator"), ("W", none)] then
+        ok tally "controls: with W answered by the comparator's acceptance of the honest roots' stream the run would fail, for W alone"
+      else no tally s!"controls: with W answered by the comparator's acceptance of the honest roots' stream the gaps are [{showGaps failed}] (the run's own: [{showGaps gaps}])"
+      let uncounted := controlGaps (countedNames.filter (· != "comparator")) outcomes
+      if gaps.isEmpty && uncounted == [("W", none)] then
+        ok tally "controls: with the comparator's acceptance not counted the run would fail, for W alone"
+      else no tally s!"controls: with the comparator's acceptance not counted the gaps are [{showGaps uncounted}] (the run's own: [{showGaps gaps}])"
+    | none => no tally "controls: the enforcement's controls need the comparator's acceptance of the honest roots' stream (T)"
+
     -- Attribution: no control's reasons hold for another control's refusal by the same checker,
     -- each a nonzero exit for another reason, for every checker whose roots verdict counts: each
     -- of its counted refusals against each of its others (`controlTargets`; with all eight
@@ -1170,10 +1266,10 @@ def main (args : List String) : IO UInt32 := do
     -- A, 2; Tenet X, Y, 2: 28). Y is a kernel refusal at another declaration, so X's and Y's
     -- reasons must name their receivers. nanoda's and kefir's X refusals name no declaration and
     -- would hold for Y, which they therefore do not run.
-    let all ← counted.get
-    let pairs := all.toList.flatMap fun (c, k, _, code, reasons) =>
-      all.toList.filterMap fun (c', k', r', _, _) =>
-        if k == k' && c != c' then some (c, c', k, refusedFor r' code reasons) else none
+    let refusals := outcomes.filter (·.refused)
+    let pairs := refusals.flatMap fun o => refusals.filterMap fun o' =>
+      if o.checker == o'.checker && o.control != o'.control then
+        some (o.control, o'.control, o.checker, refusedFor o'.run o.code o.reasons) else none
     let clashes := pairs.filter (·.2.2.2)
     let expected := (← controlTargets.filterM fun (k, _) => countedAccept k).foldl
       (fun acc (_, cs) => acc + cs.length * (cs.length - 1)) 0

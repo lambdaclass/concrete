@@ -483,12 +483,14 @@ reject; 2 decline; anything else an error; nanoda's nonzero exits but 2, below 1
 and Tenet's 4 a decline, as the arena's entries read them); lean4lean runs as the arena runs it,
 at its default fuel, and its stop at a fuel bound (`(kernel) deterministic timeout`, `(kernel)
 deep recursion detected`) is an exhausted bound, not a rejection; the comparator's exit 1 is a
-rejection only with the kernel's or the axiom check's reason and no message from bwrap, since a
-sandbox that fails to set up makes Lake report the kernel rejecting the solution.
+rejection only with the kernel's reason and no message from bwrap, since a sandbox that fails to
+set up makes Lake report the kernel rejecting the solution. When its kernel accepts the export and
+its axiom check then refuses a nonstandard axiom, that is a refusal by axiom policy, not a kernel
+verdict on the test.
 
 Q judges each verdict: **wrong** when the checker rejects a test prescribed accept, or exits 0 on
-one prescribed reject; **incomplete** when it declines, times out, exhausts a bound or errs
-(resource exhaustion included), since none of these can make a wrong proof pass; either tests are
+one prescribed reject; **incomplete** when it declines, refuses by its axiom policy, times out,
+exhausts a bound or errs (resource exhaustion included), since none of these can make a wrong proof pass; either tests are
 recorded, not judged. One wrong verdict **disqualifies** a checker. Without one it is
 **qualified** when it gave at least one correct acceptance and one correct rejection (Q saw both
 verdicts from it), and **unexercised** otherwise, as a checker whose sandbox cannot start is. Only
@@ -499,24 +501,30 @@ counted acceptance from every checker of the original set (leanchecker, lean4lea
 nanoda, comparator) that Q does not disqualify, and from at least one checker, and reports how
 many acceptances count. Q's controls replace one of leanchecker's own verdicts of the run with a
 real run of leanchecker through the same route: a reject test answered by its acceptance of an
-accept test's export disqualifies it, naming that test alone; the accept test it took longest on,
-run again limited to one second, times out and leaves it qualified. The arena record (`RECORD`
+accept test's export disqualifies it, naming that test alone; of the accept tests it accepted, the
+one it took longest on, run again limited to one second, times out, is judged incomplete and
+leaves it qualified. A third control reads the comparator's own verdicts: it must refuse at least
+one accept test by its axiom policy, and those verdicts read as rejections would disqualify it on
+exactly those tests (it does not run when the comparator is unexercised). The arena record (`RECORD`
 with the extension `arena.tsv`) has every checker's verdict, Q's judgement, time and peak RSS on
 every test.
 
-**State on x86_64 at `40d24b1`** (a local run; CI's runs are the record of both architectures).
-The run fails on the comparator alone (PASS=50, FAIL=2): this host's AppArmor refuses bwrap's
+**State on x86_64 at `2e7d4b4`** (a local run, recorded under `40d24b1`, a commit of the same tree;
+CI's runs are the record of both architectures). It predates the axiom-policy verdict, the
+enforcement check and the timeout control's present form. The run fails on the comparator alone (PASS=50, FAIL=2): this host's AppArmor refuses bwrap's
 user-namespace setup, so every comparator run is an error, Q finds it unexercised (238
 incomplete) and it has no verdict on the roots; CI lifts that restriction. No checker gives a wrong
 verdict on the arena. Qualified, with their incomplete tests: `leanchecker` (none), lean4lean (nine
-perf tests, five accept and four reject, stopped at its default fuel), con-leche (nine declines and a
+perf tests, five accept and four reject, stopped at its default fuel), con-leche (ten declines and a
 time-out on `perf/proj-app-lazy-delta`), nanoda `7aa17cf` (four declines; it now refuses the six
 reject tests `998e0a8` accepted), kefir (none), nano-lean (none) and Tenet
 (`perf/magma-list-deep-n36`, exit 139 under the 16 GiB limit). Counted acceptances of the roots: 6
 of 8 (`leanchecker`, lean4lean, con-leche, nanoda, nano-lean, Tenet). kefir gives no verdict: it
 stops with `internal.allocation` (exit 3) after 6874 of 25683 declaration records under the 12 GiB
-limit. The controls pass for every checker whose acceptance counts, and the attribution check
-tries the 16 pairs those checkers give.
+limit. The controls that ran: X on `leanchecker`, lean4lean, con-leche, nanoda, nano-lean and Tenet,
+Y on con-leche, nano-lean and Tenet, A on con-leche, nanoda and nano-lean; each was refused, and
+the attribution check tried the 16 pairs they give. No control ran on kefir or the comparator,
+which did not accept the honest roots, so W, which only the comparator targets, was not run.
 
 Each checker run on the roots and the controls is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`), each run on an arena test to 16 GiB (`arenaMemory`).
 
@@ -590,6 +598,14 @@ kernel accepts both streams: a weakened statement and an axiom are not kernel
 errors, so what targets them is the comparator's statement comparison (W) and the axiom policies
 of the comparator, nanoda, nano-lean and con-leche (A). kefir's default policy refuses only axioms
 with a `_native` name component and Tenet has no axiom allowlist, so neither targets A.
+
+Enforcement: the run fails unless each checker whose acceptance of the roots counts refused every
+control it targets, and each of X, Y, W and A has a counted refusal by some checker
+(`controlGaps`). W's only target is the comparator, so no run passes without the comparator's
+counted refusal of the weakened statement: if Q disqualified the comparator, the run would fail.
+Two controls on the run's own outcomes: with the comparator's run on W replaced by its run on the
+honest roots' stream, which it accepts, the check fails for W alone; with the comparator's
+acceptance not counted, it fails for W alone.
 
 Attribution: no control's refusal reasons, exit code included, hold for another control's refusal
 by the same checker (the comparator's X, Y, W and A; con-leche's and nano-lean's X, Y and A;
