@@ -894,7 +894,7 @@ and only the checked route's runs are traced. The receipt checker therefore disc
 images of checked-route builds. The committed `trap` image, from the unchecked route, has O-IW only
 through `ReturnCheckControls.trap_imageReturnWords`.
 
-**Follow-up (ISS-XXXX).** None of these affects the soundness theorems, which quantify over every
+**Follow-up (ISS-0185).** None of these affects the soundness theorems, which quantify over every
 accepted input:
 
 1. *Isolating controls.* Add a wrong-table image that the simulation, reach and replay checks accept,

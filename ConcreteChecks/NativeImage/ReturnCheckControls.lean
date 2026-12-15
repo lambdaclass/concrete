@@ -56,7 +56,7 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   check sees only the patched load, `mov` and branch into the body. The second return, with 7, of a
   launch whose slot holds 256 or more is the reason for the control, not a theorem here. The table
   check refuses `reentry` too (not stated here), so on the route the control does not isolate the
-  simulation check (ISS-XXXX).
+  simulation check (ISS-0185).
 
 The body run (plan step 5, `ReturnCheck.bodyWord`), kernel-evaluated on each registered run's LCB
 body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 257):

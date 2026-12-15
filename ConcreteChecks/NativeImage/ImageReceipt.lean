@@ -59,15 +59,15 @@ and, where the producer is run, whose file is within the record limits:
   linked. The O-IW check refuses the image at the table, with its reach check accepting it, and
   `checkReceipt` refuses every file at the return words; the receipt checks fail likewise. The
   simulation check refuses this pair too (`ReturnCheckControls.trap_answerBody_refused`), so the
-  control does not isolate the table check (ISS-XXXX).
+  control does not isolate the table check (ISS-0185).
 - `reentryImage_refused`, `unnamedImage_refused`: the replay check accepts each image for the
   `answer` source, and only the O-IW checks refuse it, at the return words. `reentry`
   (`ReturnCheckControls.reentry`, whose `main` has a branch into the body after the call) is refused
   by the simulation check, whose returns check refuses it. The table check, which runs first, refuses
-  it too, so the control does not isolate the simulation check (ISS-XXXX). `unnamed` (the `answer`
+  it too, so the control does not isolate the simulation check (ISS-0185). `unnamed` (the `answer`
   image with its `concrete_body` symbol renamed, so it has no call site; its code, data and
   certificate are the `answer` image's) is refused by the O-IW check at the table; the simulation check needs a call site
-  too, so this control does not isolate the table check either (ISS-XXXX).
+  too, so this control does not isolate the table check either (ISS-0185).
 - `undemanded_refused`, `unregistered_refused`: the receipt checks fail for an image whose bytes
   determine no stack demand and for a registry without an aarch64-linux reference.
 - `answer_siteObligation_refuted`: for every trace the `answer` output's plan accepts, the statement
@@ -540,7 +540,7 @@ theorem reentry_replayCheck (plan : Native.Plan) :
 simulation check refuses `reentry` (its returns check refuses, `ReturnCheckControls.reentry_refused`).
 No execution that enters the body again is exhibited. The table check, which `wordsCheck` runs first,
 refuses `reentry` too (not stated here), so the checker's refusal is not the simulation check's alone
-(ISS-XXXX). For every plan of the output and every trace the plan accepts whose linked image is
+(ISS-0185). For every plan of the output and every trace the plan accepts whose linked image is
 `reentry`, the replay check accepts the image and the checker refuses every file with the image's
 evidence at the return words. -/
 theorem reentryImage_refused :
