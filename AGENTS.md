@@ -93,7 +93,7 @@ repository and records absences. Codex and agy review the grammar, with Gemini
 Neon for agy when available, under the [November 25 decision](docs/decisions.md#decided-2026-11-25-freeze-and-grammar).
 Clear review before landing. Review the full slice first and the delta in
 subsequent rounds. The caps are two rounds for docs and roadmap, three for scripts
-and five for compiler and spec. Answer each finding with a fix or a stated reason.
+and three for compiler and spec ([2026-12-14 round limit](docs/decisions.md#decided-2026-12-14-review-rounds)). Answer each finding with a fix or a stated reason.
 
 **Git safety.**
 - Never pipe `git rebase` (or `git merge`, `git cherry-pick`) into anything: a pipe hides the stop.
