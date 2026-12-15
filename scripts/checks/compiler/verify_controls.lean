@@ -37,13 +37,20 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
 The rewritten receipts record the changed certificate, its recomputed digest, and the certificate
 file is its encoding, so only the targeted check fails. Each verification runs the kernel on the
 published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4 GB for one
-backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`, CI runners with 7 GB) only
+backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
 the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
 the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
-comparison, the extra file and the library snapshot. Every control runs on `x86_64-linux`.
+comparison, the extra file and the library snapshot. Every control runs on Linux. CI runs this file
+on `x86_64-linux` and `aarch64-linux`, not on `aarch64-macos`, whose runners have 7 GB (R-0505 tracks
+that job).
 -/
 
 open System Concrete Concrete.Evidence Concrete.Certificate Concrete.CheckAnswer
+
+/-- Print `line` at once: a run stopped by its time limit loses what stdout still buffers. -/
+def say (line : String) : IO Unit := do
+  IO.println line
+  (← IO.getStdout).flush
 
 /-- Run `cmd args` in `cwd`: its status, stdout and stderr. -/
 def run (cmd : String) (args : Array String) (cwd : FilePath) : IO (UInt32 × String × String) := do
@@ -146,7 +153,7 @@ def accepted (s : Setup) (what : String) (backends : List String) (dir : FilePat
       (lines.zip backends).all fun (line, backend) =>
         line.startsWith s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in ")
     s!"{what}: expected acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
-  IO.println s!"ok   {what}: accepted ({out.trimAscii})"
+  say s!"ok   {what}: accepted ({out.trimAscii})"
 
 /-- `concrete verify` refuses with exactly `diagnostic` on stderr and nothing on stdout. -/
 def refusedWith (s : Setup) (what diagnostic : String) (dir : FilePath) (source : String := s.source)
@@ -154,7 +161,7 @@ def refusedWith (s : Setup) (what diagnostic : String) (dir : FilePath) (source 
   let (code, out, err) ← verify s dir source cwd exe
   require (code == 1 && out.isEmpty && err == s!"verify refused: {diagnostic}\n")
     s!"{what}: expected exit 1 with 'verify refused: {diagnostic}', got exit {code}\nstdout: {out}\nstderr: {err}"
-  IO.println s!"ok   {what}: refused ({err.trimAscii})"
+  say s!"ok   {what}: refused ({err.trimAscii})"
 
 /-- Refused by the kernel's term of `backend`, naming `reason`. -/
 def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source : String := s.source)
@@ -234,7 +241,7 @@ def snapshotControl (work : FilePath) : Check Unit := do
       s!"the library changed in place does not declare snapshotMutated_: {inPlace}"
   finally
     IO.FS.removeDirAll copy.dir
-  IO.println "ok   a library file replaced after the verifier copied it changes neither its identity nor its import"
+  say "ok   a library file replaced after the verifier copied it changes neither its identity nor its import"
 
 def main (args : List String) : IO UInt32 := do
   let [concrete, root, source, work] := args
@@ -259,10 +266,10 @@ def main (args : List String) : IO UInt32 := do
     let llvm := work / "llvm"
     let both := work / "both"
     snapshotControl work
-    -- On aarch64-macos (7 GB runners, a peak of about 8.4 GB per `concrete verify`) only the subset
+    -- On aarch64-macos (a peak of about 8.4 GB per `concrete verify` on x86-64) only the subset
     -- whose outcome depends on the target runs: the LCB publication, whose body the kernel assembles
     -- there, the substituted body, and the inventory and library-snapshot controls, which do not run
-    -- the kernel. Every control runs on x86-64.
+    -- the kernel. Every control runs on Linux.
     let target := (← IO.getEnv "CONCRETE_NATIVE_TARGET").getD ""
     let full := target != "aarch64-darwin"
     accepted s "the LCB publication" ["lcb"] lcb
@@ -331,4 +338,4 @@ def main (args : List String) : IO UInt32 := do
         "the published executable does not have the receipt's executable digest"
         (← changed both (work / "both-exe") "lcb.exe" flipLast)
     else
-      IO.println "skip the controls that run on x86-64 only (aarch64-macos runs the subset above)"
+      say "skip the controls that run on Linux only (aarch64-macos runs the subset above)"

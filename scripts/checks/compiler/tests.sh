@@ -22,11 +22,12 @@
 # (lib/bounded.sh) at a registered site (scripts/checks/compiler/wrong_compiler.lean, `toolSites`):
 # its failure as a tool makes the gate INCOMPLETE, never a failed check.
 #
-# Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
+# Shards (the CI Tests matrix, one job per shard and platform it runs on): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
 # split builds); `tests.sh rows` runs the manifest controls, every manifest row, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
-# `concrete verify` controls, whose kernel runs take most of a job; `tests.sh workspace` runs the
+# `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
+# aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
 # whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
 # module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
 # comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows` and
@@ -150,23 +151,31 @@ fi
 # and the compiled reproduction), and each copy changed in exactly one place is refused by the check
 # it targets (the kernel's term, the reproduction or the inventory), naming it
 # (verify_controls.lean, which makes the publications itself). Each verification runs the kernel:
-# about 40 s and 8.4 GB per backend on x86-64; on aarch64-macos (7 GB runners) the controls run
-# their stated subset.
+# about 40 s and 8.4-9.1 GB per backend on x86-64, more than CI's 7 GB macOS runner has, so CI runs
+# this shard on x86-64 and aarch64-linux; a run on aarch64-macos takes the controls' stated subset.
+# The controls write straight to the log, which is printed however they end: bounded_run discards
+# the output of a try that times out, and bounded_tool exits 3 on a tool failure or a timeout, here
+# only from the subshell. After a first try that timed out, the second stops at once on the first's
+# scratch directory (the controls refuse an existing WORK), with no answer: INCOMPLETE.
 if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
   verify_project="$work/verify-project"
   mkdir -p "$verify_project"
   printf 'language-rules-version = "0.1"\n' >"$verify_project/Concrete.toml"
   printf 'fn main() -> u8 { return 42; }\n' >"$verify_project/answer.con"
   verify_lean=scripts/checks/compiler/verify_controls.lean
-  if bounded_tool -c bounded_answer_class -l "$work/verify-controls.log" tests:verify-controls \
-      bounded 3600 lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \
-      "$verify_project" answer.con "$work/verify" >"$work/verify-controls.log" 2>&1; then
-    cat "$work/verify-controls.log"
-  else
-    cat "$work/verify-controls.log"
-    echo "FAIL concrete verify controls"
-    check_failed "concrete verify controls"
-  fi
+  verify_log="$work/verify-controls.log"
+  verify_rc=0
+  # shellcheck disable=SC2016
+  (bounded_tool -c bounded_answer_class tests:verify-controls \
+    bounded 3600 bash -c 'exec "$@" >>"$0" 2>&1' "$verify_log" \
+    lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \
+    "$verify_project" answer.con "$work/verify") >>"$verify_log" 2>&1 || verify_rc=$?
+  cat "$verify_log"
+  case "$verify_rc" in
+    0) ;;
+    1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
+    *) exit "$verify_rc" ;;
+  esac
 fi
 if [[ $shard == verify ]]; then
   echo "tests: verify shard"

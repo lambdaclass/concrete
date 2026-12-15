@@ -2273,8 +2273,11 @@ What is missing, with estimates (Lean lines unless stated):
    2.6 GB, so sharing one imported environment across the controls would not lower the peak.
 
    In CI run 48929053689 the round-3 controls did not finish within the 60-minute limit of the
-   `aarch64-macos` gates job; the `macos-15` runner has 7 GB of memory. Since round 5 the controls
-   run in full on `x86-64` only. On `aarch64-macos` they run the subset whose outcome depends on
+   `aarch64-macos` gates job; the `macos-15` runner has 7 GB of memory. In run
+   49480257653 the `x86-64` job of the `verify` shard passed in 23 min, and the `aarch64-macos` job
+   ended incomplete after 72 min. Since round 8 CI runs the controls in full on `x86-64` and
+   `aarch64-linux`, and not on `aarch64-macos` (R-0505 tracks that job). A run by hand on
+   `aarch64-macos` takes the subset whose outcome depends on
    the target: the LCB publication accepted and the substituted `lcb_body.s` refused by the
    kernel's assembly comparison (two kernel runs), with the inventory and library-snapshot
    controls, which do not run the kernel.
