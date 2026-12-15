@@ -96,7 +96,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [8790ce2a6564] (library
+- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [8b9b0b160027] (library
   Concrete)
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
@@ -202,7 +202,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
             (Concrete.Chain.routeSlots route) input output
 
-- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [74708a7b273c]
+- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [3c42d3ea39ca]
   (library Concrete)
   **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
   bundle at the LLVM production profile the manifest's resolution selects, every successful run of
@@ -325,7 +325,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 Concrete.Interfaces.SSA.Execution Concrete.Interfaces.Memory.Execution.result
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
-- `Concrete.Native.lcb_tracedImage` [eb8ba5aeee4b] (library Concrete)
+- `Concrete.Native.lcb_tracedImage` [1d37a44ae69f] (library Concrete)
   **The traced LCB image.** For a run of a registered LCB chain from a ready input, the image an
   accepted trace of the run's plan linked corresponds with the source program (`Chain.SourceImage`)
   under the named LCB-path premises at the traced build (`Premises.RegistryLCBPremises`): the chain
@@ -825,7 +825,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [4c0c584c4227], assumed
+- `P_build_orchestration` (implementation) [2122152cb3fe], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -862,7 +862,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.run_spawns_authorized`: Root creation and all steps of a plan share the same
     authorized spawn boundary.
 
-- `P_digest_binding` (implementation) [4ba0e8a22c45], assumed
+- `P_digest_binding` (implementation) [0cddbea91c9d], assumed
   digest-based replay and published inventories rely on collision resistance over canonical,
   domain-specific inputs: every evidence check is the fail-closed equation
   Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding
@@ -980,7 +980,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [39edbe8d2dcf], assumed
+- `P_lean_runtime` (environment) [d3573705a40e], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1007,7 +1007,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [429b316d8d72], assumed
+- `P_output_directory_exclusive` (environment) [d15c8a036423], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1054,9 +1054,10 @@ of those declarations and of the structure fields their definitions read.
     catalog's output-directory exclusivity premise.
   `Concrete.Native.publicationIO_contract`: (no docstring)
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
-    transaction.
+    transaction; each names its replay environment (`executableEnvironment`,
+    `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [02dbb0914b92], assumed
+- `P_replay_identity` (environment) [cca7c66a2731], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1071,20 +1072,25 @@ of those declarations and of the structure fields their definitions read.
     of the replay environment).
   `Concrete.Evidence.Replay.sound`: **LCB replay soundness.** A passing check decodes the receipt
     file within the record limits to a receipt whose recorded claim selects an instance at the
-    verifier's slice and route (`Driver.selectClaim`) and whose recorded target is the verifier's;
-    that instance's run at the recorded profile gives a BIR carrier and output, on the verified LCB
-    path of the verifier's target the published body is the kernel's assembly of that output
-    (`KernelBody`), and at every replay context the environment identifies, every native build the
-    verifier read, and every native tools and note format under which the certificate passes the
-    tool handoff and the note is placed, the receipt passes `RegistryReceiptChecks` at that
-    selection, run and build.
+    verifier's slice and route (`Driver.selectClaim`), whose recorded profile is the production
+    profile of its target and SSA work limit with its tool pins (`ProductionProfile`, so the first
+    conjunct of the tool handoff's `ToolPinsMatch` holds, `ToolPinsMatch.iff_pinned`) and whose
+    recorded target is the verifier's; that instance's run at the recorded profile gives a BIR
+    carrier and output, on the verified LCB path of the verifier's target the published body is the
+    kernel's assembly of that output (`KernelBody`), and at every replay context the environment
+    identifies, every native build the verifier read, and every native tools and note format under
+    which the certificate passes the tool handoff and the note is placed, the receipt passes
+    `RegistryReceiptChecks` at that selection, run and build.
   `Concrete.Evidence.Replay.soundLLVM`: **LLVM replay soundness.** A passing check decodes the
     receipt file within the record limits to a receipt whose recorded claim selects an instance at
-    the verifier's slice and route, whose recorded target is the verifier's and whose recorded note
+    the verifier's slice and route, whose recorded profile is the production profile with its tool
+    pins (`ProductionProfile`, so `ToolPinsMatch` is exactly the resolution of the pins,
+    `ToolPinsMatch.iff_pinned`), whose recorded target is the verifier's and whose recorded note
     digest, if any, is that of its expected note (`NoteDigest`); that instance's run at the LLVM
     profile the recorded profile selects gives a BIR carrier and output, and at every replay context
     the environment identifies and every native build the verifier read, the receipt passes the
-    receipt envelope and the evidence graph, and its certificate passes `RegistryLLVMPreLinkChecks`
+    receipt envelope, the evidence graph and the admission of SSA-pass nodes in both graphs at the
+    selected run (`ReceiptSSAPassAdmission`), and its certificate passes `RegistryLLVMPreLinkChecks`
     whenever its tool pins pass `ToolPinsMatch`.
   `Concrete.Evidence.Replay.soundRefusal`: **Refusal replay soundness.** A passing check decodes the
     file within the record limits to a refusal certificate whose refusal the registered driver gives
@@ -1228,15 +1234,22 @@ F. NEITHER PROVED NOR TESTED above
   not enforced (R-0754).
 - that a valid program is never refused (it may stop at the digit limit or a backend limit), and the
   primary span of every refusal rule but the two of `unsupported_refusal_primary` (R-0759).
-- offline replay of a build in the kernel (`concrete verify`); builds record no receipt (ISS-0160,
-  R-0743 7d.4).
+- `concrete build` publishes a receipt and a pre-link certificate per backend
+  (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay
+  (`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive
+  `lcb_rt.s` or, on Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler
+  built) and takes the native object, link-input and executable digests from compiled hashing
+  (ISS-0160, R-0743 7d.4).
 
 G. KNOWN OPEN ISSUES: the 2026-12-11 red-team audit (agy), confirmed independently; recorded, not
 fixed
 - B2 (confirmed): no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open
   closure work).
-- B3 (confirmed): no receipt is published; replay `check` accepts contradictory tool pins (its
-  soundness theorem is then vacuous) and does not pin `maxBIRSlots` to the production value.
+- B3 (confirmed, documented scope): receipts are now published (`Native.receiptRecords`); replay
+  `check` requires the production profile (`Certificate.ProductionProfile`: the production
+  `maxBIRSlots` and image-stack bound, and the pins' invocations as the profile's tools, one per
+  handoff role), so the first conjunct of `ToolPinsMatch` holds; that each pin resolves to a binary
+  with its digest stays a hypothesis of `Replay.sound` (a native-handoff premise).
 - B4 (confirmed, documented scope): `native_trace_check.lean` binds the roots to the given source
   and the files on disk to the inventory, but accepts a tool output replaced together with its
   digest in both the inventory and the trace.
