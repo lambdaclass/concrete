@@ -21,7 +21,7 @@ The roots are separate constants so that `lake comparator` can judge them agains
 module (`scripts/proofs/final_roots/Reference.lean`) that restates them by name: the reference
 imports the modules defining each proposition, and those also declare the catalog theorems.
 `scripts/proofs/final_roots.lean` checks that this namespace holds exactly one root per catalog
-statement, each of the stated type and value, and runs the five checkers on them.
+statement, each of the stated type and value, and runs the eight checkers on them.
 -/
 
 namespace Concrete.FinalRoots

@@ -1126,13 +1126,20 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
           run: bash scripts/proofs/external.sh compiler
   which runs, in scripts/proofs/external.sh: `target=${1:-both}`; `if [ "$target" != spec ]; then
   PROOF_PKG=Concrete PROOF_ROOT_ENV=1 check_export Concrete compiler s8:Concrete fi`.
-- The final roots (leanchecker, lean4lean, con-leche, nanoda, comparator): re-check
-  `Concrete.FinalRoots`, the published statements' roots (R-0762), not the libraries; CI job "Final
-  roots, five checkers (${{ matrix.arch }})" (`final-roots`, job [86698f264bce]) of
+- The final roots (leanchecker, lean4lean, con-leche, nanoda, comparator, kefir, nano-lean, Tenet):
+  re-check `Concrete.FinalRoots`, the published statements' roots (R-0762), not the libraries; a
+  checker's acceptance counts only when, in the same run, it gives no wrong verdict on the Lean
+  Kernel Arena's CI set rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, `nix/arena.nix`: no
+  rejection of a test prescribed accept, no acceptance of one prescribed reject; declines,
+  axiom-policy refusals, time-outs and exhausted resources are incomplete) and gives at least one
+  correct acceptance and rejection there; the job fails while a qualified checker rejects the roots,
+  a checker of the original five that the arena does not disqualify has no counted acceptance, or a
+  control (a corrupted proof, a weakened statement, a nonstandard axiom) has no counted refusal; CI
+  job "Final roots, eight checkers (${{ matrix.arch }})" (`final-roots`, job [de3eace5a9d4]) of
   `.github/workflows/final-roots.yml`, on x86-64 and aarch64 Linux: main pushes, pull requests
   changing the files its path filter lists, and manual dispatch; in no required check, so it gates
   no landing. Its step:
-        - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)
+        - name: Eight checkers on the final roots, qualified on the arena's tests, with negative controls (scripts/proofs/final_roots.lean)
           run: |
             nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \
               lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv"
@@ -1140,7 +1147,10 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
   "Concrete.FinalRoots"] childEnv`; `timed tmp (lean4lean ++ "/bin/lean4lean") #["--fresh",
   "Concrete.FinalRoots"] childEnv`; `timed tmp (conleche ++ "/bin/con-leche") #["--verified",
   "--jobs=1", stream.toString]`; `timed tmp (nanoda ++ "/bin/nanoda_bin") #[cfg.toString]`; `timed
-  tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={ch.stream}"] ++`.
+  tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={ch.stream}"] ++`;
+  `timed tmp (kefir ++ "/bin/kefir")`; `timed tmp (nanolean ++ "/bin/nl-fast") (#["--config",
+  nlConfig.toString, "--no-cache", "-j", "4"] ++`; `timed tmp (tenet ++ "/bin/tenet") #["check",
+  stream.toString, "--jobs", "4"]`.
 - No independent checker replays the claims of ConcreteChecks: only the build's own kernel checks
   them.
 
