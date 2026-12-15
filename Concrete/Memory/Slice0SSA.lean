@@ -402,7 +402,7 @@ theorem lifetimes_memoryOf (project : SourcePathSpan.Project) (rows : List Row) 
 
 /-- Past the preflights and the register lowering, `buildSSAImage` refuses at its formation check or
 at the renaming check. -/
-private theorem buildSSAImage_refusal {memory : EarlyMem slice profile} {functions}
+theorem buildSSAImage_refusal {memory : EarlyMem slice profile} {functions}
     {failure : StageFailure} (residual : memory.SSAResidualChecksSupported = true)
     (lifetimes : SSALifetimes.check memory = true)
     (lowered : lowerFunctions memory.storage memory.functions = .ok functions)
@@ -424,42 +424,7 @@ private theorem buildSSAImage_refusal {memory : EarlyMem slice profile} {functio
       (Except.error.inj (show Except.error (.validationFailed ⟨``SSA.WF, 1⟩ .program) =
         Except.error failure from refused)).symm⟩
 
-/-- **What the registered SSA producer can still refuse on a slice-0 program**: its output fails
-the formation check, or the metered renaming check fails. The promotion, residual-check, lifetime
-and register-lowering refusals do not occur. -/
-theorem buildSSA_refusal {core : CoreInput (sliceLanguage slice)} {p : EarlyProgram}
-    {ds : Discharges (sliceLanguage slice)} {mir : MIR (sliceLoweringLanguage slice) profile}
-    {memory : EarlyMem slice profile} {failure : StageFailure}
-    (decoded : core.decode = .ok (.zero p))
-    (wellScoped : Scoped [] (p.bindings.map (·.statement)) p.ret)
-    (coreRan : Core.LowerMIR.lowerWith core ds = .ok mir)
-    (memoryRan : Validate.lowerMemory mir = .ok memory)
-    (memoryWF : memory.HandoffWF (language := sliceLanguage slice))
-    (refused : buildSSAWithWork memory = .error failure) :
-    ∃ rows last seg, rows.map (·.stmt) = p.bindings.map (·.statement) ∧
-      memory = memoryOf core.project rows p.ret last ∧
-      lowerInsts (classes rows) (memGraph (slice := slice) rows p.ret last)
-        [⟨⟨0⟩, [], [], Env.empty, []⟩] earlyEntry ⟨0⟩ 0 Env.empty (memBody rows)
-        (.ret (some ⟨byteTy, memRead p.ret⟩)) 0 1 = .ok seg ∧
-      let ssa := candidate memory (ssaFunctions seg last)
-      (¬ ssa.WF (language := sliceLanguage slice) ∧
-        failure = .validationFailed ⟨``SSA.WF, 1⟩ .program) ∨
-      ∃ reason, SSARenamingCheck.checkProducerRenaming memory ssa rfl = .error reason ∧
-        failure = reason.toStageFailure profile := by
-  obtain ⟨rows, last, same, rfl⟩ := lowerWith_zero decoded coreRan
-  have scoped' : Scoped [] (rows.map (·.stmt)) p.ret := same ▸ wellScoped
-  obtain rfl : memoryOf core.project rows p.ret last = memory :=
-    Except.ok.inj ((lowerMemory_mirOf core.project last scoped').symm.trans memoryRan)
-  have bound : (memGraph (slice := slice) rows p.ret last).DefinitelyBound
-      (sliceLanguage slice).operands.isCopy := memoryWF.promotion.2.2.1 _ (.head _)
-  obtain ⟨seg, lowered, functions⟩ :=
-    lowerFunctions_memoryOf (profile := profile) core.project last scoped' bound
-  refine ⟨rows, last, seg, same, rfl, lowered, ?_⟩
-  have copies := (checkVirtualRootsCopy_iff _).mpr memoryWF.promotion.2.2.2.2
-  have residual := Core.LowerMIR.lowerMemory_SSAResidualChecksSupported coreRan memoryRan
-  have lifetimes := lifetimes_memoryOf (slice := slice) (profile := profile) core.project rows p.ret last
-  unfold buildSSAWithWork at refused
-  rw [ite_eq_left copies] at refused
-  exact buildSSAImage_refusal residual lifetimes functions refused
-
 end Concrete.Memory.Slice0Shape
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.residualBlocks.eq_1

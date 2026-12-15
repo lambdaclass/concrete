@@ -837,14 +837,14 @@ theorem parse_forbids_unique {input : Source} {rule rule' : RuleId}
 
 /-! ## The front end after the parser -/
 
-private theorem step {ε α β : Type _} {x : Except ε α} {g : ε → Failure} {k : α → Except Failure β}
+theorem step {ε α β : Type _} {x : Except ε α} {g : ε → Failure} {k : α → Except Failure β}
     {f : Failure} (h : (x.mapError g >>= k) = .error f) :
     (∃ e, x = .error e ∧ f = g e) ∨ ∃ a, x = .ok a ∧ k a = .error f := by
   cases x with
   | error e => exact .inl ⟨e, rfl, (Except.error.inj h).symm⟩
   | ok a => exact .inr ⟨a, rfl, h⟩
 
-private theorem last {ε α : Type _} {x : Except ε α} {g : ε → Failure} {f : Failure}
+theorem last {ε α : Type _} {x : Except ε α} {g : ε → Failure} {f : Failure}
     (h : x.mapError g = .error f) : ∃ e, x = .error e ∧ f = g e := by
   cases x with
   | error e => exact ⟨e, rfl, (Except.error.inj h).symm⟩
@@ -852,7 +852,7 @@ private theorem last {ε α : Type _} {x : Except ε α} {g : ε → Failure} {f
 
 /-- The parser stage accepts the stream with a slice-0 derivation of the tree `tree`, and the
 frozen decoder reads it as the surface program `program`. -/
-private def ParsedTo (stream : TokenStream) (tree : SyntaxTree) (program : ConcreteSpec.Surface0.Program) :
+def ParsedTo (stream : TokenStream) (tree : SyntaxTree) (program : ConcreteSpec.Surface0.Program) :
     Prop :=
   (∃ steps, Derives grammar slice0 grammar.start stream.parserView.tokens.toList (.inl tree) steps) ∧
     Concrete.Elab.surfaceProgram tree = some program
@@ -882,7 +882,7 @@ private theorem lexed_wf {input : Source} {stream : TokenStream}
 
 /-- The registered parser's acceptance of a slice-0 stream is a slice-0 derivation of a tree
 the frozen decoder reads as a surface program. -/
-private theorem parsed_program {input : Source} {stream : TokenStream}
+theorem parsed_program {input : Source} {stream : TokenStream}
     {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)}
     (slice : input.slice = slice0) (lexes : Lexes input stream)
     (parsed : ((sliceParser slice0).run stream.parserView).2 = some (.ok ast)) :
@@ -915,7 +915,7 @@ private theorem parse_of_parsedTo {input : Source} {stream : TokenStream} {tree 
   exact ok
 
 /-- The elaborator reads a decoded slice-0 tree as the pending surface program. -/
-private theorem elaborate_program {profile : Profile} {input : Source} {tree : SyntaxTree}
+theorem elaborate_program {profile : Profile} {input : Source} {tree : SyntaxTree}
     {program : ConcreteSpec.Surface0.Program} (slice : input.slice = slice0)
     (decoded : Concrete.Elab.surfaceProgram tree = some program) :
     (registry (production profile)).elaborator.run ⟨input, .inl tree⟩ =
@@ -924,7 +924,7 @@ private theorem elaborate_program {profile : Profile} {input : Source} {tree : S
   rw [Concrete.IntegratedCore.elaborate_slice0_inl input tree slice, decoded]
 
 /-- Surface preparation of a pending slice-0 program, for either purpose. -/
-private theorem prepare_pending {project : ConcreteSpec.Core.SourcePathSpan.Project}
+theorem prepare_pending {project : ConcreteSpec.Core.SourcePathSpan.Project}
     {program : ConcreteSpec.Surface0.Program} (purpose : SurfacePreparation.Purpose) :
     (AdmissionInput.pending project (.zero program) rfl : AdmissionInput (sliceLanguage slice0)).prepare
         purpose =
@@ -937,7 +937,7 @@ private theorem prepare_pending {project : ConcreteSpec.Core.SourcePathSpan.Proj
 
 /-- The production run's entry invariants up to the elaborator's output, on a slice-0 source the
 lexer and parser accept. -/
-private theorem pending_ready {profile : Profile} {input : Source} {stream : TokenStream}
+theorem pending_ready {profile : Profile} {input : Source} {stream : TokenStream}
     {tree : SyntaxTree} {program : ConcreteSpec.Surface0.Program} (slice : input.slice = slice0)
     (lexed : Concrete.Lex.lexStream input = .ok stream) (parsedTo : ParsedTo stream tree program) :
     (AdmissionInput.pending input.project (.zero program) rfl : AdmissionInput (sliceLanguage slice0)).Ready

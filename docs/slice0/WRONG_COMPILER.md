@@ -1017,12 +1017,14 @@ the statements below. All but the image checker's are in
 [`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean), each as a
 `def … : Prop` giving the exact statement. The file proves none of them for the compiler except
 `DefaultBudgetIsDecided` (`defaultBudgetIsDecided`, which holds today but lies in no theorem
-target); its one other theorem, `budgetCut_not_decided`, is a control. The image checker's is
+target). Its other theorems are `budgetCut_not_decided`, a control, and
+`noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
+`ValidatorsComplete`. The image checker's is
 an obligation in text, handed to the image-checker stream (round 6).
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
-| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4) | [R-0759](../../ROADMAP.md#r-0759) |
+| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4). `Driver.NoOverRefusal.internal_unexcluded` proves it except for two validators, so what is missing is `ValidatorsComplete`: the metered SSA renaming check and the LCB job validator refuse nothing the registered producers compute from a prepared slice-0 program. The mutants were not re-run against the new theorems | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | `DefaultBudgetIsDecided`: `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks`, with `decidedSSAWorkTicks = 64000000` written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. It holds today (`defaultBudgetIsDecided`, proved in the gaps file) and is false for R3's function (`budgetCut_not_decided`), but no theorem target states it, so R3 passes the theorem build | [R-0759](../../ROADMAP.md#r-0759) |
 | N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |

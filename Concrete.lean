@@ -3,6 +3,7 @@ import Concrete.Lex.StreamProofs
 import Concrete.LL1
 import Concrete.Artifact.Encoding
 import Concrete.BIR
+import Concrete.BIR.Slice0Supported
 import Concrete.BIR.Progress
 import Concrete.BIR.Evaluate
 import Concrete.BIR.Text
@@ -150,6 +151,7 @@ import Concrete.Driver.Bytes
 import Concrete.Driver.BytesRefines
 import Concrete.Driver.BytesFront
 import Concrete.Driver.Refusals
+import Concrete.Driver.NoOverRefusal
 import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls

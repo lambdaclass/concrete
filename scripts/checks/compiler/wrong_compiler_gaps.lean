@@ -1,4 +1,4 @@
-import Concrete.Driver.Registry
+import Concrete.Driver.NoOverRefusal
 import Concrete.Stages
 import Concrete.Native.Runner
 
@@ -10,8 +10,10 @@ today and that would stop the mutants named in its doc comment: under each of th
 mutant's witnesses (recorded in `docs/slice0/WRONG_COMPILER.md`) is a counterexample. Each names
 the roadmap row it belongs to. The statements are not proved here, with one exception:
 `DefaultBudgetIsDecided` holds for today's definitions (`defaultBudgetIsDecided` below) but lives
-in no theorem target, so a mutant of the default passes the theorem build. The file's only other
-theorem, `budgetCut_not_decided`, is a control: `BudgetIsDecided` is false for R3's function.
+in no theorem target, so a mutant of the default passes the theorem build. Its other theorems are
+`budgetCut_not_decided`, a control (`BudgetIsDecided` is false for R3's function), and
+`noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
+`ValidatorsComplete`.
 `NoInternalFailure` and `InventoryDigestsRetainedFiles` have no control here. Elaborating the file
 checks the statements against the current definitions:
 
@@ -45,6 +47,22 @@ def NoInternalFailure : Prop :=
     Driver.run (Driver.production profile) route input.stageSource = .error failure →
       (failure.toRefusal profile.backend).exitCode ≠ 4
 
+/-- **What `NoInternalFailure` still lacks**: neither validator of
+`Driver.NoOverRefusal.Unexcluded` (the metered SSA renaming check, and the LCB job validator)
+refuses what the registered producers compute from a prepared slice-0 program. Not proved. -/
+def ValidatorsComplete : Prop :=
+  ∀ (profile : Interfaces.Profile) (failure : StageFailure),
+    ¬ Driver.NoOverRefusal.Unexcluded profile failure
+
+/-- `ValidatorsComplete` is enough: `Driver.NoOverRefusal.internal_unexcluded` excludes every other
+internal failure. -/
+theorem noInternalFailure_of_validatorsComplete (complete : ValidatorsComplete) : NoInternalFailure :=
+  fun profile _ input _ ran internal =>
+    have wf : Source.WF input.stageSource :=
+      (congrArg Option.isSome input.loaded :)
+    have ⟨_, _, refused⟩ := Driver.NoOverRefusal.internal_unexcluded wf rfl ran internal
+    complete profile _ refused
+
 /-- The default of `[budgets] ssa-work-ticks` the
 [2026-12-06 decision](../../../docs/decisions.md#decided-2026-12-06-ssa-work-ticks) fixes, written
 here from the decision record and not from the compiler's `Driver.productionSSAWork`, so a change
@@ -73,7 +91,7 @@ theorem defaultBudgetIsDecided : DefaultBudgetIsDecided := fun _ => rfl
 640,000), so it does not hold whatever the compiler's constant is. -/
 theorem budgetCut_not_decided :
     ¬ BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
-  fun h => absurd (h ⟨none, none⟩) (by decide)
+  fun h => absurd (h ⟨none, none, none, []⟩) (by decide)
 
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under
 `P_digest_binding`). The `sha256sum` inventory of a run lists the SHA-256 of exactly the

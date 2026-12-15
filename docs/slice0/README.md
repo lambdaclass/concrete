@@ -195,6 +195,15 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
   `ExpectedTypeLiteral@1`, `ReachableBody@1` and `Returns@1`;
 * the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
 
+`Driver.NoOverRefusal.accepted_or_stopped` states what the run does with a slice-0 source no rule
+forbids, on either route and at every profile. It is accepted; or it stops at a named budget (the
+digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit); or one of two
+validators whose completeness is not proved refuses it (`Driver.NoOverRefusal.Unexcluded`): the
+metered SSA renaming check, other than for its work budget, or the LCB job validator, other than
+for a job limit. So it is not proved that a valid program is never refused. By
+`Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as
+internal (exit 4) is a refusal by one of those two validators.
+
 The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
 `DecimalLiteral@1`, as the span of the first out-of-slice event
 (`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and

@@ -1,4 +1,5 @@
 import Concrete.Core.LowerMIR
+import Concrete.SealedEquations.Interfaces.Contracts
 import Concrete.Memory.Validate
 import Concrete.Frontend.CoreRefusals
 
@@ -413,3 +414,9 @@ theorem lowerMemory_mirOf (project : SourcePathSpan.Project) {rows : List Row} {
     rfl
 
 end Concrete.Memory.Slice0Shape
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.Row.memInst.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_2

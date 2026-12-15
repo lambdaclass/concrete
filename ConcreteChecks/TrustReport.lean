@@ -444,8 +444,8 @@ def notCovered : List Gap := [
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
-  ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
-    "digit limit or a backend limit), and the primary span of every refusal rule but the two of " ++
+  ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (two backend " ++
+    "validators may refuse one), and the primary span of every refusal rule but the two of " ++
     "`unsupported_refusal_primary`", "R-0759"⟩,
   ⟨"offline kernel replay of a build", "offline replay of a build in the kernel (`concrete verify`); builds " ++
     "record no receipt", "ISS-0160, R-0743 7d.4"⟩
