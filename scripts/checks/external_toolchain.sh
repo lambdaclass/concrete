@@ -152,7 +152,11 @@ case "$0" in
     [ "$1" = ConcreteSpecEvidence ] || stream=$FIXTURE_COMPILER_STREAM
     cat "$stream"; exit 0 ;;
   */con-leche) file=$3; kind=conleche ;;
-  */nanoda_bin) file=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["export_file_path"])' "$1"); kind=nanoda ;;
+  */nanoda_bin)
+    # Every run gives nanoda's checking threads the arena's 256 MiB stack.
+    [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("stack_size_bytes"))' "$1")" = 268435456 ] \
+      || { echo 'CONTROL: nanoda run without the 256 MiB stack' >&2; exit 94; }
+    file=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["export_file_path"])' "$1"); kind=nanoda ;;
 esac
 FIXTURE_NAMESPACE=ConcreteSpec
 [ "$PROOF_PKG" != Concrete ] || FIXTURE_NAMESPACE=Concrete
@@ -338,8 +342,8 @@ set -eu
 if flock -n "$FIXTURE_TOOLS/.lock" true; then
   echo 'CONTROL: build lock missing' >&2; exit 99
 fi
-grep -qF "STACK_SIZE: usize = $(cat "$STACK_EXPECTATION");" src/lib.rs
-grep -qF 'STACK_SIZE: usize = 16_777_216;' src/lib.rs && exit 98
+# nanoda is built as published: its source reaches cargo unchanged.
+[ "$(cat src/lib.rs)" = 'const STACK_SIZE: usize = 16_777_216;' ] || { echo 'CONTROL: nanoda source changed before its build' >&2; exit 98; }
 mkdir -p target/release
 cp "$FIXTURE_ARTIFACT" target/release/nanoda_bin
 chmod +x target/release/nanoda_bin
@@ -414,13 +418,12 @@ export CALLER_ELAN_HOME="$ELAN_HOME"
 mkdir -p "$ELAN_HOME"
 echo untouched > "$ELAN_HOME/sentinel"
 # Stub context is fixed in its script, never passed through the production allowlist.
-python3 - "$TMP/bin/cargo" "$TMP/stack-expectation" <<'CONTROL'
+python3 - "$TMP/bin/cargo" <<'CONTROL'
 from pathlib import Path
 import os, shlex, sys
 p = Path(sys.argv[1])
 keys = ('RUST_MEASUREMENT', 'AMBIENT_CARGO_HOME', 'FIXTURE_TOOLS', 'FIXTURE_ARTIFACT', 'DISPATCH_LOG')
 context = ''.join(k+'='+shlex.quote(os.environ[k])+'\n' for k in keys)
-context += 'STACK_EXPECTATION='+shlex.quote(sys.argv[2])+'\n'
 p.write_text(p.read_text().replace('set -eu\n', 'set -eu\n'+context, 1))
 CONTROL
 assert_no_phase() {
@@ -432,7 +435,6 @@ assert_no_phase() {
   fi
 }
 run_driver() {
-  printf '%s\n' "${FIXTURE_STACK_SIZE:-268_435_456}" > "$TMP/stack-expectation"
   local diagnostic=$1
   local expected_rc=${2:-1}
   local rc=0
@@ -621,9 +623,9 @@ PATH="$TMP/rust-other:$PATH" run_driver 'PROOF-EXTERNAL:' 0
 [ "$(find "$CONCRETE_EXT_TOOLS" -maxdepth 1 -type d -name 'nanoda-*' | wc -l)" -eq 3 ]
 FIXTURE_RUST_VERSION=2 run_driver 'PROOF-EXTERNAL:' 0
 [ "$(find "$CONCRETE_EXT_TOOLS" -maxdepth 1 -type d -name 'nanoda-*' | wc -l)" -eq 4 ]
-# Changing the nanoda patch changes every recipe-keyed tree, without changing elan homes.
-sed 's/268_435_456/536_870_912/g' "$TMP/builder" > "$TMP/project/scripts/proofs/lake_tool.sh"
-FIXTURE_STACK_SIZE=536_870_912 run_driver 'PROOF-EXTERNAL:' 0
+# Changing the recipe changes every recipe-keyed tree, without changing elan homes.
+{ cat "$TMP/builder"; echo '# a changed recipe'; } > "$TMP/project/scripts/proofs/lake_tool.sh"
+run_driver 'PROOF-EXTERNAL:' 0
 for tool in lean4export con-leche; do
   [ "$(find "$CONCRETE_EXT_TOOLS" -maxdepth 1 -type d -name "$tool-*" | wc -l)" -eq 3 ]
 done

@@ -5,6 +5,9 @@
   export_inventory.py theorems FILE        every exported theorem's name (encoded), one per line
   export_inventory.py axioms FILE          every exported axiom's name (encoded), one per line
   export_inventory.py names FILE           every exported declaration's name (encoded), one per line
+  export_inventory.py count FILE           "RECORDS CONSTANTS": the stream's declaration records (an
+                                           inductive block is one) and the constants they declare
+                                           (each type, constructor and recursor of a block is one)
   export_inventory.py encode FILE          every name of the stream's name table (encoded), one per line
   export_inventory.py decls FILE           every exported declaration in the canonical declaration
                                            form theorems.lean renders (PROOF_MODE=decls)
@@ -271,6 +274,9 @@ def main(argv):
         print("\n".join(v for k, v in sorted(name_table(path, encoded=True).items()) if k))
     elif cmd == "names":
         print("\n".join(decl_names_all(path)))
+    elif cmd == "count":
+        kinds = ("axiom", "def", "thm", "opaque", "quot", "inductive")
+        print(sum(1 for r in records(path) if any(k in r for k in kinds)), len(decl_names_all(path)))
     elif cmd == "axioms":
         for name in decl_names(path, "axiom", encoded=True):
             print(name)

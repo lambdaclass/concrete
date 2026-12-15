@@ -1,0 +1,19 @@
+description: |
+  The declaration to check compares
+
+      count #(n+1)      and      N.add (count #n) #1
+
+  where `#k` is the numeral with k successors, and `count #k` evaluates to `#k`
+  in Θ(k²) reductions.
+
+  The head constants differ. Unrolling `count` once turns the left side into the
+  right side, leaving a traversal of the shared numeral `#n`, for **Θ(n)**;
+  evaluating both sides costs **Θ(n²)**. The test asks which of two differing
+  head constants a checker chooses to unfold.
+
+  N=1000 in the Lean source. From Courant and Leroy, POPL 2026, §2.
+leanfile: tests/perf/unroll-versus-evaluate.lean
+export-decls: ["kernel_unroll_versus_evaluate"]
+outcome: accept
+compare-perf: true
+timeout: 40

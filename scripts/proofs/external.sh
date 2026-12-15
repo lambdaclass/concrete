@@ -263,15 +263,17 @@ DIRECT=$(printf '%s\n' "$CALLS" | grep -v 'CONLECHE_FLAGS\[@\]')
   && ok "con-leche runs as --verified --jobs=1 at every call site" \
   || no "con-leche flags are [${CONLECHE_FLAGS[*]}]; direct calls: $(echo $DIRECT | cut -c1-200)"
 NANODA_DIR=$(build_cargo_tool "$TOOLS" "$NANODA_URL" "$NANODA_REV") \
-  && ok "nanoda at $NANODA_REV (thread stack patched as the Arena does)" \
+  && ok "nanoda at $NANODA_REV" \
   || { no "could not build nanoda at $NANODA_REV"; finish; }
 NANODA="$NANODA_DIR/target/release/nanoda_bin"
 flock -u 9   # every tool is built and verified; the rest only reads them
-# nanoda FILE → runs nanoda on FILE permitting exactly the standard axioms
+# nanoda FILE → runs nanoda on FILE permitting exactly the standard axioms, its checking threads
+# given 256 MiB of stack as the Lean Kernel Arena gives them
 nanoda() {
   python3 -c 'import json,sys; print(json.dumps({"export_file_path": sys.argv[1],
     "permitted_axioms": sys.argv[2:], "unpermitted_axiom_hard_error": True,
     "nat_extension": True, "string_extension": True, "num_threads": 4,
+    "stack_size_bytes": 268435456,
     "print_axioms": False, "print_success_message": True}))' "$1" $STANDARD_AXIOMS > "$TMP/nanoda.json"
   "$NANODA" "$TMP/nanoda.json"
 }
