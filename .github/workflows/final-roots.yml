@@ -1,16 +1,25 @@
-# FIVE CHECKERS ON SLICE 0'S FINAL ROOTS, ON TWO ARCHITECTURES (ROADMAP R-0762).
+# EIGHT CHECKERS ON SLICE 0'S FINAL ROOTS, ON TWO ARCHITECTURES (ROADMAP R-0762).
 #
 # scripts/proofs/final_roots.lean on Concrete/FinalRoots.lean: leanchecker and lean4lean replay the
-# roots' .olean closure from an empty kernel environment, con-leche and nanoda check the roots'
-# leanexport stream, and `lake comparator`, sandboxed by bwrap, holds each root's statement to
-# scripts/proofs/final_roots/Reference.lean and its axioms to the standard three; each with its
-# negative controls. Every tool comes from the `rootcheck` shell (flake.nix, nix/checkers.nix).
-# Each leg uploads its record (commit, architecture, each checker's version, time and peak RSS) and
-# writes it to the job summary.
+# roots' .olean closure from an empty kernel environment, con-leche, nanoda, kefir, nano-lean and
+# Tenet check the roots' leanexport stream, and `lake comparator`, sandboxed by bwrap, holds each
+# root's statement to scripts/proofs/final_roots/Reference.lean and its axioms to the standard
+# three; each with its negative controls. Before that, every checker runs every test of the Lean
+# Kernel Arena's CI set rebuilt at the pinned release (nix/arena.nix, from vendor/lean-kernel-arena),
+# and its acceptance of the roots counts only if it gives no wrong verdict there (Q: no rejection of
+# a test the arena prescribes accept for, no acceptance of one it prescribes reject for; declines,
+# axiom-policy refusals, time-outs and resource exhaustion are incomplete). Every tool comes from the `rootcheck` shell
+# (flake.nix, nix/checkers.nix, nix/arena.nix). Each leg uploads its record (commit, architecture,
+# each checker's version, time and peak RSS) and the arena record (each checker's verdict, Q's
+# judgement, time and peak RSS on each test), and writes the record and each checker's arena tally
+# to the job summary.
+#
+# On a pull request the job checks out the branch's tip, not GitHub's merge commit, so the record
+# names the commit that was pushed.
 #
 # Cadence: on every push to main, on pull requests that change the workflow, the
-# runner, the reference, its golden, the controls, the roots or the tools that render and qualify
-# the exports, and on demand. It is not a required check, so it gates no landing.
+# runner, the reference, its golden, the controls, the roots, the arena's tests or the tools that
+# render and qualify the exports, and on demand. It is not a required check, so it gates no landing.
 # The before-slice-1 agreement (docs/decisions.md, item 4) records the re-check's time and peak RSS
 # before choosing its recurring cadence; the records this workflow writes are those measurements.
 #
@@ -34,6 +43,9 @@ on:
       - flake.nix
       - flake.lock
       - nix/checkers.nix
+      - nix/tenet-deps.json
+      - nix/arena.nix
+      - vendor/lean-kernel-arena/**
       - scripts/proofs/final_roots.lean
       - scripts/proofs/final_roots/**
       - scripts/proofs/theorems.lean
@@ -52,16 +64,17 @@ permissions:
 env:
   LAKE_NO_CACHE: 'true'
   LAKE_ARTIFACT_CACHE: 'false'
+  TIP: ${{ github.event.pull_request.head.sha || github.sha }}
 
 concurrency:
-  group: final-roots-${{ github.sha }}
+  group: final-roots-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   final-roots:
-    name: Final roots, five checkers (${{ matrix.arch }})
+    name: Final roots, eight checkers (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
@@ -75,6 +88,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TIP }}
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
@@ -87,7 +102,7 @@ jobs:
           [ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
             || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Build the checkers (nix/checkers.nix) and the libraries the runner reads
+      - name: Build the checkers (nix/checkers.nix), the arena's tests (nix/arena.nix) and the libraries the runner reads
         run: |
           nix develop .#rootcheck --print-build-logs --max-jobs 1 --cores 4 --command true
           nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \
@@ -95,9 +110,9 @@ jobs:
 
       - name: Report runner
         run: |
-          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GiB), commit $GITHUB_SHA"
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GiB), commit $TIP"
 
-      - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)
+      - name: Eight checkers on the final roots, qualified on the arena's tests, with negative controls (scripts/proofs/final_roots.lean)
         run: |
           nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \
             lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv"
@@ -106,13 +121,19 @@ jobs:
         if: always()
         run: |
           [ -s "$RUNNER_TEMP/final-roots.tsv" ] || exit 0
-          { echo "### Final roots, ${{ matrix.arch }}, $GITHUB_SHA"; echo '```'; cat "$RUNNER_TEMP/final-roots.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Final roots, ${{ matrix.arch }}, $TIP"; echo '```'; cat "$RUNNER_TEMP/final-roots.tsv"; echo '```'
+            if [ -s "$RUNNER_TEMP/final-roots.arena.tsv" ]; then
+              echo "#### The arena's tests: runs by checker, prescribed outcome, verdict and judgement"; echo '```'
+              tail -n +2 "$RUNNER_TEMP/final-roots.arena.tsv" | cut -f3,5,6,7 | sort | uniq -c; echo '```'
+            fi; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the record
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: final-roots-${{ matrix.arch }}-${{ github.sha }}
-          path: ${{ runner.temp }}/final-roots.tsv
+          name: final-roots-${{ matrix.arch }}-${{ env.TIP }}
+          path: |
+            ${{ runner.temp }}/final-roots.tsv
+            ${{ runner.temp }}/final-roots.arena.tsv
           retention-days: 90
           if-no-files-found: warn
