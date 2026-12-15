@@ -276,7 +276,7 @@ end Witness{index}
                 self.assertIn(command, output.getvalue())
 
     def test_package_imports_and_embedded_audit(self):
-        path = "nix/PackageMain.lean"
+        path = "nix/PackageCli.lean"
         imports = ("import Concrete.Native.Build\nimport NativePolicy\n"
                    "import PolicyAnchor\nimport PackageVersion\n")
         body = "def main : IO Unit := pure ()\n"
@@ -306,13 +306,15 @@ end Witness{index}
                                         for line in output.getvalue().splitlines()))
 
     def test_package_import_rights_are_file_local(self):
+        package_cli = "nix/PackageCli.lean"
         package_main = "nix/PackageMain.lean"
         native_policy = "nix/NativePolicy.lean"
         ordinary = "Concrete/Native/Process.lean"
-        for owner, modules in ((package_main, ("NativePolicy", "PolicyAnchor", "PackageVersion")),
+        for owner, modules in ((package_cli, ("NativePolicy", "PolicyAnchor", "PackageVersion")),
+                               (package_main, ("PackageCli",)),
                                (native_policy, ("PolicyPlatform",))):
             for module in modules:
-                for path in (package_main, native_policy, ordinary):
+                for path in (package_cli, package_main, native_policy, ordinary):
                     with self.subTest(path=path, module=module):
                         source = f"import {module}\ndef x := 0\n"
                         with patch.object(Path, "read_text", return_value=source):

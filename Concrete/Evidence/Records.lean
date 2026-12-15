@@ -36,17 +36,20 @@ project's `[policy] max-stack-bytes` budget in the pre-link certificate
 (`PreLinkCertificate.policyMaxStackBytes`) and in a target-phase refusal stage, and the stack-budget
 refusal (`Refusal.stackBudget`) and the `policy.max-stack-bytes` value refusal
 (`SchemaError.maxStackBytes`), which format `3` did not
-(docs/decisions.md#amendment-2026-12-06-stack-budget). Two changes to format `4` were each numbered
-`5` on separate branches; the merged library writes neither and is format `6`, so a record of
-either format `5` is refused by its number. Format `6` adds the Slice 1 SSA-pass node: the
-obligation `.ssaPasses`, its payload evidence `EdgeEvidence.ssaPass` and the fact judgment
-`.ssaPassCorrespondence` (obligation 5 of "Obligations for 7d.4",
-`docs/compiler/STAGE_INTERFACES.md`). It also records a boolean manifest value with its value
-(`Value.boolean`) and the `[policy]` clause-value refusal (`SchemaError.clauseValue`, before
-`maxStackBytes`), which format `4` did not: format `4`'s encodings of a boolean value and of a
-`max-stack-bytes` value refusal do not decode in format `6` (`ConcreteChecks.Evidence.Records`).
-No earlier schema used `6` (the CLI's registration records `0`, `Driver.cliClaims`). -/
-def format : Nat := 6
+(docs/decisions.md#amendment-2026-12-06-stack-budget). Format `5` records a boolean manifest
+value with its value (`Value.boolean`) and the `[policy]` clause-value refusal
+(`SchemaError.clauseValue`, before `maxStackBytes`), which format `4` did not: format `4`'s
+encodings of a boolean value and of a `max-stack-bytes` value refusal do not decode in format `5`
+(`ConcreteChecks.Evidence.Records`). Format `6` was used twice, each extending format `5` on a
+separate branch: one adds the Slice 1 SSA-pass node (the obligation `.ssaPasses`, its payload
+evidence `EdgeEvidence.ssaPass` and the fact judgment `.ssaPassCorrespondence`, obligation 5 of
+"Obligations for 7d.4", `docs/compiler/STAGE_INTERFACES.md`), the other records the external
+premises `stackProvision` and `processFidelity` (R-0754 milestone 2) among an image's open
+premises, which shifts the tags of the premises after `imageStack` and of those after `isa`. The
+merged library writes both changes and is format `7`, so a record of either format `6` (and of
+format `5`) is refused by its number. No earlier schema used `7` (the CLI's registration records
+`0`, `Driver.cliClaims`). -/
+def format : Nat := 7
 
 /-! ## Components -/
 
@@ -70,8 +73,8 @@ instance : Canonical PinnedInvocation :=
 instance : Canonical ExternalPremise :=
   ofEnum (·.ctorIdx) [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .lcbNative,
     .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder, .loader, .runtime,
-    .trapRendering, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
-    .digestBinding] (fun p => by cases p <;> rfl)
+    .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+    .processFidelity, .buildOrchestration, .digestBinding] (fun p => by cases p <;> rfl)
 /-- An obligation: a fixed obligation is the left `nat` of its index; an external premise is the
 right. -/
 instance : Canonical Obligation :=

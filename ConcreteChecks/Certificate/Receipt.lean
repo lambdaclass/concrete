@@ -115,18 +115,18 @@ the test build (`lcbCertificateOf`), or of that certificate with one field chang
 /-- The stack premise is present and the only omitted dependency is its edge: the receipt graph
 check refuses. -/
 example (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (stack : Nat) (cd : Digest .preLinkCertificate) :
-    ¬ ReceiptGraphChecks (validatedWith [0, 4, 5, 6, 7, 8, 9, 10]
+    ¬ ReceiptGraphChecks (validatedWith [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]
       (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape .checked id bir inputs stack) cd)) := by
   intro valid
   obtain ⟨_, _, _, _, _, _, deps, _⟩ := valid
-  have missing : 11 ∈ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat) :=
-    (deps ⟨12, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩
+  have missing : 13 ∈ ([0, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat) :=
+    (deps ⟨14, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq]) rfl
-      ⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
+      ⟨13, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq])).mpr
       (show _ ∈ ImageDependencies (lcbPath sampleProfile.target) (.imageValidated .conditionalStack testEvidence)
         by decide)
-  exact (by decide : 11 ∉ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat)) missing
+  exact (by decide : 13 ∉ ([0, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat)) missing
 
 private def substitutedBinary : ByteArray := "different executable".toUTF8
 
@@ -621,7 +621,7 @@ example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
 /-- Unchanged published bytes replay. -/
 example : DriverAttestedReplay testExecutionPolicy testNative answerImage answerImage := by
   with_unfolding_all
-    exact ⟨testAnchor, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl,
+    exact ⟨testAnchor, ⟨rfl, ⟨0, rfl, rfl⟩, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl,
       fun env _ => (instantRefines _ _ (answerImage, env) (answerImage, env) rfl).1,
       fun env _ => ⟨(instantRefines _ _ (answerImage, env) (answerImage, env) rfl).2, id⟩⟩⟩
 
@@ -654,7 +654,7 @@ example : changedByNote.decode notedImage = changedByNote.decode answerImage ∧
     ¬ DriverAttestedReplay testExecutionPolicy (noteModels changedByNote) answerImage notedImage := by
   refine ⟨rfl, ?_⟩
   intro replay
-  have ready : RunReady (noteModels changedByNote) notedImage () := ⟨⟨trivial, trivial⟩, trivial, trivial⟩
+  have ready : RunReady (noteModels changedByNote) notedImage () := ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩
   have refines := (replay.2.maximal () ready).1
   have observed : changedByNote.process.observes (notedImage, ()) (.returned 1 ByteArray.empty) :=
     instantObserves _ _
@@ -675,12 +675,22 @@ private def unchangedByNote : TargetReference Unit sampleProfile.target :=
 
 /-- With a process that ignores the inserted bytes, the same insertion replays. -/
 example : DriverAttestedReplay testExecutionPolicy (noteModels unchangedByNote) answerImage notedImage := by
-  refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, ?_, ?_⟩⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, ⟨0, rfl, rfl⟩, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, ?_, ?_⟩⟩
   · intro env _
     exact (instantRefines _ _ (answerImage, env) (notedImage, env) rfl).1
   · intro env _
     exact ⟨(instantRefines _ _ (answerImage, env) (notedImage, env) rfl).2,
       fun _ => ⟨_, instantObserves _ (notedImage, env)⟩⟩
+
+/-- **An absent demand refuses replay**: the replaying insertion above, with the reference changed
+only in having no stack demand for either image, is refused, although its readiness and behavior
+fields would then hold vacuously (no launch is ready without a demand). -/
+example : ¬ DriverAttestedReplay testExecutionPolicy
+    (noteModels { unchangedByNote with stackDemand := fun _ => none }) answerImage notedImage ∧
+    ∀ image env, ¬ LaunchReady (noteModels { unchangedByNote with stackDemand := fun _ => none })
+      image env :=
+  ⟨fun ⟨_, preserved⟩ => (by obtain ⟨_, absent, _⟩ := preserved.demand; cases absent),
+   fun _ _ ⟨_, absent, _⟩ => nomatch absent⟩
 
 private def linkedOnlyPolicy : ExecutionPolicy Unit :=
   { testExecutionPolicy with launchAdmitted := fun _ bytes _ => bytes = answerImage }
@@ -692,11 +702,12 @@ private def linkedOnlyModels : NativeModels Unit sampleProfile changedByNote :=
 example : RunReady linkedOnlyModels answerImage () ∧
     ¬ DriverAttestedReplay linkedOnlyPolicy linkedOnlyModels answerImage notedImage := by
   have linkedReady : RunReady linkedOnlyModels answerImage () :=
-    ⟨⟨trivial, rfl⟩, trivial, trivial⟩
+    ⟨⟨0, rfl, trivial, rfl⟩, trivial, trivial⟩
   refine ⟨linkedReady, ?_⟩
   intro replay
   have finalReady := (replay.2.runReady ()).mp linkedReady
-  exact (by decide : notedImage ≠ answerImage) finalReady.1.2
+  obtain ⟨⟨_, _, _, admitted⟩, _⟩ := finalReady
+  exact (by decide : notedImage ≠ answerImage) admitted
 
 private def unestablishedStackPolicy : ExecutionPolicy Unit :=
   { linkedOnlyPolicy with stackAdequate := fun _ _ _ _ => False }
@@ -713,7 +724,7 @@ example :
     (∀ image env, ¬ RunReady unestablishedStackModels image env) ∧
     ¬ DriverAttestedReplay unestablishedStackPolicy unestablishedStackModels answerImage notedImage := by
   have refuses : notedImage ≠ answerImage := by decide
-  refine ⟨rfl, refuses, fun _ _ ready => ready.1, fun _ _ ready => ready.1.1, ?_⟩
+  refine ⟨rfl, refuses, fun _ _ ⟨_, _, never, _⟩ => never, fun _ _ ⟨⟨_, _, never, _⟩, _⟩ => never, ?_⟩
   intro replay
   exact refuses ((replay.2.admission ()).mp rfl)
 

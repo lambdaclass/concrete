@@ -323,9 +323,10 @@ def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans 
 
 
 /-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
-verdict lines only when every backend is accepted. -/
-def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy) :
-    ExceptT Refusal IO (Option String) := do
+verdict lines only when every backend is accepted. `onLoad` is told the loaded input, as
+`Driver.selectBuild` states. -/
+def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy)
+    (onLoad : Stages.Input → IO Unit) : ExceptT Refusal IO (Option String) := do
   let entries ← toolIO s!"list {dir}" do
     return (← dir.readDir).toList.map (·.fileName)
   let backends := ["llvm", "lcb"].filter fun backend => entries.contains s!"{backend}.receipt"
@@ -335,7 +336,7 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
     | _ => none
   if backends.isEmpty then
     return some s!"{dir} holds no receipt"
-  let selection ← selectBuild source kind (pure target)
+  let selection ← selectBuild source kind (pure target) onLoad
   let plans ← liftExcept (selectionPlans selection policy dir)
   let expected := (artifactNames plans).toList
   unless expected.mergeSort == entries.mergeSort do

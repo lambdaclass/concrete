@@ -139,7 +139,7 @@ theorem call_write_buf {s : State} {fd buf count : Nat} (hc : call s = some (.wr
 
 /-! ## The launch premise and every execution under it -/
 
-/-- **Launch premise `StderrReady`**, catalogued as `P_stderr_exit` (`Concrete/PremiseCatalog.lean`).
+/-- **Launch premise `StderrReady`**, stated in the premise catalog (`Concrete/PremiseCatalog.lean`).
 This documentation is the one statement of the premise. Other text cites it through a pointer
 sentence, which `scripts/checks/doc_links.sh` enforces for Markdown and Lean module headers.
 

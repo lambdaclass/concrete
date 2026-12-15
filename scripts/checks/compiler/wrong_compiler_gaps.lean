@@ -81,7 +81,8 @@ theorem budgetCut_not_decided :
 Today this holds by the definition of `Trace.inventory`, and nothing states it: a change to the
 definition is caught only by two checks of the dual-route harness on the CLI's published files,
 `sha256sum -c` of the inventory and `native_trace_check.lean`'s comparison of each trace record's
-ordered output digests with the inventory's rows. It says nothing about the
+ordered output digests with the inventory's rows (which it also compares with the plan's roots and
+the files on disk). It says nothing about the
 bytes on disk, which `verifyRetained` checks at run time under `P_build_orchestration` until
 7d.4's offline replay checker (`concrete verify`) re-derives the trace.
 

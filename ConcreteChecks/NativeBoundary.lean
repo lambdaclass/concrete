@@ -81,6 +81,7 @@ structure TargetReferenceSpec (Env : Type) (_target : Concrete.Backend.LCB.Targe
   Image : Type
   decode : ByteArray → Option Image
   machine : Semantics (Option Image × Env)
+  stackDemand : ByteArray → Option Nat
 
 /-- `ImageTheorem.TargetReference.decodedProcess`. -/
 def decodedProcessSpec {Env : Type} {target : Concrete.Backend.LCB.Target}
@@ -109,10 +110,12 @@ def processSpec {Env : Type} {profile : Profile} {platform : TargetReference Env
     (_n : NativeModels Env profile platform) : Semantics (ByteArray × Env) :=
   platform.process
 
-/-- `ImageTheorem.LaunchReady`: adequate stack at the profile's byte bound and launch admission. -/
+/-- `ImageTheorem.LaunchReady`: the image has a stack demand, the launch provides it, and the
+launch is admitted. -/
 def launchReadySpec {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (image : ByteArray) (env : Env) : Prop :=
-  n.stackAdequate image env profile.maxImageStackBytes ∧ n.launchAdmitted image env
+  ∃ stack, platform.stackDemand image = some stack ∧
+    (n.stackAdequate image env stack ∧ n.launchAdmitted image env)
 
 /-- `ImageTheorem.RunReady`: the launch conditions, OS liveness and stderr and exit progress. -/
 def runReadySpec {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
@@ -132,8 +135,7 @@ structure ImagePremisesSpec {Env : Type} {profile : Profile}
   decodedLiveness : ∀ env, runReadySpec n image env →
     (∃ o, (decodedProcessSpec platform).observes (image, env) o) →
     ∃ o, (processSpec n).observes (image, env) o
-  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
-    n.launchAdmitted image env → Refines n.linked n.loaded image (image, env)
+  loader : ∀ env, launchReadySpec n image env → Refines n.linked n.loaded image (image, env)
   runtimeSafety : ∀ env, launchReadySpec n image env →
     PrefixSafety n.loaded n.runtime (image, env) (image, env)
   trapRenderingSafety : ∀ env, launchReadySpec n image env →

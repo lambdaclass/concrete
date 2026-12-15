@@ -12,7 +12,7 @@ private def requiredEnv (name : String) : IO String := do
 private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal IO Unit := do
   let readTarget := toolIO "select the native target" do
     IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
-  let checked ← selectBuild source none (Target.lcb <$> readTarget)
+  let checked ← selectBuild source none (Target.lcb <$> readTarget) (fun _ => pure ())
   let target ← readTarget
   let unchecked (backend : Interfaces.BackendKind) :=
     (Driver.run (production (productionProfile backend checked.target checked.ssaWork))
@@ -23,9 +23,7 @@ private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal I
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let policy ← toolIO "load the native tool policy" do
-    let path ← requiredEnv "CONCRETE_NATIVE_POLICY"
-    discard (IO.ofExcept (storeRoot path))
-    let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
+    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
     verifyFiles policy
     return policy
   Native.buildInto policy dir

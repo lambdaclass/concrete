@@ -31,6 +31,19 @@ theorem ConcreteChecks.except_ok_of_isSome {ε : Type u} {α : Type v} {x : Exce
   | ok _ => rfl
 
 universe u v in
+/-- Extract an `.ok` witness from an `isSome` proof on an optional `Except` (an engine that may
+stop, then succeeds or refuses). -/
+theorem ConcreteChecks.option_ok_of_isSome {ε : Type u} {α : Type v} {x : Option (Except ε α)}
+    (h : (x.bind (·.toOption)).isSome = true) :
+    x = some (.ok ((x.bind (·.toOption)).get h)) := by
+  cases x with
+  | none => cases h
+  | some result =>
+    cases result with
+    | error _ => cases h
+    | ok _ => rfl
+
+universe u v in
 /-- From one closed evaluation `o.map f = some b`: `o` is `some`. A control that needs several
 facts about one producer run states them as `f` and evaluates the run once, instead of once per
 fact. -/

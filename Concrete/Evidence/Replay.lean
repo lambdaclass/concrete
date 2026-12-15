@@ -85,7 +85,7 @@ structure Environment where
 
 /-- The replay context is the environment: its compiler and specification digests are the
 identity of the library the kernel checks in, and its replay commands and execution-trust list are
-the ones the verifier handed the term (`P_replay_identity`, a premise of the replay environment). -/
+the ones the verifier handed the term (a catalog premise of the replay environment). -/
 def IdentityOf (ctx : ReplayContext) (env : Environment) : Prop :=
   Digest.sha .compiler ctx.compiler = some env.compiler ∧ Digest.sha .spec ctx.spec = some env.spec ∧
   ctx.commands = env.commands ∧ ctx.executionTrust = env.executionTrust

@@ -241,6 +241,14 @@ theorem lcbPlan_ok {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
       · cases assembled
       · next h => cases assembled; cases planned; exact ⟨_, h, rfl⟩
 
+/-- **The LCB plan pins the LCB handoff roles, in order**: the body assembler, the runtime
+lowering, the runtime assembler and the linker (the list `Certificate.lcbRoles` names). -/
+theorem lcbPlan_roles {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile} {plan : Plan} (planned : lcbPlan p cwd output = .ok plan) :
+    plan.pins.map (·.role) = [.bodyAssembler, .runtimeLowering, .runtimeAssembler, .linker] := by
+  obtain ⟨_, _, rfl⟩ := lcbPlan_ok planned
+  rfl
+
 /-- A produced LLVM plan ends with the link of the full platform input sequence. -/
 theorem llvmPlan_linkInputs {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
     {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :

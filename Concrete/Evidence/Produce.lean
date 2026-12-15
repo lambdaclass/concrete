@@ -90,18 +90,22 @@ theorem ssaGraph_admitted (fields : SSAFields) : SSAPassAdmitted fields (ssaGrap
     subst member
     exact ⟨rfl, rfl, rfl⟩
 
-/-- A driver-attested receipt graph has no SSA-pass node, so it is admitted against every run's
-fields. -/
-theorem graphOf_admitted (fields : SSAFields) (base : Nat) (premises : List ExternalPremise) :
-    SSAPassAdmitted fields (graphOf base premises .driverAttested) := by
+/-- A receipt graph whose final evidence is not an SSA-pass payload (a driver-attested image, or
+one kernel-checked by an image evidence digest) has no SSA-pass node, so it is admitted against
+every run's fields. -/
+theorem graphOf_admitted (fields : SSAFields) (base : Nat) (premises : List ExternalPremise)
+    {final : EdgeEvidence} (notSSA : final.isSSAPass = false) :
+    SSAPassAdmitted fields (graphOf base premises final) := by
   intro node member ssa
   unfold graphOf at member
-  rcases List.mem_append.mp member with inPremises | final
+  rcases List.mem_append.mp member with inPremises | last
   · obtain ⟨⟨p, k⟩, -, rfl⟩ := List.mem_map.mp inPremises
     rcases ssa with h | h <;> cases h
-  · rw [List.mem_singleton] at final
-    subst final
-    rcases ssa with h | h <;> cases h
+  · rw [List.mem_singleton] at last
+    subst last
+    rcases ssa with h | h
+    · cases h
+    · exact absurd (notSSA.symm.trans h) Bool.false_ne_true
 
 /-- The graph of a driver-attested image passes the graph checks on every lowering path, after the
 certificate graph of a run with any fields. -/
@@ -180,7 +184,7 @@ theorem receiptOf_attested {env : Environment} {executable : Digest .executable}
   · have := graph_checks fields c.loweringPath
     rw [← recorded] at this
     exact this
-  · refine ⟨?_, graphOf_admitted fields _ _⟩
+  · refine ⟨?_, graphOf_admitted fields _ _ rfl⟩
     change SSAPassAdmitted fields c.evidenceGraph
     rw [recorded]
     exact ssaGraph_admitted fields

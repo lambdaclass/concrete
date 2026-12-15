@@ -1,0 +1,111 @@
+import Concrete.Premises
+import Concrete.Native.Build
+import Concrete.Native.VerifyCommand
+
+/-!
+# The development CLI's commands
+
+`run` is the whole development CLI (`Main.lean`) except the publication step, which it takes as a
+parameter: `Main.lean` passes `Native.buildInto`, and the publication qualification entry point
+(`scripts/checks/compiler/publication_control.lean`) passes `Native.buildIntoControlled`. Both entry points therefore
+select, build and verify a program by the same code and differ only in the qualification barrier.
+The publication step records receipts against the development replay environment
+(`Native.Library.environment`). `concrete verify` (`Native.VerifyCommand.verify`) exists in this CLI
+only.
+-/
+
+open System
+
+namespace Concrete.Native.DevCli
+
+open Concrete Concrete.Driver Concrete.NativePolicy
+
+/-- The publication step: publish a selection built with a verified policy into a directory,
+recording its receipts against a replay environment. -/
+abbrev Publish := Policy → FilePath → Selection → Evidence.Replay.Environment → ExceptT Refusal IO Unit
+
+def usage : String :=
+  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
+    "concrete verify OUTPUT-DIRECTORY SOURCE.con | concrete facts | concrete help"
+
+private def requiredEnv (name : String) : IO String := do
+  let some value ← IO.getEnv name
+    | throw (IO.userError s!"{name} is missing; run concrete in the Nix development shell")
+  return value
+
+/-- Report a refusal, rendered against the source `build` read, if it read one. -/
+private def report (source : Option ConcreteSpec.StageInterface.Source) (refusal : Refusal) :
+    IO UInt32 := do
+  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn source).push '\n')).run with
+  | .ok () => return refusal.exitCode
+  | .error outputFailure => return outputFailure.exitCode
+
+private def detectTarget : ExceptT Refusal IO Target :=
+  toolIO "detect native target" do
+    IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
+
+private def loadPolicy (target : Target) : ExceptT Refusal IO Policy :=
+  toolIO "load the development native tool policy" do
+    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
+    verifyFiles policy
+    return policy
+
+private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+    (source dir : FilePath) (backend : Option String) : ExceptT Refusal IO Unit := do
+  let kind : Option Interfaces.BackendKind := backend.bind fun
+    | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
+  let selectedTarget ← IO.mkRef none
+  let selection ← selectBuild source kind
+    (do
+      let target ← detectTarget
+      selectedTarget.set (some target)
+      return target.lcb)
+    (fun input => read.set (some input.stageSource))
+  let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
+  let policy ← loadPolicy target
+  publish policy dir selection (← Native.Library.environment)
+
+/-- `concrete verify DIR SOURCE` at the development shell's target and tool policy: the refusal, if
+the verifier refuses the publication. -/
+private def verify (read : IO.Ref (Option ConcreteSpec.StageInterface.Source)) (dir source : FilePath) :
+    ExceptT Refusal IO (Option String) := do
+  let target ← detectTarget
+  Native.VerifyCommand.verify dir source target.lcb (← loadPolicy target)
+    (fun input => read.set (some input.stageSource))
+
+/-- Run `concrete verify`: exit 0 when every backend passes both layers of
+`Native.VerifyCommand.verify` (the kernel's check of its declaration and the compiled reproduction),
+1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
+code otherwise. -/
+private def verifyMain (dir source : FilePath) : IO UInt32 := do
+  let read ← IO.mkRef none
+  let result ← try (verify read dir source).run catch e => pure (.error (.internal (toString e)))
+  match result with
+  | .ok none => return 0
+  | .ok (some refused) =>
+    match ← (writeOutput "stderr" IO.getStderr s!"verify refused: {refused}\n").run with
+    | .ok () => return 1
+    | .error outputFailure => return outputFailure.exitCode
+  | .error e => report (← read.get) e
+
+/-- The development CLI with `publish` as its publication step. -/
+def run (publish : Publish) (args : List String) : IO UInt32 := do
+  if let ["verify", dir, source] := args then
+    return ← verifyMain dir source
+  let read ← IO.mkRef none
+  let result ← try
+    match args with
+      | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run
+      | ["facts"] =>
+        (writeOutput "stdout" IO.getStdout ("\n".intercalate Premises.trustedBaseLines ++ "\n")).run
+      | ["build", source, "-o", dir] => (build publish read source dir none).run
+      | ["build", source, "-o", dir, "--backend", backend] =>
+        if backend == "llvm" || backend == "lcb" then (build publish read source dir (some backend)).run
+        else pure (.error (.usageError usage))
+      | _ => pure (.error (.usageError usage))
+  catch e => pure (.error (.internal (toString e)))
+  match result with
+  | .ok () => return 0
+  | .error e => report (← read.get) e
+
+end Concrete.Native.DevCli

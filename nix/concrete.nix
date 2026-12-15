@@ -26,6 +26,10 @@ let
     def packageVersion : String := "${version}"
   '';
   platform = import ./policy-platform.nix { inherit pkgs; };
+  # Appended to an executable's section of the package's Lake configuration.
+  staticLink = lib.optionalString linux ''
+    moreLinkArgs = ["-static-pie", "-L${pkgs.glibc.static}/lib"]
+  '';
   config = pkgs.writeText "concrete-package-lake.toml" (builtins.readFile ../lakefile.toml + ''
 
     [[lean_lib]]
@@ -58,13 +62,23 @@ let
     root = "PolicyControls"
     leanOptions = { autoImplicit = false }
 
+    [[lean_lib]]
+    name = "PackageCli"
+    leanOptions = { autoImplicit = false }
+
+    # Publication qualification only (nix/QualifyPolicy.lean), installed in the fixtures output and
+    # linked as the installed CLI is, so the control qualifies the same kind of executable.
+    [[lean_exe]]
+    name = "packaged-publication-control"
+    root = "PackagePublicationControl"
+    leanOptions = { autoImplicit = false }
+  '' + staticLink + ''
+
     [[lean_exe]]
     name = "packaged-concrete"
     root = "PackageMain"
     leanOptions = { autoImplicit = false }
-  '' + lib.optionalString linux ''
-    moreLinkArgs = ["-static-pie", "-L${pkgs.glibc.static}/lib"]
-  '');
+  '' + staticLink);
 in pkgs.llvmPackages_21.stdenv.mkDerivation {
   outputs = [ "out" "fixtures" ];
   pname = "concrete";
@@ -73,7 +87,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../vendor/deepmind-arm64 ../lakefile.toml ../lake-manifest.json
-      ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
+      ../lean-toolchain ./PackageMain.lean ./PackageCli.lean ./PackagePublicationControl.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
       ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean
       ../scripts/checks/compiler/spawn-audit
       ../tests/slice0/answer.con ../tests/slice0/trap.con

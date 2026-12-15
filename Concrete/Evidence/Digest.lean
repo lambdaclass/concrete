@@ -123,7 +123,8 @@ def Digest.sha (d : DigestDomain) (payload : ByteArray) : Option (Digest d) :=
 def Digest.Defined (d : DigestDomain) (payload : ByteArray) : Prop :=
   (Digest.sha d payload).isSome = true
 
-/-- Two distinct messages with the same SHA-256 value: what `P_digest_binding` assumes absent. -/
+/-- Two distinct messages with the same SHA-256 value; the catalog's digest-binding premise
+assumes there are none. -/
 def Sha256Collision : Prop :=
   ∃ m m' value, m ≠ m' ∧ Artifact.Sha256.hash m = some value ∧ Artifact.Sha256.hash m' = some value
 

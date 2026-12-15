@@ -89,7 +89,7 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
   IO.FS.writeFile (install / "share/concrete/tool-policy.json") raw
   let anchor ← sha256 raw.toUTF8
   IO.FS.writeFile "PolicyAnchor.lean"
-    s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := {repr anchor}\n"
+    (anchorModule target anchor)
 
 private def check (target : Target) (install root : FilePath) : IO Unit := do
   let policyFile := install / "share/concrete/tool-policy.json"

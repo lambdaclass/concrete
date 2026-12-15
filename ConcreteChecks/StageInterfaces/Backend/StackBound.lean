@@ -84,5 +84,5 @@ Controls covered:
      `imageBoundBytes = none`, `policyStatus = "notEstablished"`, `accepted = false`, and
      `rule = clauseRule` for every budget (`1`, `31`, `32`, `8388608`), while `lcbStackFact` keeps
      `internalBodyFrameBytes = some 32` separate without comparing against budget;
-   - `Concrete.Premises.stackBudgetStatus ∈ Concrete.Premises.trustedBaseLines`.
+   - `Concrete.Premises.stackBudgetStatus.render ∈ Concrete.Premises.trustedBaseLines`.
 -/

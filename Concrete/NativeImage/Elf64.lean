@@ -276,6 +276,10 @@ def aarch64Linux16k : Profile := ⟨183, 16384, 65536, 2 ^ 48⟩
 /-- An arm64 kernel with 64 KiB pages. -/
 def aarch64Linux64k : Profile := ⟨183, 65536, 65536, 2 ^ 48⟩
 
+/-- The arm64 profiles, 4, 16 and 64 KiB pages: the final-image checker accepts an image under all
+three, and the aarch64-linux reference decodes and admits launches under them. -/
+def arm64Profiles : List Profile := [aarch64Linux, aarch64Linux16k, aarch64Linux64k]
+
 /-! ## Program headers and segments -/
 
 /-- One 56-byte `Elf64_Phdr`, in the fields the reader uses (`p_paddr` is ignored). -/
@@ -1401,5 +1405,11 @@ theorem entry_fetch (ok : parse p bytes = .ok img) :
   exact ⟨s, hs, codeByte_file ok hs hx lo hi⟩
 
 end ImageLemmas
+
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Phdr.toSegment.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.executable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.writable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.readLE.eq_1
 
 end Concrete.NativeImage.Elf64

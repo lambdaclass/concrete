@@ -8,9 +8,9 @@ import Concrete.Native.Entry
 The typed native tool policy that the Nix package generates (`nix/GeneratePolicy.lean`) and
 anchors (`PolicyAnchor.lean`): the pinned clang, linker and inspection tools, the target platform's
 pinned link inputs and the store closure, each bound to its declared path, resolved path and
-SHA-256. The IO half (loading the anchored bytes, verifying files, starting processes) is
-`nix/NativePolicy.lean` for the package's policy tools and `Concrete.Native.Runner` for the build
-runner. A `Job` is one typed process invocation: executable identity, literal argv, complete
+SHA-256. The IO half is `Concrete.Native.Process` (loading the anchored bytes, `load`, for both
+CLIs, and starting processes), `nix/NativePolicy.lean` for the package's policy tools and
+`Concrete.Native.Runner` for the build runner. A `Job` is one typed process invocation: executable identity, literal argv, complete
 environment, working directory, ordered inputs and outputs (nix/README.md, "7d.2 runner contract").
 -/
 
@@ -131,6 +131,22 @@ def digestHex (digest : ByteArray) : String :=
 /-- The lowercase hexadecimal SHA-256 of `bytes`, with SHA-256's length bound. -/
 def hexDigest (bytes : ByteArray) : Option String :=
   (Artifact.Sha256.hashStreaming bytes).map digestHex
+
+/-- The anchor module the policy generator writes beside `tool-policy.json` (`PolicyAnchor.lean`):
+the policy's target and the SHA-256 of its exact bytes. The installed CLI compiles this module in
+(`nix/PackageCli.lean`); the development CLI reads it from the policy's store object
+(`loadFromStore`). One renderer serves the generator, the substitution controls and the parser. -/
+def anchorModule (target : Target) (digest : String) : String :=
+  s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := {repr digest}\n"
+
+/-- The digest an anchor module records for `target`: `text` must be exactly
+`anchorModule target digest` for a lowercase 64-digit hexadecimal `digest`. -/
+def anchorDigest (target : Target) (text : String) : Except String String := do
+  let head := s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := \""
+  require (text.startsWith head) s!"the policy anchor is not a {target.name} anchor"
+  let digest := ((text.drop head.length).take 64).toString
+  require (validDigest digest && text == anchorModule target digest) "malformed policy anchor"
+  return digest
 
 private def decodeIdentity (j : Json) : Except String Identity := do
   fields j ["path", "resolvedPath", "sha256"]

@@ -117,7 +117,7 @@ private theorem llvmStackFact_notEstablished (budget : Nat) :
 `Driver.llvmStackFact` report `status = "notEstablished"`, `imageBoundBytes = none`,
 `policyStatus = "notEstablished"`, `accepted = false`, and `rule = clauseRule` across all four
 budgets (never accepting or refusing on LCB's 32-byte `internalBodyFrameBytes` alone); and
-`Concrete.Premises.stackBudgetStatus` is published in `Concrete.Premises.trustedBaseLines`. -/
+`Concrete.Premises.stackBudgetStatus`, rendered (`Prose.render`), is published in `Concrete.Premises.trustedBaseLines`. -/
 theorem b2_manifest_and_notEstablished_facts :
     (Driver.Project.resolve (some manifest1)).toOption.map
       (fun r => Driver.imageStackBytesOf r.settings) = some 1 ∧
@@ -136,7 +136,7 @@ theorem b2_manifest_and_notEstablished_facts :
       fLlvm.status = "notEstablished" ∧ fLlvm.imageBoundBytes = none ∧
       fLlvm.internalBodyFrameBytes = none ∧ fLlvm.policyStatus = "notEstablished" ∧
       fLlvm.accepted = false ∧ fLlvm.rule = clauseRule) ∧
-    Concrete.Premises.stackBudgetStatus ∈ Concrete.Premises.trustedBaseLines := by
+    Concrete.Premises.stackBudgetStatus.render ∈ Concrete.Premises.trustedBaseLines := by
   have hDec1 : Driver.Project.decodeManifest manifest1 =
       .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 1, []⟩) := by cbv
   have hHash1 : (Driver.Project.ManifestIdentity.of? (some manifest1)).isSome = true := by

@@ -8,9 +8,9 @@ registry and the premise catalog, and never written by hand:
   end theorem with its Lean name, docstring, hypotheses and its own axioms; the image step with its handoff,
   premises and launch and run conditions; the trusted base in one list (the Lean kernel and which
   libraries each independent checker re-checks, the premise counts by trust class and the catalog
-  premises open between the end theorem and a running LCB image, toolchains and
-  the Nix seed, OS model fidelity, checkers not run); what is tested only; what is not covered;
-  and the open audit findings by id. Its first line names the appendix.
+  premises open between the end theorem and a running LCB image, among them P_isa and
+  P_process_fidelity (ISA and OS model fidelity), toolchains and the Nix seed, checkers not run);
+  what is tested only; what is not covered; and the open audit findings by id. Its first line names the appendix.
 - `docs/slice0/TRUST_REPORT_APPENDIX.txt`, the appendix: every claim with its docstring, hypotheses,
   the conditions inside its conclusion, the proposition fields of its arguments, its axioms and its
   full statement, pretty-printed from the elaborated type with the statement-layer definitions

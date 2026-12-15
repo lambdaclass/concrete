@@ -45,8 +45,8 @@ def main (args : List String) : IO Unit := do
     writePlatform platform launcher
     copy version "PackageVersion.lean"
     copy (FilePath.mk policy / "PolicyAnchor.lean") "PolicyAnchor.lean"
-    for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls", "PolicyHarness",
-        "RunnerControls"] do
+    for module in ["NativePolicy", "PackageCli", "PackageMain", "PackagePublicationControl",
+        "EmitPolicyFixtures", "PolicyControls", "PolicyHarness", "RunnerControls"] do
       copy (FilePath.mk "nix" / (module ++ ".lean")) (module ++ ".lean")
     let lcbRoot := FilePath.mk lcb
     for path in ← lcbRoot.walkDir do
@@ -58,12 +58,18 @@ def main (args : List String) : IO Unit := do
     run "lake" #["-d", "scripts/checks/compiler/spawn-audit", "--no-cache", "--fail-fast",
       "build", "audit-spawn"] env
     run ".lake/spawn-audit/bin/audit-spawn" (#["build", "packaged-concrete",
-      "--packages=" ++ overrides, "emit-policy-fixtures", "policy-controls", "runner-controls"]) env
+      "--packages=" ++ overrides, "emit-policy-fixtures", "policy-controls", "runner-controls",
+      "packaged-publication-control"]) env
     checkPackageSpawn env glibcStatic
     copy ".lake/build/bin/packaged-concrete.audit.sha256"
       (FilePath.mk fixtures / "packaged-concrete.audit.sha256")
     installExecutable ".lake/build/bin/packaged-concrete" (FilePath.mk out / "bin/concrete")
     copy (FilePath.mk policy / "tool-policy.json") (FilePath.mk out / "share/concrete/tool-policy.json")
+    -- The publication qualification entry point, laid out like the installation so it loads the
+    -- same anchored policy; outside `out`, so `concrete` is the only installed CLI.
+    let control := FilePath.mk fixtures / "publication-control"
+    installExecutable ".lake/build/bin/packaged-publication-control" (control / "bin/concrete-publication-control")
+    copy (FilePath.mk policy / "tool-policy.json") (control / "share/concrete/tool-policy.json")
     let root ← IO.currentDir
     for label in ["first", "second"] do
       let work := root / "fixture-work" / label

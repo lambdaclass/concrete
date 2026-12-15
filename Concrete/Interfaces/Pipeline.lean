@@ -1159,7 +1159,9 @@ private def LCBInput.validateJobs (output : LCBInput profile) :
   LeanCompilerBackend.Verified.validateJob (Backend.LCBJob.lcbFunctionJob output.body)
   output.additionalJobs.forM fun pair => LeanCompilerBackend.Verified.validateJob pair.2
 
-/-- The hosted LCB word reserves 0 through 255 for ordinary exits. -/
+/-- The hosted result word reserves 0 through 255 for ordinary exits, so at most `2 ^ 32 - 256` trap
+sites have distinct words. Both backends use this bound (`emitGuarded`): LCB's word and LLVM's
+`i32` launcher word encode trap slot `s` as `256 + s`. -/
 def LCBInput.trapCapacity : Nat := 2 ^ 32 - 256
 
 def LCBInput.trapCapacityRefusal (sites : Nat) : ResourceRefusal :=
@@ -1171,13 +1173,16 @@ On `.lcb`, enforces in exact order:
 2. single-job linking boundary (`BIR.requiresLCBLinking`);
 3. frozen backend policy (`firstUnsupported`);
 4. emitter execution and keyed LCB job validation (`validateJobs`).
-On `.llvm`, enforces `firstUnsupported` before running the emitter. -/
+On `.llvm`, enforces the same trap capacity, then `firstUnsupported`, before running the emitter
+(audit 2026-12-11, B1: above the capacity the LLVM trap words wrap modulo `2 ^ 32`). -/
 def emitGuarded {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
     {profile : Profile} →
     (BIR lang profile → Except StageFailure (BackendOutput profile)) →
     BIR lang profile → Except StageFailure (BackendOutput profile)
   | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
-    match firstUnsupported (language := language) bir with
+    if LCBInput.trapCapacity < bir.sites.size then
+      .error (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
+    else match firstUnsupported (language := language) bir with
     | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => emitFn bir
   | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
@@ -1215,8 +1220,11 @@ def PassFunctions.emitEntry :
         firstUnsupported (language := language) bir = none ∧
         LLVMMetadataMatches bir output
       refusal := fun bir failure =>
-        ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause
+        (LCBInput.trapCapacity < bir.sites.size ∧
+          failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
+        (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+          ∃ cause, firstUnsupported (language := language) bir = some cause ∧
+            failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)
       trust := P_print (language := language) }
   | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit

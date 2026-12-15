@@ -247,4 +247,8 @@ theorem maxRwCount_wf {p : Elf64.Profile} (wf : p.WellFormed) :
     maxRwCount p.pageSize = 2 ^ 31 - p.pageSize := by
   rcases wf.pageSize with h | h | h <;> rw [h] <;> decide
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Syscall.WriteOutcome.count.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Syscall.WriteOutcome.count.eq_2
+
 end Concrete.NativeImage.Syscall
