@@ -258,7 +258,7 @@ already handles, and what the host has to handle.
   deleted; prune `~/.cache/concrete-ext` now and then. The resolved elan path and version
   identify isolated homes and Lake tool trees on hosted and persistent runners.
   Switching between Nix and upstream elan, or changing its Nix store path, selects fresh trees.
-  All build recipes, including the nanoda stack patch, live in `lake_tool.sh`; its content
+  All build recipes live in `lake_tool.sh`; its content
   hash also keys every tool tree. CI additionally keys the archive on both flake files.
 - **Processes.** The runner kills a job's process tree when the job ends. A gate that leaves a
   daemon behind would survive on a persistent runner. That is one more reason to prefer ephemeral

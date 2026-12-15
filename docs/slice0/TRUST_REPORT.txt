@@ -27,8 +27,8 @@ TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
   (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence (every landing);
   con-leche and nanoda: Concrete (merge queue and main, not PRs); x86-64 and aarch64: leanchecker,
-  lean4lean, con-leche, nanoda, comparator: `Concrete.FinalRoots` (main pushes, matching PRs; gates
-  no landing); nothing re-checks ConcreteChecks.
+  lean4lean, con-leche, nanoda, comparator, kefir, nano-lean, Tenet: `Concrete.FinalRoots` (main
+  pushes, matching PRs; gates no landing); nothing re-checks ConcreteChecks.
 - 29 catalog premises (9 implementation, 8 toolchain, 12 environment); 23 open from the end theorem
   to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
   P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,

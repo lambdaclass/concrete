@@ -1,0 +1,6 @@
+description: |
+  The `Init.Prelude` module export.
+leanfile: tests/init_prelude_module.lean
+outcome: accept
+compare-perf: true
+timeout: 40

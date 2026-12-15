@@ -3,9 +3,15 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The Rust toolchains the root checkers name (nix/checkers.nix): the official release
+    # binaries, pinned by flake.lock. Nothing else uses it.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [
         "x86_64-linux"
@@ -62,12 +68,21 @@
             lean = leanFor pkgs;
             inherit (native) policy;
           };
-        in { inherit native concrete; });
+        in { inherit pkgs native concrete; });
     in {
       packages = nixpkgs.lib.mapAttrs (_: release: {
         inherit (release) concrete;
         default = release.concrete;
         native-tool-policy = release.native.policy;
+      } // nixpkgs.lib.optionalAttrs release.pkgs.stdenv.isLinux {
+        # FrankenLean (nix/checkers.nix), built and kept out of the rootcheck shell: it reads only
+        # `.olean` files of Lean v4.36.0 and refuses the roots' v4.35.0 ones at their header, and it
+        # reads no lean4export stream, so it can check neither the roots nor the arena's tests.
+        franken-lean = (import ./nix/checkers.nix {
+          inherit (release) pkgs;
+          lean = leanFor release.pkgs;
+          rustBin = rust-overlay.lib.mkRustBin { } release.pkgs;
+        }).franken-lean;
       }) releases;
       apps = nixpkgs.lib.mapAttrs (_: release:
         let app = {
@@ -191,18 +206,28 @@
 
           # `nix develop .#provers` — adds the independent second kernels.
         } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-          # `nix develop .#rootcheck` — the five checkers of slice 0's final roots (R-0762,
+          # `nix develop .#rootcheck` — the eight checkers of slice 0's final roots (R-0762,
           # scripts/proofs/final_roots.lean): leanchecker and `lake comparator` from the pinned
-          # release, lean4lean, con-leche and nanoda from nix/checkers.nix, bubblewrap for the
-          # comparator's sandbox and GNU time for each run's peak RSS. Linux only: the comparator
-          # sandboxes with Linux namespaces.
+          # release, lean4lean, con-leche, nanoda, kefir, nano-lean and Tenet from
+          # nix/checkers.nix, the Lean Kernel Arena's tests at the pinned release (nix/arena.nix),
+          # bubblewrap for the comparator's sandbox and GNU time for each run's peak RSS. Linux
+          # only: the comparator sandboxes with Linux namespaces.
           rootcheck =
-            let checkers = import ./nix/checkers.nix { inherit pkgs; lean = leanRelease; };
+            let
+              checkers = import ./nix/checkers.nix {
+                inherit pkgs;
+                lean = leanRelease;
+                rustBin = rust-overlay.lib.mkRustBin { } pkgs;
+              };
             in pkgs.mkShell ({
               packages = [ leanRelease ] ++ gatesUserland;
               CONCRETE_LEAN4LEAN = "${checkers.lean4lean}";
               CONCRETE_CONLECHE = "${checkers.con-leche}";
               CONCRETE_NANODA = "${checkers.nanoda}";
+              CONCRETE_KEFIR = "${checkers.kefir}";
+              CONCRETE_NANOLEAN = "${checkers.nano-lean}";
+              CONCRETE_TENET = "${checkers.tenet}";
+              CONCRETE_ARENA = "${import ./nix/arena.nix { inherit pkgs; lean = leanRelease; }}";
               COMPARATOR_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
               CONCRETE_GNU_TIME = "${pkgs.time}/bin/time";
             } // gatesMarker);

@@ -1,0 +1,21 @@
+description: |
+  The declaration to check compares
+
+      ldepth (perfect #n leaf)      and      ldepth2 (perfect #n leaf)
+
+  where `perfect #n leaf` builds the perfect binary tree of depth n in n steps
+  that each duplicate the tree so far, and `ldepth` and `ldepth2` both return
+  the length of the leftmost path.
+
+  The head constants differ, so both sides are evaluated, and neither traversal
+  looks beyond the leftmost path: `ldepth` walks n nodes for Θ(n), `ldepth2`
+  folds n additions over growing numerals for Θ(n²). The test asks whether a
+  checker consumes the tree through its representation, for **Θ(n²)**, or
+  expands it into the **2ⁿ** nodes of its normal form.
+
+  N=1000 in the Lean source. From Courant and Leroy, POPL 2026, §10.
+leanfile: tests/perf/shared-subterm.lean
+export-decls: ["kernel_shared_subterm"]
+outcome: accept
+compare-perf: true
+timeout: 40

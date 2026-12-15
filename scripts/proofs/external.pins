@@ -9,14 +9,18 @@ LEAN4EXPORT_REV=5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe
 # 3 declined; completeness 131 right, 0 wrong, 6 declined). Built with its own lean-toolchain
 # (v4.35.0, which carries the lean4#15288 thread-sharing fix); con-leche does not build with Lean
 # 4.34.1 at any of these revisions. The gate runs it with --jobs=1.
-# con-leche and nanoda revisions are unchanged from the frozen legacy pins;
+# con-leche's revision is unchanged from the frozen legacy pins; nanoda's moved to the arena's (below);
 # lean4export advanced to v4.35.0 to match the project’s olean format.
 CONLECHE_TOOLCHAIN=leanprover/lean4:v4.35.0
 CONLECHE_URL=https://github.com/leanprover/con-leche
 CONLECHE_REV=ae1f31983ecd085c6140d0f8d433f23ee7eab72b
-# nanoda 998e0a8 (2026-10-23; was e0d76f5): an independent Lean checker in Rust (no shared code with
-# Lean or con-leche), at the revision behind the Arena's published results (lean-kernel-arena@c534bac6:
-# soundness 72 right, 0 wrong, 0 declined; completeness 135 right, 0 wrong, 2 declined). Built with
-# cargo; the thread stack is raised from 16 MiB to 256 MiB exactly as the arena patches it.
+# nanoda 7aa17cf (2026-11-30; was 998e0a8 on 2026-10-21, e0d76f5 before): an independent Lean
+# checker in Rust (no shared code with Lean or con-leche), at the revision the Lean Kernel Arena runs
+# (lean-kernel-arena@96f60f6 checkers/nanoda.yaml), with the fix for nested-inductive name capture
+# (a815a6a, merged in 7aa17cf) and the u32 height and wider decline of 904e7bc. 998e0a8 accepted
+# six tests the arena prescribes reject for; 7aa17cf rejects all six (scripts/proofs/final_roots.lean,
+# Q, at 2e7d4b4). Built with
+# cargo; its thread stack is a configuration setting since 79c9abe, which every run sets to 256 MiB
+# (`stack_size_bytes`) as the arena's configuration does.
 NANODA_URL=https://github.com/ammkrn/nanoda_lib
-NANODA_REV=998e0a84e4c1572ca279ff05007af6ec6639405a
+NANODA_REV=7aa17cf6d5aca6a298db935f5a317076db2d1e25
