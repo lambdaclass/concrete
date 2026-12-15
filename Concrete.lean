@@ -113,6 +113,7 @@ import Concrete.NativeImage.Arm64Claim
 import Concrete.NativeImage.LaunchWitness
 import Concrete.NativeImage.ImageReplay
 import Concrete.NativeImage.Receipt
+import Concrete.NativeImage.ImageBackend
 import Concrete.NativeImage.CertificateText
 import Concrete.NativeImage.CertificateFile
 import Concrete.Evidence.Wire

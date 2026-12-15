@@ -15,9 +15,10 @@ trace (`<backend>.trace`) and the runtime premise receipt alongside the roots an
 for each image, its detached certificate (`<backend>.cert`) or the note of why it has none
 (`<backend>.cert-refused`: the target is not aarch64-linux, or the reason the certificate's writer
 refuses; `certificateRecords`). The certificate's writer is given the build's published
-`sha256sum` inventory and derives the image's backend from it; `inventory_lists`: that inventory
-lists every file of the run named as a backend's image under the SHA-256 the certificate's verifier
-computes. `prepared_names_safe`: every name publication expects is safe and distinct.
+`sha256sum` inventory, which must name for the image the backend the image's code shows;
+`inventory_lists`: for every file of the run named as a backend's image whose SHA-256 the
+certificate's verifier computes (`CertificateFile.listedDigest` gives some digest: the file is
+within SHA-256's length bound), that inventory lists the file under that name with that digest. `prepared_names_safe`: every name publication expects is safe and distinct.
 
 Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
@@ -219,8 +220,8 @@ def certificateNote (reason : String) : ByteArray := s!"no certificate: {reason}
 /-- **The detached certificate of a built image** (R-0754 milestone 3 part C), and whether it was
 issued: on aarch64-linux, the text `NativeImage.CertificateFile.issue` writes for the image
 (`<backend>.exe`) with the loaded source, the project's manifest identity and the bytes of the
-build's published inventory (`AcceptedBuild.inventory`), from which the writer derives the backend
-(`CertificateFile.listedBackend`; the inventory lists the image, `inventory_lists`); otherwise the
+build's published inventory (`AcceptedBuild.inventory`), which must name the backend the image's
+code shows (`CertificateFile.bindingOf`); otherwise the
 note of why there is none: the target is not one the checker supports, or the reason `issue`
 refuses. -/
 def certificateRecord (selection : Selection) (build : AcceptedBuild) : Bool × ByteArray :=
@@ -234,9 +235,10 @@ def certificateRecord (selection : Selection) (build : AcceptedBuild) : Bool × 
       | .ok text => (true, ⟨text.toArray⟩)
       | .error refusal => (false, certificateNote refusal.render)
 
-/-- **The published inventory lists every file of the build under its name**: for a file of the
-build's run named as a backend's image (`CertificateFile.imageName`), the inventory's bytes list
-the line of the file's SHA-256 (`CertificateFile.listedDigest`, the digest the verifier computes)
+/-- **The published inventory lists a backend's image under its name**: for a file of the build's
+run named as a backend's image (`CertificateFile.imageName`) whose SHA-256 is `d`
+(`CertificateFile.listedDigest`, the digest the verifier computes; `none` for a file outside
+SHA-256's length bound, of which this says nothing), the inventory's bytes list the line of `d`
 under that name, the line `CertificateFile.listedBackend` looks for. -/
 theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : ByteArray}
     {backend : Interfaces.BackendKind} (mem : (path, bytes) ∈ build.trace.files build.plan)

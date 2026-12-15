@@ -14,7 +14,8 @@ edited), or that output with one line edited, and every verdict is the verifier'
 inventory is the publication's line for the image under a backend's image name
 (`inventoryFor`: `NativePolicy.inventoryLine` of the image's SHA-256, the line the inventory
 `concrete build` publishes lists, `Native.inventory_lists`); the verifier derives the backend from
-it and binds the `checked` route.
+the image's code (`ImageBackend.imageBackend`, the `*_backend` theorems), requires the inventory to
+name it, and binds the `checked` route.
 
 **Accepted** (`*_verified`): for each of the four images, `issue` writes the certificate the image's
 bytes determine (`CheckWitnesses.*_derived`, accepted by `check`, `CheckWitnesses.*_checked`), whose
@@ -43,12 +44,20 @@ text with that certificate.
   `.binding .project`); `other_route_refused`, `other_backend_refused`, `other_target_refused`,
   `other_profiles_refused`: written with the binding's route `unchecked`, backend LLVM,
   x86_64-linux and the 4 KiB profile alone, each refused at that binding field;
-- the backend and the route: `relabelled_refused`, the round 2 review's probe, the `answer` LCB
-  certificate labelled `backend llvm` and `route unchecked`, verified with its inventory
-  (`.binding .backend`); `unchecked_label_refused`, labelled `route unchecked` and verified with
-  an inventory naming the image `llvm.exe`, so its backend is the derived one (`.binding .route`);
-  `renamed_image_refused`, the `answer` LCB certificate with an inventory naming the image
-  `llvm.exe` (`.binding .backend`); `both_names_refused`, an inventory listing it under both names
+- the backend labels, each against the backend the image's code shows:
+  `answer_relabelled_refused` and `trap_relabelled_refused`, the round 3 review's counterexamples:
+  an LCB image with an inventory naming it `llvm.exe` and the certificate issued before that
+  comparison existed, whose `backend llvm` and `inventory` lines agree with that inventory (for
+  `trap` its ending is `writeAll lcb 0x86`), refused by `issue` and by `verify` (`.mislabelled`);
+  `answer_only_label` and `trap_only_label`: every other check passes, so only that comparison
+  refuses them. `renamed_image_refused`, the faithful `answer` LCB certificate with that inventory
+  (`.mislabelled`); `relabelled_refused`, the round 2 review's probe, the certificate labelled
+  `backend llvm` and `route unchecked` with its faithful inventory (`.binding .backend`);
+  `other_ending_refused`, the `trap` LCB certificate with its ending at LLVM's `write_all`
+  (`.ending`, before `check`, which would refuse it too); `unrecognized_refused`, the `answer` LCB
+  image with one byte of its `write_all`, which its run never reaches, changed: `check` accepts it
+  (`unrecognized_checked`), but its code is neither backend's (`.backend`);
+- the inventory: `both_names_refused`, an inventory listing the image under both names
   (`.inventory`); `other_inventory_refused`, its inventory with one more line, which still lists it
   as `lcb.exe` (`.binding .inventory`);
 - transfers (`verify_transfer`): `transfer_refused`, the `answer` LLVM certificate naming the
@@ -66,6 +75,7 @@ namespace ConcreteChecks.NativeImage.CertificateFileControls
 
 open Concrete Concrete.NativeImage Concrete.NativeImage.Elf64 Concrete.NativeImage.CertificateText
 open Concrete.NativeImage.CertificateFile
+open Concrete.NativeImage.ImageBackend (imageBackend)
 open Concrete.NativeImage.Arm64Check (Certificate check certificateOf)
 open Concrete.Certificate (frontend sourceObservation)
 open ConcreteChecks.NativeImage.Fixtures
@@ -136,12 +146,21 @@ theorem answer_not_trap_sourceReads {cert : Certificate} (h : cert.observation =
     ImageReplay.sourceReads trapInput trapProgram cert = false := by
   rw [ImageReplay.sourceReads_eq trap_observation, h]; exact decide_eq_false answer_not_trap
 
+/-! ## The backends the images' code shows -/
+
+theorem answerLcb_backend : imageBackend aarch64Linux_answer_lcb = some .lcb := by decide +kernel
+theorem answerLlvm_backend : imageBackend aarch64Linux_answer_llvm = some .llvm := by decide +kernel
+theorem trapLcb_backend : imageBackend aarch64Linux_trap_lcb = some .lcb := by decide +kernel
+theorem trapLlvm_backend : imageBackend aarch64Linux_trap_llvm = some .llvm := by decide +kernel
+
 /-! ## Accepted -/
 
 /-- The verdicts of `issue` and of `verify` on its output, for an image whose bytes determine a
-certificate `check` accepts, under a claim whose source the frontend reads. -/
+certificate `check` accepts, whose ending is at the `write_all` of the backend the image's code
+shows, under a claim whose source the frontend reads. -/
 theorem issued {image : LEBytes} {c : Claim} {cert : Certificate} {program : ConcreteSpec.Surface0.Program}
-    (derived : certificateOf image = some cert) (ok : check image cert = true)
+    {backend : Interfaces.BackendKind} (shown : imageBackend image = some backend)
+    (agrees : endingAgrees backend cert.ending = true) (derived : certificateOf image = some cert) (ok : check image cert = true)
     (defined : (bindingOf image c).toOption.isSome = true) (read : frontend c.input = some program) :
     (ImageReplay.sourceReads c.input program cert = true →
       issue image c = .ok (writeFor image c cert) ∧ verify image c none (writeFor image c cert) = .ok cert) ∧
@@ -151,7 +170,8 @@ theorem issued {image : LEBytes} {c : Claim} {cert : Certificate} {program : Con
   | error e => simp [hbo, Except.toOption] at defined
   | ok b =>
   have hb := hbo
-  have checks := certificateChecks_eq ok read
+  have same : b.backend = backend := Option.some.inj ((bindingOf_ok hb).2.2.1.symm.trans shown)
+  have checks := certificateChecks_eq (same ▸ agrees) ok read
   have text : writeFor image c cert = write ⟨b, cert⟩ := by simp [writeFor, hb]
   refine ⟨fun reads => ?_, fun reads => ?_⟩ <;> rw [reads] at checks <;>
     simp only [ite_true, ite_false, Bool.false_eq_true] at checks <;>
@@ -167,19 +187,19 @@ def trapLlvmText : Bytes := writeFor aarch64Linux_trap_llvm (trapClaim aarch64Li
 theorem answerLcb_verified :
     issue aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) = .ok answerLcbText ∧
       verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none answerLcbText = .ok answerLcbCert :=
-  (issued answerLcb_derived answerLcb_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
+  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
 theorem answerLlvm_verified :
     issue aarch64Linux_answer_llvm (answerClaim aarch64Linux_answer_llvm .llvm) = .ok answerLlvmText ∧
       verify aarch64Linux_answer_llvm (answerClaim aarch64Linux_answer_llvm .llvm) none answerLlvmText = .ok answerLlvmCert :=
-  (issued answerLlvm_derived answerLlvm_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
+  (issued answerLlvm_backend rfl answerLlvm_derived answerLlvm_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
 theorem trapLcb_verified :
     issue aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) = .ok trapLcbText ∧
       verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) none trapLcbText = .ok trapLcbCert :=
-  (issued trapLcb_derived trapLcb_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
+  (issued trapLcb_backend rfl trapLcb_derived trapLcb_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
 theorem trapLlvm_verified :
     issue aarch64Linux_trap_llvm (trapClaim aarch64Linux_trap_llvm .llvm) = .ok trapLlvmText ∧
       verify aarch64Linux_trap_llvm (trapClaim aarch64Linux_trap_llvm .llvm) none trapLlvmText = .ok trapLlvmCert :=
-  (issued trapLlvm_derived trapLlvm_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
+  (issued trapLlvm_backend rfl trapLlvm_derived trapLlvm_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
 
 /-! ## Refused: the source claim -/
 
@@ -189,7 +209,7 @@ def answerUnderTrapText : Bytes := writeFor aarch64Linux_answer_lcb (trapClaim a
 theorem answer_under_trap_refused :
     issue aarch64Linux_answer_lcb (trapClaim aarch64Linux_answer_lcb .lcb) = .error .observation ∧
       verify aarch64Linux_answer_lcb (trapClaim aarch64Linux_answer_lcb .lcb) none answerUnderTrapText = .error .observation :=
-  (issued answerLcb_derived answerLcb_checked (by decide +kernel) trap_frontend).2
+  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked (by decide +kernel) trap_frontend).2
     (answer_not_trap_sourceReads rfl)
 
 /-! ## Refused: the image -/
@@ -203,8 +223,8 @@ theorem padding_byte : aarch64Linux_answer_lcb.get paddingOffset = some 0 := by 
 /-- The `answer` LCB image with that padding byte set to 1. -/
 def flipped : LEBytes := ElfControls.patch aarch64Linux_answer_lcb paddingOffset 1 1
 
-/-- `check` still accepts the flipped image with the `answer` LCB certificate: only the digest
-refuses it. -/
+/-- `check` still accepts the flipped image with the `answer` LCB certificate: its changed
+digests, the image's and its inventory's, refuse it, the image's first. -/
 theorem flipped_checked : check flipped answerLcbCert = true := by decide +kernel
 
 theorem flipped_byte_refused :
@@ -290,26 +310,108 @@ theorem other_backend_refused :
 
 /-- **The relabelled certificate** (the probe of the round 2 review): the `answer` LCB certificate
 labelled `backend llvm` and `route unchecked`, verified with the inventory of its build, is refused
-at the backend, which the verifier derives from the inventory. -/
+at the backend, which the verifier derives from the image's code. -/
 theorem relabelled_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
         fun b => { b with backend := .llvm, route := .unchecked }) = .error (.binding .backend) := by
   decide +kernel
 
-/-- The relabelled certificate verified with an inventory naming the image `llvm.exe`, which makes
-its backend label the derived one: refused at the route, since an image `check` accepts is bound to
-the `checked` route. -/
-theorem unchecked_label_refused :
-    verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) none
-      (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) answerLcbCert
-        fun b => { b with route := .unchecked }) = .error (.binding .route) := by decide +kernel
-
 /-- The `answer` LCB certificate verified with an inventory naming the image `llvm.exe`: the
-derived backend is LLVM, not the certificate's. -/
+image's code shows LCB. -/
 theorem renamed_image_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) none answerLcbText =
-      .error (.binding .backend) := by decide +kernel
+      .error .mislabelled := by decide +kernel
+
+/-- **The relabelling of the round 3 review**: the binding `b` with the label `backend llvm` and the
+digest of the inventory naming the image `llvm.exe`. -/
+def relabel (image : LEBytes) (b : Binding) : Binding :=
+  { b with
+    backend := .llvm
+    inventory := (Evidence.Digest.shaList .inventory (inventoryFor image .llvm)).getD b.inventory }
+
+/-- `issue` and `verify` refuse what `bindingOf` refuses, for the same reason. -/
+theorem binding_refused {image : LEBytes} {c : Claim} {cert : Certificate} {e : CertificateFile.Refusal}
+    (derived : certificateOf image = some cert) (h : bindingOf image c = .error e) (text : Bytes) :
+    issue image c = .error e ∧ verify image c none text = .error e := by
+  simp [issue, derived, h, verify, verifyWith]
+
+/-- **The `answer` LCB image labelled `llvm`** by its inventory and its certificate. -/
+theorem answer_relabelled_refused :
+    issue aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) = .error .mislabelled ∧
+      verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) none
+        (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
+          (relabel aarch64Linux_answer_lcb)) = .error .mislabelled :=
+  binding_refused answerLcb_derived (by decide +kernel) _
+
+/-- **The `trap` LCB image labelled `llvm`** by its inventory and its certificate, whose ending is
+`writeAll lcb 0x86`. -/
+theorem trap_relabelled_refused :
+    issue aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .llvm) = .error .mislabelled ∧
+      verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .llvm) none
+        (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) trapLcbCert
+          (relabel aarch64Linux_trap_lcb)) = .error .mislabelled :=
+  binding_refused trapLcb_derived (by decide +kernel) _
+
+/-- Everything `verify` checks of a relabelled text but the label against the image's code: the
+inventory names LLVM for the image, the text reads as the certificate under the relabelled binding,
+and the certificate passes `certificateChecks`. -/
+theorem relabelled_otherwise {image : LEBytes} {c : Claim} {cert : Certificate}
+    {program : ConcreteSpec.Surface0.Program} (defined : (bindingOf image c).toOption.isSome = true)
+    (agrees : endingAgrees .lcb cert.ending = true) (ok : check image cert = true)
+    (read : frontend c.input = some program) (reads : ImageReplay.sourceReads c.input program cert = true) :
+    ∃ b, bindingOf image c = .ok b ∧
+      CertificateFile.read (relabel image b) (writeFor image c cert (relabel image)) = .ok cert ∧
+      certificateChecks image .lcb c.input cert = .ok () := by
+  cases hb : bindingOf image c with
+  | error e => simp [hb, Except.toOption] at defined
+  | ok b =>
+    refine ⟨b, rfl, ?_, by simp [certificateChecks_eq agrees ok read, reads]⟩
+    simp only [writeFor, hb]
+    exact read_write_of_check _ ok
+
+/-- **Only the label refuses the `answer` counterexample**: its inventory names LLVM, and every
+check but the label's against the image's code passes. -/
+theorem answer_only_label :
+    listedBackend aarch64Linux_answer_lcb (inventoryFor aarch64Linux_answer_lcb .llvm) = some .llvm ∧
+      ∃ b, bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) = .ok b ∧
+        CertificateFile.read (relabel aarch64Linux_answer_lcb b)
+          (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
+            (relabel aarch64Linux_answer_lcb)) = .ok answerLcbCert ∧
+        certificateChecks aarch64Linux_answer_lcb .lcb answerInput answerLcbCert = .ok () :=
+  ⟨by decide +kernel, relabelled_otherwise (c := answerClaim aarch64Linux_answer_lcb .lcb)
+    (by decide +kernel) rfl answerLcb_checked answer_frontend (answer_sourceReads rfl)⟩
+
+/-- **Only the label refuses the `trap` counterexample.** -/
+theorem trap_only_label :
+    listedBackend aarch64Linux_trap_lcb (inventoryFor aarch64Linux_trap_lcb .llvm) = some .llvm ∧
+      ∃ b, bindingOf aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) = .ok b ∧
+        CertificateFile.read (relabel aarch64Linux_trap_lcb b)
+          (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) trapLcbCert
+            (relabel aarch64Linux_trap_lcb)) = .ok trapLcbCert ∧
+        certificateChecks aarch64Linux_trap_lcb .lcb trapInput trapLcbCert = .ok () :=
+  ⟨by decide +kernel, relabelled_otherwise (c := trapClaim aarch64Linux_trap_lcb .lcb)
+    (by decide +kernel) rfl trapLcb_checked trap_frontend (trap_sourceReads rfl)⟩
+
+/-- The `trap` LCB certificate with its ending at LLVM's `write_all`. -/
+def otherEndingCert : Certificate := { trapLcbCert with ending := .writeAll .llvm 0x86 }
+
+/-- It is refused at its ending under the `trap` LCB image's faithful binding. -/
+theorem other_ending_refused :
+    verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) none
+      (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) otherEndingCert) =
+      .error .ending := by decide +kernel
+
+/-- The `answer` LCB image with the first byte of its `write_all` (address `0x2101ac`, file offset
+`0x1ac`) changed. -/
+def unrecognized : LEBytes := ElfControls.patch aarch64Linux_answer_lcb 0x1ac 1 0
+
+/-- `check` still accepts it: the `answer` run never reaches `write_all`. -/
+theorem unrecognized_checked : check unrecognized answerLcbCert = true := by decide +kernel
+
+theorem unrecognized_refused :
+    verify unrecognized (answerClaim unrecognized .lcb) none answerLcbText = .error .backend := by
+  decide +kernel
 
 /-- An inventory listing the image under both image names names no backend. -/
 theorem both_names_refused :

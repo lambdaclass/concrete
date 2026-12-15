@@ -1,4 +1,5 @@
 import Concrete.NativeImage.ImageReplay
+import Concrete.NativeImage.ImageBackend
 import Concrete.NativeImage.CertificateText
 import Concrete.Driver.Project
 import Concrete.Native.Policy
@@ -40,13 +41,18 @@ line holds the raw SHA-256 of the image's bytes:
   receipt's native digests record (`Receipt.nativeDigests`);
 - `target`: the checked target; `profiles`: the page sizes of the profiles `check` runs under
   (`Elf64.arm64Profiles`);
-- `backend`: the backend the build's published `sha256sum` inventory (`<backend>.link.sha256`,
-  `Native.Trace.inventory`) names for the image: the one backend whose image name (`llvm.exe`,
-  `lcb.exe`) the inventory lists with the SHA-256 of the image's bytes (`listedBackend`); and
-  `inventory`: the digest, in the `inventory` domain, of that inventory's bytes. The verifier does
-  not authenticate the inventory: the backend is the one the bound inventory names, and that the
-  inventory is the build's is the publication's (`Native.inventory_lists`: the inventory
-  `concrete build` publishes lists the image under its name), not a check `verify` makes;
+- `backend`: the backend the image's code shows (`ImageBackend.imageBackend`): the one backend
+  whose `write_all`, the code `check` compares at a `writeAll` ending, the image's executable
+  segments hold. No label is its source: the labels are compared with it. The build's published
+  `sha256sum` inventory (`<backend>.link.sha256`, `Native.Trace.inventory`) must name the same
+  backend for the image (`listedBackend`: the one backend whose image name, `llvm.exe` or
+  `lcb.exe`, it lists with the SHA-256 of the image's bytes), and so must a `writeAll` ending
+  (`endingAgrees`); and `inventory`: the digest, in the `inventory` domain, of that inventory's
+  bytes. **Limit:** nothing here is signed. The verifier does not authenticate the inventory, so
+  it accepts a set of files that someone rewrote together consistently with the image's code: that
+  the inventory is the build's is the publication's (`Native.inventory_lists`), not a check
+  `verify` makes. And the backend is read off the code the image holds, not off who wrote it
+  (`ImageBackend`);
 - `route`: always `checked`, the only route `verify` accepts: the image is one `check` accepts with
   the certificate. It is the image checker's verdict, not the compiler's compilation route
   (`Interfaces.Route`), which neither the image nor the inventory records: the committed `trap`
@@ -84,9 +90,12 @@ not a field's value (`.malformed`, with the line) nor, in a row, an index, an ad
 
 **The verifier.** `verify` computes the expected binding from the image's bytes and the claim
 (the loaded source, the project's identity and the bytes of the build's inventory; no backend and
-no route), refusing an input outside SHA-256's domain (`.digest`) and an inventory that lists the
-image under no image name or under both (`.inventory`); reads the file under it; and runs
-`certificateChecks`: `check` on the image with the certificate read, then the source claim, the
+no route), refusing an input outside SHA-256's domain (`.digest`), an image whose code shows no one
+backend (`.backend`), an inventory that lists the image under no image name or under both
+(`.inventory`) and one that lists it under the other backend's (`.mislabelled`); reads the file
+under it, refusing a `backend` line that is not the derived backend (`.binding .backend`); and runs
+`certificateChecks`: the ending's backend, which must be the derived one (`.ending`), `check` on
+the image with the certificate read, then the source claim, the
 observation the registered source semantics makes of the program the registered frontend reads
 from the source (`Certificate.frontend`, `Certificate.sourceObservation`), which the certificate's
 expected observation must read as (`ImageReplay.sourceReads`, the check the image replay also
@@ -105,10 +114,13 @@ and otherwise gives the reason.
 - `verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
   image, read from exactly `write` of it under the binding the inputs determine, whose route is
   `checked`, whose inventory digest is that of the inventory given, and whose backend is the one
-  backend under whose image name that inventory lists the image's SHA-256 (`Lists`,
-  `inventoryLineOf`), and whose expected observation reads as the observation the source semantics
+  the image's code shows (`ImageBackend.imageBackend`), the one backend under whose image name that
+  inventory lists the image's SHA-256 (`Lists`, `inventoryLineOf`) and the backend of the
+  certificate's ending if that is a `writeAll`, and whose expected observation reads as the observation the source semantics
   makes of the program the registered frontend reads from the bound source
-  (`Certificate.SourceProgram`, `Slice0Source.Execution.observes`); `verify_transfer`: `verify`
+  (`Certificate.SourceProgram`, `Slice0Source.Execution.observes`); `verify_backend`: for every
+  input `verify` accepts, the `backend` label of the file the text gives, the backend the inventory
+  names and the ending's backend are all the one the image's code shows; `verify_transfer`: `verify`
   refuses every transfer;
   `verify_issue`: `verify` accepts what `issue` writes. The format adds no trust: `check_sound`
   applies to the certificate read;
@@ -116,7 +128,8 @@ and otherwise gives the reason.
   lists each of them, and the SHA-256 the verifier computes for an image read from a file is the
   file's `Artifact.Sha256.hashStreaming`, the one `Native.Trace.inventory` renders; with
   `Native.Trace.inventory_lines`, `Native.inventory_lists` gives that the inventory `concrete build`
-  publishes lists each built image under its name.
+  publishes lists each built image under its name with that digest, if the image has one
+  (`listedDigest` is `none` outside SHA-256's length bound).
 
 The binding is bound by digests: two inputs with equal digests are equal or a SHA-256 collision
 (`Evidence.Digest.binding`, premise `P_digest_binding`).
@@ -129,6 +142,7 @@ open Concrete.NativeImage.CertificateText
 open Concrete.NativeImage.Arm64Launch (Form GReg Base classify classify_toInstr)
 open Concrete.NativeImage.Arm64Check (Certificate Ending check)
 open Concrete.NativeImage.Elf64 (LEBytes)
+open Concrete.NativeImage.ImageBackend (imageBackend kindOf)
 open Concrete.Evidence (Digest)
 
 /-! ## Enumerations and registers -/
@@ -675,6 +689,13 @@ inductive Refusal where
   /-- The inventory lists the image's SHA-256 under neither backend's image name, or under both
   (`listedBackend`). -/
   | inventory
+  /-- The image's code shows no one backend (`ImageBackend.imageBackend`). -/
+  | backend
+  /-- The inventory names a backend for the image other than the one its code shows. -/
+  | mislabelled
+  /-- The certificate's ending is at the `write_all` of a backend other than the one the image's
+  code shows. -/
+  | ending
   /-- A transfer is verified only by the equivalence proof milestone 3 part B supplies. -/
   | transfer
   /-- The image's bytes determine no certificate (`Arm64Check.certificateOf`). -/
@@ -715,6 +736,9 @@ def Refusal.render : Refusal → String
   | .binding field => s!"bound to another {field.render}"
   | .digest => "an input is outside SHA-256's domain"
   | .inventory => "the inventory does not list the image under exactly one backend"
+  | .backend => "the image's code is not exactly one backend's"
+  | .mislabelled => "the inventory names another backend than the image's code shows"
+  | .ending => "the certificate's ending names another backend than the image's code shows"
   | .transfer => "a transfer needs the equivalence proof (milestone 3 part B), which does not exist yet"
   | .uncertified => "the image's bytes determine no certificate"
   | .check => "the checker refuses the image with this certificate"
@@ -902,27 +926,39 @@ structure Claim where
 def checkedProfiles : List Nat := Elf64.arm64Profiles.map (·.pageSize)
 
 /-- **The binding the inputs determine**: the image's digest, aarch64-linux, the checked profiles,
-the backend the inventory names for the image (`listedBackend`; `.inventory` if none), the
+the backend the image's code shows (`imageBackend`; `.backend` if none), which must be the one the
+inventory names for the image (`listedBackend`; `.inventory` if none, `.mislabelled` if another), the
 inventory's digest, the `checked` route (the verifier accepts only images `check` accepts), the
 digest of the source's bytes, the bytes of its path, the project's identity, and no transfer;
 `.digest` if an input is outside SHA-256's domain. -/
 def bindingOf (image : LEBytes) (c : Claim) : Except Refusal Binding :=
   match imageDigest image, Digest.shaList .inventory c.inventory, Digest.shaList .source c.input.source.data.toList with
   | some d, some inv, some s =>
-    match listedBackend image c.inventory with
-    | some backend =>
-      .ok ⟨d, .aarch64Linux, checkedProfiles, backend, inv, .checked, s, c.input.path.toUTF8.data.toList,
-        c.project, none⟩
-    | none => .error .inventory
+    match imageBackend image, listedBackend image c.inventory with
+    | none, _ => .error .backend
+    | some _, none => .error .inventory
+    | some backend, some listed =>
+      if listed = backend then
+        .ok ⟨d, .aarch64Linux, checkedProfiles, backend, inv, .checked, s,
+          c.input.path.toUTF8.data.toList, c.project, none⟩
+      else .error .mislabelled
   | _, _, _ => .error .digest
 
-/-- **The checks of a certificate read for an image**: `check` accepts the image with it, the
+/-- The ending's `write_all`, if it has one, is `backend`'s. -/
+def endingAgrees (backend : Interfaces.BackendKind) : Ending → Bool
+  | .stop => true
+  | .writeAll be _ => decide (kindOf be = backend)
+
+/-- **The checks of a certificate read for an image whose code shows `backend`**: its ending is
+`backend`'s (`endingAgrees`), `check` accepts the image with it, the
 registered frontend reads a program from the source (`Certificate.frontend`), and the certificate's
 expected observation reads as the source semantics' observation of that program
 (`ImageReplay.sourceReads`), the source observation the image replay (`ImageReplay.claimChecks`)
 also requires. -/
-def certificateChecks (image : LEBytes) (input : Stages.Input) (cert : Certificate) : Except Refusal Unit :=
-  if check image cert then
+def certificateChecks (image : LEBytes) (backend : Interfaces.BackendKind) (input : Stages.Input)
+    (cert : Certificate) : Except Refusal Unit :=
+  if !endingAgrees backend cert.ending then .error .ending
+  else if check image cert then
     match Certificate.frontend input with
     | none => .error .source
     | some program => if ImageReplay.sourceReads input program cert then .ok () else .error .observation
@@ -936,7 +972,7 @@ def verifyWith (image : LEBytes) (c : Claim) (text : Bytes) : Except Refusal Cer
     match read b text with
     | .error r => .error r
     | .ok cert =>
-      match certificateChecks image c.input cert with
+      match certificateChecks image b.backend c.input cert with
       | .error r => .error r
       | .ok () => .ok cert
 
@@ -958,7 +994,7 @@ def issue (image : LEBytes) (c : Claim) : Except Refusal Bytes :=
     match bindingOf image c with
     | .error r => .error r
     | .ok b =>
-      match certificateChecks image c.input cert with
+      match certificateChecks image b.backend c.input cert with
       | .error r => .error r
       | .ok () => .ok (write ⟨b, cert⟩)
 
@@ -1233,68 +1269,75 @@ theorem listedBackend_sound {image : LEBytes} {inventory : Bytes} {backend : Int
       · exact absurd (decide_eq_true ho) (by simp [hl])
       · rfl
 
-/-- An inventory that lists the image's SHA-256 under one backend's image name and under no other
-names that backend. -/
-theorem listedBackend_of_lists {image : LEBytes} {inventory : Bytes} {d : ByteArray}
-    {backend : Interfaces.BackendKind} (hd : listedDigest image = some d)
-    (listed : Lists inventory (inventoryLineOf d backend))
-    (only : ∀ other, other ≠ backend → ¬ Lists inventory (inventoryLineOf d other)) :
-    listedBackend image inventory = some backend := by
-  unfold listedBackend
-  cases backend
-  · simp [hd, decide_eq_true listed, decide_eq_false (only .lcb (by decide))]
-  · simp [hd, decide_eq_true listed, decide_eq_false (only .llvm (by decide))]
-
 /-- **The binding the inputs determine** has the `checked` route, the inventory's digest and the
-backend the inventory names for the image. -/
+backend the image's code shows, which is the one the inventory names for the image. -/
 theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
     b.route = .checked ∧ Digest.shaList .inventory c.inventory = some b.inventory ∧
-      listedBackend image c.inventory = some b.backend := by
+      imageBackend image = some b.backend ∧ listedBackend image c.inventory = some b.backend := by
   unfold bindingOf at h
   split at h
   · rename_i hi hv hs
     split at h
-    · rename_i backend hl
-      cases h
-      exact ⟨rfl, hv, hl⟩
     · cases h
+    · cases h
+    · rename_i hb hl
+      split at h
+      · rename_i same
+        cases h
+        exact ⟨rfl, hv, hb, same ▸ hl⟩
+      · cases h
   · cases h
 
-/-- **What `certificateChecks` accepts**: `check` accepts the image with the certificate, and the
-certificate's expected observation reads as the observation the source semantics makes of the
+/-- What `endingAgrees` says of a `writeAll` ending. -/
+theorem endingAgrees_sound {backend : Interfaces.BackendKind} {ending : Ending}
+    (h : endingAgrees backend ending = true) :
+    ∀ be code, ending = .writeAll be code → kindOf be = backend := by
+  rintro be code rfl
+  exact of_decide_eq_true h
+
+/-- **What `certificateChecks` accepts**: the ending's `write_all`, if any, is `backend`'s,
+`check` accepts the image with the certificate, and the certificate's expected observation reads as the observation the source semantics makes of the
 program the registered frontend reads from the source. -/
-theorem certificateChecks_sound {image : LEBytes} {input : Stages.Input} {cert : Certificate}
-    (h : certificateChecks image input cert = .ok ()) :
-    check image cert = true ∧ ∃ program o, frontend input = some program ∧ SourceProgram input program ∧
+theorem certificateChecks_sound {image : LEBytes} {backend : Interfaces.BackendKind}
+    {input : Stages.Input} {cert : Certificate} (h : certificateChecks image backend input cert = .ok ()) :
+    endingAgrees backend cert.ending = true ∧ check image cert = true ∧
+      ∃ program o, frontend input = some program ∧ SourceProgram input program ∧
       sourceObservation input.project program = some o ∧
       ConcreteSpec.Slice0Source.Execution.observes (input.project, program) o ∧
       Arm64Process.Reads cert.observation.status cert.observation.stderr o := by
   unfold certificateChecks at h
   split at h
-  · rename_i ok
-    split at h
-    · cases h
-    · rename_i program read
-      split at h
-      · rename_i reads
-        obtain ⟨o, hobs, obs, hr⟩ := ImageReplay.sourceReads_sound reads
-        exact ⟨ok, program, o, read, Certificate.sourceProgram_of_frontend read, hobs, obs, hr⟩
-      · cases h
   · cases h
+  · rename_i agrees
+    split at h
+    · rename_i ok
+      split at h
+      · cases h
+      · rename_i program read
+        split at h
+        · rename_i reads
+          obtain ⟨o, hobs, obs, hr⟩ := ImageReplay.sourceReads_sound reads
+          exact ⟨by simpa using agrees, ok, program, o, read, Certificate.sourceProgram_of_frontend read,
+            hobs, obs, hr⟩
+        · cases h
+    · cases h
 
-/-- `certificateChecks` on an image `check` accepts and a source the frontend reads: whether the
-certificate's observation is the source's. -/
-theorem certificateChecks_eq {image : LEBytes} {input : Stages.Input} {cert : Certificate}
-    {program : ConcreteSpec.Surface0.Program} (ok : check image cert = true) (read : frontend input = some program) :
-    certificateChecks image input cert =
+/-- `certificateChecks` on an image `check` accepts with a certificate whose ending is `backend`'s,
+and a source the frontend reads: whether the certificate's observation is the source's. -/
+theorem certificateChecks_eq {image : LEBytes} {backend : Interfaces.BackendKind} {input : Stages.Input}
+    {cert : Certificate} {program : ConcreteSpec.Surface0.Program}
+    (agrees : endingAgrees backend cert.ending = true) (ok : check image cert = true)
+    (read : frontend input = some program) :
+    certificateChecks image backend input cert =
       if ImageReplay.sourceReads input program cert then .ok () else .error .observation := by
-  simp [certificateChecks, ok, read]
+  simp [certificateChecks, agrees, ok, read]
 
 /-- **What `verifyWith` accepts**: a certificate `certificateChecks` accepts, read from exactly the
 writer's output of it under the binding the inputs determine. -/
 theorem verifyWith_sound {image : LEBytes} {c : Claim} {text : Bytes} {cert : Certificate}
     (h : verifyWith image c text = .ok cert) :
-    certificateChecks image c.input cert = .ok () ∧ ∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text := by
+    ∃ b, bindingOf image c = .ok b ∧ certificateChecks image b.backend c.input cert = .ok () ∧
+      write ⟨b, cert⟩ = text := by
   unfold verifyWith at h
   split at h
   · cases h
@@ -1306,13 +1349,14 @@ theorem verifyWith_sound {image : LEBytes} {c : Claim} {text : Bytes} {cert : Ce
       · cases h
       · rename_i hc
         cases h
-        exact ⟨hc, b, hb, read_sound hr⟩
+        exact ⟨b, hb, hc, read_sound hr⟩
 
 /-- **What the verifier accepts.** No transfer; a certificate `check` accepts on the image, read
 from exactly the writer's output of it under the binding the inputs determine (`bindingOf`), whose
-route is `checked` and whose backend is the one the inventory names for the image: the inventory
-lists the image's SHA-256 under that backend's image name and under no other (`Lists`,
-`inventoryLineOf`), and the binding records the inventory's digest; and the certificate's expected
+route is `checked` and whose backend is the one the image's code shows (`imageBackend`): the
+inventory lists the image's SHA-256 under that backend's image name and under no other (`Lists`,
+`inventoryLineOf`), the binding records the inventory's digest, and a `writeAll` ending is at that
+backend's `write_all`; and the certificate's expected
 observation reads as the observation `o` the source semantics makes of the program the registered
 frontend reads from the source (`SourceProgram`), the reference observation of the bound source
 (`Arm64Process.Reads.unique`: it reads as no other observation). -/
@@ -1320,33 +1364,52 @@ theorem verify_sound {image : LEBytes} {c : Claim} {lcb : Option (LEBytes × Byt
     {cert : Certificate} (h : verify image c lcb text = .ok cert) :
     lcb = none ∧ check image cert = true ∧
       (∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text ∧ b.route = .checked ∧
-        Digest.shaList .inventory c.inventory = some b.inventory ∧
+        Digest.shaList .inventory c.inventory = some b.inventory ∧ imageBackend image = some b.backend ∧
+        (∀ be code, cert.ending = .writeAll be code → kindOf be = b.backend) ∧
         ∃ d, listedDigest image = some d ∧ Lists c.inventory (inventoryLineOf d b.backend) ∧
           ∀ other, Lists c.inventory (inventoryLineOf d other) → other = b.backend) ∧
       ∃ program o, SourceProgram c.input program ∧ sourceObservation c.input.project program = some o ∧
         ConcreteSpec.Slice0Source.Execution.observes (c.input.project, program) o ∧
         Arm64Process.Reads cert.observation.status cert.observation.stderr o := by
   rcases lcb with _ | l
-  · obtain ⟨hc, b, hb, hw⟩ := verifyWith_sound h
-    obtain ⟨ok, program, o, -, source, hobs, obs, hr⟩ := certificateChecks_sound hc
-    obtain ⟨route, inv, listed⟩ := bindingOf_ok hb
+  · obtain ⟨b, hb, hc, hw⟩ := verifyWith_sound h
+    obtain ⟨agrees, ok, program, o, -, source, hobs, obs, hr⟩ := certificateChecks_sound hc
+    obtain ⟨route, inv, shown, listed⟩ := bindingOf_ok hb
     obtain ⟨d, hd, yes, only⟩ := listedBackend_sound listed
-    exact ⟨rfl, ok, ⟨b, hb, hw, route, inv, d, hd, yes, only⟩, program, o, source, hobs, obs, hr⟩
+    exact ⟨rfl, ok, ⟨b, hb, hw, route, inv, shown, endingAgrees_sound agrees, d, hd, yes, only⟩,
+      program, o, source, hobs, obs, hr⟩
+  · cases h
+
+/-- **Every backend label of what the verifier accepts is the one the image's code shows**, for all
+inputs: the `backend` line of the file the text gives, the backend the inventory names for the
+image, and the backend of the certificate's ending if it is a `writeAll`. So `verify` refuses a
+certificate or an inventory labelled otherwise. -/
+theorem verify_backend {image : LEBytes} {c : Claim} {lcb : Option (LEBytes × Bytes)} {text : Bytes}
+    {cert : Certificate} (h : verify image c lcb text = .ok cert) :
+    ∃ f, parse text = .ok f ∧ f.certificate = cert ∧ imageBackend image = some f.binding.backend ∧
+      listedBackend image c.inventory = some f.binding.backend ∧
+      ∀ be code, cert.ending = .writeAll be code → kindOf be = f.binding.backend := by
+  rcases lcb with _ | l
+  · obtain ⟨b, hb, hc, hw⟩ := verifyWith_sound h
+    obtain ⟨agrees, ok, -⟩ := certificateChecks_sound hc
+    obtain ⟨-, -, shown, listed⟩ := bindingOf_ok hb
+    exact ⟨⟨b, cert⟩, hw ▸ parse_write ⟨b, cert⟩ (Arm64Check.check_nodup ok), rfl, shown, listed,
+      endingAgrees_sound agrees⟩
   · cases h
 
 /-- The verifier on the writer's output of a certificate `check` accepts, under the binding the
 inputs determine: the verdict of `certificateChecks`. -/
 theorem verify_write {image : LEBytes} {c : Claim} {b : Binding} {cert : Certificate}
     (hb : bindingOf image c = .ok b) (ok : check image cert = true) :
-    verify image c none (write ⟨b, cert⟩) = (certificateChecks image c.input cert).map fun () => cert := by
+    verify image c none (write ⟨b, cert⟩) = (certificateChecks image b.backend c.input cert).map fun () => cert := by
   simp only [verify, verifyWith, hb, read_write_of_check b ok]
-  cases certificateChecks image c.input cert <;> rfl
+  cases certificateChecks image b.backend c.input cert <;> rfl
 
 /-- The driver's writer on an image whose bytes determine a certificate, under the binding the
 inputs determine: the writer's output of it if `certificateChecks` accepts it, else the reason. -/
 theorem issue_eq {image : LEBytes} {c : Claim} {b : Binding} {cert : Certificate}
     (derived : Arm64Check.certificateOf image = some cert) (hb : bindingOf image c = .ok b) :
-    issue image c = (certificateChecks image c.input cert).map fun () => write ⟨b, cert⟩ := by
+    issue image c = (certificateChecks image b.backend c.input cert).map fun () => write ⟨b, cert⟩ := by
   unfold issue
   rw [derived, hb]
   dsimp only
@@ -1368,12 +1431,12 @@ theorem verify_issue {image : LEBytes} {c : Claim} {text : Bytes} (h : issue ima
     | error r => simp [issue, hcert, hb] at h
     | ok b =>
       rw [issue_eq hcert hb] at h
-      cases hc : certificateChecks image c.input cert with
+      cases hc : certificateChecks image b.backend c.input cert with
       | error r => rw [hc] at h; cases h
       | ok u =>
         rw [hc] at h
         cases h
-        obtain ⟨ok, -⟩ := certificateChecks_sound hc
+        obtain ⟨-, ok, -⟩ := certificateChecks_sound hc
         exact ⟨cert, rfl, by rw [verify_write hb ok, hc]; rfl⟩
 
 /-- The bytes of an image read from a file are the file's bytes. -/
