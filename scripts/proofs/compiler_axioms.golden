@@ -8078,7 +8078,6 @@ Concrete.NativeImage.Arm64Check.demand_congr	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.demand_spec	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.exitOk._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.Arm64Check.exitOk_sound	propext	+1 simp auxiliaries
-Concrete.NativeImage.Arm64Check.imageMemory.eq_1	
 Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_1	
 Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_2	
 Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_3	
@@ -9769,7 +9768,6 @@ Concrete.NativeImage.Elf64.Image.mk.sizeOf_spec
 Concrete.NativeImage.Elf64.Image.page.eq_1	
 Concrete.NativeImage.Elf64.Image.readableAt.eq_1	
 Concrete.NativeImage.Elf64.Image.segmentAt_def	
-Concrete.NativeImage.Elf64.LEBytes.get.eq_1	
 Concrete.NativeImage.Elf64.LEBytes.get_ofByteArray	Quot.sound propext
 Concrete.NativeImage.Elf64.LEBytes.get_ofList	Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.Elf64.LEBytes.mk.inj	
@@ -10116,7 +10114,7 @@ Concrete.NativeImage.ImageBackend.imageBackend_iff	Classical.choice Quot.sound p
 Concrete.NativeImage.ImageBackend.kindOf.eq_1	
 Concrete.NativeImage.ImageBackend.kindOf.eq_2	
 Concrete.NativeImage.ImageBackend.loadedByte_past	Quot.sound propext
-Concrete.NativeImage.ImageBackend.loadedByte_past._proof_1_2	Quot.sound propext
+Concrete.NativeImage.ImageBackend.loadedByte_past._proof_1_1	Quot.sound propext
 Concrete.NativeImage.ImageBackend.mem_codeAddresses	Classical.choice Quot.sound propext	+4 simp auxiliaries
 Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_10	Quot.sound propext
 Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_11	Quot.sound propext
