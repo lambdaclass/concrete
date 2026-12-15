@@ -83,6 +83,13 @@ where more than one thing changes, or another check would refuse the input too, 
 - reader refusals: a leading zero (`.noncanonical`), a version 2 (`.version`), an instruction that
   is not a form (`system true 0x0`, `.form 3`), a row repeating an address (`.duplicate`), an extra
   line (`.count`), bytes after the last newline (`.text`).
+
+**Cost.** This module is in the default build, so every CI job that builds the default targets checks
+it. Evaluating each verdict whole repeated an image's digests and backend search in every theorem:
+20 min 35 s and 12.2 GB peak RSS for this file (one `lean` process, 2026-12-15). The kernel now
+evaluates each of them once per image ("Shared kernel computations") and the verdicts follow from
+those theorems and the reader's round trip (`parse_write`): 2 min 40 s and 5.1 GB on the same host. A
+new control should rewrite with the shared theorems, not apply `decide +kernel` to a whole `verify`.
 -/
 
 namespace ConcreteChecks.NativeImage.CertificateFileControls
@@ -167,6 +174,272 @@ theorem answerLlvm_backend : imageBackend aarch64Linux_answer_llvm = some .llvm 
 theorem trapLcb_backend : imageBackend aarch64Linux_trap_lcb = some .lcb := by decide +kernel
 theorem trapLlvm_backend : imageBackend aarch64Linux_trap_llvm = some .llvm := by decide +kernel
 
+/-! ## Shared kernel computations
+
+An image's backend search and its two SHA-256 digests are nearly all the work of a verdict. The kernel
+evaluates each once per image, in the theorems here and above, and the verdicts below rewrite with
+them. As with `CheckWitnesses`' certificates, a digest is a pinned literal equal to the computed one
+by a kernel evaluation, because the kernel would recompute an unevaluated digest at every use. -/
+
+/-- The 32 bytes of a SHA-256 value written as a number, most significant first. -/
+def bytes32 (n : Nat) : Bytes := (List.range 32).map fun i => UInt8.ofNat (n / 256 ^ (31 - i))
+
+/-- A raw SHA-256 value, and an evidence digest, of those bytes. -/
+def rawSha (n : Nat) : ByteArray := ⟨(bytes32 n).toArray⟩
+def digestLit {d : Evidence.DigestDomain} (n : Nat) : Evidence.Digest d :=
+  ⟨rawSha n, by
+    delta Evidence.digestWidth; simp [rawSha, bytes32, ByteArray.size]⟩
+
+theorem listed_of {image : LEBytes} {n : Nat}
+    (h : (listedDigest image).map (·.data.toList) = some (bytes32 n)) : listedDigest image = some (rawSha n) := by
+  obtain ⟨d, hd, e⟩ := Option.map_eq_some_iff.mp h
+  rw [hd, rawSha, ← e]
+
+/-- The raw SHA-256 of the images: for the committed ones, the digest `Fixtures` names. -/
+theorem answerLcb_listed : listedDigest aarch64Linux_answer_lcb =
+    some (rawSha 0xb1dd8c78225015107f64908db0551d3b7ada47db15f37bec9a53446c57c416d4) := listed_of (by decide +kernel)
+theorem answerLlvm_listed : listedDigest aarch64Linux_answer_llvm =
+    some (rawSha 0x062f68671ffa5e3b8da458b945ec7ce40b2ebd1e9727b90f3a725453809fdabe) := listed_of (by decide +kernel)
+theorem trapLcb_listed : listedDigest aarch64Linux_trap_lcb =
+    some (rawSha 0x435c474301e6d42b86e4e38aaddd8b030a5c52edcfb616fba89ac780e29a1cfd) := listed_of (by decide +kernel)
+theorem trapLlvm_listed : listedDigest aarch64Linux_trap_llvm =
+    some (rawSha 0xc0e02aedd516d17a9360f91a050c583b4d3b32006011b721bc0a09a5d79e40e0) := listed_of (by decide +kernel)
+
+theorem inventoryFor_eq {image : LEBytes} {d : ByteArray} (listed : listedDigest image = some d)
+    (backend : Interfaces.BackendKind) : inventoryFor image backend = inventoryLineOf d backend := by
+  simp [inventoryFor, listed]
+
+/-- `listedBackend` of an image with that SHA-256. -/
+def namedBackend (d : ByteArray) (inventory : Bytes) : Option Interfaces.BackendKind :=
+  match decide (Lists inventory (inventoryLineOf d .llvm)), decide (Lists inventory (inventoryLineOf d .lcb)) with
+  | true, false => some .llvm
+  | false, true => some .lcb
+  | _, _ => none
+
+theorem listedBackend_eq {image : LEBytes} {d : ByteArray} (listed : listedDigest image = some d)
+    (inventory : Bytes) : listedBackend image inventory = namedBackend d inventory := by
+  delta listedBackend; rw [listed]; rfl
+
+/-! The lemmas below take a claim's fields, not the claim: a projection of `answerClaim …` against the
+field's value makes the kernel evaluate the value, a digest. -/
+
+/-- The digests of a claim's inputs are defined. -/
+def Digested (image : LEBytes) (input : Stages.Input) (inventory : Bytes) : Prop :=
+  (imageDigest image).isSome = true ∧ (Evidence.Digest.shaList .inventory inventory).isSome = true ∧
+    (Evidence.Digest.shaList .source input.source.data.toList).isSome = true
+
+theorem digested_of {image : LEBytes} {d : ByteArray} {input : Stages.Input} {backend : Interfaces.BackendKind}
+    (listed : listedDigest image = some d) {other : LEBytes} (hi : (imageDigest other).isSome = true)
+    (hv : (Evidence.Digest.shaList .inventory (inventoryLineOf d backend)).isSome = true)
+    (hs : (Evidence.Digest.shaList .source input.source.data.toList).isSome = true) :
+    Digested other input (inventoryFor image backend) :=
+  ⟨hi, by rw [inventoryFor_eq listed]; exact hv, hs⟩
+
+/-- `bindingOf` on digested inputs, by the backend the image's code shows and the one the inventory
+names. -/
+theorem bindingOf_ok_of {image : LEBytes} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {backend : Interfaces.BackendKind}
+    {i : Evidence.Digest .executable} {v : Evidence.Digest .inventory} {s : Evidence.Digest .source}
+    (hi : imageDigest image = some i) (hv : Evidence.Digest.shaList .inventory inventory = some v)
+    (hs : Evidence.Digest.shaList .source input.source.data.toList = some s)
+    (shown : imageBackend image = some backend) (named : listedBackend image inventory = some backend) :
+    bindingOf image ⟨input, project, inventory⟩ = .ok ⟨i, .aarch64Linux, checkedProfiles, backend, v, .checked, s,
+      input.path.toUTF8.data.toList, project, none⟩ := by
+  delta bindingOf; simp [hi, hv, hs, shown, named]
+
+theorem bound_of {image : LEBytes} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {backend : Interfaces.BackendKind} (digested : Digested image input inventory)
+    (shown : imageBackend image = some backend) (named : listedBackend image inventory = some backend) :
+    (bindingOf image ⟨input, project, inventory⟩).toOption.isSome = true := by
+  obtain ⟨hi, hv, hs⟩ := digested
+  obtain ⟨_, hi⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨_, hv⟩ := Option.isSome_iff_exists.mp hv
+  obtain ⟨_, hs⟩ := Option.isSome_iff_exists.mp hs
+  rw [bindingOf_ok_of hi hv hs shown named]; rfl
+
+theorem binding_of_bound {image : LEBytes} {c : Claim} (bound : (bindingOf image c).toOption.isSome = true) :
+    ∃ b, bindingOf image c = .ok b := by
+  cases hb : bindingOf image c with
+  | error e => simp [hb, Except.toOption] at bound
+  | ok b => exact ⟨b, rfl⟩
+
+theorem unshown_of {image : LEBytes} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} (digested : Digested image input inventory)
+    (shown : imageBackend image = none) : bindingOf image ⟨input, project, inventory⟩ = .error .backend := by
+  obtain ⟨hi, hv, hs⟩ := digested
+  obtain ⟨_, hi⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨_, hv⟩ := Option.isSome_iff_exists.mp hv
+  obtain ⟨_, hs⟩ := Option.isSome_iff_exists.mp hs
+  delta bindingOf; simp [hi, hv, hs, shown]
+
+theorem unnamed_of {image : LEBytes} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {backend : Interfaces.BackendKind} (digested : Digested image input inventory)
+    (shown : imageBackend image = some backend) (named : listedBackend image inventory = none) :
+    bindingOf image ⟨input, project, inventory⟩ = .error .inventory := by
+  obtain ⟨hi, hv, hs⟩ := digested
+  obtain ⟨_, hi⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨_, hv⟩ := Option.isSome_iff_exists.mp hv
+  obtain ⟨_, hs⟩ := Option.isSome_iff_exists.mp hs
+  delta bindingOf; simp [hi, hv, hs, shown, named]
+
+theorem mislabelled_of {image : LEBytes} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {backend named : Interfaces.BackendKind}
+    (digested : Digested image input inventory) (shown : imageBackend image = some backend)
+    (names : listedBackend image inventory = some named) (other : named ≠ backend) :
+    bindingOf image ⟨input, project, inventory⟩ = .error .mislabelled := by
+  obtain ⟨hi, hv, hs⟩ := digested
+  obtain ⟨_, hi⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨_, hv⟩ := Option.isSome_iff_exists.mp hv
+  obtain ⟨_, hs⟩ := Option.isSome_iff_exists.mp hs
+  delta bindingOf; simp [hi, hv, hs, shown, names, other]
+
+/-- The binding of the same image and inventory under another source and project. -/
+theorem bindingOf_retarget {image : LEBytes} {input₀ input : Stages.Input} {project₀ : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {b : Binding} (hb : bindingOf image ⟨input₀, project₀, inventory⟩ = .ok b)
+    {s : Evidence.Digest .source}
+    (hs : Evidence.Digest.shaList .source input.source.data.toList = some s)
+    (project : Driver.Project.ManifestIdentity) :
+    bindingOf image ⟨input, project, inventory⟩ =
+      .ok { b with source := s, path := input.path.toUTF8.data.toList, project := project } := by
+  delta bindingOf at hb ⊢
+  rw [hs]
+  split at hb
+  · rename_i hi hv _
+    rw [hi, hv]
+    dsimp only
+    split at hb
+    · cases hb
+    · cases hb
+    · split at hb
+      · rename_i shown named same; cases hb; rw [shown, named]; exact ite_eq_left same
+      · cases hb
+  · cases hb
+
+theorem writeFor_eq {image : LEBytes} {c : Claim} {b : Binding} (hb : bindingOf image c = .ok b)
+    (cert : Certificate) (edit : Binding → Binding) : writeFor image c cert edit = write ⟨edit b, cert⟩ := by
+  simp [writeFor, hb]
+
+/-- `verify` refuses what `read` refuses under the binding. -/
+theorem read_refused {image : LEBytes} {c : Claim} {b : Binding} {text : Bytes} {e : CertificateFile.Refusal}
+    (hb : bindingOf image c = .ok b) (h : CertificateFile.read b text = .error e) :
+    verify image c none text = .error e := by
+  simp [verify, verifyWith, hb, h]
+
+/-! A field that differs after equal ones. -/
+
+theorem mismatch_image {e b : Binding} (h : e.image ≠ b.image) : mismatch e b = some .image := by
+  simp [mismatch, h]
+theorem mismatch_inventory (b : Binding) {v : Evidence.Digest .inventory} (h : v ≠ b.inventory) :
+    mismatch { b with inventory := v } b = some .inventory := by simp [mismatch, h]
+theorem mismatch_source (b : Binding) {s : Evidence.Digest .source} {path : List UInt8}
+    {project : Driver.Project.ManifestIdentity} (h : b.source ≠ s) :
+    mismatch b { b with source := s, path, project } = some .source := by simp [mismatch, h]
+theorem mismatch_path (b : Binding) {path path' : List UInt8} (h : path ≠ path') :
+    mismatch { b with path } { b with path := path' } = some .path := by simp [mismatch, h]
+theorem mismatch_transfer (b : Binding) (t : Transfer) (h : b.transfer = none) :
+    mismatch b { b with transfer := some t } = some .lcbImage := by simp [mismatch, h]
+
+/-- The writer's output of a certificate with distinct addresses under another binding is refused at
+the first field that differs. -/
+theorem field_refused {image : LEBytes} {c : Claim} {b other : Binding} {cert : Certificate} {f : BindingField}
+    (hb : bindingOf image c = .ok b) (nd : (cert.code.map Prod.fst).Nodup) (m : mismatch b other = some f) :
+    verify image c none (write ⟨other, cert⟩) = .error (.binding f) :=
+  read_refused hb (by simp [CertificateFile.read, parse_write ⟨other, cert⟩ nd, m])
+
+/-- The writer's output of a certificate with distinct addresses under the binding the inputs
+determine: the verdict of `certificateChecks`. -/
+theorem verify_writeFor {image : LEBytes} {c : Claim} {b : Binding} {cert : Certificate}
+    (hb : bindingOf image c = .ok b) (nd : (cert.code.map Prod.fst).Nodup) :
+    verify image c none (writeFor image c cert) =
+      (certificateChecks image b.backend c.input cert).map fun () => cert := by
+  rw [writeFor_eq hb]
+  simp only [id, verify, verifyWith, hb, read_write b nd]
+  cases certificateChecks image b.backend c.input cert <;> rfl
+
+/-- `verify` refuses what `bindingOf` refuses, for the same reason. -/
+theorem verify_refused {image : LEBytes} {c : Claim} {e : CertificateFile.Refusal}
+    (h : bindingOf image c = .error e) (text : Bytes) : verify image c none text = .error e := by
+  simp [verify, verifyWith, h]
+
+/-- `issue` and `verify` refuse what `bindingOf` refuses, for the same reason. -/
+theorem binding_refused {image : LEBytes} {c : Claim} {cert : Certificate} {e : CertificateFile.Refusal}
+    (derived : certificateOf image = some cert) (h : bindingOf image c = .error e) (text : Bytes) :
+    issue image c = .error e ∧ verify image c none text = .error e := by
+  exact ⟨by simp [issue, derived, h], verify_refused h text⟩
+
+theorem except_map_error {ε α β : Type} (e : ε) (f : α → β) : (Except.error e).map f = .error e := rfl
+
+/-- `certificateChecks` on a certificate whose ending is another backend's. -/
+theorem certificateChecks_ending {image : LEBytes} {backend : Interfaces.BackendKind} {input : Stages.Input}
+    {cert : Certificate} (no : endingAgrees backend cert.ending = false) :
+    certificateChecks image backend input cert = .error .ending := by
+  simp [certificateChecks, no]
+
+/-- `certificateChecks` on a certificate `check` refuses, whose ending is the backend's. -/
+theorem certificateChecks_unchecked {image : LEBytes} {backend : Interfaces.BackendKind} {input : Stages.Input}
+    {cert : Certificate} (agrees : endingAgrees backend cert.ending = true) (no : check image cert = false) :
+    certificateChecks image backend input cert = .error .check := by
+  simp [certificateChecks, agrees, no]
+
+-- The elaborator compares the claims below by their arguments instead of evaluating them; the kernel
+-- ignores this.
+attribute [local irreducible] inventoryFor listedDigest imageDigest imageBackend Evidence.Digest.shaList certificateOf
+
+theorem answerLcb_named (backend : Interfaces.BackendKind) :
+    listedBackend aarch64Linux_answer_lcb (inventoryFor aarch64Linux_answer_lcb backend) = some backend := by
+  rw [listedBackend_eq answerLcb_listed, inventoryFor_eq answerLcb_listed]; cases backend <;> decide +kernel
+theorem answerLlvm_named :
+    listedBackend aarch64Linux_answer_llvm (inventoryFor aarch64Linux_answer_llvm .llvm) = some .llvm := by
+  rw [listedBackend_eq answerLlvm_listed, inventoryFor_eq answerLlvm_listed]; decide +kernel
+theorem trapLcb_named (backend : Interfaces.BackendKind) :
+    listedBackend aarch64Linux_trap_lcb (inventoryFor aarch64Linux_trap_lcb backend) = some backend := by
+  rw [listedBackend_eq trapLcb_listed, inventoryFor_eq trapLcb_listed]; cases backend <;> decide +kernel
+theorem trapLlvm_named :
+    listedBackend aarch64Linux_trap_llvm (inventoryFor aarch64Linux_trap_llvm .llvm) = some .llvm := by
+  rw [listedBackend_eq trapLlvm_listed, inventoryFor_eq trapLlvm_listed]; decide +kernel
+
+/-- The binding of the `answer` LCB image under its faithful claim. -/
+def answerLcbBinding : Binding where
+  image := digestLit 0x90a0d3bb6dc68527d3a717de4164cc24e65878095bd4eef46f931d9b0b248662
+  target := .aarch64Linux
+  profiles := checkedProfiles
+  backend := .lcb
+  inventory := digestLit 0xa6c638fe3f666a1e6caba4acec0799129ec20bd6a6bbab216fd8d1551a0d08df
+  route := .checked
+  source := digestLit 0x429dee2c694d30378ed6962e585f08188ddd51c5ee9e0fcdac82797ff3f91143
+  path := "tests/slice0/answer.con".toUTF8.data.toList
+  project := .absent
+  transfer := none
+
+theorem answer_source :
+    Evidence.Digest.shaList .source answerInput.source.data.toList = some answerLcbBinding.source := by
+  decide +kernel
+
+theorem answerLcb_imageDigest : imageDigest aarch64Linux_answer_lcb = some answerLcbBinding.image := by decide +kernel
+theorem answerLcb_path : answerInput.path.toUTF8.data.toList = answerLcbBinding.path := by decide +kernel
+
+theorem answerLcb_binding :
+    bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) = .ok answerLcbBinding := by
+  have hb := bindingOf_ok_of (project := .absent)
+    (v := answerLcbBinding.inventory) answerLcb_imageDigest
+    (show Evidence.Digest.shaList .inventory (inventoryFor aarch64Linux_answer_lcb .lcb) = _ by
+      rw [inventoryFor_eq answerLcb_listed]; decide +kernel)
+    answer_source answerLcb_backend (answerLcb_named .lcb)
+  exact hb.trans (congrArg (fun path => Except.ok { answerLcbBinding with path }) answerLcb_path)
+
+theorem answerLcb_nodup : (answerLcbCert.code.map Prod.fst).Nodup := Arm64Check.check_nodup answerLcb_checked
+
+theorem answerLcb_bound :
+    (bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb)).toOption.isSome = true := by
+  rw [answerLcb_binding]; rfl
+theorem answerLlvm_digested :
+    Digested aarch64Linux_answer_llvm answerInput (inventoryFor aarch64Linux_answer_llvm .llvm) :=
+  digested_of answerLlvm_listed (by decide +kernel) (by decide +kernel) (by decide +kernel)
+theorem trapLcb_bound :
+    (bindingOf aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb)).toOption.isSome = true :=
+  bound_of (digested_of trapLcb_listed (by decide +kernel) (by decide +kernel) (by decide +kernel))
+    trapLcb_backend (trapLcb_named .lcb)
+
 /-! ## Accepted -/
 
 /-- The verdicts of `issue` and of `verify` on its output, for an image whose bytes determine a
@@ -201,19 +474,23 @@ def trapLlvmText : Bytes := writeFor aarch64Linux_trap_llvm (trapClaim aarch64Li
 theorem answerLcb_verified :
     issue aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) = .ok answerLcbText ∧
       verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none answerLcbText = .ok answerLcbCert :=
-  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
+  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked answerLcb_bound answer_frontend).1 (answer_sourceReads rfl)
 theorem answerLlvm_verified :
     issue aarch64Linux_answer_llvm (answerClaim aarch64Linux_answer_llvm .llvm) = .ok answerLlvmText ∧
       verify aarch64Linux_answer_llvm (answerClaim aarch64Linux_answer_llvm .llvm) none answerLlvmText = .ok answerLlvmCert :=
-  (issued answerLlvm_backend rfl answerLlvm_derived answerLlvm_checked (by decide +kernel) answer_frontend).1 (answer_sourceReads rfl)
+  (issued answerLlvm_backend rfl answerLlvm_derived answerLlvm_checked
+    (bound_of answerLlvm_digested answerLlvm_backend answerLlvm_named) answer_frontend).1 (answer_sourceReads rfl)
 theorem trapLcb_verified :
     issue aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) = .ok trapLcbText ∧
       verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) none trapLcbText = .ok trapLcbCert :=
-  (issued trapLcb_backend rfl trapLcb_derived trapLcb_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
+  (issued trapLcb_backend rfl trapLcb_derived trapLcb_checked trapLcb_bound trap_frontend).1 (trap_sourceReads rfl)
 theorem trapLlvm_verified :
     issue aarch64Linux_trap_llvm (trapClaim aarch64Linux_trap_llvm .llvm) = .ok trapLlvmText ∧
       verify aarch64Linux_trap_llvm (trapClaim aarch64Linux_trap_llvm .llvm) none trapLlvmText = .ok trapLlvmCert :=
-  (issued trapLlvm_backend rfl trapLlvm_derived trapLlvm_checked (by decide +kernel) trap_frontend).1 (trap_sourceReads rfl)
+  (issued trapLlvm_backend rfl trapLlvm_derived trapLlvm_checked
+    (bound_of (digested_of trapLlvm_listed (by decide +kernel) (by decide +kernel) (by decide +kernel))
+      trapLlvm_backend trapLlvm_named)
+    trap_frontend).1 (trap_sourceReads rfl)
 
 /-! ## Refused: the source claim -/
 
@@ -223,7 +500,10 @@ def answerUnderTrapText : Bytes := writeFor aarch64Linux_answer_lcb (trapClaim a
 theorem answer_under_trap_refused :
     issue aarch64Linux_answer_lcb (trapClaim aarch64Linux_answer_lcb .lcb) = .error .observation ∧
       verify aarch64Linux_answer_lcb (trapClaim aarch64Linux_answer_lcb .lcb) none answerUnderTrapText = .error .observation :=
-  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked (by decide +kernel) trap_frontend).2
+  (issued answerLcb_backend rfl answerLcb_derived answerLcb_checked
+    (bound_of (digested_of answerLcb_listed (by decide +kernel) (by decide +kernel) (by decide +kernel))
+      answerLcb_backend (answerLcb_named .lcb))
+    trap_frontend).2
     (answer_not_trap_sourceReads rfl)
 
 /-! ## Refused: the image -/
@@ -241,20 +521,39 @@ def flipped : LEBytes := ElfControls.patch aarch64Linux_answer_lcb paddingOffset
 digests, the image's and its inventory's, refuse it, the image's first. -/
 theorem flipped_checked : check flipped answerLcbCert = true := by decide +kernel
 
+theorem flipped_listed : listedDigest flipped =
+    some (rawSha 0x5489452f887ecd6415c68a0206d461f2341ced516415da5388f320281b6016b6) := listed_of (by decide +kernel)
+theorem flipped_backend : imageBackend flipped = some .lcb := by decide +kernel
+theorem flipped_digest : (imageDigest flipped).isSome = true ∧ imageDigest flipped ≠ some answerLcbBinding.image := by
+  decide +kernel
+
 theorem flipped_byte_refused :
     verify flipped (answerClaim flipped .lcb) none answerLcbText = .error (.binding .image) := by
-  decide +kernel
+  obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp flipped_digest.1
+  have other : i ≠ answerLcbBinding.image := fun e => flipped_digest.2 (e ▸ hi)
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
+    (show (Evidence.Digest.shaList .inventory (inventoryFor flipped .lcb)).isSome = true by
+      rw [inventoryFor_eq flipped_listed]; decide +kernel)
+  have named : listedBackend flipped (inventoryFor flipped .lcb) = some .lcb := by
+    rw [listedBackend_eq flipped_listed, inventoryFor_eq flipped_listed]; decide +kernel
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact field_refused (bindingOf_ok_of hi hv answer_source flipped_backend named) answerLcb_nodup
+    (mismatch_image other)
 
 /-- The original image with the inventory of the flipped image's build, which does not list it. -/
 theorem unlisted_refused :
     verify aarch64Linux_answer_lcb (answerClaim flipped .lcb) none answerLcbText = .error .inventory := by
-  decide +kernel
+  refine verify_refused (unnamed_of ?_ answerLcb_backend ?_) _
+  · exact digested_of flipped_listed (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  · rw [listedBackend_eq answerLcb_listed, inventoryFor_eq flipped_listed]; decide +kernel
 
 /-! ## Refused: the rows (the first row is line 17, from 0) -/
 
 theorem reordered_row_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none (relines (swapLines 17 18) answerLcbText) =
-      .error (.order 0) := by decide +kernel
+      .error (.order 0) := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 /-- The `answer` LCB certificate with rows 0 and 1 swapped. -/
 def reorderedCert : Certificate :=
@@ -263,17 +562,21 @@ def reorderedCert : Certificate :=
 theorem reordered_renumbered_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) reorderedCert) = .error .check := by
-  decide +kernel
+  rw [verify_writeFor answerLcb_binding (by decide +kernel), certificateChecks_unchecked rfl (by decide +kernel)]
+  rfl
 
 theorem missing_row_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none (relines (·.eraseIdx 18) answerLcbText) =
-      .error .count := by decide +kernel
+      .error .count := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 theorem missing_renumbered_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb)
         { answerLcbCert with code := answerLcbCert.code.eraseIdx 1 }) = .error .check := by
-  decide +kernel
+  rw [verify_writeFor answerLcb_binding (by decide +kernel), certificateChecks_unchecked rfl (by decide +kernel)]
+  rfl
 
 /-! ## Refused: the binding -/
 
@@ -284,7 +587,14 @@ theorem missing_renumbered_refused :
 theorem other_source_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb { answerClaim aarch64Linux_answer_lcb .lcb with input := trapBytesAtAnswerPath } answerLcbCert) =
-      .error (.binding .source) := by decide +kernel
+      .error (.binding .source) := by
+  have digested : (Evidence.Digest.shaList .source trapBytesAtAnswerPath.source.data.toList).isSome = true ∧
+      Evidence.Digest.shaList .source trapBytesAtAnswerPath.source.data.toList ≠ some answerLcbBinding.source := by
+    decide +kernel
+  obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp digested.1
+  have other : answerLcbBinding.source ≠ s := fun e => digested.2 (e ▸ hs)
+  have text := writeFor_eq (bindingOf_retarget answerLcb_binding hs .absent) answerLcbCert id
+  exact (congrArg _ text).trans (field_refused answerLcb_binding answerLcb_nodup (mismatch_source _ other))
 
 /-- The `trap` source's bytes loaded at another path. -/
 @[irreducible] def trapElsewhere : Stages.Input :=
@@ -292,7 +602,16 @@ theorem other_source_refused :
 
 theorem other_path_refused :
     verify aarch64Linux_trap_lcb ⟨trapElsewhere, .absent, inventoryFor aarch64Linux_trap_lcb .lcb⟩ none trapLcbText =
-      .error (.binding .path) := by decide +kernel
+      .error (.binding .path) := by
+  have same : trapElsewhere.source.data.toList = trapInput.source.data.toList := by decide +kernel
+  have other : trapElsewhere.path.toUTF8.data.toList ≠ trapInput.path.toUTF8.data.toList := by decide +kernel
+  obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp
+    (show (Evidence.Digest.shaList .source trapInput.source.data.toList).isSome = true by decide +kernel)
+  obtain ⟨b, hb⟩ := binding_of_bound trapLcb_bound
+  have text : trapLcbText = _ := writeFor_eq (bindingOf_retarget hb hs .absent) trapLcbCert id
+  rw [text]
+  exact field_refused (bindingOf_retarget hb (same ▸ hs) .absent) (Arm64Check.check_nodup trapLcb_checked)
+    (mismatch_path { b with source := s, project := .absent } other)
 
 /-- A root manifest the resolver admits. -/
 def otherManifest : ByteArray := "language-rules-version = \"0.1\"\n".toUTF8
@@ -311,17 +630,23 @@ theorem otherProject_admitted :
 theorem other_project_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb { answerClaim aarch64Linux_answer_lcb .lcb with project := otherProject } answerLcbCert) =
-      .error (.binding .project) := by decide +kernel
+      .error (.binding .project) := by
+  have text := writeFor_eq (bindingOf_retarget answerLcb_binding answer_source otherProject) answerLcbCert id
+  exact (congrArg _ text).trans (field_refused answerLcb_binding answerLcb_nodup (by decide +kernel))
 
 theorem other_route_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
-        fun b => { b with route := .unchecked }) = .error (.binding .route) := by decide +kernel
+        fun b => { b with route := .unchecked }) = .error (.binding .route) := by
+  rw [writeFor_eq answerLcb_binding]
+  exact field_refused answerLcb_binding answerLcb_nodup (by decide +kernel)
 
 theorem other_backend_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
-        fun b => { b with backend := .llvm }) = .error (.binding .backend) := by decide +kernel
+        fun b => { b with backend := .llvm }) = .error (.binding .backend) := by
+  rw [writeFor_eq answerLcb_binding]
+  exact field_refused answerLcb_binding answerLcb_nodup (by decide +kernel)
 
 /-- **The relabelled certificate** (the probe of the round 2 review): the `answer` LCB certificate
 labelled `backend llvm` and `route unchecked`, verified with the inventory of its build, is refused
@@ -330,13 +655,20 @@ theorem relabelled_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
         fun b => { b with backend := .llvm, route := .unchecked }) = .error (.binding .backend) := by
-  decide +kernel
+  rw [writeFor_eq answerLcb_binding]
+  exact field_refused answerLcb_binding answerLcb_nodup (by decide +kernel)
+
+theorem answerLcb_mislabelled :
+    bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) = .error .mislabelled :=
+  mislabelled_of (digested_of answerLcb_listed (by decide +kernel) (by decide +kernel) (by decide +kernel))
+    answerLcb_backend (answerLcb_named .llvm) (by decide)
 
 /-- The `answer` LCB certificate verified with an inventory naming the image `llvm.exe`: the
 image's code shows LCB. -/
 theorem renamed_image_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) none answerLcbText =
-      .error .mislabelled := by decide +kernel
+      .error .mislabelled := by
+  exact verify_refused answerLcb_mislabelled _
 
 /-- **The relabelling of the round 3 review**: the binding `b` with the label `backend llvm` and the
 digest of the inventory naming the image `llvm.exe`. -/
@@ -345,19 +677,13 @@ def relabel (image : LEBytes) (b : Binding) : Binding :=
     backend := .llvm
     inventory := (Evidence.Digest.shaList .inventory (inventoryFor image .llvm)).getD b.inventory }
 
-/-- `issue` and `verify` refuse what `bindingOf` refuses, for the same reason. -/
-theorem binding_refused {image : LEBytes} {c : Claim} {cert : Certificate} {e : CertificateFile.Refusal}
-    (derived : certificateOf image = some cert) (h : bindingOf image c = .error e) (text : Bytes) :
-    issue image c = .error e ∧ verify image c none text = .error e := by
-  simp [issue, derived, h, verify, verifyWith]
-
 /-- **The `answer` LCB image labelled `llvm`** by its inventory and its certificate. -/
 theorem answer_relabelled_refused :
     issue aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) = .error .mislabelled ∧
       verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .llvm) none
         (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
           (relabel aarch64Linux_answer_lcb)) = .error .mislabelled :=
-  binding_refused answerLcb_derived (by decide +kernel) _
+  binding_refused answerLcb_derived answerLcb_mislabelled _
 
 /-- **The `trap` LCB image labelled `llvm`** by its inventory and its certificate, whose ending is
 `writeAll lcb 0x86`. -/
@@ -366,7 +692,9 @@ theorem trap_relabelled_refused :
       verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .llvm) none
         (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) trapLcbCert
           (relabel aarch64Linux_trap_lcb)) = .error .mislabelled :=
-  binding_refused trapLcb_derived (by decide +kernel) _
+  binding_refused trapLcb_derived (mislabelled_of
+    (digested_of trapLcb_listed (by decide +kernel) (by decide +kernel) (by decide +kernel)) trapLcb_backend
+    (trapLcb_named .llvm) (by decide)) _
 
 /-- Everything `verify` checks of a relabelled text but the label against the image's code: the
 inventory names LLVM for the image, the text reads as the certificate under the relabelled binding,
@@ -394,8 +722,8 @@ theorem answer_only_label :
           (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
             (relabel aarch64Linux_answer_lcb)) = .ok answerLcbCert ∧
         certificateChecks aarch64Linux_answer_lcb .lcb answerInput answerLcbCert = .ok () :=
-  ⟨by decide +kernel, relabelled_otherwise (c := answerClaim aarch64Linux_answer_lcb .lcb)
-    (by decide +kernel) rfl answerLcb_checked answer_frontend (answer_sourceReads rfl)⟩
+  ⟨answerLcb_named .llvm, relabelled_otherwise (c := answerClaim aarch64Linux_answer_lcb .lcb)
+    answerLcb_bound rfl answerLcb_checked answer_frontend (answer_sourceReads rfl)⟩
 
 /-- **Only the label refuses the `trap` counterexample.** -/
 theorem trap_only_label :
@@ -405,8 +733,8 @@ theorem trap_only_label :
           (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) trapLcbCert
             (relabel aarch64Linux_trap_lcb)) = .ok trapLcbCert ∧
         certificateChecks aarch64Linux_trap_lcb .lcb trapInput trapLcbCert = .ok () :=
-  ⟨by decide +kernel, relabelled_otherwise (c := trapClaim aarch64Linux_trap_lcb .lcb)
-    (by decide +kernel) rfl trapLcb_checked trap_frontend (trap_sourceReads rfl)⟩
+  ⟨trapLcb_named .llvm, relabelled_otherwise (c := trapClaim aarch64Linux_trap_lcb .lcb)
+    trapLcb_bound rfl trapLcb_checked trap_frontend (trap_sourceReads rfl)⟩
 
 /-- The `trap` LCB certificate with its ending at LLVM's `write_all`. -/
 def otherEndingCert : Certificate := { trapLcbCert with ending := .writeAll .llvm 0x86 }
@@ -415,7 +743,12 @@ def otherEndingCert : Certificate := { trapLcbCert with ending := .writeAll .llv
 theorem other_ending_refused :
     verify aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) none
       (writeFor aarch64Linux_trap_lcb (trapClaim aarch64Linux_trap_lcb .lcb) otherEndingCert) =
-      .error .ending := by decide +kernel
+      .error .ending := by
+  obtain ⟨b, hb⟩ := binding_of_bound trapLcb_bound
+  have shown : b.backend = .lcb := Option.some.inj ((bindingOf_ok hb).2.2.1.symm.trans trapLcb_backend)
+  rw [verify_writeFor (cert := otherEndingCert) hb (show (trapLcbCert.code.map Prod.fst).Nodup from
+    Arm64Check.check_nodup trapLcb_checked), shown, certificateChecks_ending (by decide)]
+  exact except_map_error _ _
 
 /-- The `answer` LCB image with the first byte of its `write_all` (address `0x2101ac`, file offset
 `0x1ac`) changed. -/
@@ -424,9 +757,15 @@ def unrecognized : LEBytes := ElfControls.patch aarch64Linux_answer_lcb 0x1ac 1 
 /-- `check` still accepts it: the `answer` run never reaches `write_all`. -/
 theorem unrecognized_checked : check unrecognized answerLcbCert = true := by decide +kernel
 
+theorem unrecognized_listed : listedDigest unrecognized =
+    some (rawSha 0x72942708ea1630e1060ad0c312eb55782714eef45bcea9afb114e9e9de19fa94) := listed_of (by decide +kernel)
+
 theorem unrecognized_refused :
     verify unrecognized (answerClaim unrecognized .lcb) none answerLcbText = .error .backend := by
-  decide +kernel
+  have refused := unshown_of (image := unrecognized) (input := answerInput) (project := .absent)
+    (inventory := inventoryFor unrecognized .lcb)
+    (digested_of unrecognized_listed (by decide +kernel) (by decide +kernel) (by decide +kernel)) (by decide +kernel)
+  exact verify_refused refused _
 
 /-- **The image of the round 4 review**: the `answer` LCB image with LLVM's `write_all` and `write`
 stub (`0xd8` bytes at file offset `0x1b4` of the `answer` LLVM image) written at file offset `0x400`,
@@ -449,6 +788,8 @@ theorem both_bodies_held :
       | .error _ => false) = true := by decide +kernel
 
 theorem bothBodies_derived : certificateOf bothBodies = some answerLcbCert := by decide +kernel
+theorem bothBodies_sha : listedDigest bothBodies =
+    some (rawSha 0x04cd8ceb524ae6367003af905276bc2e795413aed0c2e5cca77ebd2ff7af74fb) := listed_of (by decide +kernel)
 theorem bothBodies_checked : check bothBodies answerLcbCert = true := by decide +kernel
 
 /-- The `answer` LCB binding with the digests of another image and of the inventory listing that
@@ -458,6 +799,11 @@ def rebind (image : LEBytes) (b : Binding) : Binding :=
     image := (imageDigest image).getD b.image
     inventory := (Evidence.Digest.shaList .inventory (inventoryFor image .lcb)).getD b.inventory }
 
+theorem rebind_image (image : LEBytes) (b : Binding) :
+    (rebind image b).image = (imageDigest image).getD b.image := rfl
+theorem rebind_inventory (image : LEBytes) (b : Binding) : (rebind image b).inventory =
+    (Evidence.Digest.shaList .inventory (inventoryFor image .lcb)).getD b.inventory := rfl
+
 /-- The text a verifier that took it for an LCB image would accept. -/
 def bothBodiesText : Bytes :=
   writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert (rebind bothBodies)
@@ -466,16 +812,15 @@ def bothBodiesText : Bytes :=
 theorem both_bodies_refused :
     issue bothBodies (answerClaim bothBodies .lcb) = .error .backend ∧
       verify bothBodies (answerClaim bothBodies .lcb) none bothBodiesText = .error .backend :=
-  binding_refused bothBodies_derived (by decide +kernel) _
+  binding_refused bothBodies_derived (unshown_of
+    (digested_of bothBodies_sha (by decide +kernel) (by decide +kernel) (by decide +kernel)) (by decide +kernel)) _
 
-theorem answerLcb_bound :
-    (bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb)).toOption.isSome = true := by
-  decide +kernel
 theorem bothBodies_digest : (imageDigest bothBodies).isSome = true := by decide +kernel
 theorem bothBodies_inventory :
-    (Evidence.Digest.shaList .inventory (inventoryFor bothBodies .lcb)).isSome = true := by decide +kernel
+    (Evidence.Digest.shaList .inventory (inventoryFor bothBodies .lcb)).isSome = true := by
+  rw [inventoryFor_eq bothBodies_sha]; decide +kernel
 theorem bothBodies_listed : listedBackend bothBodies (inventoryFor bothBodies .lcb) = some .lcb := by
-  decide +kernel
+  rw [listedBackend_eq bothBodies_sha, inventoryFor_eq bothBodies_sha]; decide +kernel
 
 /-- **Only the backend refuses it**: its digests are defined, its inventory names it as LCB's, and
 the text reads as its certificate under the binding of its digests, which passes
@@ -488,40 +833,61 @@ theorem both_bodies_only_backend :
         CertificateFile.read (rebind bothBodies b) bothBodiesText = .ok answerLcbCert ∧
         certificateChecks bothBodies .lcb answerInput answerLcbCert = .ok () := by
   refine ⟨bothBodies_listed, ?_⟩
-  have defined := answerLcb_bound
-  cases hb : bindingOf aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) with
-  | error e => simp [hb, Except.toOption] at defined
-  | ok b =>
-    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp bothBodies_digest
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp bothBodies_inventory
-    refine ⟨b, rfl, by simp [rebind, hd], by simp [rebind, hv], ?_,
-      by simp [certificateChecks_eq (backend := .lcb) rfl bothBodies_checked answer_frontend,
-        answer_sourceReads (cert := answerLcbCert) rfl]⟩
-    simp only [bothBodiesText, writeFor, hb]
-    exact read_write_of_check _ bothBodies_checked
+  obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp bothBodies_digest
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp bothBodies_inventory
+  refine ⟨answerLcbBinding, answerLcb_binding, by rw [rebind_image, hd]; rfl, by rw [rebind_inventory, hv]; rfl, ?_,
+    by simp [certificateChecks_eq (backend := .lcb) rfl bothBodies_checked answer_frontend,
+      answer_sourceReads (cert := answerLcbCert) rfl]⟩
+  rw [bothBodiesText, writeFor_eq answerLcb_binding]
+  exact read_write_of_check _ bothBodies_checked
 
 /-- An inventory listing the image under both image names names no backend. -/
 theorem both_names_refused :
     verify aarch64Linux_answer_lcb
       ⟨answerInput, .absent, inventoryFor aarch64Linux_answer_lcb .lcb ++ inventoryFor aarch64Linux_answer_lcb .llvm⟩
-      none answerLcbText = .error .inventory := by decide +kernel
+      none answerLcbText = .error .inventory := by
+  refine verify_refused (unnamed_of ?_ answerLcb_backend ?_) _
+  · exact ⟨by decide +kernel, by
+      rw [inventoryFor_eq answerLcb_listed, inventoryFor_eq answerLcb_listed]; decide +kernel, by decide +kernel⟩
+  · rw [listedBackend_eq answerLcb_listed, inventoryFor_eq answerLcb_listed, inventoryFor_eq answerLcb_listed]
+    decide +kernel
 
 /-- An inventory that still lists the image as `lcb.exe`, with one more line: another inventory,
 refused at its digest. -/
 theorem other_inventory_refused :
     verify aarch64Linux_answer_lcb
       ⟨answerInput, .absent, inventoryFor aarch64Linux_answer_lcb .lcb ++ inventoryFor aarch64Linux_trap_lcb .lcb⟩
-      none answerLcbText = .error (.binding .inventory) := by decide +kernel
+      none answerLcbText = .error (.binding .inventory) := by
+  have digested : (Evidence.Digest.shaList .inventory
+        (inventoryFor aarch64Linux_answer_lcb .lcb ++ inventoryFor aarch64Linux_trap_lcb .lcb)).isSome = true ∧
+      Evidence.Digest.shaList .inventory
+        (inventoryFor aarch64Linux_answer_lcb .lcb ++ inventoryFor aarch64Linux_trap_lcb .lcb) ≠
+          some answerLcbBinding.inventory := by
+    rw [inventoryFor_eq answerLcb_listed, inventoryFor_eq trapLcb_listed]; decide +kernel
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp digested.1
+  have other : v ≠ answerLcbBinding.inventory := fun e => digested.2 (e ▸ hv)
+  have named : listedBackend aarch64Linux_answer_lcb
+      (inventoryFor aarch64Linux_answer_lcb .lcb ++ inventoryFor aarch64Linux_trap_lcb .lcb) = some .lcb := by
+    rw [listedBackend_eq answerLcb_listed, inventoryFor_eq answerLcb_listed, inventoryFor_eq trapLcb_listed]
+    decide +kernel
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  refine field_refused (bindingOf_ok_of answerLcb_imageDigest hv answer_source answerLcb_backend named) answerLcb_nodup ?_
+  exact (congrArg (fun path => mismatch { answerLcbBinding with inventory := v, path } answerLcbBinding)
+    answerLcb_path).trans (mismatch_inventory _ other)
 
 theorem other_target_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
-        fun b => { b with target := .x86_64Linux }) = .error (.binding .target) := by decide +kernel
+        fun b => { b with target := .x86_64Linux }) = .error (.binding .target) := by
+  rw [writeFor_eq answerLcb_binding]
+  exact field_refused answerLcb_binding answerLcb_nodup (by decide +kernel)
 
 theorem other_profiles_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (writeFor aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) answerLcbCert
-        fun b => { b with profiles := [4096] }) = .error (.binding .profiles) := by decide +kernel
+        fun b => { b with profiles := [4096] }) = .error (.binding .profiles) := by
+  rw [writeFor_eq answerLcb_binding]
+  exact field_refused answerLcb_binding answerLcb_nodup (by decide +kernel)
 
 /-! ## Refused: transfers -/
 
@@ -547,17 +913,31 @@ theorem other_lcb_image_refused :
 theorem transfer_fields_refused :
     verify aarch64Linux_answer_llvm (answerClaim aarch64Linux_answer_llvm .llvm) none
       (answerLlvmNaming aarch64Linux_answer_lcb answerLcbText) = .error (.binding .lcbImage) := by
-  decide +kernel
+  obtain ⟨t, ht⟩ : ∃ t, transferTo aarch64Linux_answer_lcb answerLcbText = some t := by
+    refine Option.isSome_iff_exists.mp ?_
+    rw [answerLcbText, writeFor_eq answerLcb_binding]
+    decide +kernel
+  obtain ⟨hi, hv, hs⟩ := answerLlvm_digested
+  obtain ⟨_, hi⟩ := Option.isSome_iff_exists.mp hi
+  obtain ⟨_, hv⟩ := Option.isSome_iff_exists.mp hv
+  obtain ⟨_, hs⟩ := Option.isSome_iff_exists.mp hs
+  have hb := bindingOf_ok_of (project := .absent) hi hv hs answerLlvm_backend answerLlvm_named
+  rw [answerLlvmNaming, writeFor_eq (c := answerClaim aarch64Linux_answer_llvm .llvm) hb, ht]
+  exact field_refused hb (Arm64Check.check_nodup answerLlvm_checked) (mismatch_transfer _ t rfl)
 
 /-! ## Refused: the reader -/
 
 theorem leading_zero_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
-      (relines (setLine 13 [kwWindow, ascii "064"]) answerLcbText) = .error .noncanonical := by decide +kernel
+      (relines (setLine 13 [kwWindow, ascii "064"]) answerLcbText) = .error .noncanonical := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 theorem version_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
-      (relines (setLine 0 [kwVersion, ascii "2"]) answerLcbText) = .error .version := by decide +kernel
+      (relines (setLine 0 [kwVersion, ascii "2"]) answerLcbText) = .error .version := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 /-- Row `i` of the `answer` LCB certificate. -/
 def answerRow (i : Nat) : Nat × Arm64Launch.Form := answerLcbCode.getD i (0, .nop)
@@ -565,19 +945,26 @@ def answerRow (i : Nat) : Nat × Arm64Launch.Form := answerLcbCode.getD i (0, .n
 theorem unknown_form_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (relines (setLine 20 [kwRow, ascii "3", hexNat (answerRow 3).1, ascii "system", ascii "true",
-        ascii "0x0"]) answerLcbText) = .error (.form 3) := by decide +kernel
+        ascii "0x0"]) answerLcbText) = .error (.form 3) := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 theorem duplicate_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none
       (relines (setLine 18 (kwRow :: ascii "1" :: hexNat (answerRow 0).1 :: formSyntax (answerRow 1).2))
-        answerLcbText) = .error (.duplicate (answerRow 0).1) := by decide +kernel
+        answerLcbText) = .error (.duplicate (answerRow 0).1) := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 theorem extra_line_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none (relines (· ++ [[kwRow]]) answerLcbText) =
-      .error .count := by decide +kernel
+      .error .count := by
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 theorem trailing_data_refused :
     verify aarch64Linux_answer_lcb (answerClaim aarch64Linux_answer_lcb .lcb) none (answerLcbText ++ ascii "x") = .error .text := by
-  decide +kernel
+  rw [answerLcbText, writeFor_eq answerLcb_binding]
+  exact read_refused answerLcb_binding (by decide +kernel)
 
 end ConcreteChecks.NativeImage.CertificateFileControls
