@@ -401,14 +401,16 @@ execution of the machine relation (`Arm64Run.Steps`) from the process's entry st
 (`Arm64Process.Admitted`), provisioned or not and with stderr ready or not: at every such return
 the returned word is below 256 or indexes the table. An environment Linux does not admit can place
 the vDSO or the stack over a load, or read the loads through another page size, and so change what
-the image executes (`ConcreteChecks.NativeImage.ReturnControls`). `ImageReturnWords` (the obligation) is that the
-image's table is the rendered one, some run-ready launch reaches such a return (`Reaches`, so
-neither a site no execution returns to, nor a model that admits no launch, nor an image without a
-stack demand satisfies it), and `ReturnWords`. `BodySimulation` is the native body simulation
-milestone 3 owes (`docs/proposals/final-image-decoder-plan.md`): such a return is reached, and every
-return of every execution is matched by a reachable return of the LCB body with the same word.
-`returnWords_of_simulation` composes it and `TableLinked` with the LCB level
-(`Slice0EndToEnd.registered_returnWords`). The checked images need no simulation for the absence of
+the image executes (`ConcreteChecks.NativeImage.ReturnControls`). `ImageReturnWords` (the obligation) is stated
+for an image, under the registered aarch64-linux policy (`aarch64LinuxPolicy.models views`): the
+image has a call site, its table is the rendered one, some run-ready launch reaches such a return
+(`Reaches`, so neither a site no execution returns to, nor a model that admits no launch, nor an
+image without a stack demand satisfies it), and `ReturnWords`. It is not stated over the build's
+handoff, which does not determine the image (`handoffs_relink`). `BodySimulation` is the native body
+simulation milestone 3 owes (`docs/proposals/final-image-decoder-plan.md`): such a return is
+reached, and every return of every execution is matched by a reachable return of the LCB body with
+the same word (`ReturnsSimulate`). `returnWords_of_simulation` composes it and `TableLinked` with the
+LCB level (`Slice0EndToEnd.registered_returnWords`). The checked images need no simulation for the absence of
 `abort`: `Arm64Check.noAbort` excludes every reachable UDF word from them, which says nothing of the
 returned word. -/
 
@@ -605,7 +607,7 @@ theorem linkedTable_of_agree {file : ByteArray} {bytes : LEBytes}
 
 /-- The lines of the table `diagnostics`, as the runtime renders them (each line's UTF-8 bytes). -/
 def tableLines (diagnostics : List String) : List (List UInt8) :=
-  diagnostics.map (·.toUTF8.toList)
+  diagnostics.map (·.toUTF8.data.toList)
 
 variable {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
 
@@ -637,14 +639,13 @@ def TableLinked (output : LCBInput (Premises.RegistryLCBProfile profile)) (file 
   ∀ diagnostics, output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 →
     linkedTable file = some (tableLines diagnostics)
 
-/-- **The body simulation O-IW needs** (owed by milestone 3): a run-ready launch returns from `body`
-into `ret`, and every such return, of every execution of the machine relation in every environment
+/-- **Every return from the body simulates the LCB body** (owed by milestone 3, plan steps 4 and 5):
+every return from `body` into `ret`, of every execution of the machine relation in every environment
 whose launch Linux admits for the file (`Arm64Process.Admitted`, as in `ReturnWords`), is matched by
 a reachable return of the LCB body of `output`, in `project`, returning the same word. -/
-def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
-    (project : ConcreteSpec.Core.SourcePathSpan.Project) (n : Models profile aarch64)
-    (file : ByteArray) (body : ElfSymbols.Symbol) (ret : BitVec 64) : Prop :=
-  Reaches n file body ret ∧
+def ReturnsSimulate (output : LCBInput (Premises.RegistryLCBProfile profile))
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (file : ByteArray) (body : ElfSymbols.Symbol)
+    (ret : BitVec 64) : Prop :=
   ∀ env : Env, Admitted file env → ∀ p q : State,
     Arm64Run.Steps env.profile.pageSize (initialState file env) p →
     BodyReturn env.profile.pageSize body ret p q →
@@ -654,36 +655,43 @@ def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
         .ok (.returned (.word word)) ∧
       word.toNat = returnWord q
 
-/-- **O-IW at the image** (stated here, proved by milestone 3): for the image the registered build
-links from `output` (`Premises.RegistryLCBHandoffs`), the image calls its `concrete_body` from
-`main` (`callSite`), the table `output.runtimeInput` renders is the table the image's return handler
-dispatches (`linkedTable`), a run-ready launch returns from the body into the return site, and no
-return there, in any execution from a launch Linux admits for the image (`ReturnWords`), carries a word outside that table. -/
-def ImageReturnWords (n : Models profile aarch64) (tools : NativeTools) (resolve : ToolResolver)
-    (output : LCBInput (Premises.RegistryLCBProfile profile)) (build : Premises.RegistryLCBBuild) :
-    Prop :=
-  Premises.RegistryLCBHandoffs profile tools resolve output build →
-    ∃ body ret diagnostics, callSite build.image = some (body, ret) ∧
-      output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
-      linkedTable build.image = some (tableLines diagnostics) ∧
-      Reaches n build.image body ret ∧ ReturnWords build.image body ret diagnostics.length
+/-- **The body simulation O-IW needs** (owed by milestone 3), under the registered aarch64-linux
+policy (`aarch64LinuxPolicy.models views`): a run-ready launch returns from `body` into `ret`
+(`Reaches`), and every return simulates the LCB body of `output` (`ReturnsSimulate`). -/
+def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (views : Models profile aarch64)
+    (file : ByteArray) (body : ElfSymbols.Symbol) (ret : BitVec 64) : Prop :=
+  Reaches (aarch64LinuxPolicy.models views) file body ret ∧ ReturnsSimulate output project file body ret
+
+/-- **O-IW at the image** (stated here, proved by milestone 3), for an image `file` under the
+registered aarch64-linux policy (`aarch64LinuxPolicy.models views`; a model that admits no launch
+reaches nothing, `ConcreteChecks.NativeImage.ImageClaims.suppressed_unreached`): the image calls its
+`concrete_body` from `main` (`callSite`), the table `output.runtimeInput` renders is the table the
+image's return handler dispatches (`linkedTable`), a run-ready launch returns from the body into the
+return site (`Reaches`), and no return there, in any execution from a launch Linux admits for the
+image (`ReturnWords`), carries a word outside that table. Everything it names is read from the
+image's bytes; nothing is read from the build that produced it (`handoffs_relink`). -/
+def ImageReturnWords (views : Models profile aarch64)
+    (output : LCBInput (Premises.RegistryLCBProfile profile)) (file : ByteArray) : Prop :=
+  ∃ body ret diagnostics, callSite file = some (body, ret) ∧
+    output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
+    linkedTable file = some (tableLines diagnostics) ∧
+    Reaches (aarch64LinuxPolicy.models views) file body ret ∧ ReturnWords file body ret diagnostics.length
 
 /-- **O-IW at the image, from the body simulation.** For every successful registered run on an LCB
-profile, if the image its registered build links holds the rendered table (`TableLinked`) and has a
-call site at whose return the output's body simulates it (`BodySimulation`), O-IW holds at the image
+profile, an image that holds the rendered table (`TableLinked`) and has a call site at whose return
+the output's body simulates it under the registered policy (`BodySimulation`) satisfies O-IW there
 (`ImageReturnWords`). -/
-theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
+theorem returnWords_of_simulation (views : Models profile aarch64) (route : Route)
     {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
     (ran : (Registry.pipeline (Slice0EndToEnd.passes (Premises.RegistryLCBProfile profile)) route).run
       input = .ok output)
-    {tools : NativeTools} {resolve : ToolResolver} {build : Premises.RegistryLCBBuild}
-    (simulation : Premises.RegistryLCBHandoffs profile tools resolve output build →
-      TableLinked output build.image ∧ ∃ body ret, callSite build.image = some (body, ret) ∧
-        BodySimulation output input.project n build.image body ret) :
-    ImageReturnWords n tools resolve output build := by
-  intro handoffs
-  obtain ⟨linked, body, ret, site, reaches, simulates⟩ := simulation handoffs
+    {file : ByteArray} {body : ElfSymbols.Symbol} {ret : BitVec 64}
+    (linked : TableLinked output file) (site : callSite file = some (body, ret))
+    (simulation : BodySimulation output input.project views file body ret) :
+    ImageReturnWords views output file := by
+  obtain ⟨reaches, simulates⟩ := simulation
   obtain ⟨diagnostics, rendered, words⟩ := Slice0EndToEnd.registered_returnWords route ran
   refine ⟨body, ret, diagnostics, site, rendered, linked diagnostics rendered, reaches,
     fun env admitted p q reached returns => ?_⟩
@@ -693,6 +701,49 @@ theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
   rw [← same, hw]
   exact bound
 
+/-! ### The handoff does not determine the image
+
+`RegistryLCBHandoffs` constrains `build.image` only through the attested link
+(`NativeTools.link`), an opaque tool's proposition, so the same handoff holds with any image linked
+in its place (`handoffs_relink`). Milestone 3's first statement as the plan writes it, a call site
+(and with it the table link and the body simulation) for the image of every build whose handoff
+consumes the output, therefore holds of an output only when no build's handoff consumes it
+(`siteObligation_vacuous`): the image with no bytes has no call site (`callSite_empty`). The bound
+must come from the image's own bytes (a checked image), not from the handoff. -/
+
+/-- **Relinking keeps the handoff**: a handoff from `output` to `build` is also a handoff to the build
+with any `image` in its place, attested by tools that agree with `tools` except at the link, which
+attests `image` exactly when `tools` attests `build.image`. -/
+theorem handoffs_relink {tools : NativeTools} {resolve : ToolResolver}
+    {output : LCBInput (Premises.RegistryLCBProfile profile)} {build : Premises.RegistryLCBBuild}
+    (handoffs : Premises.RegistryLCBHandoffs profile tools resolve output build) (image : ByteArray) :
+    Premises.RegistryLCBHandoffs profile
+      { tools with link := fun pin binary objects inputs _ => tools.link pin binary objects inputs build.image }
+      resolve output { build with image } := by
+  obtain ⟨rev, ident, body, lower, asmBody, asmRuntime, ⟨pin, binary, inv, res, linked⟩⟩ := handoffs
+  exact ⟨rev, ident, body, lower, asmBody, asmRuntime, ⟨pin, binary, inv, res, linked⟩⟩
+
+/-- The image with no bytes has no call site: the ELF reader refuses it. -/
+theorem callSite_empty : callSite ByteArray.empty = none := by decide
+
+/-- **The call-site obligation over the handoff is vacuous.** If every build whose handoff consumes
+`output` links an image with a call site, no build's handoff consumes `output`. -/
+theorem siteObligation_vacuous {output : LCBInput (Premises.RegistryLCBProfile profile)}
+    (sites : ∀ tools resolve build, Premises.RegistryLCBHandoffs profile tools resolve output build →
+      ∃ body ret, callSite build.image = some (body, ret))
+    (tools : NativeTools) (resolve : ToolResolver) (build : Premises.RegistryLCBBuild) :
+    ¬ Premises.RegistryLCBHandoffs profile tools resolve output build := fun handoffs => by
+  obtain ⟨body, ret, site⟩ := sites _ _ _ (handoffs_relink handoffs ByteArray.empty)
+  rw [show ({ build with image := ByteArray.empty } : Premises.RegistryLCBBuild).image =
+    ByteArray.empty from rfl, callSite_empty] at site
+  cases site
+
 end ReturnWords
+
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteIn._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteWith._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.tableLines.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.bodyReturnAt.eq_1
 
 end Concrete.NativeImage.Arm64Claim

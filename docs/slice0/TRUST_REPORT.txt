@@ -18,9 +18,9 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [438cc8d63d10]. Hyp
   `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
   inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
   Carried by its arguments: run.ran (=).
-Also proved (18 theorems in all, appendix A): run_refines, registered_realizes_llvm,
-  run_realizes_llvm, bytes_realizes_llvm, registeredSlice0Parsed_refines,
-  registeredMemorySSA_refines, lcb_tracedImage, refusal_sound, refusal_complete, forbids_unique,
+Also proved (19 theorems, appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm,
+  bytes_realizes_llvm, registeredSlice0Parsed_refines, registeredMemorySSA_refines,
+  checkReceipt_returnWords, lcb_tracedImage, refusal_sound, refusal_complete, forbids_unique,
   unsupported_refusal_primary, not_forbids_of_ok, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)

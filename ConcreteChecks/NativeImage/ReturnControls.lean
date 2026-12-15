@@ -3,8 +3,8 @@ import ConcreteChecks.NativeImage.ImageClaims
 /-!
 # Controls of the environments O-IW quantifies over (R-0754, milestone 2)
 
-`Arm64Claim.ReturnWords` and `Arm64Claim.BodySimulation`, the obligations milestone 3 owes, are
-stated over the environments whose launch Linux admits for the file (`Arm64Process.Admitted`: an
+`Arm64Claim.ReturnWords` and `Arm64Claim.ReturnsSimulate` (the second conjunct of
+`Arm64Claim.BodySimulation`), the obligations milestone 3 owes, are stated over the environments whose launch Linux admits for the file (`Arm64Process.Admitted`: an
 arm64 profile, and a launch `LinuxEntry.Admissible` for the file's headers). Over every environment
 they were false of checked images (agy, round 7, finding 2): the process's initial memory gives the
 stack mapping and the vDSO precedence over the loads (`Arm64Process.cell`), and reads the loads

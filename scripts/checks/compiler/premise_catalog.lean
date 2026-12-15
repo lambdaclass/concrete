@@ -11,6 +11,7 @@ import Concrete.Core.OwnerCorrespondence
 import ConcreteSpec.Admission.Early
 import ConcreteSpec.Spec.Slice1Ownership
 import Concrete.IntegratedCore.DischargeTransfer
+import Concrete.NativeImage.Receipt
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
@@ -552,6 +553,38 @@ private def dischargeMatches (key : ExternalPremise) (proposition theoremName : 
 
 open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
+-- The O-IW discharge: per-program O-IW (`Arm64Claim.ImageReturnWords`) at the image of every traced
+-- build the image-validated receipt checker accepts, for the output of the input's registered
+-- checked run, under the registered aarch64-linux policy at the receipt's profile. `accepts` is
+-- what the theorem may assume of the build; the contract takes the receipt checker's acceptance.
+private def routeReturnWordsWith
+    (accepts : NativePolicy.Policy → System.FilePath → Stages.Input → Concrete.Native.Trace →
+      List UInt8 → Concrete.NativeImage.Arm64Check.Certificate → Prop) : Prop :=
+  ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
+    {trace : Concrete.Native.Trace} {file : List UInt8}
+    {evidence : Concrete.NativeImage.Arm64Check.Certificate},
+    accepts policy cwd input trace file evidence →
+    ∃ c, Concrete.Driver.carriers
+        (Concrete.Driver.production (Concrete.Premises.RegistryLCBProfile
+          Concrete.NativeImage.Receipt.productionProfile)) .checked input.stageSource = .ok c ∧
+      ∃ plan, Concrete.Native.lcbPlan policy cwd c.output = .ok plan ∧
+        Concrete.Native.check plan trace = .ok () ∧
+        ∀ views : Concrete.NativeImage.Arm64Claim.Models
+            (plan.profile Concrete.NativeImage.Receipt.productionProfile) rfl,
+          Concrete.NativeImage.Arm64Claim.ImageReturnWords views c.output trace.lcbBuild.image
+
+private def routeReturnWordsContract : Prop :=
+  routeReturnWordsWith fun policy cwd input trace file evidence =>
+    Concrete.NativeImage.Receipt.checkReceipt policy cwd input trace file evidence = .ok ()
+
+-- A different proposition: O-IW from the replay check's acceptance alone, which does not run the
+-- O-IW checks.
+private def replayReturnWords : Prop :=
+  routeReturnWordsWith fun policy cwd input trace _ _ =>
+    ∃ c plan, Concrete.NativeImage.Receipt.traced policy cwd input trace = .ok (c, plan) ∧
+      Concrete.NativeImage.ImageReplay.replayCheck (plan.profile Concrete.NativeImage.Receipt.productionProfile)
+        input trace.lcbBuild.image = true
+
 private def sourceContractWith
     (post : ConcreteSpec.Core.SourcePathSpan.Project → ConcreteSpec.Surface0.Program →
       Concrete.Slice0Core → Prop)
@@ -1029,6 +1062,17 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if (← liftTermElabM <| stageDischargeMatches ``P_source_core
       ``Concrete.registeredSlice0Frontend_refines) then
     throwError "discharge control accepted refinement starting after elaboration"
+  let [words] := discharges.filter (·.id == "P_image_return_words")
+    | throwError "expected exactly one O-IW discharge"
+  let some (.defnInfo route) := env.find? words.proposition
+    | throwError "{words.id}: {words.proposition} is not a definition"
+  unless (← liftTermElabM <| matchesContract route.value (mkConst ``routeReturnWordsContract)) do
+    throwError "{words.id}: expected the independent O-IW contract over the receipt checker's acceptance"
+  if (← liftTermElabM <| matchesContract (mkConst ``replayReturnWords) (mkConst ``routeReturnWordsContract)) then
+    throwError "O-IW contract accepted control replayReturnWords"
+  if (← liftTermElabM <| stageDischargeMatches words.proposition
+      ``Concrete.NativeImage.ReturnCheck.imageReturnWords) then
+    throwError "discharge control accepted O-IW from acceptances the caller supplies"
   let [publication] := all.filter (·.id == "P_output_directory_exclusive")
     | throwError "expected exactly one output-directory exclusivity premise"
   unless publication.trust == .environment && publication.locations.map Location.render ==

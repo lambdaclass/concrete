@@ -582,5 +582,7 @@ end ImageEntry
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.killedAfter.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.sigpipeStatus.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.cellPerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.sigillStatus.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.afterWrite.eq_1
 
 end Concrete.NativeImage.Arm64Svc
