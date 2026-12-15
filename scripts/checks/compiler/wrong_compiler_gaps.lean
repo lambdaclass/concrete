@@ -8,12 +8,10 @@ import Concrete.Native.Runner
 Each `def … : Prop` below is the exact statement of a theorem that no theorem target states
 today and that would stop the mutants named in its doc comment: under each of them, one of the
 mutant's witnesses (recorded in `docs/slice0/WRONG_COMPILER.md`) is a counterexample. Each names
-the roadmap row it belongs to. The statements are not proved here, with one exception:
-`DefaultBudgetIsDecided` holds for today's definitions (`defaultBudgetIsDecided` below) but lives
-in no theorem target, so a mutant of the default passes the theorem build. Its other theorems are
-`budgetCut_not_decided`, a control (`BudgetIsDecided` is false for R3's function), and
+the roadmap row it belongs to. The statements are not proved here. The file's theorems are
 `noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
-`ValidatorsComplete`.
+`ValidatorsComplete`, and `budgetCut_not_decided`, the control of `Driver.defaultBudgetIsDecided`:
+that theorem stops R3 and left this list when it joined the trust report.
 `NoInternalFailure` and `InventoryDigestsRetainedFiles` have no control here. Elaborating the file
 checks the statements against the current definitions:
 
@@ -63,34 +61,12 @@ theorem noInternalFailure_of_validatorsComplete (complete : ValidatorsComplete) 
     have ⟨_, _, refused⟩ := Driver.NoOverRefusal.internal_unexcluded wf rfl ran internal
     complete profile _ refused
 
-/-- The default of `[budgets] ssa-work-ticks` the
-[2026-12-06 decision](../../../docs/decisions.md#decided-2026-12-06-ssa-work-ticks) fixes, written
-here from the decision record and not from the compiler's `Driver.productionSSAWork`, so a change
-to the compiler's constant does not change it. R-0759's budget rule is to make it a `ConcreteSpec`
-constant outside the compiler's sources. -/
-def decidedSSAWorkTicks : Nat := 64000000
-
-/-- A function giving the effective SSA work limit of a manifest's settings uses the decided
-default when the key is absent and the key's value otherwise. -/
-def BudgetIsDecided (workOf : ConcreteSpec.Project.Manifest.Settings → Nat) : Prop :=
-  ∀ settings, workOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks
-
-/-- **The default SSA work budget is the decided one** (R-0759: "each budget the slice-0
-`Concrete.toml` pin enforces needs a decided rule"), for the compiler's `Driver.ssaWorkOf`. It
-holds today (`defaultBudgetIsDecided`), but no theorem target states it: the default is pinned
-only by fixtures (`Concrete/Certificate.lean`), which is what stops R3.
-
-Stops R3 (the default cut from 64,000,000 to 640,000): `ssaWorkOf` of a manifest without the key
-is then 640,000 (`budgetCut_not_decided`). -/
-def DefaultBudgetIsDecided : Prop := BudgetIsDecided Driver.ssaWorkOf
-
-/-- Control: the statement holds for today's compiler. -/
-theorem defaultBudgetIsDecided : DefaultBudgetIsDecided := fun _ => rfl
-
-/-- Control: the statement is false for R3's `ssaWorkOf` (the same definition with the default
-640,000), so it does not hold whatever the compiler's constant is. -/
+/-- Control of a theorem that is no longer a gap: `Driver.defaultBudgetIsDecided` states
+`Driver.BudgetIsDecided` of the compiler's `ssaWorkOf`, and the predicate is false for R3's (the
+same definition with the default 640,000), so it does not hold whatever the compiler's constant
+is. -/
 theorem budgetCut_not_decided :
-    ¬ BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
+    ¬ Driver.BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
   fun h => absurd (h ⟨none, none, none, []⟩) (by decide)
 
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under

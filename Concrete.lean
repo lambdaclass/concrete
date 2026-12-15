@@ -151,6 +151,7 @@ import Concrete.Driver.Bytes
 import Concrete.Driver.BytesRefines
 import Concrete.Driver.BytesFront
 import Concrete.Driver.Refusals
+import Concrete.Driver.ManifestRefusals
 import Concrete.Driver.NoOverRefusal
 import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore

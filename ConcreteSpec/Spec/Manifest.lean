@@ -983,6 +983,12 @@ def ssaWorkTicks? : Value → Option Nat
   | .integer n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n.toNat else none
   | _ => none
 
+/-- The default of `budgets.ssa-work-ticks`: the SSA work limit of a manifest without the key, and of
+single-file mode (docs/decisions.md#decided-2026-12-06-ssa-work-ticks). It is written from the
+decision; the compiler's constant is compared with it by
+`Concrete.Driver.defaultBudgetIsDecided`. -/
+def ssaWorkTicksDefault : Nat := 64000000
+
 /-- Version 0.1's value rule for `budgets.ssa-work-ticks`: an integer from 1 through
 `ssaWorkTicksMax` (`ssaWorkTicks?`). A refused value is `MANIFEST-VALUE` at the value's span.
 R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
@@ -1205,6 +1211,9 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.maxStackBytes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SizeAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SSAWorkTicksAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.MaxStackBytesAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.kind.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.span.eq_1

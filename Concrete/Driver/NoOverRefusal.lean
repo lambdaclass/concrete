@@ -299,7 +299,7 @@ theorem accepted_or_stopped {profile : Profile} {route : Route} {input : Source}
       backend_stopped slice h ran
     cases refusal_sound ran with
     | outsideDomain outside => exact (outside ⟨wf, slice⟩).elim
-    | forbidden _ forbidden => exact (allowed _ forbidden).elim
+    | forbidden _ forbidden => exact (allowed _ forbidden.forbids).elim
     | digitLimit _ measured => exact .inr (.inl ⟨_, _, ran, measured⟩)
     | backendResource h | backendPolicy h | backendValidator h =>
       obtain ⟨failure, same, stop⟩ := accepted h
@@ -311,13 +311,15 @@ theorem accepted_or_stopped {profile : Profile} {route : Route} {input : Source}
 private abbrev canStep : RuleId := ⟨``Slice0Rules.ParserCanStep, 1⟩
 
 private theorem exprFirst_ne {names : List String} {e : ConcreteSpec.Surface0.Expr} {rule : RuleId}
-    (first : Frontend.SurfaceRefusals.ExprFirst names e rule) : rule ≠ canStep := by
+    {location : ConcreteSpec.Surface0.Span}
+    (first : Frontend.SurfaceRefusals.ExprFirst names e rule location) : rule ≠ canStep := by
   induction first with
   | left _ ih | right _ _ ih => exact ih
   | _ => decide
 
 private theorem bodyFirst_ne {names : List String} {body : List ConcreteSpec.Surface0.Statement}
-    {rule : RuleId} (first : Frontend.SurfaceRefusals.BodyFirst names body rule) : rule ≠ canStep := by
+    {rule : RuleId} {closeBrace location : ConcreteSpec.Surface0.Span}
+    (first : Frontend.SurfaceRefusals.BodyFirst closeBrace names body rule location) : rule ≠ canStep := by
   induction first with
   | binding _ _ _ e | result e => exact exprFirst_ne e
   | next _ _ _ _ _ ih => exact ih
@@ -358,7 +360,7 @@ theorem internal_unexcluded {profile : Profile} {route : Route} {input : Source}
   | outsideDomain outside => exact (outside ⟨wf, slice⟩).elim
   | @forbidden _ cause reported forbidden =>
     rw [Failure.toRefusal_of_sourceCause reported] at internal
-    have other := forbids_ne forbidden
+    have other := forbids_ne forbidden.forbids
     cases cause with
     | lexical issue => cases issue <;> cases internal
     | parser issue =>

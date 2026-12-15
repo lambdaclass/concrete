@@ -5457,6 +5457,8 @@ ConcreteSpec.Project.Manifest.Item.key.sizeOf_spec
 ConcreteSpec.Project.Manifest.Item.table.inj	
 ConcreteSpec.Project.Manifest.Item.table.injEq	propext
 ConcreteSpec.Project.Manifest.Item.table.sizeOf_spec	
+ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted.eq_1	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.MaxStackBytesAccepted.eq_1	propext
 ConcreteSpec.Project.Manifest.Pin.mk.inj	
 ConcreteSpec.Project.Manifest.Pin.mk.injEq	propext
 ConcreteSpec.Project.Manifest.Pin.mk.sizeOf_spec	
@@ -5490,6 +5492,7 @@ ConcreteSpec.Project.Manifest.Refusal.schema.inj
 ConcreteSpec.Project.Manifest.Refusal.schema.injEq	propext
 ConcreteSpec.Project.Manifest.Refusal.schema.sizeOf_spec	
 ConcreteSpec.Project.Manifest.Refusal.size.sizeOf_spec	
+ConcreteSpec.Project.Manifest.SSAWorkTicksAccepted.eq_1	propext
 ConcreteSpec.Project.Manifest.SchemaError.clauseValue.inj	
 ConcreteSpec.Project.Manifest.SchemaError.clauseValue.injEq	propext
 ConcreteSpec.Project.Manifest.SchemaError.clauseValue.sizeOf_spec	

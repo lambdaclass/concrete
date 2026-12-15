@@ -21,11 +21,15 @@ states the other half at the same entry, `Driver.run (Driver.production profile)
   preparation's translation to A-normal form (`SurfacePreparation.prepareSurface0`), and the
   declarative Core typing judgment `StmtOkWith` (`Frontend.CoreRefusals.CoreFirst`). Neither the
   registered lexer, the frozen decoder nor the Core checker appears in it.
+* `ForbidsAt rulings route input rule location` is the same verdict with the location of the
+  violation (`ForbidsAt.forbids`). Its parameter `rulings : OpenLocations` is where the decided
+  record leaves the location open; `reportedLocations` is what the compiler reports there today.
 * `Failure.sourceCause` is the cause a driver failure reports; its rendered diagnostic cites
   exactly `cause.rule` (`Failure.diagnosticAt_iff`).
 * `Verdict profile route input failure` classifies a refusal:
   * outside the slice-0 domain (the entry file is missing or the input selects another slice);
-  * forbidden by the specification under exactly the reported rule;
+  * forbidden by the specification under exactly the reported rule, at exactly the reported
+    primary span (`ForbidsAt reportedLocations`);
   * the scanner's digit limit (a resource limit, the program may be valid), with the measured
     digit run that `Slice0Rules.WithinLimit@1` refuses, the literal valid through its first digit
     past the limit, and that digit's span as the reported span (`DigitLimitMeasured`);
@@ -37,8 +41,8 @@ Theorems (every profile, both routes):
 
 * `refusal_sound`: every refusal of the production run satisfies `Verdict`. For an input in the
   slice-0 domain, every lexical refusal other than the digit limit, and every parser, surface and
-  Core-checker refusal, is forbidden by the specification under exactly its reported rule: no
-  other class covers its form. `Verdict` records the class, not the
+  Core-checker refusal, is forbidden by the specification under exactly its reported rule, at its
+  reported primary span: no other class covers its form. `Verdict` records the class, not the
   failing stage; that the elaborator, an internal parser step (`ParserCanStep@1`) and
   stream-coordinate validation never refuse a slice-0 source with an entry file is shown inside
   the proof, not stated.
@@ -52,15 +56,44 @@ Theorems (every profile, both routes):
 * `refusal_complete`: every input `Forbids` names under `rule` is refused with a reported cause
   whose rule is exactly `rule`, or the run stops first at the scanner's digit limit
   (`DigitLimited`). The resource refusal precedes every later stage and can preempt any rule.
+* `forbidsAt_unique`: a verdict located as the compiler reports it has one location, except under
+  `Lexed@2`. With `refusal_sound`, the reported span is the only one the verdict admits.
+* `ForbidsAt.ruled`: what a ruling on F1 and F3 (below) must admit for the reported spans to be
+  the decided ones.
 * `unsupported_refusal_primary`: for `AdmittedProduction@3` and `DecimalLiteral@1` the reported
   cause's primary span is exactly the span of the derivation's first out-of-slice event.
 * `not_forbids_of_ok`: an accepted input is forbidden under no rule.
 
-The precedence decision also asks for the earliest primary occurrence within the stage. Beyond
-the two parser rules above, the theorems fix the reported rule, not its primary span: for the
-lexical rule, `Parsed@1`, the surface rules and the Core rules no theorem here states it. The
-digit-limit measurement may hold at several literals past the limit; that the scanner reports
-the first is not stated.
+`refusal_complete` states the reported rule only; that the run's span is also the verdict's is
+`refusal_sound` applied to the same run. The digit-limit measurement may hold at several literals
+past the limit; that the scanner reports the first is not stated.
+
+## Findings: locations the decided record does not fix
+
+The precedence decision asks for the earliest primary occurrence within the stage. It does not say
+which occurrence is primary for these rules, and no other decision was found that does. The
+compiler is not changed and nothing is ruled here.
+
+* `LocalsUsed@1` (finding F1 of `ConcreteChecks/IndependentSpec/Compare.lean`): is the primary span
+  the `return`, where the obligation fails, or the unused binder? Reported: the `return`.
+* `Lexed@2` (finding F3): for an unfinished or forbidden unit, is the primary span inside the unit,
+  where it stops being one, or at the unit's first byte? Reported: `Concrete.Lex.LexicalStop`,
+  which starts at the first source failure of the bytes or inside the first unreadable unit. It
+  does not fix the offset inside the unit, so `forbidsAt_unique` excludes this rule.
+* `EntryName@1`: is it the function's name, or the whole function? Reported: the name.
+* `FreshLocal@1`: is it the second binder's name, the whole second binding, or the first binder?
+  Reported: the second binder's name.
+* `ExpectedTypeLiteral@1`: is it the suffixed literal, or its suffix? Reported: the literal.
+* `LiteralTyped@1`: is it the literal operand, or the binding whose type it does not fit? Reported:
+  the operand.
+
+F1 and F3 await an owner ruling, so `ForbidsAt` takes the ruling as a parameter. For the other four
+`Frontend.SurfaceRefusals.FirstViolation` and `Frontend.CoreRefusals.CoreFirst` state the reported
+location; a different ruling changes those definitions and the compiler.
+
+`AdditionFits@1` is located at the addition's span as surface preparation records it
+(`Frontend.CoreRefusals.occurrenceSpan`). Which characters those are is shown by the controls in
+`ConcreteChecks/StageInterfaces/RefusalSpec.lean`, not by a theorem.
 
 Rules with a specification judgment here:
 
@@ -91,7 +124,8 @@ Rules with a specification judgment here:
 parsed program reaches it is not proved here.
 
 Outside this entry: manifest and project refusals occur before a `Source` exists
-(`Driver/Project.lean`), and `concrete build` refuses a lexed source with more than `Driver.tokenLimit` tokens or whose
+(`Driver/Project.lean`; `Driver.ManifestRefusals.decodeManifest_refused` locates the manifest
+ones), and `concrete build` refuses a lexed source with more than `Driver.tokenLimit` tokens or whose
 delimiters nest past `Driver.nestingLimit` before running this entry (`Driver.sourceLimitRefusal`,
 a second `WithinLimit@1` resource refusal; `Driver/SourceLimits.lean`). These theorems say nothing
 about it.
@@ -205,9 +239,9 @@ inductive Forbids (route : Route) (input : Source) : RuleId → Prop
   (`Frontend.SurfaceRefusals.FirstViolation`) of the program the token list derives
   (`Slice0Rules.Parsed@1`, the payload-level slice-0 grammar `Surface0.Derives`). -/
   | surface {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
-      {rule : RuleId} :
+      {rule : RuleId} {location : ConcreteSpec.Surface0.Span} :
       input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
-      Frontend.SurfaceRefusals.FirstViolation program rule → Forbids route input rule
+      Frontend.SurfaceRefusals.FirstViolation program rule location → Forbids route input rule
   /-- A Core rule: surface preparation (`SurfacePreparation.prepareSurface0`, the specification's
   translation to A-normal form) accepts the program, and `Frontend.CoreRefusals.CoreFirst`
   selects `rule` under the route's arithmetic policy (`routePolicy`): the first statement in
@@ -215,11 +249,135 @@ inductive Forbids (route : Route) (input : Source) : RuleId → Prop
   reads) or `AdditionFits@1` (a static addition of known operands); otherwise the return,
   refused under `LiteralTyped@1` (a literal it returns) or `LocalsUsed@1`. -/
   | core {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
-      {p : EarlyProgram} {rule : RuleId} :
+      {p : EarlyProgram} {rule : RuleId} {occurrence : WrittenOccurrence} :
       input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
       SurfacePreparation.prepareSurface0 program .admission = .ok p →
-      Frontend.CoreRefusals.CoreFirst (routePolicy route) [] (p.bindings.map (·.statement)) p.ret rule →
+      Frontend.CoreRefusals.CoreFirst (routePolicy route) 0 [] (p.bindings.map (·.statement)) p.ret rule
+        occurrence →
       Forbids route input rule
+
+/-! ## Where the specification's verdict is located -/
+
+/-- The primary locations the decided record leaves open between the checker and the independent
+semantics (findings F1 and F3 of `ConcreteChecks/IndependentSpec/Compare.lean`). An owner ruling
+on a finding is a value of its field. -/
+structure OpenLocations where
+  /-- F1: where a prepared program's `Slice0Rules.LocalsUsed@1` refusal points (the `return`, or
+  the unused binder). -/
+  localsUsed : EarlyProgram → ConcreteSpec.Surface0.Span → Prop
+  /-- F3: where an input's `Slice0Rules.Lexed@2` refusal points (inside the refused unit, or at
+  its first byte). -/
+  lexed : Source → ConcreteSpec.Surface0.Span → Prop
+
+/-- What the production run reports today at the open locations: an unused local at the return, and
+a lexical refusal at `Concrete.Lex.LexicalStop` of the entry file. This is not a ruling. -/
+def reportedLocations : OpenLocations where
+  localsUsed p span := span = p.returnSpan
+  lexed input span := ∃ file, input.project.fileAt input.entryFile = some file ∧
+    Concrete.Lex.LexicalStop ⟨file.source.toBytes.toArray⟩ input.entryFile span
+
+/-- Token `k` of `toks` is the first unexpected one: some continuation of the tokens before it has
+a derivation (in the latest slice), and no continuation of the tokens through it has one in any
+slice. At `k = toks.length` the end of the input is what is unexpected. -/
+def FirstUnexpected (toks : List SurfaceToken) (k : Nat) : Prop :=
+  k ≤ toks.length ∧
+  (∃ tail tree steps, Derives grammar ⟨Fin.last 21⟩ grammar.start (toks.take k ++ tail) tree steps) ∧
+  (k < toks.length → ∀ tail required tree steps,
+    ¬ Derives grammar required grammar.start (toks.take (k + 1) ++ tail) tree steps)
+
+/-- A `ParseForbids` verdict with its primary location. -/
+inductive ParseForbidsAt (input : Source) : RuleId → FileSpan → Prop
+  /-- `Parsed@1` is located at the first unexpected token, or at the zero-width end of the entry
+  file. -/
+  | malformed {toks : List SurfaceToken} {k : Nat} :
+      input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
+      (¬ ∃ tree required steps, Derives grammar required grammar.start toks tree steps) →
+      FirstUnexpected toks k →
+      ParseForbidsAt input ⟨``Slice0Rules.Parsed, 1⟩ ((toks[k]?.map Located.span).getD (eofFileSpan input))
+  /-- `AdmittedProduction@3` is located at the first out-of-slice event. -/
+  | outsideProduction {toks : List SurfaceToken} {required : Slice} {tree steps events}
+      {hit : SliceEvent} {production : ConcreteSpec.GrammarData.ProductionId} :
+      input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
+      DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
+      firstOutOfSlice slice0 events = some hit → hit.cause = .production production →
+      ParseForbidsAt input ⟨``Slice0Rules.AdmittedProduction, 3⟩ hit.span
+  /-- `DecimalLiteral@1` is located at the first out-of-slice event. -/
+  | nonDecimal {toks : List SurfaceToken} {required : Slice} {tree steps events}
+      {hit : SliceEvent} {radix : ConcreteSpec.Surface0.Radix} :
+      input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
+      DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
+      firstOutOfSlice slice0 events = some hit → hit.cause = .nonDecimal radix →
+      ParseForbidsAt input ⟨``Slice0Rules.DecimalLiteral, 1⟩ hit.span
+
+theorem ParseForbidsAt.forbids {input : Source} {rule : RuleId} {location : FileSpan}
+    (forbidden : ParseForbidsAt input rule location) : ParseForbids input rule := by
+  cases forbidden with
+  | malformed slice lexes none _ => exact .malformed slice lexes none
+  | outsideProduction slice lexes trace first cause => exact .outsideProduction slice lexes trace first cause
+  | nonDecimal slice lexes trace first cause => exact .nonDecimal slice lexes trace first cause
+
+/-- The specification forbids `input` under `rule` (`ForbidsAt.forbids`), and the violation is
+located at the given span, with the rulings `rulings` on the two open locations. The locations of
+`EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` and `LiteralTyped@1` are those of
+`FirstViolation` and `CoreFirst`; the decided record names none for them (see the header). -/
+inductive ForbidsAt (rulings : OpenLocations) (route : Route) (input : Source) : RuleId → FileSpan → Prop
+  | lexical {file : ConcreteSpec.Core.SourcePathSpan.File} {location : ConcreteSpec.Surface0.Span} :
+      input.slice = slice0 → input.project.fileAt input.entryFile = some file →
+      (¬ ∃ toks, Slice0Rules.Lexed (file.source.toBytes, toks)) → rulings.lexed input location →
+      ForbidsAt rulings route input ⟨``Slice0Rules.Lexed, 2⟩ (surfaceFileSpan location)
+  | parse {rule : RuleId} {location : FileSpan} :
+      ParseForbidsAt input rule location → ForbidsAt rulings route input rule location
+  | surface {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+      {rule : RuleId} {location : ConcreteSpec.Surface0.Span} :
+      input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
+      Frontend.SurfaceRefusals.FirstViolation program rule location →
+      ForbidsAt rulings route input rule (surfaceFileSpan location)
+  /-- `LiteralTyped@1` at the literal's operand, or `AdditionFits@1` at the addition. -/
+  | core {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+      {p : EarlyProgram} {rule : RuleId} {occurrence : WrittenOccurrence}
+      {location : ConcreteSpec.Surface0.Span} :
+      input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
+      SurfacePreparation.prepareSurface0 program .admission = .ok p →
+      Frontend.CoreRefusals.CoreFirst (routePolicy route) 0 [] (p.bindings.map (·.statement)) p.ret rule
+        occurrence → rule ≠ ⟨``Slice0Rules.LocalsUsed, 1⟩ →
+      Frontend.CoreRefusals.occurrenceSpan p occurrence = some location →
+      ForbidsAt rulings route input rule (surfaceFileSpan location)
+  | localsUsed {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+      {p : EarlyProgram} {occurrence : WrittenOccurrence} {location : ConcreteSpec.Surface0.Span} :
+      input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
+      SurfacePreparation.prepareSurface0 program .admission = .ok p →
+      Frontend.CoreRefusals.CoreFirst (routePolicy route) 0 [] (p.bindings.map (·.statement)) p.ret
+        ⟨``Slice0Rules.LocalsUsed, 1⟩ occurrence → rulings.localsUsed p location →
+      ForbidsAt rulings route input ⟨``Slice0Rules.LocalsUsed, 1⟩ (surfaceFileSpan location)
+
+theorem ForbidsAt.forbids {rulings : OpenLocations} {route : Route} {input : Source} {rule : RuleId}
+    {location : FileSpan} (forbidden : ForbidsAt rulings route input rule location) :
+    Forbids route input rule := by
+  cases forbidden with
+  | lexical slice found none _ => exact .lexical slice found none
+  | parse parseForbidden => exact .parse parseForbidden.forbids
+  | surface slice lexes parsed first => exact .surface slice lexes parsed first
+  | core slice lexes parsed prepared first _ _ => exact .core slice lexes parsed prepared first
+  | localsUsed slice lexes parsed prepared first _ => exact .core slice lexes parsed prepared first
+
+/-- **The open locations are conditional on their rulings.** A verdict located as the production
+run reports it is located as the rulings `rulings` say, if F1 is ruled to admit the `return` and
+F3 to admit `Concrete.Lex.LexicalStop`. Every other rule needs neither premise: with
+`rulings := ⟨fun _ _ => True, fun _ _ => True⟩` both hold trivially. -/
+theorem ForbidsAt.ruled {rulings : OpenLocations} {route : Route} {input : Source} {rule : RuleId}
+    {location : FileSpan} (f1 : ∀ p : EarlyProgram, rulings.localsUsed p p.returnSpan)
+    (f3 : ∀ span, reportedLocations.lexed input span → rulings.lexed input span)
+    (forbidden : ForbidsAt reportedLocations route input rule location) :
+    ForbidsAt rulings route input rule location := by
+  cases forbidden with
+  | lexical slice found none stop => exact .lexical slice found none (f3 _ stop)
+  | parse parseForbidden => exact .parse parseForbidden
+  | surface slice lexes parsed first => exact .surface slice lexes parsed first
+  | core slice lexes parsed prepared first decided located =>
+    exact .core slice lexes parsed prepared first decided located
+  | localsUsed slice lexes parsed prepared first atReturn =>
+    cases atReturn
+    exact .localsUsed slice lexes parsed prepared first (f1 _)
 
 /-- The digit-limit measurement of the entry file at `span`: `limit` is the scanner's configured
 limit, and reading the file as trivia and complete tokens reaches an integer literal whose digit
@@ -265,9 +423,11 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   another slice. -/
   | outsideDomain {failure : Failure} :
       ¬ (Source.WF input ∧ input.slice = slice0) → Verdict profile route input failure
-  /-- The specification forbids the input under exactly the reported rule. -/
+  /-- The specification forbids the input under exactly the reported rule, and the reported primary
+  span is the violation's location (`ForbidsAt`; the two open locations as `reportedLocations`). -/
   | forbidden {failure : Failure} {cause : RefusalCause} :
-      failure.sourceCause = some cause → Forbids route input cause.rule →
+      failure.sourceCause = some cause →
+      ForbidsAt reportedLocations route input cause.rule cause.primary →
       Verdict profile route input failure
   /-- A resource limit, not a language rule: the reported limit is the configured one, the entry
   file has a digit run that `Slice0Rules.WithinLimit@1` refuses against it, and the reported span
@@ -621,13 +781,19 @@ private theorem least_slice {P : Slice → Prop} {s : Slice} (holds : P s) :
       exact ih e ebound eholds
     · refine ⟨s, holds, fun earlier lt eholds => below ⟨earlier, by omega, eholds⟩⟩
 
+/-- The start symbol of the registered grammar has a production. -/
+private theorem grammar_start_row : ∃ p ∈ grammar.productions.toList, p.lhs = grammar.start :=
+  ⟨grammar.productions.toList[0], List.getElem_mem _, by decide⟩
+
 /-- **Parser-stage refusal soundness.** On a slice-0 source, every parser refusal of the
 production run, on either route and at every profile, reports a source cause, and the parser
-stage of the specification forbids the input under exactly that cause's rule. -/
+stage of the specification forbids the input under exactly that cause's rule, at exactly its
+primary span. -/
 theorem parse_refusal_sound {profile : Profile} {route : Route} {input : Source}
     {refusal : ParseRefusal} (slice : input.slice = slice0)
     (ran : run (production profile) route input = .error (.parse refusal)) :
-    ∃ cause, (Failure.parse refusal).sourceCause = some cause ∧ ParseForbids input cause.rule := by
+    ∃ cause, (Failure.parse refusal).sourceCause = some cause ∧
+      ParseForbidsAt input cause.rule cause.primary := by
   obtain ⟨stream, lexed, parsed⟩ := run_parse ran
   have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
   have source : stream.parserView.source = input := lexes.1
@@ -639,22 +805,36 @@ theorem parse_refusal_sound {profile : Profile} {route : Route} {input : Source}
     rw [show stream.parserView.invalidLocation = none from wf] at bad
     cases bad
   | malformed rule cause span =>
-    obtain ⟨issue, reported, rule, -⟩ := RefusalCause.ofParseRefusal?_malformed rule cause span
-    refine ⟨_, reported, rule ▸ ?_⟩
-    exact .malformed slice spec ((sliceParser_malformed_iff slice0 _ wf).mp ⟨_, _, _, parsed⟩)
+    obtain ⟨k, bound, located, viable, atEnd, unexpected⟩ :=
+      parserEngine_malformed_viable_prefix (sliceParser slice0) earlySharedGrammar_productive
+        grammar_start_row _ rule cause span parsed
+    obtain ⟨issue, reported, rule, primary⟩ := RefusalCause.ofParseRefusal?_malformed rule cause span
+    refine ⟨_, reported, ?_⟩
+    rw [rule, primary, located, source, ← Array.getElem?_toList]
+    refine .malformed slice spec ((sliceParser_malformed_iff slice0 _ wf).mp ⟨_, _, _, parsed⟩)
+      ⟨by simpa using bound, viable, fun inside => (unexpected fun ended => ?_).2⟩
+    have := atEnd ended
+    rw [Array.length_toList] at inside
+    omega
   | unsupported rule cause span required =>
     obtain ⟨-, -, -, ⟨tree, steps, events, trace⟩, every⟩ :=
       parserEngine_unsupported_first_witness (sliceParser slice0) _ rule cause span required parsed
     rw [source] at every trace
     rw [slice] at every
-    obtain ⟨-, -, -, -, hit, -, -, -, -, -, hitCause, first, -⟩ := every required tree steps events trace
+    obtain ⟨-, -, -, -, hit, -, -, -, -, hitSpan, hitCause, first, -⟩ := every required tree steps events trace
     cases cause with
     | production id =>
-      obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_production rule id span required
-      exact ⟨_, reported, rule ▸ .outsideProduction slice spec trace first hitCause⟩
+      obtain ⟨reported, rule, primary⟩ :=
+        RefusalCause.ofParseRefusal?_unsupported_production rule id span required
+      refine ⟨_, reported, ?_⟩
+      rw [rule, primary, ← hitSpan]
+      exact .outsideProduction slice spec trace first hitCause
     | nonDecimal radix =>
-      obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_nonDecimal rule radix span required
-      exact ⟨_, reported, rule ▸ .nonDecimal slice spec trace first hitCause⟩
+      obtain ⟨reported, rule, primary⟩ :=
+        RefusalCause.ofParseRefusal?_unsupported_nonDecimal rule radix span required
+      refine ⟨_, reported, ?_⟩
+      rw [rule, primary, ← hitSpan]
+      exact .nonDecimal slice spec trace first hitCause
 
 /-- The registered parser's unsupported refusal of a stream whose derivation's first
 out-of-slice event is `hit`, from that derivation. -/
@@ -1038,11 +1218,13 @@ private theorem ok_bind {ε α β : Type _} {a : α} {k : α → Except ε β} :
 
 /-- **Lexical refusal soundness.** A refusal of the registered lexer on a slice-0 source, other
 than the digit limit, is forbidden by the specification under `Slice0Rules.Lexed@2`: the entry
-file has no lexical derivation (scanner completeness). -/
+file has no lexical derivation (scanner completeness). Its span is a `Concrete.Lex.LexicalStop` of
+the entry file (`Concrete.Lex.lexLossless_stop`). -/
 theorem lexical_forbids {route : Route} {input : Source} {issue : LexIssue}
     {span : ConcreteSpec.Surface0.Span} (slice : input.slice = slice0)
     (refused : Concrete.Lex.lexStream input = .error (.source (.lexical issue span)))
-    (notLimit : ∀ limit, issue ≠ .digitLimit limit) : Forbids route input ⟨``Slice0Rules.Lexed, 2⟩ := by
+    (notLimit : ∀ limit, issue ≠ .digitLimit limit) :
+    ForbidsAt reportedLocations route input ⟨``Slice0Rules.Lexed, 2⟩ (surfaceFileSpan span) := by
   have refuses := (Concrete.Lex.Bridge.lexStream_refuses input _).mp refused
   unfold LexRefuses at refuses
   cases found : input.project.fileAt input.entryFile with
@@ -1051,9 +1233,10 @@ theorem lexical_forbids {route : Route} {input : Source} {issue : LexIssue}
     cases refuses
   | some file =>
     rw [found] at refuses
-    exact .lexical slice found fun ⟨_, derivation⟩ =>
+    exact .lexical slice found (fun ⟨_, derivation⟩ =>
       Concrete.Lex.lexLossless_refuses_not_lexes refuses notLimit _
-        (Concrete.Lex.lexes_relabel derivation input.entryFile)
+        (Concrete.Lex.lexes_relabel derivation input.entryFile))
+      ⟨file, found, Concrete.Lex.lexLossless_stop refuses notLimit⟩
 
 /-- A lexer refusal of a slice-0 source with an entry file is forbidden under `Lexed@2` or is the
 scanner's digit limit. -/
@@ -1104,15 +1287,36 @@ private theorem refused_view {route : Route} {project : ConcreteSpec.Core.Source
 
 /-- **Core refusal soundness.** A checker refusal of a prepared slice-0 program, under the route's
 policy and rendered by the registered renderer, is forbidden by the specification under exactly
-the reported rule (`Frontend.CoreRefusals.rendered_first`). -/
+the reported rule, at exactly its primary span (`Frontend.CoreRefusals.rendered_first`). -/
 theorem core_forbids {route : Route} {input : Source} {toks : List ConcreteSpec.Surface0.Token}
     {program : ConcreteSpec.Surface0.Program} {p : EarlyProgram}
     {reason : ConcreteSpec.Admission.Refusal} {cause : RefusalCause} (slice : input.slice = slice0)
     (spec : LexesTo input toks) (parsed : Slice0Rules.Parsed (toks, program))
     (prepared : SurfacePreparation.prepareSurface0 program .admission = .ok p)
     (refused : ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason)
-    (rendered : (AdmissionView.zero p).render reason = some cause) : Forbids route input cause.rule :=
-  .core slice spec parsed prepared (Frontend.CoreRefusals.rendered_first _ prepared refused rendered)
+    (rendered : (AdmissionView.zero p).render reason = some cause) :
+    ForbidsAt reportedLocations route input cause.rule cause.primary := by
+  obtain ⟨occurrence, location, first, located, primary⟩ :=
+    Frontend.CoreRefusals.rendered_first _ prepared refused rendered
+  rw [primary]
+  by_cases unused : cause.rule = ⟨``Slice0Rules.LocalsUsed, 1⟩
+  · rw [unused] at first ⊢
+    rw [first.unused_span] at located
+    exact .localsUsed slice spec parsed prepared first (Option.some.inj located).symm
+  · exact .core slice spec parsed prepared first unused located
+
+/-- A surface-preparation refusal of the program the source derives is forbidden by the
+specification under exactly the reported rule, at exactly its primary span
+(`Frontend.SurfaceRefusals.prepare_first`). -/
+private theorem prepared_forbids {route : Route} {input : Source}
+    {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+    {cause : RefusalCause} (slice : input.slice = slice0) (spec : LexesTo input toks)
+    (parsed : Slice0Rules.Parsed (toks, program))
+    (prepared : SurfacePreparation.prepareSurface0 program .admission = .error cause) :
+    ForbidsAt reportedLocations route input cause.rule cause.primary := by
+  obtain ⟨location, first, primary⟩ := Frontend.SurfaceRefusals.prepare_first program .admission prepared
+  rw [primary]
+  exact .surface slice spec parsed first
 
 /-- The checked route's admission refusal of a prepared slice-0 program. -/
 private theorem admission_verdict {profile : Profile} {input : Source} {stream : TokenStream}
@@ -1136,8 +1340,7 @@ private theorem admission_verdict {profile : Profile} {input : Source} {stream :
       rw [prepared] at refuses
       change cause = canonical at refuses
       subst refuses
-      exact .forbidden rfl (.surface slice spec parsed
-        (Frontend.SurfaceRefusals.prepare_first program .admission prepared))
+      exact .forbidden rfl (prepared_forbids slice spec parsed prepared)
     | ok body =>
       rw [prepared] at refuses
       obtain ⟨reason, checked, rendered⟩ := refused_view (route := .checked) refuses
@@ -1222,8 +1425,7 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
       | error canonical =>
         rw [prepared] at prepFail
         cases prepFail
-        exact .forbidden rfl (.surface slice spec specParsed
-          (Frontend.SurfaceRefusals.prepare_first program .admission prepared))
+        exact .forbidden rfl (prepared_forbids slice spec specParsed prepared)
     have eligible := (eligibilityEntry_validated (sliceLanguage slice0) slice0).1 _ _ ready eligRan
     rcases step ran with ⟨e, typeFail, rfl⟩ | ⟨core, typed, ran⟩
     · have clause := (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0).2 _ e
@@ -1350,12 +1552,12 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
       ⟨refusal, cause, ran, reported, sameRule⟩ | limited
     · exact .inl ⟨.parse refusal, cause, ran, reported, sameRule⟩
     · exact .inr limited
-  | @surface toks program _ slice spec specParsed violation =>
+  | @surface toks program _ _ slice spec specParsed violation =>
     rcases lexStream_of_lexesTo spec with ⟨stream, lexed, tokens⟩ | limited
     · subst tokens
       obtain ⟨tree, parsedTo⟩ := parsedTo_iff.mpr specParsed
       have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
-      obtain ⟨cause, prepared, sameRule⟩ :=
+      obtain ⟨cause, prepared, sameRule, -⟩ :=
         Frontend.SurfaceRefusals.prepare_first_complete violation .admission
       have parsed := parse_of_parsedTo slice lexes parsedTo
       have elaborated := elaborate_program (profile := profile) (input := input) slice parsedTo.2
@@ -1385,7 +1587,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
         simp only [mapError_ok, ok_bind, afterParse, elaborated, eligible]
         rfl
     · exact .inr (run_of_digitLimit route limited)
-  | @core toks program p _ slice spec specParsed prepared first =>
+  | @core toks program p _ _ slice spec specParsed prepared first =>
     rcases lexStream_of_lexesTo spec with ⟨stream, lexed, tokens⟩ | limited
     · subst tokens
       obtain ⟨tree, parsedTo⟩ := parsedTo_iff.mpr specParsed
@@ -1397,8 +1599,8 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
       have sameRule : ∀ {reason cause},
           ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason →
           (AdmissionView.zero p).render reason = some cause → cause.rule = rule := fun checked rendered =>
-        Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _)
-          (Frontend.CoreRefusals.rendered_first _ prepared checked rendered) first
+        let ⟨_, _, selected, _⟩ := Frontend.CoreRefusals.rendered_first _ prepared checked rendered
+        (Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _) selected first).1
       have represents : (AdmissionView.zero p).Represents
           (CoreInput.ofPrepared input.project (.zero p) rfl : CoreInput (sliceLanguage slice0)) :=
         ⟨rfl, rfl, rfl⟩
@@ -1529,6 +1731,16 @@ theorem not_parseForbids_of_parsed {input : Source} {stream : TokenStream}
   · rw [lexed] at limited
     cases limited
 
+/-- A source the parser stage forbids has no slice-0 program. -/
+private theorem parse_excludes_parsed {input : Source} {rule : RuleId}
+    {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+    (forbidden : ParseForbids input rule) (spec : LexesTo input toks)
+    (parsed : Slice0Rules.Parsed (toks, program)) : False := by
+  obtain ⟨-, toks', lexes, none0⟩ := parseForbids_no_slice0 forbidden
+  cases lexesTo_unique spec lexes
+  obtain ⟨_, steps, derived, -⟩ := (earlyGrammar_slice0_equiv toks' _).mpr parsed
+  exact none0 ⟨_, steps, derived⟩
+
 /-- A source the parser stage of the specification forbids is forbidden under that rule alone:
 the lexical rule presupposes no lexical derivation, and a surface rule a slice-0 derivation. -/
 theorem forbids_of_parse_unique {route : Route} {input : Source} {rule rule' : RuleId}
@@ -1538,10 +1750,7 @@ theorem forbids_of_parse_unique {route : Route} {input : Source} {rule rule' : R
   | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found lexes)).elim
   | parse parseForbidden => exact parse_forbids_unique parseForbidden forbidden
   | surface _ spec specParsed _ | core _ spec specParsed _ _ =>
-    have same := lexesTo_unique spec lexes
-    subst same
-    obtain ⟨tree, steps, derived, -⟩ := (earlyGrammar_slice0_equiv toks _).mpr specParsed
-    exact (none0 ⟨_, steps, derived⟩).elim
+    exact (parse_excludes_parsed forbidden spec specParsed).elim
 
 /-- The payload-level slice-0 grammar derives at most one program from a token list (the decoder
 specification `earlyGrammar_slice0_equiv` and `derives_unique` of the checked LL(1) table). -/
@@ -1577,7 +1786,7 @@ theorem forbids_unique {route : Route} {input : Source} {rule rule' : RuleId}
     | surface _ spec' parsed' first' =>
       cases lexesTo_unique spec spec'
       cases parsed_unique parsed parsed'
-      exact first.unique first'
+      exact (first.unique first').1
     | core _ spec' parsed' prepared _ =>
       cases lexesTo_unique spec spec'
       cases parsed_unique parsed parsed'
@@ -1600,7 +1809,122 @@ theorem forbids_unique {route : Route} {input : Source} {rule rule' : RuleId}
       cases parsed_unique parsed parsed'
       rw [prepared] at prepared'
       cases prepared'
-      exact Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _) first first'
+      exact (Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _) first first').1
+
+open Frontend.GrammarTransport in
+/-- The first unexpected token depends only on the tokens' lexical projection. -/
+private theorem FirstUnexpected.transport {toks toks' : List SurfaceToken} {k : Nat}
+    (same : SameProjection toks toks') (first : FirstUnexpected toks k) : FirstUnexpected toks' k := by
+  have lengths : toks.length = toks'.length := by simpa using congrArg List.length same
+  have move : ∀ n tail, SameProjection (toks.take n ++ tail) (toks'.take n ++ tail) := fun n tail => by
+    simp only [SameProjection, List.map_append, List.map_take, show toks.map toSurface0Token = _ from same]
+  obtain ⟨bound, ⟨tail, _, _, viable⟩, unexpected⟩ := first
+  obtain ⟨_, _, viable'⟩ := derives_transport viable (move k tail)
+  refine ⟨lengths ▸ bound, ⟨tail, _, _, viable'⟩, fun inside tail required _ _ derived => ?_⟩
+  obtain ⟨_, _, derived'⟩ := derives_transport derived (move (k + 1) tail).symm
+  exact unexpected (lengths ▸ inside) tail required _ _ derived'
+
+/-- There is at most one first unexpected token. -/
+theorem FirstUnexpected.unique {toks : List SurfaceToken} {k k' : Nat}
+    (first : FirstUnexpected toks k) (first' : FirstUnexpected toks k') : k = k' := by
+  have earlier : ∀ {k k'}, FirstUnexpected toks k → FirstUnexpected toks k' → ¬ k < k' := by
+    rintro k k' ⟨-, -, unexpected⟩ ⟨bound, ⟨tail, tree, steps, viable⟩, -⟩ before
+    refine unexpected (Nat.lt_of_lt_of_le before bound) ((toks.take k').drop (k + 1) ++ tail) ⟨Fin.last 21⟩ tree steps ?_
+    have shorter : toks.take (k + 1) = (toks.take k').take (k + 1) := by
+      rw [List.take_take, Nat.min_eq_left before]
+    rw [← List.append_assoc, shorter, List.take_append_drop]
+    exact viable
+  exact Nat.le_antisymm (Nat.le_of_not_lt (earlier first' first)) (Nat.le_of_not_lt (earlier first first'))
+
+/-- The parser stage's verdict has one location. -/
+private theorem parseForbidsAt_unique {input : Source} {rule rule' : RuleId}
+    {location location' : FileSpan} (same : rule = rule') (forbidden : ParseForbidsAt input rule location)
+    (forbidden' : ParseForbidsAt input rule' location') : location = location' := by
+  cases forbidden with
+  | malformed _ lexes _ first =>
+    cases forbidden' with
+    | malformed _ lexes' _ first' =>
+      have same := lexesTo_unique lexes lexes'
+      rw [(first.transport same).unique first', Frontend.GrammarTransport.SameProjection.span same]
+    | outsideProduction | nonDecimal => exact absurd same (by decide)
+  | outsideProduction _ lexes trace first =>
+    cases forbidden' with
+    | outsideProduction _ lexes' trace' first' => rw [first_unique lexes lexes' trace trace' first first']
+    | malformed | nonDecimal => exact absurd same (by decide)
+  | nonDecimal _ lexes trace first =>
+    cases forbidden' with
+    | nonDecimal _ lexes' trace' first' => rw [first_unique lexes lexes' trace trace' first first']
+    | malformed | outsideProduction => exact absurd same (by decide)
+
+/-- **A verdict has one location.** On a fixed route, the specification forbids a source under at
+most one rule (`forbids_unique`) at one location, with an unused local located at the return.
+`Slice0Rules.Lexed@2` is excluded: `Concrete.Lex.LexicalStop` bounds its location and does not fix
+it (finding F3). -/
+theorem forbidsAt_unique {route : Route} {input : Source} {rule rule' : RuleId}
+    {location location' : FileSpan} (decided : rule ≠ ⟨``Slice0Rules.Lexed, 2⟩)
+    (forbidden : ForbidsAt reportedLocations route input rule location)
+    (forbidden' : ForbidsAt reportedLocations route input rule' location') :
+    rule = rule' ∧ location = location' := by
+  have same := forbids_unique forbidden.forbids forbidden'.forbids
+  refine ⟨same, ?_⟩
+  cases forbidden with
+  | lexical => exact (decided rfl).elim
+  | parse parseForbidden =>
+    cases forbidden' with
+    | lexical => exact (decided same).elim
+    | parse parseForbidden' => exact parseForbidsAt_unique same parseForbidden parseForbidden'
+    | surface _ spec parsed _ | core _ spec parsed _ _ _ _ | localsUsed _ spec parsed _ _ _ =>
+      exact (parse_excludes_parsed parseForbidden.forbids spec parsed).elim
+  | surface _ spec parsed first =>
+    cases forbidden' with
+    | lexical => exact (decided same).elim
+    | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
+    | surface _ spec' parsed' first' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      rw [(first.unique first').2]
+    | core _ spec' parsed' prepared _ _ _ | localsUsed _ spec' parsed' prepared _ _ =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      obtain ⟨_, refused, -⟩ := Frontend.SurfaceRefusals.prepare_first_complete first .admission
+      rw [prepared] at refused
+      cases refused
+  | core _ spec parsed prepared first used located =>
+    cases forbidden' with
+    | lexical => exact (decided same).elim
+    | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
+    | surface _ spec' parsed' first' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      obtain ⟨_, refused, -⟩ := Frontend.SurfaceRefusals.prepare_first_complete first' .admission
+      rw [prepared] at refused
+      cases refused
+    | core _ spec' parsed' prepared' first' _ located' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      rw [prepared] at prepared'
+      cases prepared'
+      rw [(Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _) first first').2,
+        located'] at located
+      rw [Option.some.inj located]
+    | localsUsed => exact (used same).elim
+  | localsUsed _ spec parsed prepared _ atReturn =>
+    cases forbidden' with
+    | lexical => exact absurd same (by decide)
+    | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
+    | surface _ spec' parsed' first' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      obtain ⟨_, refused, -⟩ := Frontend.SurfaceRefusals.prepare_first_complete first' .admission
+      rw [prepared] at refused
+      cases refused
+    | core _ _ _ _ _ used _ => exact (used same.symm).elim
+    | localsUsed _ spec' parsed' prepared' _ atReturn' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      rw [prepared] at prepared'
+      cases prepared'
+      rw [show _ = _ from atReturn, show _ = _ from atReturn']
 
 /-- Surface preparation's verdict on the program the registered front end reads from a parse
 tree; `none` off the surface form. -/
@@ -1611,12 +1935,14 @@ def preparedTree (ast : Parsed (grammar.value grammar.start)) :
   | .inr _ => none
 
 /-- When surface preparation refuses the program the registered lexer and parser read from a
-slice-0 source, the specification forbids the source under the refusal's rule. -/
+slice-0 source, the specification forbids the source under the refusal's rule, at its primary
+span. -/
 theorem surface_forbids {route : Route} {input : Source} {stream : TokenStream}
     {ast : Parsed (grammar.value grammar.start)} {cause : RefusalCause} (slice : input.slice = slice0)
     (lexed : Concrete.Lex.lexStream input = .ok stream)
     (parsed : (parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream = .ok ast)
-    (prepared : preparedTree ast = some (.error cause)) : Forbids route input cause.rule := by
+    (prepared : preparedTree ast = some (.error cause)) :
+    ForbidsAt reportedLocations route input cause.rule cause.primary := by
   have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
   obtain ⟨tree, program, rfl, parsedTo⟩ :=
     parsed_program slice lexes ((parserEntry_run_eq_ok_iff _ _ stream _).mp parsed)
@@ -1630,7 +1956,6 @@ theorem surface_forbids {route : Route} {input : Source} {stream : TokenStream}
   | error reported =>
     rw [prepared'] at prepared
     cases prepared
-    exact .surface slice (lexesTo_of_lexStream lexed) (parsedTo_iff.mp ⟨tree, parsedTo⟩)
-      (Frontend.SurfaceRefusals.prepare_first program .admission prepared')
+    exact prepared_forbids slice (lexesTo_of_lexStream lexed) (parsedTo_iff.mp ⟨tree, parsedTo⟩) prepared'
 
 end Concrete.Driver.Refusals

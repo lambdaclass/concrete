@@ -2941,9 +2941,35 @@ def scannerFailure : Refusal → Prop
   | .source (.lexical ..) => True
   | _ => False
 
-private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
+/-- The refusal `e` is a lexical one whose span starts inside `input`, which starts at `pos`: after
+some scalars of `input`, at its end for a missing part. -/
+private def InUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+    (e : Refusal) : Prop :=
+  ∃ inner rest issue stop, input = inner ++ rest ∧
+    e = .source (.lexical issue ((inner.foldl Position.advance pos).span stop fileId))
+
+private theorem InUnit.scannerFailure {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {e : Refusal} (h : InUnit fileId pos input e) : scannerFailure e := by
+  obtain ⟨_, _, _, _, -, rfl⟩ := h
+  trivial
+
+private theorem literalFailure_inUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position)
+    (input : List Nat) (offset width : Nat) (issue : ConcreteSpec.StageInterface.LexIssue) :
+    InUnit fileId pos input (literalFailure fileId pos input offset width issue) := by
+  exact ⟨input.take offset, input.drop offset, issue,
+    ((input.drop offset).take width).foldl Position.advance
+      ((input.take offset).foldl Position.advance pos),
+    (List.take_append_drop ..).symm, by simp only [literalFailure, List.splitAt_eq]⟩
+
+private theorem lexFailure_inUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position)
+    (input : List Nat) (issue : ConcreteSpec.StageInterface.LexIssue) :
+    InUnit fileId pos input (lexFailure fileId pos input issue) :=
+  ⟨[], input, issue, _, rfl, rfl⟩
+
+/-- Every refusal of one token starts inside the text the token was to be read from. -/
+private theorem nextToken_inUnit {fileId : ConcreteSpec.Core.FileId}
     {input : List Nat} {pos : Position} {e : Refusal}
-    (h : nextToken fileId input pos = .error e) : scannerFailure e := by
+    (h : nextToken fileId input pos = .error e) : InUnit fileId pos input e := by
   unfold nextToken at h
   cases hi : identifier input with
   | some result => cases result; simp [hi, Pure.pure, Except.pure] at h
@@ -2957,14 +2983,14 @@ private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
         simp only [hb, throw, throwThe, MonadExceptOf.throw] at h
         cases h
         unfold digitRunFailure
-        split <;> trivial
+        split <;> exact literalFailure_inUnit ..
       | some digits =>
         simp only [hb] at h
         cases hf : finishIntegerDigits radix digits with
         | error reason =>
           simp only [hf, throw, throwThe, MonadExceptOf.throw] at h
           cases h
-          trivial
+          exact literalFailure_inUnit ..
         | ok res =>
           cases res with
           | some i => simp [hf, Pure.pure, Except.pure] at h
@@ -2984,13 +3010,13 @@ private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
                       Except.ok (LosslessValue.label (scalarText lexeme.tail), lexeme, rest)
                     else Except.error (unrecognizedToken fileId pos xs)) :
                     Except Refusal (LosslessValue × List Nat × List Nat)) = .error e →
-                  scannerFailure e := by
+                  InUnit fileId pos xs e := by
                 intro xs ht
                 cases hbl : byteLiteral xs with
                 | error reason =>
                   simp only [hbl] at ht
                   cases ht
-                  trivial
+                  exact literalFailure_inUnit ..
                 | ok res =>
                   cases res with
                   | some triple => simp [hbl] at ht
@@ -3002,9 +3028,11 @@ private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
                       cases ht
                       unfold unrecognizedToken
                       split
-                      · split <;> trivial
-                      · trivial
-                      · trivial
+                      · split
+                        · exact literalFailure_inUnit ..
+                        · exact literalFailure_inUnit fileId pos _ 1 1 (.byte (.invalidRaw _))
+                      · exact literalFailure_inUnit ..
+                      · exact lexFailure_inUnit ..
               cases input with
               | nil =>
                 exact tail (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
@@ -3020,7 +3048,7 @@ private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
                     simp only [hs, Bind.bind, Except.bind,
                       throw, throwThe, MonadExceptOf.throw] at h
                     cases h
-                    trivial
+                    exact literalFailure_inUnit ..
                 · split at h
                   · rename_i _ heq; cases heq; exact (hq rfl).elim
                   · exact tail (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
@@ -3056,7 +3084,7 @@ private theorem tokens_failure {fileId : ConcreteSpec.Core.FileId} (fuel : Nat)
             | error err =>
               simp [ht, Bind.bind, Except.bind] at h
               subst err
-              exact nextToken_failure ht
+              exact (nextToken_inUnit ht).scannerFailure
             | ok result =>
               obtain ⟨value, spelling, rest⟩ := result
               have ⟨he, hn⟩ := token_split (nextToken_sound ht)
@@ -3939,6 +3967,177 @@ theorem digitRunExceeds_length {src : ByteArray} {fileId : ConcreteSpec.Core.Fil
   have over : limit < digits.length := Nat.lt_of_not_le over
   simp only [List.length_append] at reached
   omega
+
+/-! ## The location of a lexical refusal
+
+`LexicalStop` says where the scanner's `Slice0Rules.Lexed@2` refusals point. An encoding refusal
+starts at the first source failure of the bytes (`SourceFailure`). Any other starts inside the
+first unit of the source that the lexical relation cannot read: everything before the unit is
+whitespace, comments and tokens (`ReadTo`), and the unit itself is neither (`Unreadable`). Whether
+the decided location is that start or the unit's first byte is finding F3 of
+`ConcreteChecks/IndependentSpec/Compare.lean`, which awaits an owner ruling. -/
+
+/-- The scalars `before`, followed by `unit`, read as whitespace, line comments and tokens. -/
+inductive ReadTo : List Nat → List Nat → Prop
+  | start {unit : List Nat} : ReadTo [] unit
+  | whitespace {c : Nat} {before unit : List Nat} :
+      Whitespace c → ReadTo before unit → ReadTo (c :: before) unit
+  | comment {body before unit : List Nat} :
+      LineComment (47 :: 47 :: body ++ (before ++ unit)) (before ++ unit) → ReadTo before unit →
+      ReadTo (47 :: 47 :: body ++ before) unit
+  | token {lexeme before unit : List Nat} {value : TokenValue} :
+      Tokenizes (lexeme ++ (before ++ unit)) lexeme (before ++ unit) value → ReadTo before unit →
+      ReadTo (lexeme ++ before) unit
+
+/-- The text `unit` starts with a comment the lexical relation refuses, or with text that is no
+whitespace, no comment and no token. -/
+inductive Unreadable : List Nat → Prop
+  | comment {body : List Nat} :
+      (¬ ∃ rest, LineComment (47 :: 47 :: body) rest) → Unreadable (47 :: 47 :: body)
+  | token {c : Nat} {cs : List Nat} : ¬ Whitespace c → (∀ body, c :: cs ≠ 47 :: 47 :: body) →
+      (¬ ∃ lexeme rest value, Tokenizes (c :: cs) lexeme rest value) → Unreadable (c :: cs)
+
+/-- The span of a lexical refusal of the bytes `src` in file `fileId`: it starts at the first
+source failure, or inside the first unit the lexical relation cannot read. -/
+inductive LexicalStop (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Span → Prop
+  | encoding {offset : Nat} {stop : Position} : SourceFailure src.data.toList offset →
+      LexicalStop src fileId (Position.span ((src.data.toList.take offset).foldl
+        (fun pos byte => pos.advanceByte byte.toNat) {}) stop fileId)
+  | unit {before inner rest : List Nat} {stop : Position} :
+      Utf8.Decodes src.data.toList (before ++ (inner ++ rest)) →
+      (∀ c ∈ before ++ (inner ++ rest), c ≠ 0 ∧ c ≠ 0xFEFF) →
+      ReadTo before (inner ++ rest) → Unreadable (inner ++ rest) →
+      LexicalStop src fileId
+        ((inner.foldl Position.advance (before.foldl Position.advance {})).span stop fileId)
+
+/-- The refusal `e` of text `input` starting at `pos` starts inside its first unreadable unit. -/
+private def Stuck (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+    (e : Refusal) : Prop :=
+  ∃ before unit, input = before ++ unit ∧ ReadTo before unit ∧ Unreadable unit ∧
+    InUnit fileId (before.foldl Position.advance pos) unit e
+
+/-- The token loop's refusals, other than the digit limit, start inside the first unreadable unit.
+Inside a comment, either the comment's body is refused or the loop gets past it. -/
+private theorem tokens_stuck (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat)
+    (pos : Position) (comment : Bool) (acc : List Piece)
+    {issue : ConcreteSpec.StageInterface.LexIssue} {span : Span} (notLimit : ∀ limit, issue ≠ .digitLimit limit)
+    (h : tokens fileId fuel input pos comment acc = .error (.source (.lexical issue span))) :
+    if comment then
+      ((¬ ∃ rest, CommentBody input rest) ∧ InUnit fileId pos input (.source (.lexical issue span))) ∨
+      ∃ body rest, input = body ++ rest ∧ CommentBody input rest ∧
+        Stuck fileId (body.foldl Position.advance pos) rest (.source (.lexical issue span))
+    else Stuck fileId pos input (.source (.lexical issue span)) := by
+  induction fuel generalizing input pos comment acc with
+  | zero =>
+    cases input with
+    | nil => cases h
+    | cons c cs => cases h
+  | succ fuel ih =>
+    cases input with
+    | nil => cases h
+    | cons c cs =>
+      have space : ∀ {pos : Position}, Whitespace c →
+          Stuck fileId (pos.advance c) cs (.source (.lexical issue span)) →
+          Stuck fileId pos (c :: cs) (.source (.lexical issue span)) := by
+        rintro pos white ⟨before, unit, rfl, read, bad, inside⟩
+        exact ⟨c :: before, unit, rfl, .whitespace white read, bad, inside⟩
+      cases comment
+      · simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        split at h
+        · rename_i hw
+          exact space ((whitespace?_iff c).mp hw) (ih cs (pos.advance c) false _ h)
+        · rename_i hw
+          split at h
+          · rename_i tail heq
+            cases heq
+            rcases ih tail ((pos.advance 47).advance 47) true _ h with
+              ⟨refused, inner, rest, issue', stop, split, same⟩ |
+              ⟨body, rest, split, commentBody, before, unit, rfl, read, bad, inside⟩
+            · exact ⟨[], _, rfl, .start, .comment fun ⟨rest, line⟩ => by
+                cases line with | intro body => exact refused ⟨rest, body⟩,
+                47 :: 47 :: inner, rest, issue', stop, by rw [split]; rfl, same⟩
+            · refine ⟨47 :: 47 :: body ++ before, unit, by rw [split]; simp, .comment ?_ read, bad, ?_⟩
+              · rw [split] at commentBody
+                exact .intro commentBody
+              · rw [List.foldl_append]
+                exact inside
+          · rename_i hn
+            cases ht : nextToken fileId (c :: cs) pos with
+            | error e =>
+              simp only [ht, bind, Except.bind] at h
+              cases h
+              refine ⟨[], _, rfl, .start, .token (fun white => hw ((whitespace?_iff c).mpr white)) hn ?_,
+                nextToken_inUnit ht⟩
+              rintro ⟨lexeme, rest, value, token⟩
+              rcases nextToken_complete pos token with ⟨_, scanned, -⟩ | ⟨-, limit, _, limited⟩
+              · rw [ht] at scanned
+                cases scanned
+              · rw [ht] at limited
+                cases limited
+                exact notLimit limit rfl
+            | ok triple =>
+              obtain ⟨value, lexeme, tail⟩ := triple
+              simp only [ht, bind, Except.bind] at h
+              obtain ⟨before, unit, rfl, read, bad, inside⟩ := ih tail _ false _ h
+              have token := nextToken_sound ht
+              refine ⟨lexeme ++ before, unit, ?_, .token (value := value.parserValue) ?_ read, bad, ?_⟩
+              · rw [(token_split token).1, List.append_assoc]
+              · rw [(token_split token).1] at token
+                exact token
+              · rw [List.foldl_append]
+                exact inside
+      · simp only [tokens, Bool.true_and, ↓reduceIte] at h ⊢
+        by_cases hc : c ≠ 10 ∧ c ≠ 13
+        · have hcontinue : (c != 10 && c != 13) = true := by simpa using hc
+          simp only [hcontinue, ↓reduceIte] at h
+          split at h
+          · rename_i hraw
+            rcases ih cs (pos.advance c) true _ h with
+              ⟨refused, inner, rest, issue', stop, rfl, same⟩ | ⟨body, rest, rfl, commentBody, stuck⟩
+            · refine .inl ⟨fun ⟨rest, body⟩ => ?_, c :: inner, rest, issue', stop, rfl, same⟩
+              cases body with
+              | lf => exact hc.1 rfl
+              | cr => exact hc.2 rfl
+              | cons _ _ _ body => exact refused ⟨_, body⟩
+            · exact .inr ⟨c :: body, rest, rfl, .cons hc.1 hc.2 (of_decide_eq_true hraw) commentBody, stuck⟩
+          · rename_i hraw
+            simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+            refine .inl ⟨fun ⟨rest, body⟩ => ?_, h ▸ lexFailure_inUnit ..⟩
+            cases body with
+            | lf => exact hc.1 rfl
+            | cr => exact hc.2 rfl
+            | cons _ _ raw _ => exact hraw (decide_eq_true raw)
+        · have hstop : c = 10 ∨ c = 13 := by omega
+          have hcontinue : (c != 10 && c != 13) = false := by
+            rcases hstop with rfl | rfl <;> decide
+          have hw : Whitespace c := by rcases hstop with rfl | rfl <;> decide
+          simp only [hcontinue, Bool.false_eq_true, ↓reduceIte, (whitespace?_iff c).mpr hw] at h
+          refine .inr ⟨[], c :: cs, rfl, ?_, space hw (ih cs (pos.advance c) false _ h)⟩
+          rcases hstop with rfl | rfl
+          · exact .lf cs
+          · exact .cr cs
+
+/-- **The location of a lexical refusal.** Every scanner refusal other than the digit limit starts
+at the first source failure, or inside the first unit the lexical relation cannot read. -/
+theorem lexLossless_stop {src : ByteArray} {fileId : ConcreteSpec.Core.FileId}
+    {issue : ConcreteSpec.StageInterface.LexIssue} {span : Span}
+    (refused : lexLossless src fileId = .error (.source (.lexical issue span)))
+    (notLimit : ∀ limit, issue ≠ .digitLimit limit) : LexicalStop src fileId span := by
+  unfold lexLossless at refused
+  split at refused
+  · rename_i e failed
+    cases refused
+    exact .encoding (checkSource_error_first failed)
+  · rename_i cs checked
+    split at refused
+    · rename_i e scanned
+      cases refused
+      obtain ⟨decodes, allowed, -⟩ := checkSource_sound checked
+      obtain ⟨before, _, rfl, read, bad, inner, rest, _, stop, rfl, same⟩ :=
+        tokens_stuck fileId cs.length cs {} false [] notLimit scanned
+      cases same
+      exact .unit decodes allowed read bad
+    · cases refused
 
 private theorem tokenStream_relabel {fileId : ConcreteSpec.Core.FileId} {pos : Position}
     {input : List Nat} {toks : List Token} (h : TokenStream fileId pos input toks)

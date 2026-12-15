@@ -18,10 +18,11 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [438cc8d63d10]. Hyp
   `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
   inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
   Carried by its arguments: run.ran (=).
-Also proved (19 theorems, appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm,
+Also proved (22 theorems, appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm,
   bytes_realizes_llvm, registeredSlice0Parsed_refines, registeredMemorySSA_refines,
   checkReceipt_returnWords, lcb_tracedImage, refusal_sound, refusal_complete, forbids_unique,
-  unsupported_refusal_primary, not_forbids_of_ok, decode_agrees, run_agree, fragment_agrees.
+  forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused,
+  defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
@@ -35,8 +36,7 @@ TRUSTED BASE (appendix B to D)
   P_trap_site, P_image_stack, P_stack_provision, P_launch, P_live, P_stderr_exit, P_isa,
   P_process_fidelity, P_build_orchestration, P_digest_binding, P_lean_kernel, P_lean_compiler,
   P_lean_runtime, P_output_directory_exclusive.
-- Toolchains and Nix seed: the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the
-  bootstrap seed (R-0761).
+- Toolchains and Nix seed: prebuilt Lean, nixpkgs' LLVM, musl, macOS SDK, bootstrap seed (R-0761).
 
 TESTED ONLY (tests, never proofs; appendix E)
 - rows: every row of `tests/manifest.tsv`; every landing.
@@ -49,7 +49,7 @@ TESTED ONLY (tests, never proofs; appendix E)
 
 NEITHER PROVED NOR TESTED (appendix F)
 the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156);
-run-time resource exhaustion (R-0754); valid programs never refused, most primary spans (R-0759);
+run-time resource exhaustion (R-0754); valid programs never refused, some primary spans (R-0759);
 offline kernel replay of a build (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)

@@ -9,17 +9,20 @@ specification's verdict: the judgment of the registered rule `rule` fails on `pr
 entry name, at a binding or operand reached before any return, or on the whole body
 (`Slice0Rules.ReachableBody`, `Slice0Rules.Returns`).
 
-`FirstViolation program rule` adds the
+`FirstViolation program rule location` adds the
 [refusal-precedence decision](../../docs/decisions.md#decided-2026-11-28-refusal-precedence)
 within the stage: `rule` is the program's first violation in source order (`BodyFirst` lists the
-order, including the fixed order of the three judgments on one binding name). It is a violation
+order, including the fixed order of the three judgments on one binding name), and `location` is
+where the program breaks it: the entry name, the binding's name, the operand, the statement after
+the return, or the closing brace. It is a violation
 (`FirstViolation.violation`), it exists whenever a violation does (`first_of_violation`), and it
 is unique (`FirstViolation.unique`).
 
-* `prepare_first`: every refusal of surface preparation reports a surface cause whose rule is the
-  program's first violation; `prepare_sound` is its corollary for `Violation`.
+* `prepare_first`: every refusal of surface preparation reports the rule of the program's first
+  violation, with that violation's location as its primary span; `prepare_sound` is its corollary for `Violation`.
 * `prepare_complete`: every program that violates a surface rule is refused.
-* `prepare_first_complete`: surface preparation reports exactly the program's first violation.
+* `prepare_first_complete`: surface preparation reports exactly the program's first violation, at its
+  location.
 -/
 
 namespace Concrete.Frontend.SurfaceRefusals
@@ -82,68 +85,76 @@ inductive Violation (program : Program) : RuleId → Prop
 /-- No operand of `e` violates a surface rule with the locals `names` in scope. -/
 def ExprClean (names : List String) (e : Expr) : Prop := ∀ rule, ¬ ExprViolation names e rule
 
-/-- `rule` is the first violation of the operand `e` in source order: in a sum, the right operand
-is reached only when the left one has no violation. -/
-inductive ExprFirst (names : List String) : Expr → RuleId → Prop
+/-- `rule` is the first violation of the operand `e` in source order, at `location`, the operand
+that breaks it: in a sum, the right operand is reached only when the left one has no violation. -/
+inductive ExprFirst (names : List String) : Expr → RuleId → ConcreteSpec.Surface0.Span → Prop
   | suffix {value : Nat} {suffix : Option ConcreteSpec.IntTy} {span : ConcreteSpec.Surface0.Span} :
       ¬ Slice0Rules.ExpectedTypeLiteral suffix →
-      ExprFirst names (.integer value suffix span) ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩
+      ExprFirst names (.integer value suffix span) ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩ span
   | unbound {name : String} {span : ConcreteSpec.Surface0.Span} :
       ¬ Slice0Rules.LocalBound (name, names) →
-      ExprFirst names (.local name span) ⟨``Slice0Rules.LocalBound, 1⟩
-  | left {lhs rhs : Expr} {operator : ConcreteSpec.Surface0.Span} {rule : RuleId} :
-      ExprFirst names lhs rule → ExprFirst names (.add lhs rhs operator) rule
-  | right {lhs rhs : Expr} {operator : ConcreteSpec.Surface0.Span} {rule : RuleId} :
-      ExprClean names lhs → ExprFirst names rhs rule → ExprFirst names (.add lhs rhs operator) rule
+      ExprFirst names (.local name span) ⟨``Slice0Rules.LocalBound, 1⟩ span
+  | left {lhs rhs : Expr} {operator location : ConcreteSpec.Surface0.Span} {rule : RuleId} :
+      ExprFirst names lhs rule location → ExprFirst names (.add lhs rhs operator) rule location
+  | right {lhs rhs : Expr} {operator location : ConcreteSpec.Surface0.Span} {rule : RuleId} :
+      ExprClean names lhs → ExprFirst names rhs rule location →
+      ExprFirst names (.add lhs rhs operator) rule location
 
 /-- `rule` is the first violation of the statements `stmts`, entered with the locals `names` in
 scope, in source order: a binding's name before its right-hand side, a statement before the next,
 a return's operand before a statement after it, and the missing return at the closing brace last.
 The three judgments on a binding's name are taken in the order `NamedBinding`, `FreshLocal`,
-`UnreservedLocal`. -/
-inductive BodyFirst : List String → List Statement → RuleId → Prop
+`UnreservedLocal`. The last index is the violation's location: the binding's name, the operand
+(`ExprFirst`), the statement after the return, or the closing brace `closeBrace`. -/
+inductive BodyFirst (closeBrace : ConcreteSpec.Surface0.Span) :
+    List String → List Statement → RuleId → ConcreteSpec.Surface0.Span → Prop
   | wildcard {names : List String} {binding : Binding} {span : ConcreteSpec.Surface0.Span}
       {rest : List Statement} :
       ¬ Slice0Rules.NamedBinding binding.name →
-      BodyFirst names (.bind binding span :: rest) ⟨``Slice0Rules.NamedBinding, 1⟩
+      BodyFirst closeBrace names (.bind binding span :: rest) ⟨``Slice0Rules.NamedBinding, 1⟩ binding.span
   | duplicate {names : List String} {binding : Binding} {span : ConcreteSpec.Surface0.Span}
       {rest : List Statement} :
       Slice0Rules.NamedBinding binding.name → ¬ Slice0Rules.FreshLocal (binding.name, names) →
-      BodyFirst names (.bind binding span :: rest) ⟨``Slice0Rules.FreshLocal, 1⟩
+      BodyFirst closeBrace names (.bind binding span :: rest) ⟨``Slice0Rules.FreshLocal, 1⟩ binding.span
   | reserved {names : List String} {binding : Binding} {span : ConcreteSpec.Surface0.Span}
       {rest : List Statement} :
       Slice0Rules.NamedBinding binding.name → Slice0Rules.FreshLocal (binding.name, names) →
       ¬ Slice0Rules.UnreservedLocal binding.name →
-      BodyFirst names (.bind binding span :: rest) ⟨``Slice0Rules.UnreservedLocal, 2⟩
-  | binding {names : List String} {binding : Binding} {span : ConcreteSpec.Surface0.Span}
+      BodyFirst closeBrace names (.bind binding span :: rest) ⟨``Slice0Rules.UnreservedLocal, 2⟩ binding.span
+  | binding {names : List String} {binding : Binding} {span location : ConcreteSpec.Surface0.Span}
       {rest : List Statement} {rule : RuleId} :
       Slice0Rules.NamedBinding binding.name → Slice0Rules.FreshLocal (binding.name, names) →
-      Slice0Rules.UnreservedLocal binding.name → ExprFirst names binding.rhs rule →
-      BodyFirst names (.bind binding span :: rest) rule
-  | next {names : List String} {binding : Binding} {span : ConcreteSpec.Surface0.Span}
+      Slice0Rules.UnreservedLocal binding.name → ExprFirst names binding.rhs rule location →
+      BodyFirst closeBrace names (.bind binding span :: rest) rule location
+  | next {names : List String} {binding : Binding} {span location : ConcreteSpec.Surface0.Span}
       {rest : List Statement} {rule : RuleId} :
       Slice0Rules.NamedBinding binding.name → Slice0Rules.FreshLocal (binding.name, names) →
       Slice0Rules.UnreservedLocal binding.name → ExprClean names binding.rhs →
-      BodyFirst (binding.name :: names) rest rule →
-      BodyFirst names (.bind binding span :: rest) rule
-  | result {names : List String} {value : Expr} {span : ConcreteSpec.Surface0.Span}
+      BodyFirst closeBrace (binding.name :: names) rest rule location →
+      BodyFirst closeBrace names (.bind binding span :: rest) rule location
+  | result {names : List String} {value : Expr} {span location : ConcreteSpec.Surface0.Span}
       {rest : List Statement} {rule : RuleId} :
-      ExprFirst names value rule → BodyFirst names (.ret value span :: rest) rule
+      ExprFirst names value rule location →
+      BodyFirst closeBrace names (.ret value span :: rest) rule location
   | unreachable {names : List String} {value : Expr} {span : ConcreteSpec.Surface0.Span}
       {next : Statement} {rest : List Statement} :
       ExprClean names value →
-      BodyFirst names (.ret value span :: next :: rest) ⟨``Slice0Rules.ReachableBody, 1⟩
-  | fallthrough {names : List String} : BodyFirst names [] ⟨``Slice0Rules.Returns, 1⟩
+      BodyFirst closeBrace names (.ret value span :: next :: rest) ⟨``Slice0Rules.ReachableBody, 1⟩ next.span
+  | fallthrough {names : List String} :
+      BodyFirst closeBrace names [] ⟨``Slice0Rules.Returns, 1⟩ closeBrace
 
 /-- `rule` is the program's first surface violation in source order (the
-[refusal-precedence decision](../../docs/decisions.md#decided-2026-11-28-refusal-precedence)):
-the entry name, then the body (`BodyFirst`). `FirstViolation.violation`: it is a `Violation`;
-`first_of_violation`: a program with a violation has one; `FirstViolation.unique`: it is unique. -/
-inductive FirstViolation (program : Program) : RuleId → Prop
+[refusal-precedence decision](../../docs/decisions.md#decided-2026-11-28-refusal-precedence)),
+at `location`: the entry name, then the body (`BodyFirst`). `FirstViolation.violation`: it is a
+`Violation`; `first_of_violation`: a program with a violation has one; `FirstViolation.unique`:
+the rule and the location are unique. -/
+inductive FirstViolation (program : Program) : RuleId → ConcreteSpec.Surface0.Span → Prop
   | entry : ¬ Slice0Rules.EntryName program.name →
-      FirstViolation program ⟨``Slice0Rules.EntryName, 1⟩
-  | body {rule : RuleId} : Slice0Rules.EntryName program.name → BodyFirst [] program.body rule →
-      FirstViolation program rule
+      FirstViolation program ⟨``Slice0Rules.EntryName, 1⟩ program.nameSpan
+  | body {rule : RuleId} {location : ConcreteSpec.Surface0.Span} :
+      Slice0Rules.EntryName program.name →
+      BodyFirst program.closeBrace [] program.body rule location →
+      FirstViolation program rule location
 
 /-! ## Except lemmas -/
 
@@ -325,7 +336,7 @@ private theorem ret_ok {scope : Scope} {s : State} {closeBrace : ConcreteSpec.Su
 /-! ## The first violation is a violation, and is unique -/
 
 theorem ExprFirst.violation {names : List String} {e : Expr} {rule : RuleId}
-    (first : ExprFirst names e rule) : ExprViolation names e rule := by
+    {location : ConcreteSpec.Surface0.Span} (first : ExprFirst names e rule location) : ExprViolation names e rule := by
   induction first with
   | suffix untyped => exact .suffix untyped
   | unbound unbound => exact .unbound unbound
@@ -333,14 +344,16 @@ theorem ExprFirst.violation {names : List String} {e : Expr} {rule : RuleId}
   | right _ _ ih => exact .right ih
 
 private theorem ExprFirst.clash {names : List String} {e : Expr} {rule : RuleId}
-    (clean : ExprClean names e) (first : ExprFirst names e rule) : False :=
+    {location : ConcreteSpec.Surface0.Span} (clean : ExprClean names e)
+    (first : ExprFirst names e rule location) : False :=
   clean rule first.violation
 
 theorem ExprFirst.unique {names : List String} {e : Expr} {rule rule' : RuleId}
-    (first : ExprFirst names e rule) (first' : ExprFirst names e rule') : rule = rule' := by
-  induction first generalizing rule' with
-  | suffix _ => cases first'; rfl
-  | unbound _ => cases first'; rfl
+    {location location' : ConcreteSpec.Surface0.Span} (first : ExprFirst names e rule location)
+    (first' : ExprFirst names e rule' location') : rule = rule' ∧ location = location' := by
+  induction first with
+  | suffix _ => cases first'; exact ⟨rfl, rfl⟩
+  | unbound _ => cases first'; exact ⟨rfl, rfl⟩
   | left _ ih =>
     cases first' with
     | left left' => exact ih left'
@@ -352,7 +365,8 @@ theorem ExprFirst.unique {names : List String} {e : Expr} {rule rule' : RuleId}
 
 /-- A first violation of statements reached in the program's body is a violation of the program. -/
 theorem BodyFirst.violation {program : Program} {names : List String} {stmts : List Statement}
-    {rule : RuleId} (first : BodyFirst names stmts rule)
+    {rule : RuleId} {closeBrace location : ConcreteSpec.Surface0.Span}
+    (first : BodyFirst closeBrace names stmts rule location)
     (reaches : Reaches [] program.body names stmts) : Violation program rule := by
   induction first with
   | wildcard unnamed => exact .wildcard reaches unnamed
@@ -369,11 +383,14 @@ theorem BodyFirst.violation {program : Program} {names : List String} {stmts : L
     exact .fallthrough ((not_returns_iff _).mpr (eq.trans rfl))
 
 theorem BodyFirst.unique {names : List String} {stmts : List Statement} {rule rule' : RuleId}
-    (first : BodyFirst names stmts rule) (first' : BodyFirst names stmts rule') : rule = rule' := by
-  induction first generalizing rule' with
-  | wildcard _ => cases first' <;> first | rfl | contradiction
-  | duplicate _ _ => cases first' <;> first | rfl | contradiction
-  | reserved _ _ _ => cases first' <;> first | rfl | contradiction
+    {closeBrace location location' : ConcreteSpec.Surface0.Span}
+    (first : BodyFirst closeBrace names stmts rule location)
+    (first' : BodyFirst closeBrace names stmts rule' location') :
+    rule = rule' ∧ location = location' := by
+  induction first with
+  | wildcard _ => cases first' <;> first | exact ⟨rfl, rfl⟩ | contradiction
+  | duplicate _ _ => cases first' <;> first | exact ⟨rfl, rfl⟩ | contradiction
+  | reserved _ _ _ => cases first' <;> first | exact ⟨rfl, rfl⟩ | contradiction
   | binding _ _ _ expr =>
     cases first' with
     | binding _ _ _ expr' => exact expr.unique expr'
@@ -391,21 +408,23 @@ theorem BodyFirst.unique {names : List String} {stmts : List Statement} {rule ru
   | unreachable clean =>
     cases first' with
     | result expr' => exact (ExprFirst.clash clean expr').elim
-    | unreachable _ => rfl
-  | fallthrough => cases first'; rfl
+    | unreachable _ => exact ⟨rfl, rfl⟩
+  | fallthrough => cases first'; exact ⟨rfl, rfl⟩
 
 theorem FirstViolation.violation {program : Program} {rule : RuleId}
-    (first : FirstViolation program rule) : Violation program rule := by
+    {location : ConcreteSpec.Surface0.Span} (first : FirstViolation program rule location) :
+    Violation program rule := by
   cases first with
   | entry unnamed => exact .entry unnamed
   | body _ body => exact body.violation .here
 
 theorem FirstViolation.unique {program : Program} {rule rule' : RuleId}
-    (first : FirstViolation program rule) (first' : FirstViolation program rule') : rule = rule' := by
+    {location location' : ConcreteSpec.Surface0.Span} (first : FirstViolation program rule location)
+    (first' : FirstViolation program rule' location') : rule = rule' ∧ location = location' := by
   cases first with
   | entry unnamed =>
     cases first' with
-    | entry _ => rfl
+    | entry _ => exact ⟨rfl, rfl⟩
     | body named _ => exact (unnamed named).elim
   | body named body =>
     cases first' with
@@ -443,7 +462,8 @@ private theorem clean_of_ok {scope : Scope} {s : State} {e : Expr} {out : Rhs ×
 
 private theorem expr_first (scope : Scope) (s : State) (e : Expr) {cause : RefusalCause}
     (refused : mirrorExpr scope s e = .error cause) :
-    ExprFirst (scope.map Prod.fst) e cause.rule := by
+    ∃ location, ExprFirst (scope.map Prod.fst) e cause.rule location ∧
+      cause.primary = surfaceFileSpan location := by
   induction e generalizing s with
   | integer value suffix span =>
     unfold mirrorExpr at refused
@@ -451,7 +471,7 @@ private theorem expr_first (scope : Scope) (s : State) (e : Expr) {cause : Refus
     · simp [typed] at refused
     · simp only [typed, not_false_eq_true, ↓reduceIte, Except.error.injEq] at refused
       subst refused
-      exact .suffix typed
+      exact ⟨_, .suffix typed, rfl⟩
   | «local» name span =>
     unfold mirrorExpr at refused
     cases found : scope.lookup name with
@@ -459,66 +479,78 @@ private theorem expr_first (scope : Scope) (s : State) (e : Expr) {cause : Refus
     | none =>
       simp only [found, Except.error.injEq] at refused
       subst refused
-      exact .unbound ((lookup_eq_none scope name).mp found)
+      exact ⟨_, .unbound ((lookup_eq_none scope name).mp found), rfl⟩
   | add lhs rhs operator ihL ihR =>
     unfold mirrorExpr at refused
     simp only [bind_eq_error] at refused
     rcases refused with left | ⟨⟨lhs', s₁⟩, leftOk, right⟩
-    · exact .left (ihL s left)
+    · obtain ⟨location, first, primary⟩ := ihL s left
+      exact ⟨location, .left first, primary⟩
     · simp only at right
       rcases right with right | ⟨_, -, impossible⟩
-      · exact .right (clean_of_ok leftOk) (ihR _ right)
+      · obtain ⟨location, first, primary⟩ := ihR _ right
+        exact ⟨location, .right (clean_of_ok leftOk) first, primary⟩
       · cases impossible
 
-/-- Every refusal of surface preparation's body pass is the first violation of the statements. -/
+/-- Every refusal of surface preparation's body pass is the first violation of the statements,
+reported at that violation's location. -/
 private theorem body_first (stmts : List Statement) (scope : Scope) (s : State)
     {closeBrace : ConcreteSpec.Surface0.Span} {cause : RefusalCause}
     (refused : mirrorBody scope s closeBrace stmts = .error cause) :
-    BodyFirst (scope.map Prod.fst) stmts cause.rule := by
+    ∃ location, BodyFirst closeBrace (scope.map Prod.fst) stmts cause.rule location ∧
+      cause.primary = surfaceFileSpan location := by
   induction stmts generalizing scope s with
   | nil =>
     unfold mirrorBody at refused
     cases refused
-    exact .fallthrough
+    exact ⟨_, .fallthrough, rfl⟩
   | cons stmt rest ih =>
     cases stmt with
     | bind binding span =>
       rcases bind_refused refused with ⟨unnamed, rfl⟩ | ⟨named, stale, rfl⟩ |
           ⟨named, fresh, bad, rfl⟩ | ⟨named, fresh, unreserved, expr | ⟨out, x, s', ok, after⟩⟩
-      · exact .wildcard unnamed
-      · exact .duplicate named (fun h => h stale)
-      · exact .reserved named fresh bad
-      · exact .binding named fresh unreserved (expr_first scope s binding.rhs expr)
-      · exact .next named fresh unreserved (clean_of_ok ok) (ih ((binding.name, x) :: scope) s' after)
+      · exact ⟨_, .wildcard unnamed, rfl⟩
+      · exact ⟨_, .duplicate named (fun h => h stale), rfl⟩
+      · exact ⟨_, .reserved named fresh bad, rfl⟩
+      · obtain ⟨location, first, primary⟩ := expr_first scope s binding.rhs expr
+        exact ⟨location, .binding named fresh unreserved first, primary⟩
+      · obtain ⟨location, first, primary⟩ := ih ((binding.name, x) :: scope) s' after
+        exact ⟨location, .next named fresh unreserved (clean_of_ok ok) first, primary⟩
     | ret value span =>
       unfold mirrorBody at refused
       simp only [bind_eq_error] at refused
       rcases refused with expr | ⟨out, ok, after⟩
-      · exact .result (expr_first scope s value expr)
+      · obtain ⟨location, first, primary⟩ := expr_first scope s value expr
+        exact ⟨location, .result first, primary⟩
       · cases rest with
         | nil => cases after
         | cons next rest =>
           cases after
-          exact .unreachable (clean_of_ok ok)
+          exact ⟨_, .unreachable (clean_of_ok ok), rfl⟩
 
 /-- **Surface-preparation soundness, with precedence.** Every refusal of surface preparation, for
-either purpose, cites the program's first surface violation. -/
+either purpose, cites the program's first surface violation, and its primary span is that
+violation's location. -/
 theorem prepare_first (program : Program) (purpose : Purpose) {cause : RefusalCause}
-    (refused : prepareSurface0 program purpose = .error cause) : FirstViolation program cause.rule := by
+    (refused : prepareSurface0 program purpose = .error cause) :
+    ∃ location, FirstViolation program cause.rule location ∧
+      cause.primary = surfaceFileSpan location := by
   rw [prepareSurface0_eq_mirror] at refused
   unfold mirrorPrepareSurface0 at refused
   by_cases entry : Slice0Rules.EntryName program.name
   · simp only [entry, ↓reduceIte, pure_bind] at refused
-    exact .body entry (body_first program.body [] _ refused)
+    obtain ⟨location, first, primary⟩ := body_first program.body [] _ refused
+    exact ⟨location, .body entry first, primary⟩
   · simp only [entry, ↓reduceIte, error_bind, Except.error.injEq] at refused
     subst refused
-    exact .entry entry
+    exact ⟨_, .entry entry, rfl⟩
 
 /-- **Surface-preparation soundness.** Every refusal of surface preparation, for either purpose,
 cites a rule the program violates. -/
 theorem prepare_sound (program : Program) (purpose : Purpose) {cause : RefusalCause}
     (refused : prepareSurface0 program purpose = .error cause) : Violation program cause.rule :=
-  (prepare_first program purpose refused).violation
+  let ⟨_, first, _⟩ := prepare_first program purpose refused
+  first.violation
 
 /-! ## Completeness -/
 
@@ -586,17 +618,22 @@ theorem prepare_complete {program : Program} {rule : RuleId} (violation : Violat
       cases prepared
 
 /-- **Surface-preparation completeness, with precedence.** A program's first surface violation is
-the rule surface preparation reports, for either purpose. -/
+what surface preparation reports, for either purpose: its rule, at its location. -/
 theorem prepare_first_complete {program : Program} {rule : RuleId}
-    (first : FirstViolation program rule) (purpose : Purpose) :
-    ∃ cause, prepareSurface0 program purpose = .error cause ∧ cause.rule = rule := by
+    {location : ConcreteSpec.Surface0.Span} (first : FirstViolation program rule location)
+    (purpose : Purpose) :
+    ∃ cause, prepareSurface0 program purpose = .error cause ∧ cause.rule = rule ∧
+      cause.primary = surfaceFileSpan location := by
   obtain ⟨cause, refused⟩ := prepare_complete first.violation purpose
-  exact ⟨cause, refused, (prepare_first program purpose refused).unique first⟩
+  obtain ⟨_, reported, primary⟩ := prepare_first program purpose refused
+  obtain ⟨sameRule, rfl⟩ := reported.unique first
+  exact ⟨cause, refused, sameRule, primary⟩
 
 /-- A program that violates a surface rule has a first violation. -/
 theorem first_of_violation {program : Program} {rule : RuleId} (violation : Violation program rule) :
-    ∃ rule', FirstViolation program rule' := by
+    ∃ rule' location, FirstViolation program rule' location := by
   obtain ⟨cause, refused⟩ := prepare_complete violation .admission
-  exact ⟨_, prepare_first program .admission refused⟩
+  obtain ⟨location, first, -⟩ := prepare_first program .admission refused
+  exact ⟨_, location, first⟩
 
 end Concrete.Frontend.SurfaceRefusals

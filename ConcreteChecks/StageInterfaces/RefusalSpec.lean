@@ -1,4 +1,4 @@
-import Concrete.Driver.Refusals
+import Concrete.Driver.NoOverRefusal
 import ConcreteChecks.StageInterfaces.DriverRefusals
 
 /-!
@@ -8,6 +8,9 @@ Controls for `Concrete.Driver.Refusals`.
   that rule, which the specification forbids under that rule alone (`forbids_unique`), and a
   near-miss it accepts.
 * Programs with two surface violations, refused under the first in source order alone.
+* Primary locations: the rows of the decided freeze table and one program per other rule, each
+  refused at a stated span, which is the only one the specification's verdict is located at
+  (`forbidsAt_unique`), so no other span satisfies `refusal_sound`'s verdict.
 * A struct pattern and a typed name in programs that differ only in the binding form, compared
   by their parser-stage judgments alone.
 * A program the two routes forbid under different rules: at most one rule per route.
@@ -17,7 +20,8 @@ Controls for `Concrete.Driver.Refusals`.
     weakening that keeps only a lower bound admits; and two malformed tokens that no digit-limit verdict covers: a radix prefix with
     no digits, and a zero run one digit past the limit, which the lexer reports as a leading zero;
   * a missing entry file;
-  * a backend resource refusal, in the resource class;
+  * a backend resource refusal, in the resource class, which of `accepted_or_stopped`'s outcomes is
+    the SSA work budget alone;
   * a stage failure that carries a checker refusal, which the backend classes exclude.
 
 Evidence comes from the driver's own run. The kernel evaluates the chain with the parser run
@@ -72,7 +76,7 @@ private theorem parseForbids_of_sparse {route : Route} {text : String} {rule : R
       change RefusalCause.ofParseRefusal? refusal = some cause at reported
       rw [reported] at h
       exact Option.some.inj h
-    exact ⟨refusal, cause, ran, reported, citation, citation ▸ parseForbidden⟩
+    exact ⟨refusal, cause, ran, reported, citation, citation ▸ parseForbidden.forbids⟩
   · cases h
 
 private theorem refusedUnder_of_sparse {route : Route} {text : String} {rule : RuleId}
@@ -207,7 +211,7 @@ private theorem surfaceRefusedUnder_of_sparse {route : Route} {text : String} {r
       split at prepared
       · rename_i cause refused
         cases prepared
-        exact only (surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused)
+        exact only (surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused).forbids
       · cases prepared
     · cases prepared
 
@@ -229,7 +233,7 @@ private theorem lexicalRefusedUnder {route : Route} {text : String} {issue : Lex
   split at lexed
   · rename_i issue' span refused
     cases lexed
-    exact only (lexical_forbids rfl refused notLimit)
+    exact only (lexical_forbids rfl refused notLimit).forbids
   · cases lexed
 
 /-- `text` is refused under the surface rule `rule` on both routes. -/
@@ -401,7 +405,7 @@ private theorem exactRefusedUnder {route : Route} {text : String} {rule : RuleId
     rw [some] at some'
     cases some'
     rw [← sameRule]
-    exact only forbidden
+    exact only forbidden.forbids
   | digitLimit _ _ =>
     cases some
     exact (notLimit (by rw [← sameRule]; rfl)).elim
@@ -474,6 +478,126 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 200 + 56;
     (⟨``Slice0Rules.AdditionFits, 1⟩ : RuleId) ≠ ⟨``Slice0Rules.LocalsUsed, 1⟩ :=
   ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide),
     by decide⟩
+
+/-! ### Primary locations -/
+
+/-- Bytes `start` to `stop` of a one-line entry file. -/
+private def at' (start stop : Nat) : FileSpan := ⟨⟨0⟩, start, stop, 1, start + 1⟩
+
+/-- The rule and primary span a sparse run of `text` reports, if it fails with a source cause. -/
+private def locatedSparse (route : Route) (text : String) : Option (RuleId × FileSpan) :=
+  match Driver.KernelEval.runSparse (Driver.production profile) route (sourceOf text) with
+  | some (.error failure) => failure.sourceCause.map fun cause => (cause.rule, cause.primary)
+  | _ => none
+
+/-- The production run refuses `text` under `rule` at `location`, and the specification forbids
+`text` under `rule` at `location`. -/
+def LocatedUnder (route : Route) (text : String) (rule : RuleId) (location : FileSpan) : Prop :=
+  (∃ failure cause, Driver.run (Driver.production profile) route (sourceOf text) = .error failure ∧
+    failure.sourceCause = some cause ∧ cause.rule = rule ∧ cause.primary = location) ∧
+  ForbidsAt reportedLocations route (sourceOf text) rule location
+
+/-- `LocatedUnder`, and the specification's verdict is located nowhere else. -/
+def OnlyLocatedUnder (route : Route) (text : String) (rule : RuleId) (location : FileSpan) : Prop :=
+  LocatedUnder route text rule location ∧
+  ∀ other elsewhere, ForbidsAt reportedLocations route (sourceOf text) other elsewhere →
+    other = rule ∧ elsewhere = location
+
+/-- The location `refusal_sound` gives the run's refusal. -/
+private theorem located_of_sparse {route : Route} {text : String} {rule : RuleId} {location : FileSpan}
+    (reported : locatedSparse route text = some (rule, location))
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) : LocatedUnder route text rule location := by
+  unfold locatedSparse at reported
+  split at reported
+  · rename_i failure sparse
+    have ran := Driver.KernelEval.run_of_sparse sparse
+    obtain ⟨cause, some', same⟩ := Option.map_eq_some_iff.mp reported
+    cases same
+    refine ⟨⟨failure, cause, ran, some', rfl, rfl⟩, ?_⟩
+    cases refusal_sound ran with
+    | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
+    | forbidden some'' forbidden =>
+      rw [some'] at some''
+      cases some''
+      exact forbidden
+    | digitLimit _ _ =>
+      cases some'
+      exact (notLimit rfl).elim
+    | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ =>
+      rw [some'] at none
+      cases none
+  · cases reported
+
+private theorem only_located {route : Route} {text : String} {rule : RuleId} {location : FileSpan}
+    (reported : locatedSparse route text = some (rule, location))
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) (notLexed : rule ≠ ⟨``Slice0Rules.Lexed, 2⟩) :
+    OnlyLocatedUnder route text rule location :=
+  have located := located_of_sparse reported notLimit
+  ⟨located, fun _ _ other =>
+    have ⟨sameRule, sameLocation⟩ := forbidsAt_unique notLexed located.2 other
+    ⟨sameRule.symm, sameLocation.symm⟩⟩
+
+-- The decided freeze table (docs/decisions.md#decided-2026-11-28-refusal-precedence): each row's
+-- rule at its bytes, on both routes. The lexical row fixes one program; the general location of
+-- `Lexed@2` is finding F3, so nothing here says it is the only one.
+example : ∀ route,
+    LocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return ; }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 25 26) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return missing }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 33 34) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option {} = 1" ⟨``Slice0Rules.Parsed, 1⟩ (at' 35 35) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return missing; }" ⟨``Slice0Rules.LocalBound, 1⟩ (at' 25 32) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option {} = 1; return 0; }"
+      ⟨``Slice0Rules.AdmittedProduction, 3⟩ (at' 29 30) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option: u8 = 1; return Option; }"
+      ⟨``Slice0Rules.UnreservedLocal, 2⟩ (at' 22 28) := by
+  intro route
+  cases route <;>
+    exact ⟨located_of_sparse (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide)⟩
+
+-- The freeze table's `AdditionFits@1`, at the `+` of the checked route.
+example : OnlyLocatedUnder .checked r"fn main() -> u8 { return 255 + 1; }" ⟨``Slice0Rules.AdditionFits, 1⟩
+    (at' 29 30) :=
+  only_located (by decide +kernel) (by decide) (by decide)
+
+-- The other rules the precedence decision locates: a statement after `return`, and `}`.
+example : ∀ route,
+    OnlyLocatedUnder route r"fn main() -> u8 { return 42; return 7; }" ⟨``Slice0Rules.ReachableBody, 1⟩
+      (at' 29 38) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; }" ⟨``Slice0Rules.Returns, 1⟩ (at' 34 35) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 0x2a; }" ⟨``Slice0Rules.DecimalLiteral, 1⟩
+      (at' 25 29) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide)⟩
+
+-- What is reported today for the rules whose location no decision fixes (findings in
+-- `Concrete/Driver/Refusals.lean`): the entry name, the second binder, the suffixed literal, the
+-- literal outside `u8`, and for an unused local the `return` (finding F1).
+example : ∀ route,
+    OnlyLocatedUnder route r"fn mian() -> u8 { return 42; }" ⟨``Slice0Rules.EntryName, 1⟩ (at' 3 7) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; let x: u8 = x; return x; }"
+      ⟨``Slice0Rules.FreshLocal, 1⟩ (at' 38 39) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1 + 42u8; }" ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩
+      (at' 29 33) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1 + 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩
+      (at' 29 32) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; return 42; }" ⟨``Slice0Rules.LocalsUsed, 1⟩
+      (at' 34 44) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide),
+      only_located (by decide +kernel) (by decide) (by decide)⟩
 
 /-! ### Resource and domain classes
 
@@ -716,7 +840,7 @@ example : leadingZeroTag zeroRun = true ∧
   | outsideDomain outside => exact outside ⟨rfl, rfl⟩
   | forbidden reported forbidden =>
     cases reported
-    have same := refused.2.2 _ forbidden
+    have same := refused.2.2 _ forbidden.forbids
     change (⟨``Slice0Rules.WithinLimit, 1⟩ : RuleId) = _ at same
     exact absurd same (by decide)
   | digitLimit _ measured => exact not_measured_zeros (by decide +kernel) limit span measured
@@ -817,6 +941,27 @@ example : (∃ bound, Driver.run (Driver.production noWork) .checked (sourceOf r
   ⟨backend_of_sparse (by decide +kernel),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
+-- No over-refusal, at a budget: with no SSA validation budget, `accepted_or_stopped` leaves the run
+-- of a program no rule forbids only its named stops, and this one is the SSA work budget. The
+-- premise that no rule forbids the program comes from its acceptance at the production profile:
+-- `Forbids` does not mention the profile.
+example : ∃ failure,
+    Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
+      .error (.stage failure) ∧ NoOverRefusal.BudgetStop noWork failure := by
+  obtain ⟨bound, ran, -⟩ := backend_of_sparse (route := .checked)
+    (text := r"fn main() -> u8 { return 42; }") (by decide +kernel)
+  have accepted : Accepted .checked r"fn main() -> u8 { return 42; }" :=
+    accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
+  rcases NoOverRefusal.accepted_or_stopped (profile := noWork) (route := .checked)
+      (input := sourceOf r"fn main() -> u8 { return 42; }") rfl rfl accepted.2 with
+    ⟨_, ok⟩ | ⟨_, _, limited, -⟩ | ⟨failure, refused, stop | unexcluded⟩
+  · rw [ran] at ok; cases ok
+  · rw [ran] at limited; cases limited
+  · exact ⟨failure, refused, stop⟩
+  · rw [ran] at refused
+    cases refused
+    cases unexcluded
+
 /-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/
 private def coreSparseOk (text : String) : Bool :=
   match Driver.KernelEval.uncheckedCoreSparse (Driver.production profile) (sourceOf text) with
@@ -845,7 +990,7 @@ example : FrontAccepts profile .unchecked (sourceOf r"fn main() -> u8 { return 4
   refine ⟨frontAccepts_of_sparse (by decide +kernel), fun cause => ⟨rfl, fun verdict => ?_⟩⟩
   cases verdict with
   | outsideDomain outside => exact outside ⟨rfl, rfl⟩
-  | forbidden _ forbidden => exact accepted.2 _ forbidden
+  | forbidden _ forbidden => exact accepted.2 _ forbidden.forbids
   | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ => cases none
 
 end ConcreteChecks.StageInterfaces.RefusalSpec
