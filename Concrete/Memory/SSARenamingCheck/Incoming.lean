@@ -8,7 +8,7 @@ open ReferenceSSA
 
 variable {slice : Slice} {α : Type}
 
-private def successors [DecidableEq α] (edges : List (α × α)) (node : α) : List α :=
+def successors [DecidableEq α] (edges : List (α × α)) (node : α) : List α :=
   (edges.filter fun edge => edge.1 == node).map Prod.snd
 
 private theorem mem_successors [DecidableEq α] {edges : List (α × α)} {node next : α} :
@@ -20,7 +20,7 @@ private theorem mem_successors [DecidableEq α] {edges : List (α × α)} {node 
   · intro edge
     exact ⟨(node, next), ⟨edge, rfl⟩, rfl⟩
 
-private structure FloodResult (nodes : List α) (edges : List (α × α)) (entry : α) where
+structure FloodResult (nodes : List α) (edges : List (α × α)) (entry : α) where
   visited : List α
   sound : ∀ x ∈ visited, Reachable nodes edges entry x
   complete : ∀ x, Reachable nodes edges entry x → x ∈ visited
@@ -28,7 +28,7 @@ private structure FloodResult (nodes : List α) (edges : List (α × α)) (entry
 /-- The pending list contains the entry or a successor of a visited node.
 Remaining nodes bound the number of expansions, even when a cycle enqueues
 a vertex more than once. -/
-private def flood [DecidableEq α] [EqualityWork α] [DistinctKey α]
+def flood [DecidableEq α] [EqualityWork α] [DistinctKey α]
     (site : Occurrence) (nodes : List α) (edges : List (α × α))
     (entry : α) (table : KeyBuckets edges) (domain : KeySet nodes)
     (fuel : Nat) (pending : List α) {visited : List α} (seen : KeySet visited)
@@ -144,7 +144,7 @@ private theorem reachLoop_filter [DecidableEq α] (nodes : List α) (edges : Lis
     · exact ⟨p, rfl⟩
     · exact ih _
 
-private def reachUsing [DecidableEq α] [EqualityWork α] [DistinctKey α] (site : Occurrence) (nodes : List α)
+def reachUsing [DecidableEq α] [EqualityWork α] [DistinctKey α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α)
     (table : KeyBuckets edges) (domain : KeySet nodes) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
@@ -170,7 +170,7 @@ private def reachUsing [DecidableEq α] [EqualityWork α] [DistinctKey α] (site
     rw [List.contains_iff_mem, ← and_iff_right (b := q x = true) hx, ← List.mem_filter, ← spec, mem_reachGraph_iff]
     exact ⟨result.sound x, result.complete x⟩⟩
 
-private def reach [DecidableEq α] [EqualityWork α] [DistinctKey α] (site : Occurrence) (nodes : List α)
+def reach [DecidableEq α] [EqualityWork α] [DistinctKey α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
   reachUsing site nodes edges entry (← KeyBuckets.build site edges) (← KeySet.build site nodes)
@@ -227,7 +227,7 @@ private theorem sparseCandidate {nodes : List BlockId} {edges : List (BlockId ×
       fun member => hit (List.contains_iff_mem.mpr member)
     simp [unreachable]
 
-private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (BlockId × BlockId))
+def starts (site : Occurrence) (nodes : List BlockId) (edges : List (BlockId × BlockId))
     (entry : BlockId) : CheckM { result : List BlockId // result = cfgBindingStarts nodes edges entry } := do
   let table ← KeyBuckets.build site edges
   let domain ← KeySet.build site nodes
@@ -303,14 +303,14 @@ private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (Blo
           paths.property.trans (congrArg (sparsePaths nodes edges) fromEntry.property)
         rw [pathEq, sparseCandidate member notSeen]⟩
 
-private abbrev bindingClosure := (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.closure
+abbrev bindingClosure := (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.closure
 
-private structure ClosureParts where
+structure ClosureParts where
   start : BindingNode
   failure : BindingNode
   edge : BindingRequirement → BindingNode × BindingNode
 
-private def closureParts :
+def closureParts :
     { parts : ClosureParts // ∀ reqs, bindingClosure reqs =
       let edges := reqs.map parts.edge
       let nodes := (parts.start :: parts.failure :: edges.flatMap fun e => [e.1, e.2]).eraseDups
@@ -321,14 +321,14 @@ private def closureParts :
   dsimp only
   with_unfolding_all rfl
 
-private abbrev readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
+abbrev readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
   (bindingSpec (Ty := Ty) (lang := lang)).val.facts
 
-private def readEventFact {Ty : Type} : BindingEvent Ty → Option (PlaceId × Ty)
+def readEventFact {Ty : Type} : BindingEvent Ty → Option (PlaceId × Ty)
   | .read root ty => some (root, ty)
   | _ => none
 
-private def obs {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
+def obs {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
     { events : MemoryBlock lang → (Ty → Bool) → List (BindingEvent Ty) // ∀ graph isCopy,
       readFacts graph isCopy = ((graph.blocks.toList.flatMap fun b => events b isCopy).filterMap readEventFact).eraseDups } := by
   refine' ⟨_, _⟩
@@ -336,17 +336,17 @@ private def obs {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
   intro graph isCopy
   with_unfolding_all rfl
 
-private abbrev bindingStart := closureParts.val.start
-private abbrev bindingFailure := closureParts.val.failure
-private abbrev bindingEdge := closureParts.val.edge
+abbrev bindingStart := closureParts.val.start
+abbrev bindingFailure := closureParts.val.failure
+abbrev bindingEdge := closureParts.val.edge
 
-private abbrev requirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
+abbrev requirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
   (bindingSpec (Ty := Ty) (lang := lang)).val.reqs
 
-private abbrev observedEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
+abbrev observedEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
   (obs (Ty := Ty) (lang := lang)).val
 
-private def closure (site : Occurrence) (reqs : List BindingRequirement) :
+def closure (site : Occurrence) (reqs : List BindingRequirement) :
     CheckM { result : List BindingNode // result = bindingClosure reqs } := do
   let edges ← mapRows site bindingEdge reqs
   let endpoints ← meteredFlatMap site (fun e => [e.1, e.2]) (fun _ => pure ⟨_, rfl⟩) edges.val
@@ -354,10 +354,10 @@ private def closure (site : Occurrence) (reqs : List BindingRequirement) :
   let reached ← reach site nodes.val edges.val bindingStart
   return ⟨reached.val, by rw [reached.property, nodes.property, endpoints.property, edges.property]; rfl⟩
 
-private abbrev Fact := PlaceId × EarlyTy
+abbrev Fact := PlaceId × EarlyTy
 
 /-- The closure table of `facts`: each fact with the closure of its requirements from `roots`. -/
-private abbrev closureTable (graph : EarlyMemGraph slice) (roots : List BlockId) (facts : List Fact) :=
+abbrev closureTable (graph : EarlyMemGraph slice) (roots : List BlockId) (facts : List Fact) :=
   facts.map fun (fact : Fact) =>
     (fact, bindingClosure (requirements graph (sliceLanguage slice).operands.isCopy roots fact.1 fact.2))
 
@@ -371,7 +371,7 @@ private theorem observedEvents_eq {Ty : Type} [DecidableEq Ty] {lang : LoweringL
   rename_i ending
   cases ending <;> with_unfolding_all rfl
 
-private def blockEvents {lang : LoweringLanguage EarlyTy}
+def blockEvents {lang : LoweringLanguage EarlyTy}
     (site : Occurrence) (isCopy : EarlyTy → Bool) (block : MemoryBlock lang) :
     CheckM { events : List (BindingEvent EarlyTy) // events = observedEvents block isCopy } := do
   let body ← meteredFlatMap site (fun op => op.instruction.bindingEvents isCopy)
@@ -384,7 +384,7 @@ private def blockEvents {lang : LoweringLanguage EarlyTy}
   return ⟨events.val, by
     rw [observedEvents_eq, events.property, prefixEvents.property, body.property, edges.property]⟩
 
-private def collectFacts {lang : LoweringLanguage EarlyTy}
+def collectFacts {lang : LoweringLanguage EarlyTy}
     (site : Occurrence) (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool)
     (blocks : { rows : List (MemoryBlock lang) // rows = graph.blocks.toList }) :
     CheckM { facts : List (PlaceId × EarlyTy) // facts = readFacts graph isCopy } := do
@@ -396,10 +396,10 @@ private def collectFacts {lang : LoweringLanguage EarlyTy}
     rw [facts.property, reads.property, events.property, blocks.property]
     exact ((obs (lang := lang)).property graph isCopy).symm⟩
 
-private abbrev CheckedClosureRows :=
+abbrev CheckedClosureRows :=
   List (Fact × Sigma (fun keys : List BindingNode => KeySet keys))
 
-private def CheckedClosureRows.original (rows : CheckedClosureRows) : List (Fact × List BindingNode) :=
+def CheckedClosureRows.original (rows : CheckedClosureRows) : List (Fact × List BindingNode) :=
   rows.map fun (fact, index) => (fact, index.1)
 
 /-- One ordered table of binding closures for the entire function. Each edge
@@ -425,7 +425,7 @@ theorem IncomingAnalysis.bindings_eq {graph : EarlyMemGraph slice} (analysis : I
   simp [closureTable, MemoryGraph.incomingBindings, List.filter_map, List.map_map, Function.comp_def]
   with_unfolding_all rfl
 
-private def indexClosureRows (site : Occurrence) :
+def indexClosureRows (site : Occurrence) :
     (rows : List (Fact × List BindingNode)) →
     CheckM { index : CheckedClosureRows // index.original = rows }
   | [] => pure ⟨[], rfl⟩
@@ -439,7 +439,7 @@ private def indexClosureRows (site : Occurrence) :
 
 /-- One row of the closure table, with the fact's requirements and their reservation from
 `reserve`. -/
-private def closureRow (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId)
+def closureRow (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId)
     (reserve : (root : PlaceId) → (ty : EarlyTy) →
       CheckM { result : List BindingRequirement // result =
         requirements graph (sliceLanguage slice).operands.isCopy roots root ty })
@@ -588,5 +588,8 @@ def checkIncomingSlots (site : Occurrence) (params : List (Sigma (MemoryPlace Ea
   return ⟨slots.val, by
     rw [slots.property, inherited.property, show virtual = virtualParamsOf params from projected.property]
     rfl⟩
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.flood.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

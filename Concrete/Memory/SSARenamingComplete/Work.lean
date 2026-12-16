@@ -271,13 +271,16 @@ theorem passes_stripPrefix [DecidableEq α] [EqualityWork α] [ChargesOnly α] :
   | _ :: wanted, rest => (passes_requireEq site rfl).seq fun _ =>
       (passes_stripPrefix wanted rest).bind fun _ same => .pure same
 
-theorem passes_requireListEqual {compare : (a b : α) → CheckM (PLift (a = b))} :
-    {rows : List α} → (∀ a ∈ rows, Passes (compare a a)) → Passes (requireListEqual rule site compare rows rows)
-  | [], _ => .pure trivial
-  | a :: rows, each => by
+theorem passes_requireListEqual {compare : (a b : α) → CheckM (PLift (a = b))} {left right : List α}
+    (same : left = right) (each : ∀ a ∈ left, Passes (compare a a)) :
+    Passes (requireListEqual rule site compare left right) := by
+  subst same
+  induction left with
+  | nil => exact .pure trivial
+  | cons a rows ih =>
     rw [requireListEqual_cons]
     exact (passes_tick site).seq fun _ => (each a (.head _)).seq fun _ =>
-      (passes_requireListEqual fun b member => each b (.tail _ member)).seq fun _ => .pure trivial
+      (ih fun b member => each b (.tail _ member)).seq fun _ => .pure trivial
 
 end Requirements
 

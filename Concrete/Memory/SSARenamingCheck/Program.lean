@@ -9,7 +9,7 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming Terminal
 
 variable {slice : Slice} {profile : Profile}
 
-private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (tables : FunctionTables memory fn) {locals graph physical target}
     (sourceAt : AList.lookup memory.functions fn = some (locals, graph))
     (targetAt : AList.lookup ssa.functions fn = some (physical, target))
@@ -36,30 +36,30 @@ private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice 
       · exact segment.checkedBlock sourceAt targetAt found ending.down
       · exact tail.down b member⟩
 
-private def checkDistinctBlocks {P I T : Type} (site : Occurrence) (blocks : Array (Block P I T)) :
+def checkDistinctBlocks {P I T : Type} (site : Occurrence) (blocks : Array (Block P I T)) :
     CheckM (PLift ((blocks.toList.map Block.id).Nodup)) := do
   let rows ← meteredArrayRows site blocks
   let ids ← mapRows site Block.id rows.val
   let distinct ← checkDistinctIndexed ⟨``SegmentRenames, 1, by decide⟩ site ids.val
   return ⟨rows.property ▸ ids.property ▸ distinct.down⟩
 
-private structure FunctionRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+structure FunctionRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (witness : CheckWitness slice) : Prop where
   entry : (memory.graphAt fn).isSome → EntryRenames memory ssa fn witness.toRenamingWitness
   blocks : ∀ graph, memory.graphAt fn = some graph →
     ∀ block ∈ graph.blocks.toList, CheckedBlockRenames memory ssa fn block witness.toRenamingWitness
 
-private abbrev WitnessProvider (memory : EarlyMem slice profile) (witness : FnId → CheckWitness slice) :=
+abbrev WitnessProvider (memory : EarlyMem slice profile) (witness : FnId → CheckWitness slice) :=
   (fn : FnId) → (graph : EarlyMemGraph slice) →
     memory.graphAt fn = some graph → IncomingAnalysis graph →
       CheckM { result : CheckWitness slice // result = witness fn }
 
-private structure ProgramTables (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) where
+structure ProgramTables (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) where
   source : KeyIndex memory.functions
   target : KeyIndex ssa.functions
   storage : KeyIndex memory.storage
 
-private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (indexes : ProgramTables memory ssa)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
     (supported : PLift (memory.SSAResidualChecksSupported = true))
@@ -99,7 +99,7 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
         subst actual
         exact witnessEq ▸ sourceRows.property ▸ blocks.down⟩⟩
 
-private def checkFunctions (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+def checkFunctions (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (indexes : ProgramTables memory ssa)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
     (supported : PLift (memory.SSAResidualChecksSupported = true)) :
@@ -132,7 +132,7 @@ private theorem functionMember {memory : EarlyMem slice profile} {fn : FnId}
 /-- The program check. `project` supplies the identity of the two carriers' projects at the
 header's site: a metered comparison for two given carriers, the producer's construction for its
 own output. -/
-private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
     (project : Occurrence → CheckM (PLift (ssa.project = memory.project))) :
     CheckM (CheckedRenaming memory ssa witness) := do
@@ -194,7 +194,7 @@ The checker validates every use of the witness against the emitted graph. -/
 def producerWitness (memory : EarlyMem slice profile) (fn : FnId) : CheckWitness slice :=
   ((memory.graphAt fn).map buildWitness).getD ⟨[]⟩
 
-private def checkPlanRows {graph : EarlyMemGraph slice} (site : Occurrence) (analysis : IncomingAnalysis graph) :
+def checkPlanRows {graph : EarlyMemGraph slice} (site : Occurrence) (analysis : IncomingAnalysis graph) :
     (blocks : List (EarlyMemBlock slice)) → (reg : Nat) →
     CheckM { result : AList BlockId (BlockId × CheckEnv slice) //
       result = (CheckWitness.ofPlans (buildBlockPlansAux graph blocks reg).1).entries }

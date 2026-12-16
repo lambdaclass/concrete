@@ -1277,5 +1277,7 @@ theorem spends_meteredFoldl (site : Occurrence) (f : β → α → β)
 
 -- Equation lemmas realized here, for the modules that use them (ISS-0085).
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.findArrayFrom.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredContains.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckRule.mk.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

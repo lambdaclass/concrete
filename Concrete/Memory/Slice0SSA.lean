@@ -17,7 +17,7 @@ namespace Concrete.Memory.Slice0Shape
 open ConcreteSpec ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 open Concrete.Frontend.CoreRefusals (Scoped)
-open Concrete.Core.LowerMIR (byteTy)
+open Concrete.Core.LowerMIR (byteTy encodeU8Literal)
 
 variable {slice : Slice} {profile : Profile}
 
@@ -107,17 +107,6 @@ theorem continuation_env {rows : List Row} {env : Env slice} {scope : List Place
     simp only [other, Bool.false_eq_true, ite_false, found, Option.map_some]
 
 /-! ## The register lowering -/
-
-private theorem lowerRead_memRead {env : Env slice} {scope : List PlaceId} {a : Slice0.Atom}
-    (bytes : Bytes env) (covers : Covers scope env) (reads : Reads scope a) (site : CFGSite)
-    (nr : Nat) : ∃ read, lowerRead site env (memRead (slice := slice) a) nr = .ok ([], read, nr) := by
-  cases a with
-  | lit n => exact ⟨_, rfl⟩
-  | var x =>
-    obtain ⟨read, found⟩ := lookupTyped_of_covers bytes covers reads
-    refine ⟨read, ?_⟩
-    simp only [memRead, lowerRead, place, List.isEmpty_nil, ite_true]
-    rw [found]
 
 private theorem afterRead_memRead (env : Env slice) (a : Slice0.Atom) :
     env.afterRead (memRead (slice := slice) a) = env := by
@@ -253,23 +242,94 @@ theorem lowerInsts_residual {l r : Slice0.Atom}
 
 end Steps
 
-/-- Lowering the remaining rows succeeds from any environment holding the names already bound. -/
-theorem lowerInsts_rows {all rows : List Row} {bound : List Var} {scope : List PlaceId}
+/-! ## What the producer emits for each row
+
+`Lowers` is the graph of `lowerInsts` on a slice-0 body, one constructor per kind of row: what each
+statement adds to the segment, the environment the next statement is lowered in, and the next free
+register and block. `lowerInsts_lowers` proves that the producer's own run on scoped rows is such a
+derivation, so an induction over `Lowers` is an induction over the producer's output. -/
+
+abbrev ByteRead (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal byteTy
+
+/-- In `env` the atom, whose name if any is one of `all`, is lowered to `read`. -/
+def ReadsAs (all : List Row) (env : Env slice) (a : Slice0.Atom) (read : ByteRead slice) : Prop :=
+  Reads (names all) a ∧ match a with
+    | .lit n => read = .literal ⟨encodeU8Literal n⟩
+    | .var x => env ⟨x.id⟩ = some ⟨byteTy, read⟩
+
+/-- The operation emitted for a discharged addition. -/
+abbrev plainAdd (o : Origin) (nr : Nat) (left right : ByteRead slice) : SSAOp (EarlyLowering slice) :=
+  .located o (.op (opcode := .arithmetic (.plain .add)) (ty := byteTy) (.reg ⟨nr⟩) ()
+    (.cons left (.cons right .nil)) [⟨0, .overflow, .discharged⟩] [])
+
+/-- The operation emitted for a residual addition. -/
+abbrev checkedAdd (o : Origin) (nr : Nat) (left right : ByteRead slice) : SSAOp (EarlyLowering slice) :=
+  .located o (.addWithOverflow .u8 (.reg ⟨nr⟩) (.reg ⟨nr + 1⟩) left right)
+
+/-- The continuation of a residual addition into `x` whose sum is register `nr`. -/
+abbrev contPlan (all : List Row) (env : Env slice) (x : Var) (nr : Nat) : ContinuationPlan slice :=
+  continuationPlan (classes all) env (place x) ⟨nr⟩ (nr + 2)
+
+/-- `Lowers all ret rows env nr nb seg`: from `env`, with `nr` and `nb` the next free register and
+block, the rows and the final return of `ret` lower to `seg`. -/
+inductive Lowers (all : List Row) (ret : Slice0.Atom) :
+    List Row → Env slice → Nat → Nat → LoweredSegment slice → Prop
+  | ret {env nr nb read} : ReadsAs all env ret read →
+      Lowers all ret [] env nr nb ⟨[], .ret (some ⟨byteTy, read⟩), [], [], nr, nb⟩
+  | atom {o x a d rest env nr nb read seg} : (⟨x.id⟩ : PlaceId) ∈ names all → ReadsAs all env a read →
+      Lowers all ret rest (env.set ⟨x.id⟩ ⟨byteTy, read⟩) nr nb seg →
+      Lowers all ret (⟨o, ⟨x, .atom a⟩, d⟩ :: rest) env nr nb
+        ⟨seg.body, seg.ending, o :: o :: seg.boundaryOrigins, seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+  | discharged {o x l r rest env nr nb left right seg} : (⟨x.id⟩ : PlaceId) ∈ names all →
+      ReadsAs all env l left → ReadsAs all env r right →
+      Lowers all ret rest (env.set ⟨x.id⟩ ⟨byteTy, .value ⟨nr⟩⟩) (nr + 1) nb seg →
+      Lowers all ret (⟨o, ⟨x, .add l r⟩, .discharged⟩ :: rest) env nr nb
+        ⟨plainAdd o nr left right :: seg.body, seg.ending, o :: seg.boundaryOrigins, seg.extraBlocks,
+          seg.nextReg, seg.nextBlock⟩
+  | residual {o x l r rest env nr nb left right seg} : (⟨x.id⟩ : PlaceId) ∈ names all →
+      ReadsAs all env l left → ReadsAs all env r right →
+      Lowers all ret rest (contPlan all env x nr).env (contPlan all env x nr).nextReg (nb + 2) seg →
+      Lowers all ret (⟨o, ⟨x, .add l r⟩, .residual⟩ :: rest) env nr nb
+        ⟨[checkedAdd o nr left right],
+          .branch (.value ⟨nr + 1⟩) ⟨⟨nb⟩, []⟩ ⟨⟨nb + 1⟩, (contPlan all env x nr).arguments⟩,
+          [o], residualBlocks all env x o nr nb seg, seg.nextReg, seg.nextBlock⟩
+
+private theorem readsAs_of_covers {all : List Row} {env : Env slice} {scope : List PlaceId} {a : Slice0.Atom}
+    (bytes : Bytes env) (covers : Covers scope env) (within : ∀ p ∈ scope, p ∈ names all) (reads : Reads scope a) :
+    ∃ read, ReadsAs all env a read := by
+  cases a with
+  | lit => exact ⟨_, trivial, rfl⟩
+  | var x =>
+    obtain ⟨⟨ty, read⟩, found⟩ := Option.isSome_iff_exists.mp (covers _ reads)
+    obtain rfl : ty = byteTy := bytes _ _ found
+    exact ⟨read, within _ reads, found⟩
+
+private theorem ReadsAs.lowerRead {all : List Row} {env : Env slice} {a : Slice0.Atom} {read : ByteRead slice}
+    (reads : ReadsAs all env a read) (site : CFGSite) (nr : Nat) :
+    lowerRead site env (memRead (slice := slice) a) nr = .ok ([], read, nr) := by
+  cases a with
+  | lit => obtain ⟨-, rfl⟩ := reads; rfl
+  | var x =>
+    have typed : lookupTyped env ⟨x.id⟩ byteTy = some read := by
+      simp only [lookupTyped, reads.2, dite_true]
+    simp only [memRead, Register.lowerRead, place, List.isEmpty_nil, ite_true]
+    rw [typed]
+
+/-- **The producer's run on scoped rows is a `Lowers` derivation.** -/
+theorem lowerInsts_lowers {all rows : List Row} {bound : List Var} {scope : List PlaceId}
     {ret : Slice0.Atom} (wellScoped : Scoped bound (rows.map (·.stmt)) ret)
     (known : ∀ x ∈ bound, (⟨x.id⟩ : PlaceId) ∈ scope)
     (within : ∀ p ∈ scope, p ∈ names all) (sub : ∀ row ∈ rows, row ∈ all)
     (graph : EarlyMemGraph slice) (plans : List (BlockPlan slice)) (fn : FnId) (source : BlockId)
     {env : Env slice} (bytes : Bytes env) (covers : Covers scope env) (index nr nb : Nat) :
     ∃ seg, lowerInsts (classes all) graph plans fn source index env (memBody rows)
-      (.ret (some ⟨byteTy, memRead ret⟩)) nr nb = .ok seg := by
+        (.ret (some ⟨byteTy, memRead ret⟩)) nr nb = .ok seg ∧ Lowers all ret rows env nr nb seg := by
   induction rows generalizing bound scope env index nr nb with
   | nil =>
-    obtain ⟨read, done⟩ := lowerRead_memRead bytes covers
-      (reads_of_bound known wellScoped) (.returnVal fn source) nr
-    exact ⟨_, by
-      change lowerTerm graph plans fn source env _ nr nb = _
-      simp only [lowerTerm, done, bind, Except.bind, pure, Except.pure]
-      rfl⟩
+    obtain ⟨read, reads⟩ := readsAs_of_covers bytes covers within (reads_of_bound known wellScoped)
+    refine ⟨_, ?_, .ret reads⟩
+    change lowerTerm graph plans fn source env _ nr nb = _
+    simp only [lowerTerm, reads.lowerRead, bind, Except.bind, pure, Except.pure]
   | cons row rest ih =>
     obtain ⟨o, ⟨x, e⟩, d⟩ := row
     obtain ⟨-, reads, tail⟩ := wellScoped
@@ -279,32 +339,33 @@ theorem lowerInsts_rows {all rows : List Row} {bound : List Var} {scope : List P
       (fun y m => (List.mem_cons.mp m).elim (fun same => same ▸ .head _) fun m => .tail _ (known y m))
       (fun p m => (List.mem_cons.mp m).elim (fun same => same ▸ here) (within p))
       (fun row m => sub row (.tail _ m))
-    have read (a : Slice0.Atom) (h : Reads scope a) (site : CFGSite) :=
-      lowerRead_memRead (slice := slice) bytes covers h site nr
+    have read (a : Slice0.Atom) (h : Reads scope a) := readsAs_of_covers (slice := slice) bytes covers within h
     cases e with
     | atom a =>
-      obtain ⟨value, done⟩ := read a (reads_of_bound known reads) _
-      obtain ⟨seg, lowered⟩ := next (bytes.set ⟨x.id⟩ value)
+      obtain ⟨value, as⟩ := read a (reads_of_bound known reads)
+      obtain ⟨seg, lowered, trace⟩ := next (bytes.set ⟨x.id⟩ value)
         (Covers.set (fun p m _ => covers p m) _) (index + 2) nr nb
-      exact ⟨_, lowerInsts_atom here done lowered⟩
+      exact ⟨_, lowerInsts_atom here (as.lowerRead _ _) lowered, .atom here as trace⟩
     | add l r =>
-      obtain ⟨left, doneL⟩ := read l (reads_of_bound known reads.1) _
-      obtain ⟨right, doneR⟩ := read r (reads_of_bound known reads.2) _
+      obtain ⟨left, asL⟩ := read l (reads_of_bound known reads.1)
+      obtain ⟨right, asR⟩ := read r (reads_of_bound known reads.2)
       cases d with
       | discharged =>
-        obtain ⟨seg, lowered⟩ := next (bytes.set ⟨x.id⟩ (.value ⟨nr⟩))
+        obtain ⟨seg, lowered, trace⟩ := next (bytes.set ⟨x.id⟩ (.value ⟨nr⟩))
           (Covers.set (fun p m _ => covers p m) _) (index + 2) (nr + 1) nb
-        exact ⟨_, lowerInsts_discharged here doneL doneR lowered⟩
+        exact ⟨_, lowerInsts_discharged here (asL.lowerRead _ _) (asR.lowerRead _ _) lowered,
+          .discharged here asL asR trace⟩
       | residual =>
         obtain ⟨contBytes, contCovers⟩ := continuation_env bytes covers within (x := x) ⟨nr⟩ (nr + 2)
-        obtain ⟨seg, lowered⟩ := next contBytes contCovers (index + 2) _ (nb + 2)
-        exact ⟨_, lowerInsts_residual here doneL doneR lowered⟩
+        obtain ⟨seg, lowered, trace⟩ := next contBytes contCovers (index + 2) _ (nb + 2)
+        exact ⟨_, lowerInsts_residual here (asL.lowerRead _ _) (asR.lowerRead _ _) lowered,
+          .residual here asL asR trace⟩
 
 abbrev memGraph (rows : List Row) (ret : Slice0.Atom) (last : Origin) : EarlyMemGraph slice :=
   ⟨⟨0⟩, #[memBlock rows ret last]⟩
 
 /-- The one block is an activation start, so its allocation plan carries nothing in. -/
-private theorem computeBlockPlans_memGraph {rows : List Row} {ret : Slice0.Atom} {last : Origin}
+theorem computeBlockPlans_memGraph {rows : List Row} {ret : Slice0.Atom} {last : Origin}
     (bound : (memGraph (slice := slice) rows ret last).DefinitelyBound
       (sliceLanguage slice).operands.isCopy) :
     computeBlockPlans (memGraph (slice := slice) rows ret last) =
@@ -335,13 +396,14 @@ theorem lowerFunctions_memoryOf (project : SourcePathSpan.Project) {rows : List 
     ∃ seg, lowerInsts (classes rows) (memGraph (slice := slice) rows ret last)
         [⟨⟨0⟩, [], [], Env.empty, []⟩] earlyEntry ⟨0⟩ 0 Env.empty (memBody rows)
         (.ret (some ⟨byteTy, memRead ret⟩)) 0 1 = .ok seg ∧
+      Lowers rows ret rows Env.empty 0 1 seg ∧
       lowerFunctions (memoryOf (slice := slice) (profile := profile) project rows ret last).storage
         (memoryOf (slice := slice) (profile := profile) project rows ret last).functions =
         .ok (ssaFunctions seg last) := by
-  obtain ⟨seg, lowered⟩ := lowerInsts_rows (slice := slice) (all := rows) (scope := []) wellScoped nofun nofun
+  obtain ⟨seg, lowered, trace⟩ := lowerInsts_lowers (slice := slice) (all := rows) (scope := []) wellScoped nofun nofun
     (fun _ m => m) (memGraph rows ret last) [⟨⟨0⟩, [], [], Env.empty, []⟩] earlyEntry ⟨0⟩
     (env := Env.empty) nofun nofun 0 0 1
-  refine ⟨seg, lowered, ?_⟩
+  refine ⟨seg, lowered, trace, ?_⟩
   have plans := computeBlockPlans_memGraph bound
   have entry : (memGraph (slice := slice) rows ret last).blocks.find? (·.id == ⟨0⟩) =
       some (memBlock rows ret last) := rfl

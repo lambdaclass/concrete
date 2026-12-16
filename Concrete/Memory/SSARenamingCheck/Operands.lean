@@ -8,8 +8,8 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private abbrev Read (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal
-private abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
+abbrev Read (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal
+abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
 
 /-- Resolve the function-scoped tables once. Every operand site in the
 function shares the same rows and their lookup equations. -/
@@ -104,7 +104,7 @@ structure CheckedRead (memory : EarlyMem slice profile) (site : Occurrence) (ope
   static : ReadChecked memory site.fn read
   renamed : ReadRenames (language := sliceLanguage slice) operandSite env.rho read loads value envAfter.rho
 
-private def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
+def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (operandSite : CFGSite)
     (env : CheckEnv slice) {ty : EarlyTy} (place : MemoryPlace EarlyTy ty)
     (mode : ReadMode) (body : Body slice) :
@@ -239,5 +239,8 @@ def checkDest (memory : EarlyMem slice profile) (site : Occurrence)
       rw [after.property, CheckEnv.rho_insert]
       exact .virtual⟩
   | _, _ => reject ⟨``DestRenames, 1, by decide⟩ site
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckedRead.mk.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

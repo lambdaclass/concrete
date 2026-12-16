@@ -870,5 +870,6 @@ def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeyIndex.small.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.TrieIndex.mk.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeySet.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeySet.contains.congr_simp
 
 end Concrete.Memory.SSARenamingCheck
