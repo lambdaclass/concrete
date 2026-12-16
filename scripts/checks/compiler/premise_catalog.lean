@@ -151,8 +151,7 @@ private theorem laws (p : Policy) (selection : Selection) (env : Evidence.Replay
   · intro world _ absent
     simp [view] at absent
   all_goals intros
-  all_goals rename_i ready
-  all_goals have absent := ready.1
+  all_goals have absent := (‹Ready view active destination _ _› :).1
   all_goals simp [view] at absent
 
 private theorem probeOccupied (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :

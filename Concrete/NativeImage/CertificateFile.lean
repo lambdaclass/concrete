@@ -1526,3 +1526,6 @@ theorem lists_join : ∀ {ls : List String}, (∀ s ∈ ls, ∃ d p, s = NativeP
 end Verify
 
 end Concrete.NativeImage.CertificateFile
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.CertificateFile.imageName.eq_1

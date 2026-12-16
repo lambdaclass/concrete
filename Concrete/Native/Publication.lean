@@ -594,3 +594,7 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
             | error cleanup => exact ⟨unchanged, distinct⟩
 
 end Concrete.Native.Publication
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Native.Publication.entries._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Native.Publication.entries.eq_1

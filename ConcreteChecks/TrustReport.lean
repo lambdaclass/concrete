@@ -456,7 +456,7 @@ def notCovered : List Gap := [
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` bounds an image's stack demand only on aarch64-linux (elsewhere a manifest that " ++
-    "sets it is refused), and that the system provides that stack is the premise `P_stack_provision`", "R-0754"⟩,
+    "sets it is refused), and no theorem shows that the system provides that stack", "R-0754"⟩,
   ⟨"valid programs never refused, some primary spans", "that a valid program is refused only for a resource " ++
     "limit (the SSA renaming check, on both backends, or LCB's admission of the function body may refuse " ++
     "one for another reason), and where a refusal under `LocalsUsed@1`, `Lexed@2`, " ++

@@ -301,3 +301,5 @@ end Concrete.Driver.Project
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.resolve.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.stackLimitIn?.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.stackLimitAt?.eq_1
