@@ -900,13 +900,17 @@ Summary of the 41 mutants (the controls C1 and C2 are not counted):
 
 | outcome | count | mutants |
 |---|---|---|
-| theorem build fails | 22 | F1, F2, F4, L1, L3–L5, S3–S7, N1, N3, N6, V3, V5, E1, R1, P1, P2, P3 (P1 to P3 in CLI modules). A statement the mutant falsifies is shown for S6, S7 (`buildSSAImage_result`), V5 (`emitInst_ok_of_supported`) and R1 (`scanIdentBody_complete`); for the other 18 the runner records the first failing declaration, and whether its statement or only its proof script fails is not separated (open item) |
+| theorem build fails | 21 | F1, F2, F4, L1, L3–L5, S3–S7, N1, N3, N6, V3, V5, E1, R1, P1, P3 (P1 and P3 in CLI modules). A statement the mutant falsifies is shown for S6, S7 (`buildSSAImage_result`), V5 (`emitInst_ok_of_supported`) and R1 (`scanIdentBody_complete`); for the other 17 the runner records the first failing declaration, and whether its statement or only its proof script fails is not separated (open item) |
 | seal only; the theorem build fails by proof script only | 1 | F3 |
 | refuses a valid program; theorem build passes, fixtures fail | 6 | F5, L2, S1, S2, R2, R3 |
 | miscompiles; stopped by seal, fixtures and rows, no theorem | 3 | N2, N5, N7 |
-| miscompiles or publishes wrong files; stopped by rows only, no theorem | 2 | V1, V2 |
+| miscompiles or publishes wrong files; stopped by rows only, no theorem | 3 | V1, V2, P2 |
 | not stopped, no witness change | 6 | N4, P4, P5, P6, V4, E2 |
 | **survivors** (every check passes, a witness changes) | 1 | V6 |
+
+The table is the last measurement of the whole catalogue. P2 alone was measured again on
+2026-12-16, at `f6b1cea72` with its site updated to the inventory's current text: the theorem
+build now stops it, in `Trace.inventory_lines`. The other 40 mutants were not run again.
 
 Controls: `pristine` ok; C1 `SURVIVOR` with `llvm exit 178`; C2 refused with the replay comparison's
 own message. Both required verdicts held.
