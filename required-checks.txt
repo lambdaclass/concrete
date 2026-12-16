@@ -39,3 +39,5 @@ Nix package (aarch64-linux)
 Nix package (aarch64-darwin)
 # R-0746: the vendored AArch64 model against an aarch64-linux processor.
 ISA conformance (aarch64-linux hardware)
+# R-0756: a small bound of the slice-0 enumeration; the nightly run is slice0-exhaustive.yml.
+Slice 0 exhaustive (x86-64, 14 tokens)
