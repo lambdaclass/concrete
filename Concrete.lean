@@ -14,6 +14,7 @@ import Concrete.Backend.LCB
 import Concrete.Backend.LCBLimits
 import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
+import Concrete.Backend.NoExhaustion
 import Concrete.Backend.ValidateEmit
 import Concrete.Backend.StackBound
 import Concrete.Backend.StackBound.Slice0Check

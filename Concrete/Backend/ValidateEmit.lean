@@ -1324,7 +1324,7 @@ private theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLangua
       (RegisterIR.bir bir).normalize.functions from List.mem_map.mpr ⟨_, mem, rfl⟩)
   refine ⟨?_, ?_, ?_⟩
   · intro fn locals graph mem
-    simpa only [finalProofGraph, List.map_map, Function.comp_def] using (formed fn locals graph mem).2.2.1
+    exact Collapse.blockIds_nodup wf mem
   · intro fn locals graph mem
     obtain ⟨_, _, _, defs, _, _⟩ := (formed fn locals graph mem).2.2.2
     exact defs
@@ -2128,59 +2128,6 @@ private abbrev collapsed {language : CoreLanguage}
     (bir : BIR lang profile) : Memory lang profile :=
   Collapse.memory (bir.regView (language := language))
 
-private theorem collapsed_classAt_reg_ne_mat {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    (lookup : AList.lookup bir.functions fn = some (locals, graph)) (r : Nat) :
-    (collapsed (language := language) bir).classAt fn ⟨graphBase locals graph + r⟩ ≠
-      some .materialized := by
-  let classes := fun (pair : LocalTypes language.operands.Ty × BIRGraph lang) =>
-    (List.map (fun l => (l.1, StorageClass.materialized)) pair.1) ++
-      List.map (fun r => (r.1, StorageClass.virtual)) (registerDecls (graphBase pair.1 pair.2) pair.2)
-  change (bir.regView (language := language)).metaView.classAt fn _ ≠ _
-  simp only [Memory.classAt, BIR.regView, registerView, List.map_map, Function.comp_def]
-  change ((AList.lookup (List.map (fun e => (e.1, classes e.2)) bir.functions) fn).bind
-    (fun table => AList.lookup table ⟨graphBase locals graph + r⟩)) ≠ some .materialized
-  rw [alist_lookup_map_key, lookup]
-  dsimp only [Option.map, Option.bind, classes]
-  have absent : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals)
-      ⟨graphBase locals graph + r⟩ = none := by
-    cases found : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals)
-        ⟨graphBase locals graph + r⟩ with
-    | none => rfl
-    | some sc =>
-      obtain ⟨⟨root, ty⟩, member, eq⟩ := List.mem_map.mp (alist_lookup_mem found)
-      have rootEq := (Prod.mk.inj eq).1
-      have bound := local_lt_graphBase (g := graph) member
-      rw [rootEq] at bound
-      dsimp only at bound
-      omega
-  rw [alist_lookup_append_none_left absent]
-  intro found
-  obtain ⟨_, _, eq⟩ := List.mem_map.mp (alist_lookup_mem found)
-  cases (Prod.mk.inj eq).2
-
-private theorem bir_freshLayouts_virtual {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    (hLk : AList.lookup bir.functions fn = some (locals, graph))
-    (roots : List PlaceId) (hAll : ∀ root ∈ roots, ∃ r, root = ⟨graphBase locals graph + r⟩) :
-    ∀ live, (collapsed (language := language) bir).freshLayoutsFrom fn live roots = [] := by
-  induction roots with
-  | nil => intro _; rfl
-  | cons rt rest ih =>
-    intro live
-    obtain ⟨r, rfl⟩ := hAll rt List.mem_cons_self
-    have hRest := ih (fun x hx => hAll x (List.mem_cons_of_mem _ hx))
-    unfold Memory.freshLayoutsFrom
-    split
-    · exact hRest live
-    · rw [hRest (⟨graphBase locals graph + r⟩ :: live)]
-      have hNe := collapsed_classAt_reg_ne_mat (language := language) hLk r
-      simp [hNe]
-
 private theorem bir_paramSpaceFits_regs {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile}
@@ -2192,7 +2139,7 @@ private theorem bir_paramSpaceFits_regs {language : CoreLanguage}
     (hAll : ∀ p ∈ params, ∃ r, p.2.logical.root = ⟨graphBase locals graph + r⟩) :
     (collapsed (language := language) bir).ParamSpaceFits params state := by
   unfold Memory.ParamSpaceFits Memory.ReservationsFit Memory.freshLayouts
-  rw [hFrame, bir_freshLayouts_virtual (language := language) hLk
+  rw [hFrame, Collapse.freshLayoutsFrom_registers (language := language) hLk
     (params.map fun p => p.2.logical.root) (by
       intro rt hrt
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hrt
@@ -3325,7 +3272,7 @@ private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
             · exact ⟨⟨hPure.frame, hPure.callers, hPure.exhausted, hPure.effects, hPure.materialized,
                 hPure.zeroValues, hPure.addressIds, hPure.movedFields, hPure.bytes⟩, rfl, rfl, rfl⟩
             · rw [hPure.frame] at hMat
-              exact absurd hMat (collapsed_classAt_reg_ne_mat (language := sliceLanguage slice) hLk reg.id)
+              exact absurd hMat (Collapse.classAt_register_ne_materialized (language := sliceLanguage slice) hLk reg.id)
         obtain ⟨hPureMid, hBlkMid, hInstMid, hLkSelf, hLkOther⟩ :=
           writeValue_reg_inv hPureStarted.1 hWrites.2.2.1
         obtain ⟨hPureEnd, hBlkEnd, hInstEnd, hLenTl, hLkTl, hOtherTl⟩ :=
@@ -3722,7 +3669,7 @@ private theorem execWriteParams_of_writeParams {language : CoreLanguage}
         rcases hStart.2 with ⟨hVirt, hEq⟩ | ⟨hMat, _⟩
         · exact ⟨hEq, fun _ => hVirt⟩
         · rw [hFrame, hRt] at hMat
-          exact absurd hMat (collapsed_classAt_reg_ne_mat (language := language) hLk r)
+          exact absurd hMat (Collapse.classAt_register_ne_materialized (language := language) hLk r)
     have hW := hWrites.2.2.1
     have hStFrame : started.frame = bir.entry := by
       rw [hStarted.1]; split <;> exact hFrame
