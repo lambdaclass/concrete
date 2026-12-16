@@ -20,9 +20,9 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [0f1f1941b6f8]. Hyp
   Carried by its arguments: run.ran (=).
 Proved (appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm, bytes_realizes_llvm,
   registeredSlice0Parsed_refines, registeredMemorySSA_refines, issue_returnWords, lcb_tracedImage,
-  issue_bytes_image, refusal_sound, refusal_complete, forbids_unique, forbidsAt_unique,
-  not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused, defaultBudgetIsDecided,
-  decode_agrees, run_agree, fragment_agrees.
+  issue_bytes_image, lcbImage_sound, refusal_sound, refusal_complete, forbids_unique,
+  forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused,
+  defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence

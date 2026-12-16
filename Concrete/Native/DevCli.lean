@@ -76,8 +76,8 @@ private def verify (read : IO.Ref FilesRead) (dir source : FilePath) :
     (fun bytes => read.modify ({ · with manifest := some bytes }))
     (fun input => read.modify ({ · with source := some input.stageSource }))
 
-/-- Run `concrete verify`: exit 0 when every backend passes both layers of
-`Native.VerifyCommand.verify` (the kernel's check of its declaration and the compiled reproduction),
+/-- Run `concrete verify`: exit 0 when every backend passes every layer of
+`Native.VerifyCommand.verify` (the kernel's checks and the compiled reproduction),
 1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
 code otherwise. -/
 private def verifyMain (dir source : FilePath) : IO UInt32 := do
