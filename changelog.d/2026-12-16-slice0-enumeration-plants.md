@@ -10,3 +10,7 @@ specification's answer. V6 is the bug the catalogue records as stopped by no che
 whose enumeration holds its witness is 17 tokens.
 
 The evaluator bug also breaks the source-to-Core simulation, so `lake build` refuses it too.
+
+Running V6 exposed a defect of the harness's `prepare`: in a `.lake` copied from another checkout, the
+generated project's Lake manifest still named that checkout, and the unchecked builder was built from
+its sources, so the patched compiler was not the one tested. `prepare` now removes the manifest first.
