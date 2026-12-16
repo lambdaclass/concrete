@@ -1213,11 +1213,13 @@ E. TESTED only (tests, never proofs)
   tokens every landing; larger bounds nightly and on demand in
   `.github/workflows/slice0-exhaustive.yml`, with no run result recorded here; every landing, CI
   "Slice 0 exhaustive (x86-64, 14 tokens)".
-- R-0757: 41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), measured in round 12 at `54e641405`
-  and `08f87a612` on x86-64 Linux: 34 have a verdict and 7 do not. 22 stopped by the theorem build;
-  1 by the seal (the theorem build also fails); 3 by the seal, fixtures and rows; 6 by registered
-  rows or their checks only, which are tests and not proofs; 2 not stopped, which change no output
-  of a slice-0 build; no survivor; on demand (`scripts/checks/compiler/wrong_compiler.lean`).
+- R-0757: 41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), all measured in round 13 at
+  `47173760` on x86-64 Linux: 22 stopped by the theorem build; 1 by the seal (the theorem build also
+  fails). The rest are stopped by no theorem: 6 make the compiler refuse valid programs and are
+  stopped by fixtures, 5 of them by rows too; 3 by the seal, fixtures and rows; 7 by registered rows
+  or their checks only, among them the three wrong LLVM outputs V1, V2 and V6; 2 not stopped, which
+  change no output of a slice-0 build; no survivor; on demand
+  (`scripts/checks/compiler/wrong_compiler.lean`).
 - R-0758: `ConcreteChecks.IndependentSpec.Compare.Equivalent` is not proved: the corpus check finds
   disagreements, each explained by findings F1-F6. The weaker
   `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` (same accepted files, exits and trap

@@ -383,18 +383,20 @@ def tests : List Test := [
     [⟨".github/workflows/lean_action_ci.yml", "--shard 0/1 --tokens 14 --jobs 4"⟩,
      ⟨".github/workflows/slice0-exhaustive.yml", "  schedule:\n"⟩], [],
     []⟩,
-  ⟨"R-0757", "41 compiler mutants, round 12; no survivor among the 34 with a verdict",
-    fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), measured in round 12 at `54e641405` and " ++
-    "`08f87a612` on x86-64 Linux: 34 have a verdict and 7 do not. 22 stopped by the theorem build; 1 by the seal " ++
-    "(the theorem build also fails); 3 by the seal, fixtures and rows; 6 by registered rows or their checks only, " ++
-    "which are tests and not proofs; 2 not stopped, which change no output of a slice-0 build; no survivor",
+  ⟨"R-0757", "41 compiler mutants, round 13; no survivor",
+    fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), all measured in round 13 at `47173760` on " ++
+    "x86-64 Linux: 22 stopped by the theorem build; 1 by the seal (the theorem build also fails). The rest are " ++
+    "stopped by no theorem: 6 make the compiler refuse valid programs and are stopped by fixtures, 5 of them by " ++
+    "rows too; 3 by the seal, fixtures and rows; 7 by registered rows or their checks only, among them the three " ++
+    "wrong LLVM outputs V1, V2 and V6; 2 not stopped, which change no output of a slice-0 build; no survivor",
     .onDemand "scripts/checks/compiler/wrong_compiler.lean",
-    [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants in round 12"⟩,
+    [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants in round 13"⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "| theorem build fails | 22 |"⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "| seal; the theorem build also fails | 1 |"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "| miscompiles; stopped by seal, fixtures and rows, no theorem | 3 | N2, N5, N7 |\n| stopped by rows or their checks only, no theorem | 6 |"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| refuses a valid program; stopped by fixtures and rows, no theorem | 5 | F5, L2, S1, S2 "⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| refuses a valid program; stopped by a fixture module only, no theorem | 1 | R2"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| miscompiles; stopped by seal, fixtures and rows, no theorem | 3 | N2, N5, N7 |\n| stopped by rows or their checks only, no theorem | 7 | V1, V2, V6 "⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "| not stopped, changes no output and no claim | 2 | V4, E2 |"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "| no verdict in round 12 | 7 |"⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "| **survivors** (every check passes, a witness changes) | 0 | - |"⟩], [], []⟩,
   ⟨"R-0758", "the semantics equality is not proved; its accepted-file part is tested",
     fun i => s!"`{equality}` is not proved: the corpus check finds disagreements, each explained by " ++

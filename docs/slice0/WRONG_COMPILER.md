@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 12
+# Wrong-compiler catalogue for slice 0, rounds 1 to 13
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -18,7 +18,10 @@ at each judge's inputs ([round 10](#whole-observations-round-10)), and round 11 
 of a run's captured streams ([round 11](#delivered-observations-round-11)); where the rules
 below describe an earlier round's reading, those sections say what replaces it. Round 12 changes
 no verdict rule: it adds registered rows and checks for the mutants nothing stopped and measures the
-whole catalogue again ([round 12](#the-mutants-nothing-stopped-round-12)). The measure of the accepted
+catalogue again ([round 12](#the-mutants-nothing-stopped-round-12)). Round 13 makes a compiler's refusal of a
+program a control needs a failed check instead of a tool failure, lets every witness row be observed, and
+gives every mutant a verdict ([round 13](#refusals-of-a-program-a-control-needs-round-13)). To run the whole
+catalogue, see [Running the whole catalogue](#running-the-whole-catalogue). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -723,25 +726,69 @@ runtime's trap path, which a program accepted by `concrete build` does not have,
 pristine ones too. (Measured at `3eaf5d65`, before round 12's checks; a supplementary experiment, not a
 step of the runner, and no image was run on ARM hardware.)
 
-**Not stopped, and not miscompilations.**
+**Not stopped, and not miscompilations: an outcome of its own.** R-0757's done-when says that an entry
+nothing stops is filed in `ISSUES.tsv`. V4 and E2 are not filed, because each changes no output of any slice-0
+build and breaks no claim: there is no wrong behaviour to reproduce, so neither is a miscompilation of
+slice 0. The catalogue counts them apart from the mutants something stops and from the survivors. The
+argument for each:
 
 - *V4* drops the split of an edge when both arms of a branch go to one block that takes parameters. No
   accepted program has such a branch: a slice-0 body is a straight line, the SSA producer branches only
   to guard a residual addition, and the SSA validator accepts that guard only when its continuation and
   its trap block are different blocks (`SSAGraph.BlockGuardsAddWithOverflow`,
-  `Concrete/Memory/CheckedAddGuard.lean:21`, `contBlock.id ≠ trapBlock.id`). V4 becomes a miscompile when
-  a slice adds conditionals; the mutant stays in the catalogue for that.
+  `Concrete/Memory/CheckedAddGuard.lean:21`, `contBlock.id ≠ trapBlock.id`). Slice 3 adds value `if`/`else`,
+  `&&` and `||` (the slice table of [`ROADMAP.md`](../../ROADMAP.md)) and is the first slice whose programs
+  can have the shape, so V4 can become a miscompile there. It stays in the catalogue and must be measured
+  again in slice 3, with a witness that has the shape.
 - *E2* selects the CLI's claim under the unchecked route's key. The two phases the CLI runs,
   `sourcePhaseOf` and `finishOf` (`Concrete/Driver/Registry.lean:865`, `:871`), do not read the key's
-  route: at either key they are the same function, by `rfl`, for every backend, profile and input. The
-  receipt's route does not come from the key (`selectBuild` returns `.checked` itself). So E2 builds the
+  route. `cliRouteKey_inert` in [`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean)
+  proves that the selections made under the two keys have the same source phase and the same finishing phase,
+  for either backend and every profile. `selectBuild` uses the selection for nothing else (read in the
+  source, not proved). The receipt's route does not come from the key (`selectBuild` returns `.checked` itself). So E2 builds the
   same files and the same receipt for every source.
 
-Both change no output and no claim, so neither is filed as an issue.
+### Refusals of a program a control needs (round 13)
+
+Some controls of `tests.sh` first compile a program and then check something about the result. Until round 13
+several of them ended in an uncaught exception or an unexplained status when the compiler refused that program, and
+the gate read the exception as a tool failure (ISS-0195). So a mutant that makes the compiler refuse valid programs
+(F5, L2) had no verdict. Now the refusal is the control's failed check and its message names the program and
+the refusal:
+
+- The emitter's controls (`slice0_bir.lean`) answer 19 through `refusedProgram`; the helpers that answer 0 or 1
+  (`replay_control.lean`, `native_trace_check.lean`, `native_image_census.lean`, `slice1_driver.lean`) use
+  `CheckAnswer.accepted`. A refusal that reports an unusable file or tool is still a tool failure.
+- Five controls keep it so. `tests.sh rows` gives `control-comment-offsets`, `control-memory-oracle`,
+  `control-bir-oracle` and the replay control a program the checked route refuses, and the dual-route
+  harness gives the native trace check one. Each must fail with the program and the refusal in its message.
+
+The runner also changes. The gate stops at the first row the compiler refuses, which left R2's second witness
+unobserved; the witness rows not yet begun now run again in a further pass. And the runner reads back
+the rows it writes for N2 and N5, whose check labels hold a comma, so `--resume` accepts the table.
+
+### Running the whole catalogue
+
+One command, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`, with
+every tracked file committed:
+
+    LEAN_NUM_THREADS=2 lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 1 --resume
+
+With no earlier results it measures everything; after an interruption the same command continues. It keeps a
+mutant's verdict only if that verdict is final and was measured at the same commit, tree, host and tool identity, and
+it always reruns the pristine control and C1 and C2 first. It exits 0 when every verdict it measured is
+final, 2 otherwise. It uses one slot and two threads; peak memory was not measured.
+
+Measured duration: about six and a half hours on this host (30 cores, shared with other work), as a sum of two
+parts; no run from nothing has been timed in one piece. The run of 2026-12-16 at `47173760` took 4 h 31 min
+for the pristine control, C1, C2 and 34 mutants. The other seven (F1, F5, L2, S1, R2, R3 and V2) had taken about
+2 h 5 min of slot time in a run with two slots that was stopped before it finished. A mutant the theorem build stops
+takes from a few seconds to about a minute; one that reaches the rows takes 8 to 29 minutes.
 
 ## Revision measured
 
-The results below are round 3's: the pristine control, both controls and all 41 mutants at
+This section records, round by round, what was measured and at which commit; the current results are round 13's
+([its entry](#results) is the first table under Results). Round 3 measured the pristine control, both controls and all 41 mutants at
 commit `d8592d70b` (tree `2e26fc0f06e140a86cd73631a1813ca627d080c0`), on `x86_64-linux`, in one
 run of the round-3 runner. Every result row in that run's `results.tsv` carries that commit and
 tree; the table is not tracked. Round 1 (`baded5379`, restamped `943118af0`) and round 2
@@ -914,8 +961,22 @@ V2); no earlier verdict stands in for them.
 - *R2* has no verdict either: its registered rows pass, and the witness pass ends at the refusal of
   `self_add` before it observes `residual_trap`.
 - *S1, S2, R3 and V2* were interrupted at `08f87a612` so that the others could finish in the session's time.
+- Round 13 measures all seven.
 - *Gates.* At `08f87a612`, `tests.sh rows` (the pristine control) and `tests.sh gates` pass.
   `tests.sh verify` passes at `0e799a115`; the two later commits change only the runner and its range helper.
+
+Round 13 ([refusals of a program a control needs](#refusals-of-a-program-a-control-needs-round-13)) measures the
+whole catalogue at one commit, `47173760`, on `x86_64-linux`: the pristine control and both controls gave
+their required results, all 41 mutants have a final verdict, and none was carried over from another commit.
+
+- *Two runs of that commit.* The first, with two slots, was stopped from outside for memory after seven mutants
+  (F1, F5, L2, S1, R2, R3 and V2). `--resume --jobs 1` then kept those seven rows, reran the
+  controls and measured the other 34. S2 and F2, cut in the first run, were measured from the start in the second.
+- *Verdicts that changed from round 12:* the seven it lacked. The other 34 are the same.
+- *The pristine control's rows:* 85 examples, 139 backend runs, `dual_route_harness: PASS=97 FAIL=0`.
+- The commits after `47173760` change documentation, `ISSUES.tsv` and the trust report's text
+  (`ConcreteChecks/TrustReport.lean`). They change no compiler source, mutant or check the runner
+  measures. The closure candidate is still measured again.
 
 In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
 and round 9's counts are above), the pristine control passed the seal, the theorem build (491
@@ -925,68 +986,79 @@ round 3 runs in their own pass.)
 
 ## Results
 
-Round 12's verdicts, each with the commit it was measured at and the signature the runner recorded (names
-shortened). Every theorem named here is one whose own source range holds a Lean error:
+Round 13's verdicts, all measured at `47173760` (tree `44a31bf1`, tool identity `a25e192b…`) on
+`x86_64-linux`, with the signature the runner recorded (names shortened). Every theorem named after `build:` is one
+whose own source range holds a Lean error:
 
-| id | verdict | commit | what stopped it |
-|---|---|---|---|
-| pristine | control ok | `08f87a612` | - |
-| F1-lit-255-as-254 | killed: build | `54e641405` | build: `integerDigits_witness`, `integerDigits_complete` |
-| F2-leading-zero-accepted | killed: build | `54e641405` | build: `integerDigits_witness` |
-| F3-unreachable-accepted | killed: seal + build | `54e641405` | seal: answer 1; build: `body0Work_result`, `body_spec` |
-| F4-checked-add-wraps | killed: build | `54e641405` | build: `lowerWith_consumesEvidence`, `mir_simulate_rows` |
-| F5-overflow-trap-dropped | INCOMPLETE | `08f87a612` | no verdict: the gate's `control-comment-offsets` control threw on the mutant's refusal |
-| L1-let-order-swapped | killed: build | `54e641405` | build: `lowerBindings_spec`, `lowerBindings_prefix`, `lowerBindings_boundRoots`, `lowerBindings_rootTarget`, `mir_simulate_rows` |
-| L2-flag-reuses-result-register | INCOMPLETE | `08f87a612` | no verdict: the gate's `control-comment-offsets` control threw on the mutant's refusal |
-| L3-return-wrong-binding | killed: build | `54e641405` | build: `lowerProgram_promotion`, `mir_simulate_rows` |
-| L4-discharge-misindexed | killed: build | `54e641405` | build: `lowerBindings_spec`, `lowerBinding_prefix`, `mir_simulate_rows` |
-| L5-literal-off-by-one | killed: build | `54e641405` | build: `add_safety_eq`, `sbm_readAtom` |
-| S1-add-operands-swapped | INCOMPLETE | `08f87a612` | interrupted by the operator, for time |
-| S2-op-dropped | INCOMPLETE | `08f87a612` | interrupted by the operator, for time |
-| S3-bir-branch-swapped | killed: build | `54e641405` | build: `allocateTerminator_restores` |
-| S4-bir-instruction-dropped | killed: build | `54e641405` | build: `lowerBlockArray_restores`, `lowerBlockArray_total`, `lowerBlockArrayAux_filter` |
-| S5-bir-trap-index-off | killed: build | `54e641405` | build: `allocateTerminator_restores` |
-| S6-ssa-handoff-check-skipped | killed: build | `54e641405` | build: `buildSSAImage_eq_candidate`, `buildSSAImage_result` |
-| S7-renaming-check-skipped | killed: build | `54e641405` | build: `buildSSAImage_eq_candidate`, `buildSSAImage_result` |
-| N1-lcb-trap-word-off | killed: build | `54e641405` | build: `sim_terminal` |
-| N2-runtime-trap-status-133 | killed: seal + fixtures + rows (witness: miscompiles) | `08f87a612` | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `overflow`, `i8_add_ovf`, `u16_mul_ovf` and 10 more differ; check failed: dual-route harness |
-| N3-trap-message-changed | killed: build | `08f87a612` | build: `emitBIRUnvalidated_structural`, `emitBIRUnvalidated_ok_of_wf` |
-| N4-lcb-frame-8-short | killed: rows (no witness change) | `54e641405` | rows: check failed: dual-route harness |
-| N5-runtime-trap-write-dropped | killed: seal + fixtures + rows (witness: miscompiles) | `08f87a612` | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `overflow`, `i8_add_ovf`, `u16_mul_ovf` and 10 more differ; check failed: dual-route harness |
-| N6-lcb-overflow-bound-off | killed: build | `08f87a612` | build: `checkedOp_steps` |
-| N7-runtime-exit-threshold-255 | killed: seal + fixtures + rows (witness: miscompiles) | `08f87a612` | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `boundary`, `w_u16_mul_ok`, `source_boundary` differ |
-| V1-llvm-return-sext | killed: rows (witness: miscompiles) | `08f87a612` | rows: `source_boundary`, `source_exit_200` differ |
-| V2-llvm-trap-word-off | INCOMPLETE | `08f87a612` | interrupted by the operator, for time |
-| P1-launcher-gets-component | killed: build | `08f87a612` | build: `llvmPlan_ok` |
-| P2-inventory-digests-inputs | killed: build | `08f87a612` | build: `inventory_lines` |
-| P3-inventory-validation-or | killed: build | `08f87a612` | build: `validate_inventory`, `validate_safe` |
-| P4-replay-comparison-dropped | killed: rows (no witness change) | `54e641405` | rows: check failed: replay control |
-| E1-link-inputs-premise-dropped | killed: build | `08f87a612` | build: `lcb_output_linkInputs` |
-| E2-cli-unchecked-route-key | not stopped (no witness change) | `54e641405` | - |
-| C1-planted-survivor | SURVIVOR: miscompiles | `08f87a612` | - |
-| C2-replay-differs | REFUSES A VALID PROGRAM (TOOL-FAILURE); no registered check fails | `08f87a612` | - |
-| V3-llvm-overflow-signed | killed: build | `08f87a612` | build: `intrinsicDeclarations_globals` |
-| V4-llvm-edge-split-dropped | not stopped (no witness change) | `54e641405` | - |
-| V5-llvm-literal-left-refused | killed: build | `08f87a612` | build: `emitInst_no_global`, `emitInst_ok_of_supported` |
-| V6-llvm-trap-word-saturates | killed: rows (witness: miscompiles) | `54e641405` | rows: `source_twelve_site_last_trap` differ |
-| P5-replay-dropped-and-differs | killed: rows (no witness change) | `54e641405` | rows: check failed: replay control |
-| P6-retained-check-dropped | killed: rows (no witness change) | `54e641405` | rows: check failed: replay control |
-| R1-ident-digit-refused | killed: build | `08f87a612` | build: `scanIdentBodyLoop_eq`, `scanIdentBody_sound`, `scanIdentBody_complete`, `decimal_prefixed_refused` |
-| R2-ssa-self-add-refused | INCOMPLETE | `08f87a612` | no verdict: the witness `residual_trap` was not observed |
-| R3-ssa-budget-cut | INCOMPLETE | `08f87a612` | interrupted by the operator, for time |
+| id | verdict | what stopped it |
+|---|---|---|
+| pristine | control ok | - |
+| F1-lit-255-as-254 | killed: build | build: `integerDigits_witness`, `integerDigits_complete` |
+| F2-leading-zero-accepted | killed: build | build: `integerDigits_witness` |
+| F3-unreachable-accepted | killed: seal + build | seal: answer 1; build: `body0Work_result`, `body_spec` |
+| F4-checked-add-wraps | killed: build | build: `lowerWith_consumesEvidence`, `mir_simulate_rows` |
+| F5-overflow-trap-dropped | REFUSES A VALID PROGRAM; also failing: fixtures, rows | refused by `SSARenaming.ResidualGuard`; fixtures: 16 modules; rows: check failed: manifest controls, BIR oracle controls, comment offsets control, mixed residual sites control, pinned BIR; stopped at the refusal of `source_trap` |
+| L1-let-order-swapped | killed: build | build: `lowerBindings_spec`, `lowerBindings_prefix`, `lowerBindings_boundRoots`, `lowerBindings_rootTarget`, `mir_simulate_rows` |
+| L2-flag-reuses-result-register | REFUSES A VALID PROGRAM; also failing: fixtures, rows | refused by `Interfaces.SSA.WF`; fixtures: 16 modules; rows: check failed: manifest controls, BIR oracle controls, comment offsets control, mixed residual sites control, pinned BIR; stopped at the refusal of `source_trap` |
+| L3-return-wrong-binding | killed: build | build: `lowerProgram_promotion`, `mir_simulate_rows` |
+| L4-discharge-misindexed | killed: build | build: `lowerBindings_spec`, `lowerBinding_prefix`, `mir_simulate_rows` |
+| L5-literal-off-by-one | killed: build | build: `add_safety_eq`, `sbm_readAtom` |
+| S1-add-operands-swapped | REFUSES A VALID PROGRAM; also failing: fixtures, rows | refused by `SSARenaming.InstRenames.addWithOverflow`; fixtures: 16 modules; rows: check failed: manifest controls, BIR oracle controls, comment offsets control, mixed residual sites control, pinned BIR; stopped at the refusal of `source_trap` |
+| S2-op-dropped | REFUSES A VALID PROGRAM; also failing: fixtures, rows | refused by `Interfaces.SSA.WF`; fixtures: 13 modules; rows: check failed: manifest controls, Memory oracle control, BIR oracle controls, mixed residual sites control, pinned BIR; stopped at the refusal of `source_answer` |
+| S3-bir-branch-swapped | killed: build | build: `allocateTerminator_restores` |
+| S4-bir-instruction-dropped | killed: build | build: `lowerBlockArray_restores`, `lowerBlockArray_total`, `lowerBlockArrayAux_filter` |
+| S5-bir-trap-index-off | killed: build | build: `allocateTerminator_restores` |
+| S6-ssa-handoff-check-skipped | killed: build | build: `buildSSAImage_eq_candidate`, `buildSSAImage_result` |
+| S7-renaming-check-skipped | killed: build | build: `buildSSAImage_eq_candidate`, `buildSSAImage_result` |
+| N1-lcb-trap-word-off | killed: build | build: `sim_terminal` |
+| N2-runtime-trap-status-133 | killed: seal + fixtures + rows (witness: miscompiles) | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `overflow`, `i8_add_ovf`, `u16_mul_ovf`, `i16_sub_ovf`, `u8_sub_ovf` and 8 more differ; check failed: dual-route harness |
+| N3-trap-message-changed | killed: build | build: `emitBIRUnvalidated_structural`, `emitBIRUnvalidated_ok_of_wf` |
+| N4-lcb-frame-8-short | killed: rows (no witness change) | rows: check failed: dual-route harness |
+| N5-runtime-trap-write-dropped | killed: seal + fixtures + rows (witness: miscompiles) | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `overflow`, `i8_add_ovf`, `u16_mul_ovf`, `i16_sub_ovf`, `u8_sub_ovf` and 8 more differ; check failed: dual-route harness |
+| N6-lcb-overflow-bound-off | killed: build | build: `checkedOp_steps` |
+| N7-runtime-exit-threshold-255 | killed: seal + fixtures + rows (witness: miscompiles) | seal: answer 1; fixtures: `qbeDiagnostics_short`; rows: `boundary`, `w_u16_mul_ok`, `source_boundary` differ |
+| V1-llvm-return-sext | killed: rows (witness: miscompiles) | rows: `source_boundary`, `source_exit_200` differ |
+| V2-llvm-trap-word-off | killed: rows (witness: miscompiles) | rows: `source_trap`, `source_legal_binder_trap`, `source_two_site_first_trap`, `source_two_site_second_trap`, `source_twelve_site_last_trap` differ; check failed: dual-route harness |
+| P1-launcher-gets-component | killed: build | build: `llvmPlan_ok` |
+| P2-inventory-digests-inputs | killed: build | build: `inventory_lines` |
+| P3-inventory-validation-or | killed: build | build: `validate_inventory`, `validate_safe` |
+| P4-replay-comparison-dropped | killed: rows (no witness change) | rows: check failed: replay control |
+| E1-link-inputs-premise-dropped | killed: build | build: `lcb_output_linkInputs` |
+| E2-cli-unchecked-route-key | not stopped (no witness change) | - |
+| C1-planted-survivor | SURVIVOR: miscompiles | - |
+| C2-replay-differs | REFUSES A VALID PROGRAM (TOOL-FAILURE); no registered check fails | refused by the replay comparison, as required; the rows stop there too, at `source_lcb_value_limit` |
+| V3-llvm-overflow-signed | killed: build | build: `intrinsicDeclarations_globals` |
+| V4-llvm-edge-split-dropped | not stopped (no witness change) | - |
+| V5-llvm-literal-left-refused | killed: build | build: `emitInst_no_global`, `emitInst_ok_of_supported` |
+| V6-llvm-trap-word-saturates | killed: rows (witness: miscompiles) | rows: `source_twelve_site_last_trap` differ |
+| P5-replay-dropped-and-differs | killed: rows (no witness change) | rows: check failed: replay control |
+| P6-retained-check-dropped | killed: rows (no witness change) | rows: check failed: replay control |
+| R1-ident-digit-refused | killed: build | build: `scanIdentBodyLoop_eq`, `scanIdentBody_sound`, `scanIdentBody_complete`, `decimal_prefixed_refused` |
+| R2-ssa-self-add-refused | REFUSES A VALID PROGRAM; also failing: fixtures | refused by `Memory.HandoffWF`; fixtures: 1 module |
+| R3-ssa-budget-cut | REFUSES A VALID PROGRAM (CORE-CHECK, BACKEND-LIMIT); also failing: fixtures, rows | refused by the SSA work budget; fixtures: 1 module; rows: check failed: manifest controls; stopped at the refusal of `source_lcb_value_limit` |
 
-Summary of the 41 mutants in round 12 (the controls C1 and C2 are not counted). Kills by a theorem are kept
+Summary of the 41 mutants in round 13 (the controls C1 and C2 are not counted). Kills by a theorem are kept
 apart from kills by tests:
 
 | outcome | count | mutants |
 |---|---|---|
 | theorem build fails | 22 | F1, F2, F4, L1, L3–L5, S3–S7, N1, N3, N6, V3, V5, E1, R1, P1–P3 (P1–P3 in CLI modules). As before, a kill says a theorem stops building; a falsified statement is shown only for S6, S7, V5 and R1 |
-| seal; the theorem build also fails | 1 | F3. Round 3's review found `body_spec` fails by proof script only; `body0Work_result`, new in this list, was not examined |
+| seal; the theorem build also fails | 1 | F3. Round 3's review found `body_spec` fails by proof script only; `body0Work_result` was not examined |
+| refuses a valid program; stopped by fixtures and rows, no theorem | 5 | F5, L2, S1, S2 (the SSA producer's validator refuses the wrong output, so no wrong program is built); R3 (the work budget refuses) |
+| refuses a valid program; stopped by a fixture module only, no theorem | 1 | R2: every registered row passes. Of its witnesses, `self_add` is refused and `residual_trap` gives the pristine result |
 | miscompiles; stopped by seal, fixtures and rows, no theorem | 3 | N2, N5, N7 |
-| stopped by rows or their checks only, no theorem | 6 | V1, V6 (rows); N4 (frame check); P4, P5, P6 (replay control) |
+| stopped by rows or their checks only, no theorem | 7 | V1, V2, V6 (rows; V2 also the dual-route harness); N4 (frame check); P4, P5, P6 (replay control) |
 | not stopped, changes no output and no claim | 2 | V4, E2 |
-| no verdict in round 12 | 7 | F5, L2, S1, S2, R2, R3, V2 |
 | **survivors** (every check passes, a witness changes) | 0 | - |
+
+V4 and E2 are not filed as issues, for the [reasons given above](#the-mutants-nothing-stopped-round-12).
+
+**No theorem stops V1, V2 or V6.** Each makes the LLVM backend produce a wrong program, and in slice 0 only tests
+stop them: checking LLVM images is slice 1 work
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)).
+
+**The six that refuse valid programs** are stopped on this commit by tests alone. #365 (R-0759), in progress on
+another branch, adds theorems about over-refusal; none of them is part of this measurement.
 
 No mutant is stopped by the proved image checker in this catalogue: the runner builds `x86_64-linux` images
 and the checker covers `aarch64-linux`. `source_exit_200` stops V1 together with `source_boundary`;
@@ -1139,7 +1211,7 @@ value for the literal 177 alone, which no row uses, so it still survives, as a c
 
 ## Survivors
 
-- None among the 34 mutants with a round-12 verdict. V6, the survivor of rounds 3 to 11 (the LLVM component returns
+- None among the 41 mutants in round 13. V6, the survivor of rounds 3 to 11 (the LLVM component returns
   trap word `256 + min slot 1`), is stopped by the row `source_twelve_site_last_trap`: on LLVM the trap line
   names another site, and LCB is right. The R-0756 enumeration also catches it, at 17 tokens or more. Both are
   tests: no theorem covers the LLVM trap word, which is weak spot 1.
@@ -1149,13 +1221,13 @@ value for the literal 177 alone, which no row uses, so it still survives, as a c
 
 | # | weak spot | mutants | what stops them today | closed by |
 |---|---|---|---|---|
-| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6, C1 | rows that happen to use the value: for V6 `source_twelve_site_last_trap` (round 12) and the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly); nothing for C1 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). |
+| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6, C1 | **no theorem stops V1, V2 or V6**; in slice 0 only tests do, because checking LLVM images is slice 1 work. V1: the rows `source_boundary` and `source_exit_200`. V2: the five trapping source rows and the dual-route harness. V6: `source_twelve_site_last_trap` (round 12) and the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly). Nothing for C1 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). |
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | the frame check of the published x86-64 assembly (round 12, a test on the assembly text) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Only the replay control sees the comparison go: the published bytes do not change. | P4, P5, C2 | C2 shows the comparison is live; the replay control fails when it is gone (round 12, a test) | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). `Trace.inventory_lines` proves that the inventory lists every file of the run that SHA-256 accepts with its digest (it stops P2), not that it lists nothing else. | P2, P6 | for P2 the theorem; for P6 the replay control (round 12, a test); also two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
-| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none. | F5, L2, S1, S2, R2, R3 | fixtures; the rows too, when they can run | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`DefaultBudgetIsDecided`). |
-| 7 | Fixtures hide the rows. Through round 9 `tests.sh rows` built the library `Concrete` (with the `Concrete.Certificate` fixtures) first, so when a fixture there failed no registered row ran. Since the merge of #340 (round 10) it builds LCB's command line and the emitter's import closure (`lake setup-file`) instead; whether the rows now run past a fixture failure outside that closure is not re-measured. | F5, L2, S1, S2, R3 | the fixtures | No roadmap row. Building only `Concrete.Stages` and the CLI before the rows would let them run past a fixture failure. That is a change to `tests.sh`, which this round does not make (no new shell). Recorded as a finding. |
+| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none on this branch. | F5, L2, S1, S2, R2, R3 | no theorem in the theorem build: the producer's own validator refuses the program (for R3, the work budget does), the fixtures fail, and for all but R2 the rows fail too | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`DefaultBudgetIsDecided`). |
+| 7 | Closed in round 13. Through round 9 `tests.sh rows` built the `Concrete.Certificate` fixtures first, so a fixture failure hid the rows; since #340 (round 10) it builds only LCB's command line and the emitter's import closure. Measured in round 13: with fixtures failing under all six mutants, the rows run and end with a verdict. | F5, L2, S1, S2, R2, R3 | fixtures and, for all but R2, the rows | - |
 
 V4 and E2 change nothing a slice-0 build produces; the argument is in
 [round 12](#the-mutants-nothing-stopped-round-12). P6 removes a check that a build with the pinned tools never
@@ -1257,8 +1329,13 @@ it in Lean; the coordinator hands it to the image-checker stream.
 - **The catalogue under the round-7 runner** was not run in rounds 4 to 7; round 8 ran it under
   its own runner at `b25c56ad3` ([Revision measured](#revision-measured)), with round 3's verdicts.
   Closed.
-- **The seven mutants without a round-12 verdict**: F5, L2, S1 (after the repair of the emitter's control),
-  S2, R2 (its witness order hides `residual_trap`), R3 and V2.
+- **The seven mutants without a round-12 verdict** (F5, L2, S1, S2, R2, R3 and V2) have one in
+  [round 13](#results). Closed.
+- **The closure candidate.** R-0757's done-when asks for the measurement on the exact commit slice 0 closes on.
+  Round 13's is not that commit, so the catalogue runs once more there
+  ([the command](#running-the-whole-catalogue)).
+- **V4 in slice 3**, the first slice whose programs can have its branch shape
+  ([the argument](#the-mutants-nothing-stopped-round-12)).
 - **Statement or proof script, for the other theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
   the round-3 review did for F3. Until then those rows say where the build stops, not that a
