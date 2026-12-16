@@ -131,7 +131,9 @@ theorem passes_orderSources (sources : List (SourceEntry m)) : Passes (orderSour
   (passes_meteredFilter site fun _ _ => .pure trivial).seq fun _ => (passes_meteredAppend site _ _).seq fun _ =>
   (passes_meteredAppend site _ _).seq fun _ => .pure trivial
 
-/-- The matching is full when each function's sources have its targets' keys. It uses each entry once. -/
+/-- The matching is full when each function's sources have its targets' keys: it pairs the entries of each
+listed function's buckets, as often as `fns` lists the function. Each entry is used once when `fns` has no
+repetition, which the caller shows. -/
 theorem passes_matchFunctionAdds {sources : List (FnId × SourceEntry m)} {targets : List (FnId × TargetEntry s)}
     (sourceIndex : KeyBuckets sources) (targetIndex : KeyBuckets targets) : {fns : List FnId} →
     (∀ fn ∈ fns, (∀ dst ∈ bucketValues targets fn, dst.Guarded) ∧
@@ -217,20 +219,16 @@ theorem memBody_keys (rows : List Row) : (memBody (slice := slice) rows).filterM
     | add => cases d <;> exact congrArg (List.cons _) ih
 
 theorem runs_sourceAddPlan (inst : MemoryInst (EarlyLowering slice)) : (sourceAddPlan site inst).Runs := by
-  refine WorkPlan.Runs.bind ?_ fun view => ?_
-  · unfold classifyResidualAddPlan
+  refine (runs_classify site inst).bind fun view => ?_
+  cases view with
+  | residual | malformed => exact .pure _
+  | other =>
+    change (sourceOrdinaryPlan site inst).Runs
+    unfold sourceOrdinaryPlan
     split
-    · exact .bind (WorkPlan.runs_any site _ _) fun _ => .pure _
+    · refine .bind (WorkPlan.runs_all site _ _) fun _ => ?_
+      split <;> exact .pure _
     all_goals exact .pure _
-  · cases view with
-    | residual | malformed => exact .pure _
-    | other =>
-      change (sourceOrdinaryPlan site inst).Runs
-      unfold sourceOrdinaryPlan
-      split
-      · refine .bind (WorkPlan.runs_all site _ _) fun _ => ?_
-        split <;> exact .pure _
-      all_goals exact .pure _
 
 theorem passes_sourceAddPlan {rows : List Row} {op : LocatedOp (MemoryInst (EarlyLowering slice))}
     (member : op ∈ memBody rows) :
@@ -373,10 +371,11 @@ theorem finds_guardShapePlan {graph : EarlySSAGraph slice} {block : EarlySSABloc
     (last : idx + 1 = block.body.length)
     (ending : block.ending = .branch (.value ⟨nr + 1⟩) ⟨⟨nb⟩, []⟩ ⟨⟨nb + 1⟩, args⟩)
     (trapAt : graph.blocks.find? (·.id == ⟨nb⟩) = some (trapBlock o nb))
-    (nextAt : graph.blocks.find? (·.id == ⟨nb + 1⟩) = some next) (nextId : next.id = ⟨nb + 1⟩)
+    (nextAt : graph.blocks.find? (·.id == ⟨nb + 1⟩) = some next)
     (types : args.map Sigma.fst = next.params.map Sigma.fst) (passed : ⟨byteTy, .value ⟨nr⟩⟩ ∈ args)
     (fetched : block.body[idx]? = some (checkedAdd o nr left right)) :
     Finds (guardShapePlan site graph block idx o .u8 ⟨nr⟩ ⟨nr + 1⟩ left right fetched) := by
+  have nextId : next.id = ⟨nb + 1⟩ := by simpa using Array.find?_some nextAt
   obtain ⟨id, params, body, term, boundary⟩ := block
   obtain rfl := ending
   refine .lift (WorkPlan.runs_length site _) fun ⟨_, length⟩ => .lift (WorkPlan.runs_reserve (ChargesOnly.passes site _)) fun _ => ?_
@@ -422,7 +421,7 @@ theorem passes_targetEntryPlan {row : TargetRow slice} (inFunction : (row.fn, ro
     have inside := (List.getElem?_eq_some_iff.mp fetched).1
     have guard := finds_guardShapePlan site (graph := row.graph) (idx := row.index)
         (by omega) ending (findBlock_of_mem unique trapIn)
-      (nextId ▸ findBlock_of_mem unique nextIn) nextId types passed fetched
+      (nextId ▸ findBlock_of_mem unique nextIn) types passed fetched
     refine Passes.seq (WorkPlan.runs_disjoint site _ _) fun ⟨decision, _⟩ => ?_
     cases decision with
     | isFalse overlap => exact (overlap (Nat.ne_of_lt (Nat.lt_succ_self nr))).elim

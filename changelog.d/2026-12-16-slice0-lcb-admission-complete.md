@@ -1,10 +1,11 @@
-### Slice 0: LCB admits every function body the emitter produces
+### Slice 0: LCB refuses the emitter's function body only at a job limit
 
 `Driver.NoOverRefusal.body_admitted` (R-0759, ISS-0193): for every Memory program the registered
 lowerings compute from a prepared slice-0 program, LCB's admission of the emitted function body
 (`LeanCompilerBackend.Verified.validateSource`) refuses only at a job limit. With the SSA renaming
-check's completeness this closes the no-over-refusal clause for slice 0: `accepted_or_stopped` has no
-third case, and `no_internal_failure` is a theorem.
+check's completeness, no validator refuses such a program other than for a resource limit. So
+`accepted_or_stopped` leaves only acceptance, the digit limit and the budget stops, and
+`no_internal_failure` holds. The rule IDs of those budgets await a ruling.
 
 * `Backend.LCBComplete.Body` states the shape of the emitted body: words only, values numbered in block
   order, one earlier predecessor for every block but the entry, and each operand read in the block that

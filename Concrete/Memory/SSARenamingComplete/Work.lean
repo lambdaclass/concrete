@@ -439,15 +439,6 @@ theorem passes_meteredZipIdx : (rows : List α) → (index : Nat) → Passes (me
   | _ :: rest, index => (passes_tick site).seq fun _ => (passes_meteredZipIdx rest (index + 1)).seq fun _ =>
       .pure trivial
 
-theorem passes_meteredFilterMapOption {f : α → Option (Option β)}
-    {visit : (a : α) → CheckM { result : Option (Option β) // result = f a }} :
-    {rows : List α} → (∀ a ∈ rows, Passes (visit a)) → Passes (meteredFilterMapOption site f visit rows)
-  | [], _ => .pure trivial
-  | a :: _, each => (passes_tick site).seq fun _ => (each a (.head _)).seq fun _ => by
-      split
-      · exact .pure trivial
-      · exact (passes_meteredFilterMapOption fun b member => each b (.tail _ member)).seq fun _ => .pure trivial
-
 theorem passes_requireAbsent [DecidableEq α] [EqualityWork α] [ChargesOnly α] {rule : CheckRule} {key : α}
     {rows : List α} (absent : key ∉ rows) : Passes (requireAbsent rule site key rows) :=
   (passes_meteredContains site rows key).seq fun present =>

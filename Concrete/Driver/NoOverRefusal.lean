@@ -16,7 +16,7 @@ source that `Refusals.Forbids` names under no rule
   `BudgetStop` (SSA checker work, BIR frame slots, trap sites, an LCB job limit), each with the
   measurement of the run's own program (`RunMemory`) and that it exceeds the limit.
 
-So there is no over-refusal but at a budget. No other refusal is left. MIR and Memory lowering
+So the production run refuses such a program only at a budget. No other refusal is left. MIR and Memory lowering
 refuse nothing; SSA promotion, the residual-check and lifetime preflights, register lowering and
 the `SSA.WF` check accept (`Slice0Shape.buildSSA_refusal_renaming`); the SSA renaming check accepts
 the producer's candidate, given the work it needs (`RenamingWork.accepts`); the BIR build refuses only
@@ -24,8 +24,8 @@ above the frame-slot budget; the feature scan and the linking check accept on bo
 (`BIR.Slice0Supported`); LCB's admission of the emitted body refuses only at a job limit
 (`body_admitted`).
 
-`no_internal_failure` gives the same for the CLI's exit class: it reports no run on a slice-0 source
-as internal (exit 4).
+`no_internal_failure` gives the same for the CLI's exit class: it reports no failure of the production
+run on a slice-0 source as internal (exit 4).
 
 ## Findings
 

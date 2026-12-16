@@ -45,8 +45,9 @@ theorem budgetCut_not_decided :
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under
 `P_digest_binding`). The `sha256sum` inventory of a run lists the SHA-256 of exactly the
 (name, bytes) pairs `Trace.files` gives, which `verifyRetained` compares with the files on disk.
-Today this holds by the definition of `Trace.inventory`, and nothing states it: a change to the
-definition is caught only by two checks of the dual-route harness on the CLI's published files,
+Today this holds by the definition of `Trace.inventory`, and no theorem states it:
+`Native.Trace.inventory_lines` (R-0754) proves only that every file's line is listed, which stops
+P2. A change that only adds lines is caught only by two checks of the dual-route harness on the CLI's published files,
 `sha256sum -c` of the inventory and `native_trace_check.lean`'s comparison of each trace record's
 ordered output digests with the inventory's rows (which it also compares with the plan's roots and
 the files on disk). It says nothing about the

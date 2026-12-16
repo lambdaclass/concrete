@@ -21,7 +21,10 @@ part of the term, so that only the replay of the refusal (`Replay.replayRefusal`
 previous record format's two controls take the producer's certificate of a third build (an unused
 binding, refused by Core at a position) and change either its shape to format `2`'s (the produced
 tree with its positional refusal's subtree rewritten and the evidence digest recomputed from that
-encoding) or its number to `2`.
+encoding) or its number to `2`. Format `7`'s control is a record in its shape and number that the
+current codec decodes with another meaning: of the checks of the decoded record
+(`Replay.RefusalChecks`), only the one of its number refuses it. The whole checked term would refuse it
+at the current number too, because the fixture's inputs do not produce that refusal.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayRefusal
@@ -137,29 +140,30 @@ example : replay shared { sharedCertificate with evidenceGraph := [] } = false �
     replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
--- An earlier record format (`1`) is refused, and so are formats `3`, `4`, `5` and `6`, whose shared-stage
+-- An earlier record format (`1`) is refused, and so are formats `3` to `7`, whose shared-stage
 -- record has the current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages
 -- and pre-link certificates, format `5` changes the encoding of manifest values and schema refusals;
--- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image,
--- `Records.format`); every other field is the produced
+-- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image;
+-- format `7` merges the two, and format `8` adds the malformed bare manifest value, `Records.format`); every other field is the produced
 -- certificate's.
-example : Records.format = 7 ∧ sharedCertificate.schemaVersion = 7 ∧
+example : Records.format = 8 ∧ sharedCertificate.schemaVersion = 8 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 3 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 4 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 5 } = false ∧
-    replay shared { sharedCertificate with schemaVersion := 6 } = false := by
+    replay shared { sharedCertificate with schemaVersion := 6 } = false ∧
+    replay shared { sharedCertificate with schemaVersion := 7 } = false := by
   decide +kernel
 
 -- Replayed in single-file mode, the target-phase certificate of the project is refused: its
 -- recorded manifest identity and SSA work limit are the project's.
 example : replay { target with manifest := none } targetCertificate = false := by decide +kernel
 
-/-! ## The previous record format
+/-! ## Record format `2`
 
 Format `2` wrote a positional admission refusal (`Admission.Refusal.atPosition`) as its position
 and reason; format `3` writes its locus between them, as the current format (`Records.format`,
-`7`) does. Two controls separate the
+`8`) does. Two controls separate the
 two boundaries of a format-`2` record, each changing one thing in the producer's certificate: the
 shape alone (the current number, the positional refusal in format `2`'s shape, the evidence digest
 recomputed from that shape's encoding) is refused by the decoder, and the number alone (number `2`
@@ -237,9 +241,9 @@ example : (positional unusedCertificate.refusal).isSome = true ∧
 
 -- **The format check.** The produced certificate at number `2` in the new shape decodes, is within the
 -- limits and replays; of its checks (`Replay.RefusalChecks`) the identity, the evidence graph, the
--- project and the stage selection hold, and only the format (`Records.format`, now `7`) fails, so
+-- project and the stage selection hold, and only the format (`Records.format`, now `8`) fails, so
 -- the checked term refuses it. The assertion reads no decoder refusal.
-example : Records.format = 7 ∧
+example : Records.format = 8 ∧
     (Records.refusalFile.read (Records.refusalFile.encode formatTwoCertificate)).isSome = true ∧
     Records.within (Records.refusalFile.encode formatTwoCertificate) = true ∧
     Replay.replayRefusal unused.input formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧
@@ -251,6 +255,42 @@ example : Records.format = 7 ∧
       (fun d => decide (formatTwoCertificate.evidenceGraph = Replay.refusalGraph d)) = some true ∧
     decide (formatTwoCertificate.schemaVersion = Records.format) = false ∧
     replay unused formatTwoCertificate = false := by
+  decide +kernel
+
+/-! ## The previous record format, `7`
+
+Format `7` wrote a manifest syntax error as one of three (`malformed`, `depth`, `redefined`); format `8`
+writes the malformed bare value between the first two. No build records a manifest refusal (a project
+whose manifest does not resolve gets no certificate, `Produce.refusal`), so this record is the
+producer's recorder's on such a refusal, rewritten in format `7`'s shape. -/
+
+open ConcreteSpec.Project.Manifest in
+/-- Format `7`'s layout of a manifest syntax error. -/
+private abbrev FormatSevenError := ByteSpan ⊕ ByteSpan ⊕ (List String × ByteSpan)
+
+/-- `t` with the depth error at bytes `4..8` in format `7`'s shape. -/
+private def formatSevenShape : Wire.Tree → Wire.Tree :=
+  swap (Wire.Canonical.toTree (ConcreteSpec.Project.Manifest.Error.depth ⟨4, 8⟩))
+    (Wire.Canonical.toTree (α := FormatSevenError) (.inr (.inl ⟨4, 8⟩)))
+
+/-- The record file of that depth error in format `7`: its number and shape, and the evidence digest
+recomputed from that shape's encoding. -/
+private def formatSevenFile : Option (List UInt8) := do
+  let c ← Produce.refusalRecord shared .shared (.manifest (.invalid (.depth ⟨4, 8⟩)))
+  let d ← Digest.shaList .evidence (formatSevenShape (Wire.Canonical.toTree (c.stage, c.refusal))).encode
+  pure ((Records.file Wire.Tree.codec).encode (formatSevenShape
+    (Wire.Canonical.toTree { c with schemaVersion := 7, evidenceGraph := Replay.refusalGraph d })))
+
+-- The current codec decodes that depth error as a malformed bare value, with the number `7`. Every
+-- check of the decoded record (`Replay.RefusalChecks`) would pass at the current number, so the format
+-- check alone refuses it there, and the checked term refuses the file.
+example : (formatSevenFile.bind Records.refusalFile.read).map (fun c => decide (c.schemaVersion = 7) &&
+      c.refusal matches .manifest (.invalid (.badValue ⟨4, 8⟩))) = some true ∧
+    (formatSevenFile.bind Records.refusalFile.read).map (fun c =>
+      decide (Replay.RefusalChecks shared { c with schemaVersion := Records.format })) = some true ∧
+    (formatSevenFile.bind Records.refusalFile.read).map (fun c => decide (Replay.RefusalChecks shared c)) =
+      some false ∧
+    formatSevenFile.map (fun f => Replay.checkRefusal ⟨shared, f⟩) = some false := by
   decide +kernel
 
 end ConcreteChecks.Evidence.ReplayRefusal

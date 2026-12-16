@@ -63,6 +63,9 @@ def decodeManifest (bytes : ByteArray) :
 
 /-- Only an absent directory entry denotes single-file mode. Symlinks, inaccessible entries and
 special files are refused. The read is bounded by one byte beyond the size limit.
+`onRead` is told the bytes read, once, when the read returns them or refuses them for their size (then
+the first `manifestByteLimit + 1`), so a CLI can locate a manifest refusal in them
+(`Refusal.renderIn`); it returns nothing the result uses.
 
 Open race (ISS-0183, audit 2026-12-11 N2): the entry's type is checked with `symlinkMetadata`
 (`lstat`) and the file is then opened by path, without `O_NOFOLLOW` and without checking the opened
@@ -71,7 +74,8 @@ makes the read follow a symlink, or block on a FIFO. The bytes read are still th
 manifest identity digests. Lean's standard library exposes neither flag nor call, and the fix (an
 audited shim that opens with `O_NOFOLLOW | O_NONBLOCK` and checks `S_ISREG` on the descriptor)
 needs native code, which this change does not add. -/
-def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option ByteArray)) := do
+def readManifest (onRead : ByteArray → IO Unit) (path : System.FilePath) :
+    IO (Except ManifestRefusal (Option ByteArray)) := do
   let metadata ← path.symlinkMetadata.toBaseIO
   match metadata with
   | .error (.noFileOrDirectory ..) => return .ok none
@@ -83,10 +87,13 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option B
       let mut bytes := ByteArray.empty
       repeat
         let remaining := manifestByteLimit + 1 - bytes.size
-        if remaining == 0 then return .error .size
+        if remaining == 0 then
+          onRead bytes
+          return .error .size
         let block ← handle.read remaining.toUSize
         if block.isEmpty then break
         bytes := bytes ++ block
+      onRead bytes
       return .ok (some bytes)
     catch e =>
       return .error (.read (toString e))
@@ -214,9 +221,10 @@ theorem resolve_identity {manifest : Option ByteArray} {resolution : Resolution}
         simp [resolve, decoded, identity, bind, Except.bind, pure, Except.pure] at resolved
         rw [← resolved]
 
-/-- Read the root manifest at `path` once and resolve it. -/
-def checkInvocation (path : System.FilePath) : IO (Except ManifestRefusal Resolution) := do
-  match ← readManifest path with
+/-- Read the root manifest at `path` once (`onRead` as in `readManifest`) and resolve it. -/
+def checkInvocation (onRead : ByteArray → IO Unit) (path : System.FilePath) :
+    IO (Except ManifestRefusal Resolution) := do
+  match ← readManifest onRead path with
   | .error e => return .error e
   | .ok manifest => return resolve manifest
 

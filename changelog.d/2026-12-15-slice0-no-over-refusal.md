@@ -1,8 +1,9 @@
 ### Slice 0: what the production run does with a program no rule forbids
 
 `Driver.NoOverRefusal.accepted_or_stopped` (R-0759), on both routes and at every profile: a slice-0
-source `Forbids` names under no rule is accepted or stops at a named budget. Programs that respect
-every decided rule are refused only for a size or work limit.
+source `Forbids` names under no rule is accepted or stops at a named budget. The production run
+(`Driver.run`) refuses a program that respects every decided rule only for a size or work limit. The
+other steps of `concrete build`, such as its source limits and native tools, are outside the theorem.
 
 * The budgets are the scanner's digit limit, the SSA checker's work, BIR frame slots, trap sites and
   the LCB job limits. Their rule IDs await an owner ruling, so the theorem names each budget and cites
@@ -13,8 +14,8 @@ every decided rule are refused only for a size or work limit.
   body (`validateSource`) are proved complete on slice 0 (the entries on each), and the rest of the job
   validator accepts every job the emitter builds.
 
-`no_internal_failure` gives the same for the CLI's exit class: it reports no run on a slice-0 source as
-internal (exit 4).
+`no_internal_failure` gives the same for the CLI's exit class: it reports no failure of that run on a
+slice-0 source as internal (exit 4).
 
 Supporting proofs:
 

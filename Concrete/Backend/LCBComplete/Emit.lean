@@ -1,5 +1,6 @@
 import Concrete.Backend.LCBComplete.Form
 import Concrete.Backend.LCBComplete.Normal
+import Concrete.ExceptLemmas
 
 /-!
 # The emitter's body for a slice-0 program is a `Body`
@@ -13,6 +14,7 @@ namespace Concrete.Backend.LCBComplete
 
 open ConcreteSpec ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 open Concrete.Memory.Slice0Shape Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
+open Concrete.ExceptLemmas (bind_eq_ok)
 open Concrete.Core.LowerMIR (byteTy)
 open Concrete.Backend.EmitLCB Concrete.Backend.Runtime Concrete.Backend.LCBWordLemmas
 open Concrete.Backend.ValidateEmit (mapM_except_getElem? mem_indexed_getElem? getElem?_indexed_mem indexed_length)
@@ -28,12 +30,6 @@ def Numbered (ids : Nat → Option Nat) (base count : Nat) (regs : Regs) : Prop 
 private theorem Numbered.mono {ids : Nat → Option Nat} {base count more : Nat} {regs : Regs}
     (ok : Numbered ids base count regs) (le : count ≤ more) : Numbered ids base more regs := fun r m =>
   let ⟨v, found, lt⟩ := ok r m; ⟨v, found, Nat.lt_of_lt_of_le lt le⟩
-
-private theorem bind_ok {ε α β : Type} {x : Except ε α} {k : α → Except ε β} {b : β} (ran : (x >>= k) = .ok b) :
-    ∃ a, x = .ok a ∧ k a = .ok b := by
-  cases x with
-  | error => cases ran
-  | ok a => exact ⟨a, rfl, ran⟩
 
 private theorem literal_width {ty : (sliceLanguage slice).operands.Ty} {literal : Literal (sliceLanguage slice).operands.Ty ty}
     {value : Source.Value} (decoded : decodeLiteralWord (sliceLanguage slice) literal = some value) :
@@ -120,8 +116,8 @@ private theorem body_ok {norm : NormGraph (EarlyLowering slice)} {base : Nat} {p
         (indexedFrom (n + 1) rest).mapM (fun p => emitInst (sliceLanguage slice) norm (base + position p.1) p.2) = .ok more ∧
         groups = group :: more := by
     rw [indexedFrom, List.mapM_cons] at ran
-    obtain ⟨group, head, ran⟩ := bind_ok ran
-    obtain ⟨more, tail, ran⟩ := bind_ok ran
+    obtain ⟨group, head, ran⟩ := bind_eq_ok.mp ran
+    obtain ⟨more, tail, ran⟩ := bind_eq_ok.mp ran
     exact ⟨group, more, head, tail, (Except.ok.inj ran).symm⟩
   induction ok with
   | nil =>
@@ -131,10 +127,10 @@ private theorem body_ok {norm : NormGraph (EarlyLowering slice)} {base : Nat} {p
   | @add regs rest out o r left right readsL readsR _ ih =>
     intro n groups steps defs numbered ran
     obtain ⟨group, more, head, tail, rfl⟩ := step ran
-    obtain ⟨l', ranL, head⟩ := bind_ok (show (emitRead (sliceLanguage slice) norm left >>= fun l =>
+    obtain ⟨l', ranL, head⟩ := bind_eq_ok.mp (show (emitRead (sliceLanguage slice) norm left >>= fun l =>
       emitRead (sliceLanguage slice) norm right >>= fun r => pure (wrapExpansion .add .u8 (base + position n) l r)) =
         .ok group from head)
-    obtain ⟨r', ranR, head⟩ := bind_ok head
+    obtain ⟨r', ranR, head⟩ := bind_eq_ok.mp head
     cases head
     have next : position (n + 1) = position n + 4 := steps 0 _ rfl
     have here := defs 0 _ rfl r 3 (.head _)
@@ -153,10 +149,10 @@ private theorem body_ok {norm : NormGraph (EarlyLowering slice)} {base : Nat} {p
   | @overflow regs rest out o r flag left right readsL readsR _ ih =>
     intro n groups steps defs numbered ran
     obtain ⟨group, more, head, tail, rfl⟩ := step ran
-    obtain ⟨l', ranL, head⟩ := bind_ok (show (emitRead (sliceLanguage slice) norm left >>= fun l =>
+    obtain ⟨l', ranL, head⟩ := bind_eq_ok.mp (show (emitRead (sliceLanguage slice) norm left >>= fun l =>
       emitRead (sliceLanguage slice) norm right >>= fun r => pure (checkedOpExpansion .add .u8 (base + position n) l r)) =
         .ok group from head)
-    obtain ⟨r', ranR, head⟩ := bind_ok head
+    obtain ⟨r', ranR, head⟩ := bind_eq_ok.mp head
     cases head
     have next : position (n + 1) = position n + 6 := steps 0 _ rfl
     have here := defs 0 _ rfl r 3 (.head _)
@@ -297,18 +293,18 @@ private theorem emitted (tree : Tree graph n) {j : Nat} {block : BIRBlock (Early
     | jump => cases termRan; exact ⟨trivial, rfl⟩
     | ret value =>
       obtain ⟨_, rfl, read, rfl, inScope⟩ := reads
-      obtain ⟨operand, read', made⟩ := bind_ok termRan
+      obtain ⟨operand, read', made⟩ := bind_eq_ok.mp termRan
       cases made
       exact ⟨read_ok numbered (in_scope inScope) read', rfl⟩
     | branch =>
       obtain ⟨⟨flag, rfl, inScope⟩, -⟩ := reads
-      obtain ⟨operand, read', made⟩ := bind_ok termRan
+      obtain ⟨operand, read', made⟩ := bind_eq_ok.mp termRan
       cases made
       exact ⟨read_ok numbered (fun v same => by cases same; exact ⟨_, inScope⟩) read', rfl⟩
   refine ⟨sizes, ⟨fun k phi atK => ?_, ?_, by rw [sizes]; exact term.1⟩, term.2, ⟨scope, reads, by rw [sizes]; exact numbered⟩,
     fun phi m => ?_⟩
   · obtain ⟨-, made⟩ := phiAt.2 k phi (by simpa using atK)
-    obtain ⟨_, -, made⟩ := bind_ok made
+    obtain ⟨_, -, made⟩ := bind_eq_ok.mp made
     cases made
     exact ⟨rfl, rfl⟩
   · intro i inst atI
@@ -373,15 +369,15 @@ private theorem phi_one {language : CoreLanguage} {lang : LoweringLanguage langu
     (made : emitPhiWith language lower [(p, .reads args)] base k = .ok phi) :
     ∃ a value, args[k]? = some a ∧ lower a.2 = .ok value ∧ phi.incoming = #[(p, value)] := by
   unfold emitPhiWith at made
-  obtain ⟨arms, ran, made⟩ := bind_ok made
+  obtain ⟨arms, ran, made⟩ := bind_eq_ok.mp made
   cases made
   rw [List.mapM_cons] at ran
-  obtain ⟨arm, armRan, ran⟩ := bind_ok ran
+  obtain ⟨arm, armRan, ran⟩ := bind_eq_ok.mp ran
   cases ran
   dsimp only at armRan
   split at armRan
   · rename_i found
-    obtain ⟨value, read, armRan⟩ := bind_ok armRan
+    obtain ⟨value, read, armRan⟩ := bind_eq_ok.mp armRan
     cases armRan
     exact ⟨_, value, found, read, rfl⟩
   · cases armRan
@@ -392,9 +388,9 @@ private theorem phi_one {language : CoreLanguage} {lang : LoweringLanguage langu
 theorem body_of_tree (tree : Tree graph n) {f : Source.Function}
     (ran : adaptGraph (sliceLanguage slice) graph = .ok f) : Body f := by
   unfold adaptGraph at ran
-  obtain ⟨norm, normalized, ran⟩ := bind_ok ran
+  obtain ⟨norm, normalized, ran⟩ := bind_eq_ok.mp ran
   obtain rfl : normal graph = norm := Except.ok.inj (tree.normalizeGraph_tree.symm.trans normalized)
-  obtain ⟨blocks, emittedAll, made⟩ := bind_ok ran
+  obtain ⟨blocks, emittedAll, made⟩ := bind_eq_ok.mp ran
   cases made
   obtain ⟨length, each⟩ := mapM_except_getElem? emittedAll
   have length : blocks.length = n + 1 :=

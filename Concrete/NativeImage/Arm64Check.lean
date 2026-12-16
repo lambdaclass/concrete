@@ -52,6 +52,10 @@ reference state), `walk_sound`
 `Arm64Launch.writeAll_end` at the end), and `Arm64Refine.runsRefine_of`.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 
+`check_nodup`: the rows of every certificate `check` accepts have distinct addresses (`record`
+extends the rows only by an address it has not met, and the walk ends with the rows equal to
+`cert.code`).
+
 `check_entry`: an accepted image holds the entry object at its entry under every profile; with
 `stubs_entryWords` those are the words the vendored decoder reads as `_start`, `write`, `_exit`
 and `abort`.
@@ -380,6 +384,71 @@ theorem noAbort {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = 
   intro p hp
   obtain ⟨h, hparse, hall⟩ := check_sound bytes cert ok p hp
   exact ⟨h, hparse, fun l vdso adm prov u hu => (hall l vdso adm prov).noUdf u hu⟩
+
+/-! ## Rows have distinct addresses -/
+
+theorem not_mem_of_lookup {a : Nat} : ∀ {seen : List (Nat × Form)}, seen.lookup a = none → a ∉ seen.map Prod.fst
+  | [], _ => by simp
+  | (k, v) :: seen, h => by
+    simp only [List.lookup_cons] at h
+    split at h
+    · cases h
+    · rename_i hk
+      simp only [List.map_cons, List.mem_cons, not_or]
+      exact ⟨fun e => by simp [e] at hk, not_mem_of_lookup h⟩
+
+theorem record_nodup {seen seen' : List (Nat × Form)} {a : Nat} {f : Form}
+    (h : record seen a f = some seen') (nd : (seen.map Prod.fst).Nodup) : (seen'.map Prod.fst).Nodup := by
+  unfold record at h
+  split at h
+  · split at h
+    · cases h; exact nd
+    · cases h
+  · rename_i hl
+    cases h
+    simp only [List.map_append, List.map_cons, List.map_nil]
+    exact List.nodup_append.mpr ⟨nd, by simp, fun x hx y hy => by
+      simp only [List.mem_singleton] at hy
+      subst hy
+      exact fun e => not_mem_of_lookup hl (e ▸ hx)⟩
+
+theorem walk_nodup {page : Nat} {img : BitVec 64 → Bool} {lo top : Nat} {E : BitVec 64} {cert : Certificate} :
+    ∀ (b : Nat) (seen : List (Nat × Form)) (s : State), walk page img lo top E cert b seen s = true →
+      (seen.map Prod.fst).Nodup → (cert.code.map Prod.fst).Nodup := by
+  intro b
+  induction b with
+  | zero =>
+    intro seen s h nd
+    unfold walk at h
+    split at h
+    · simp only [Bool.or_false, Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+  | succ b ih =>
+    intro seen s h nd
+    unfold walk at h
+    split at h
+    · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with ⟨-, rfl⟩ | ⟨-, h⟩
+      · exact nd
+      · split at h
+        · split at h
+          · exact ih _ _ h (record_nodup (by assumption) nd)
+          · cases h
+        · cases h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+
+/-- **Every certificate `check` accepts has distinct addresses.** -/
+theorem check_nodup {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
+    (cert.code.map Prod.fst).Nodup := by
+  unfold check at ok
+  have first := List.all_eq_true.mp ok Elf64.aarch64Linux (List.mem_cons_self ..)
+  split at first
+  · simp only [checkWith, Bool.and_eq_true] at first
+    exact walk_nodup _ _ _ first.2 List.nodup_nil
+  · cases first
 
 /-! ## The stubs are the entry object's words -/
 

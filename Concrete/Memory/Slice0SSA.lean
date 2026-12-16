@@ -28,13 +28,6 @@ def Bytes (env : Env slice) : Prop := ∀ p read, env p = some read → read.1 =
 
 def Covers (scope : List PlaceId) (env : Env slice) : Prop := ∀ p ∈ scope, (env p).isSome
 
-theorem lookupTyped_of_covers {env : Env slice} {scope : List PlaceId} {p : PlaceId}
-    (bytes : Bytes env) (covers : Covers scope env) (h : p ∈ scope) :
-    ∃ read, lookupTyped env p byteTy = some read := by
-  obtain ⟨⟨ty, read⟩, found⟩ := Option.isSome_iff_exists.mp (covers p h)
-  obtain rfl : ty = byteTy := bytes p _ found
-  exact ⟨read, by simp only [lookupTyped, found, dite_true]⟩
-
 theorem Bytes.set {env : Env slice} (bytes : Bytes env) (root : PlaceId)
     (read : SSARead EarlyTy (EarlyLowering slice).literal byteTy) :
     Bytes (env.set root ⟨byteTy, read⟩) := by

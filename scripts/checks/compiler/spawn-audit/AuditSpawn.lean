@@ -46,6 +46,7 @@ private def initTargets (env : Environment) (name : Name) : Array Name :=
     |>.filterMap fun target => target.filter (! ·.isAnonymous)
 
 private def dispatch : Name := `Concrete.NativePolicy.AuthorizedJob.start
+private def dispatchModule : Name := `Concrete.Native.Process
 private def output : Name := `IO.Process.output
 private def spawn : Name := `IO.Process.spawn
 
@@ -55,7 +56,7 @@ private def dispatchWorker (env : Environment) (decls : NameMap IR.Decl) : Excep
   let worker := dispatch ++ `_redArg
   let some parent := decls.find? dispatch | throw "missing AuthorizedJob.start"
   let some child := decls.find? worker | throw "missing AuthorizedJob.start compiler worker"
-  let some owner := env.getModuleIdx? `Concrete.Native.Process
+  let some owner := env.getModuleIdx? dispatchModule
     | throw "missing compiled dispatch module"
   unless !env.contains worker && env.getModuleIdxFor? worker == some owner &&
       env.getModuleIdxFor? dispatch == some owner &&
@@ -216,9 +217,9 @@ private def expectFailure {α : Type} (label message : String) (result : Except 
     throw (IO.userError s!"control {label}: expected {message}, got {actual}")
   IO.println s!"ok   audit control: {label}"
 
-private def compileFixture (sysroot dir : FilePath) (name : Name) (body : String)
-    (artifacts : NameMap ImportArtifacts := {}) (setup : Array String := #[]) :
-    IO Environment := do
+/-- Compile `body` as module `name` under `dir` and return its artifacts. -/
+private def compileModule (sysroot dir : FilePath) (name : Name) (body : String)
+    (setup : Array String := #[]) : IO ImportArtifacts := do
   let source := dir / s!"{modulePath name}.lean"
   let olean := source.withExtension "olean"
   let parts := #[olean, olean.addExtension "server", olean.addExtension "private"]
@@ -234,7 +235,12 @@ private def compileFixture (sysroot dir : FilePath) (name : Name) (body : String
   unless result.exitCode == 0 do throw (IO.userError s!"compiling {name}: {result.stdout}{result.stderr}")
   let parts ← parts.filterM fun path => path.pathExists
   let irParts ← irParts.filterM fun path => path.pathExists
-  let arts := artifacts.insert name ⟨#[parts, irParts]⟩
+  return ⟨#[parts, irParts]⟩
+
+private def compileFixture (sysroot dir : FilePath) (name : Name) (body : String)
+    (artifacts : NameMap ImportArtifacts := {}) (setup : Array String := #[]) :
+    IO Environment := do
+  let arts := artifacts.insert name (← compileModule sysroot dir name body setup)
   importModules #[{ module := name }] {} (level := .private) (arts := arts)
 
 /-- A program importing `Init` as `concrete verify` imports its library, with `loadExts` given. -/
@@ -332,30 +338,83 @@ private partial def hasProcessPap : IR.FnBody → Bool
   | .case _ _ _ alternatives => alternatives.any (hasProcessPap ·.body)
   | body => !body.isTerminal && hasProcessPap body.body
 
-private def rebuildWithoutDispatch (root dir : FilePath) (source : String) : IO Unit := do
-  let isolated := dir / "cli"
-  IO.FS.createDirAll (isolated / ".lake/packages")
-  let copy (paths : Array String) (dest : FilePath) : IO Unit := do
-    let result ← IO.Process.output {
-      cmd := "cp"
-      args := #["-R"] ++ paths ++ #[dest.toString]
-      cwd := some root
-    }
-    unless result.exitCode == 0 do throw (IO.userError s!"copy isolated CLI inputs: {result.stderr}")
-  copy #["Main.lean", "Concrete", "Concrete.lean", "ConcreteSpec", "ConcreteSpec.lean",
-    "lakefile.toml", "lake-manifest.json", "lean-toolchain"] isolated
-  copy #[".lake/packages/lean-compiler-backend"] (isolated / ".lake/packages")
-  -- Cached object traces name the original paths. Build the dependency here as well.
-  let dependencyBuild := isolated / ".lake/packages/lean-compiler-backend/.lake/build"
-  if ← dependencyBuild.pathExists then IO.FS.removeDirAll dependencyBuild
-  IO.FS.writeFile (isolated / "Concrete/Native/Process.lean") source
-  let cmd := (← IO.appPath).toString
-  let built ← IO.Process.output { cmd, args := #["build", "concrete"], cwd := some isolated }
-  unless built.exitCode == 0 do
-    throw (IO.userError s!"building isolated dispatch control: {built.stdout}{built.stderr}")
-  let result ← IO.Process.output { cmd, args := #["Main"], cwd := some isolated }
-  let failure := if result.exitCode == 0 then .ok () else .error result.stderr
-  expectFailure "removed legitimate dispatch" "does not reach its authorized dispatch" failure
+/-- Import the executable root `moduleName` with every project module at its path in `arts`. -/
+private def importClosure (moduleName : Name) (arts : NameMap ImportArtifacts) : IO Environment :=
+  importModules #[{ module := moduleName }] {} (loadExts := false) (level := .private) (arts := arts)
+
+/-- The production check of an imported closure (`importClosure`): the executable root, the project
+modules `arts` names, the dispatch worker, the walks from the startup roots and from `main`, the
+coverage of the dispatch and the runtime-primitive inventory. The audit and the dispatch-removal
+control (`checkDispatchRemoval`) both call it. Returns the number of project declarations, the
+inventory and its allowlist. -/
+private def auditGraph (env : Environment) (moduleName : Name) (arts : NameMap ImportArtifacts) :
+    Except String (Nat × NameSet × NameMap (List ExternEntry)) := do
+  checkMain env moduleName
+  let all := readGraph env
+  let mut project := #[]
+  let mut startup := #[`main]
+  let mut moduleCount := 0
+  for h : i in [:env.allImportedModuleNames.size] do
+    let name := env.allImportedModuleNames[i]
+    let idx : ModuleIdx := i
+    let decls := declsFor env idx
+    if arts.contains name then
+      moduleCount := moduleCount + 1
+      project := project ++ decls.map (·.name)
+      startup := startup ++ (← initRoots env idx decls)
+  unless moduleCount == arts.size do
+    throw "Lake module artifact records differ from the compiled import closure"
+  let worker ← dispatchWorker env all
+  discard <| walk env all worker startup
+  let (_, reachedFromMain) ← walk env all worker #[`main]
+  checkCoverage reachedFromMain
+  -- `concrete verify` exists in the development CLI (`Main`, through `Native.DevCli`) only.
+  let allowlist := if moduleName == `Main then permittedRuntimePrimitives
+    else verifyPrimitives.foldl (·.erase ·) permittedRuntimePrimitives
+  let (inventory, _) ← walk env all worker (project ++ startup) allowlist (scanBodies := true)
+  checkInventory inventory allowlist
+  return (project.size, inventory, allowlist)
+
+/-- A declaration only the dispatch-removal control's altered module has. -/
+private def removalMarker : Name := `dispatchRemovalMarker
+
+/-- The dispatch-removal control: `setupPath` records the audited closure with the dispatch
+module's artifacts replaced by those of its source without the process start
+(`prepareDispatchRemoval`). Every other module is the production one, compiled against the original
+dispatch module. That is sound for this control. Lean does not check an import's hash, and the walk
+resolves each reference by name, so a reference to the dispatch reads the altered body, and a
+reference to a declaration the altered module no longer has fails as unresolved. A copy of the
+original body that the compiler inlined or specialised into an importer still references
+`IO.Process.output` from a declaration other than the worker; if the startup roots or `main` reach
+it, the walk refuses it with its own message. Either outcome fails the control; neither passes it.
+A copy that neither reaches does not affect the control: the coverage check fails before the walk
+over every project declaration, which the audit itself always runs. The marker shows that the
+altered module was loaded. -/
+private def checkDispatchRemoval (setupPath : FilePath) : IO Unit := do
+  let setup ← ModuleSetup.load setupPath
+  let env ← importClosure setup.name setup.importArts
+  let some owner := env.getModuleIdx? dispatchModule
+    | throw (IO.userError "dispatch-removal control: the closure lacks the dispatch module")
+  unless (declsFor env owner).any (·.name == removalMarker) do
+    throw (IO.userError "dispatch-removal control did not load the altered dispatch module")
+  expectFailure "removed legitimate dispatch" "compiled CLI does not reach its authorized dispatch"
+    (auditGraph env setup.name setup.importArts)
+
+/-- Compile the dispatch module's source with its process start removed, under its recorded setup,
+and write the setup `checkDispatchRemoval` reads: the audited artifacts with this one module
+replaced. -/
+private def prepareDispatchRemoval (sysroot dir : FilePath) (moduleName : Name)
+    (arts : NameMap ImportArtifacts) (setupPath : FilePath) (source : String) : IO FilePath := do
+  let original := "let result ← IO.Process.output authorized.spawnArgs"
+  let [before, after] := source.splitOn original
+    | throw (IO.userError "dispatch-removal control cannot locate the production edge")
+  let altered := before ++ "let result : IO.Process.Output := ⟨0, \"\", \"\"⟩" ++ after ++
+    s!"\ndef {removalMarker} (n : Nat) : Nat := n\n"
+  let replacement ← compileModule sysroot dir dispatchModule altered #["--setup", setupPath.toString]
+  let path := dir / "dispatch-removal.setup.json"
+  let setup : ModuleSetup := { name := moduleName, importArts := arts.insert dispatchModule replacement }
+  IO.FS.writeFile path (toJson setup).compress
+  return path
 
 private def checkProbe (sysroot dir : FilePath) (fixture : String × String × Name × String) :
     IO Unit := do
@@ -405,23 +464,25 @@ private def checkStartup (sysroot dir : FilePath) (fixture : String × String) :
   expectFailure label "unauthorized process creation" (walk env all Name.anonymous startup)
 
 /-- Run each fixture in its own process so its imported compiler environment is
-released before loading the next fixture or rebuilding the isolated CLI. -/
-private def controls (sysroot root : FilePath) : IO Unit := do
+released before loading the next one. `arts` are the artifacts the audit of `moduleName` verified. -/
+private def controls (sysroot root : FilePath) (moduleName : Name)
+    (arts : NameMap ImportArtifacts) : IO Unit := do
   let dir := root / ".lake" / s!"spawn-controls-{← IO.monoNanosNow}"
   IO.FS.createDirAll dir
   try
     let cmd := (← IO.appPath).toString
+    let run (args : Array String) : IO Unit := do
+      let result ← IO.Process.output { cmd, args }
+      unless result.exitCode == 0 do throw (IO.userError (result.stderr ++ result.stdout))
+      IO.print result.stdout
     for (mode, count) in [("probe-control", probeCases.size), ("startup-control", startupCases.size)] do
       for i in [:count] do
-        let result ← IO.Process.output { cmd, args := #[mode, toString i, dir.toString] }
-        unless result.exitCode == 0 do throw (IO.userError (result.stderr ++ result.stdout))
-        IO.print result.stdout
+        run #[mode, toString i, dir.toString]
     let missing ← compileFixture sysroot dir `Probe "def Shadow.main : IO Unit := pure ()"
     expectFailure "missing main" "does not define the executable root main" (checkMain missing `Probe)
-    let moduleName := `Concrete.Native.Process
-    let setupPath := root / ".lake/build/ir/Concrete/Native/Process.setup.json"
+    let setupPath := root / s!".lake/build/ir/{modulePath dispatchModule}.setup.json"
     let setup ← ModuleSetup.load setupPath
-    let source ← IO.FS.readFile (root / "Concrete/Native/Process.lean")
+    let source ← IO.FS.readFile (root / s!"{modulePath dispatchModule}.lean")
     let impostor := r#"
 namespace Concrete.NativePolicy
 @[noinline] def applyProbe (f : String → IO IO.Process.Output) (s : String) := f s
@@ -432,7 +493,7 @@ end Concrete.NativePolicy
     let shared := r#"
 def unauthorizedSharedWrapper (cmd : String) : IO String := IO.Process.run { cmd }
 "#
-    let env ← compileFixture sysroot dir moduleName (source ++ impostor ++ shared)
+    let env ← compileFixture sysroot dir dispatchModule (source ++ impostor ++ shared)
       setup.importArts #["--setup", setupPath.toString]
     let all := readGraph env
     let realWorker ← IO.ofExcept (dispatchWorker env all)
@@ -443,11 +504,8 @@ def unauthorizedSharedWrapper (cmd : String) : IO String := IO.Process.run { cmd
     expectFailure "authorized and unauthorized routes through IO.Process.output"
       "unauthorized process creation: IO.Process.run"
       (walk env all realWorker #[`unauthorizedSharedWrapper, dispatch])
-    let original := "let result ← IO.Process.output authorized.spawnArgs"
-    let [before, after] := source.splitOn original
-      | throw (IO.userError "dispatch-removal control cannot locate the production edge")
-    let altered := before ++ "let result : IO.Process.Output := ⟨0, \"\", \"\"⟩" ++ after
-    rebuildWithoutDispatch root dir altered
+    let altered ← prepareDispatchRemoval sysroot dir moduleName arts setupPath source
+    run #["dispatch-removal-control", altered.toString]
   finally
     IO.FS.removeDirAll dir
 
@@ -477,38 +535,15 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
     arts := arts.insert name parts
     files := files ++ parts.toArrays.flatten ++ traces
     objects := objects.push object
-  let env ← importModules #[{ module := moduleName }] {} (loadExts := false) (level := .private) (arts := arts)
-  IO.ofExcept (checkMain env moduleName)
-  let all := readGraph env
-  let mut project := #[]
-  let mut startup := #[`main]
-  let mut moduleCount := 0
-  for h : i in [:env.allImportedModuleNames.size] do
-    let name := env.allImportedModuleNames[i]
-    let idx : ModuleIdx := i
-    let decls := declsFor env idx
-    if arts.contains name then
-      moduleCount := moduleCount + 1
-      project := project ++ decls.map (·.name)
-      startup := startup ++ (← IO.ofExcept (initRoots env idx decls))
-  unless moduleCount == objects.size do
-    throw (IO.userError "Lake module artifact records differ from the compiled import closure")
+  let env ← importClosure moduleName arts
   let linkFiles ← verifyLink moduleName install exe objects glibcStatic runControls
-  let worker ← IO.ofExcept (dispatchWorker env all)
-  discard <| IO.ofExcept (walk env all worker startup)
-  let (_, reachedFromMain) ← IO.ofExcept (walk env all worker #[`main])
-  IO.ofExcept (checkCoverage reachedFromMain)
-  -- `concrete verify` exists in the development CLI (`Main`, through `Native.DevCli`) only.
-  let allowlist := if moduleName == `Main then permittedRuntimePrimitives
-    else verifyPrimitives.foldl (·.erase ·) permittedRuntimePrimitives
-  let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist (scanBodies := true))
-  IO.ofExcept (checkInventory inventory allowlist)
+  let (projectSize, inventory, allowlist) ← IO.ofExcept (auditGraph env moduleName arts)
   writeAuditRecord exe (files ++ objects ++ linkFiles)
-  IO.println s!"ok   {moduleName}: audited {project.size} project IR declarations"
+  IO.println s!"ok   {moduleName}: audited {projectSize} project IR declarations"
   if runControls then
     expectFailure "stale inventory" "stale runtime primitive probe"
       (checkInventory inventory (allowlist.insert `probe [.standard `all "lean_io_process_get_pid"]))
-    controls sysroot root
+    controls sysroot root moduleName arts
 
 def runFixture (mode index dir : String) : IO Unit := do
   let some i := index.toNat? | throw (IO.userError "invalid audit fixture index")
@@ -520,6 +555,11 @@ def runFixture (mode index dir : String) : IO Unit := do
   else
     let some fixture := startupCases[i]? | throw (IO.userError "unknown startup fixture")
     checkStartup sysroot ⟨dir⟩ fixture
+
+def runDispatchRemoval (setupPath : FilePath) : IO Unit := do
+  let sysroot ← Lean.findSysroot
+  Lean.searchPathRef.set (← Lean.getBuiltinSearchPath sysroot)
+  checkDispatchRemoval setupPath
 
 end ConcreteAudit
 
@@ -540,6 +580,9 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["probe-control", index, dir] | ["startup-control", index, dir] =>
     ConcreteAudit.runFixture (args.headD "") index dir
+    return 0
+  | ["dispatch-removal-control", setup] => do
+    ConcreteAudit.runDispatchRemoval ⟨setup⟩
     return 0
   | "build" :: target :: rest =>
     let (options, targets) := rest.partition (·.startsWith "--packages=")

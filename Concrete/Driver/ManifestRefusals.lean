@@ -33,8 +33,9 @@ not (nothing is ruled here):
 What the theorem does not say:
 
 * A malformed bare value is cited whole: `WholeBareValue` says over the text alone where such a value
-  starts and ends, and it fixes the end (`WholeBareValue.unique`). Which text the recognizer takes
-  for a bare value, and every other `SyntaxAccepted@3` or `DepthAccepted@3` location, is the
+  starts and ends, and fixes both: two that overlap are the same (`WholeBareValue.unique`). It does not
+  choose between bare values apart from each other, and it holds of a bare key too. Which of them the
+  recognizer takes for the malformed value, and every other `SyntaxAccepted@3` or `DepthAccepted@3` location, is the
   specification's own recognizer's word (`Manifest.parse`), which the compiler runs: no judgment
   independent of the recognizer states where a text stops being TOML.
 * It states that the rule is broken at the span, not that this is the first violation.
@@ -67,7 +68,7 @@ inductive BrokenAt (bytes : ByteArray) : RuleId → ByteSpan → Prop
   | encoding {offset : Nat} : ConcreteSpec.Surface0.FirstError bytes.data.toList offset →
       BrokenAt bytes encodingRule ⟨offset, min (offset + 1) bytes.size⟩
   /-- A bare value that is no TOML value: the whole bare value (`WholeBareValue`, stated over the text
-  alone), and no other end. -/
+  alone), and no part of it. -/
   | badValue {text : String} {span : ByteSpan} : manifestText bytes = .ok text →
       parse depthLimit text = .error (.badValue span) → WholeBareValue text.toList span →
       BrokenAt bytes syntaxRule span

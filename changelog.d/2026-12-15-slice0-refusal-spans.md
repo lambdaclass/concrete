@@ -9,7 +9,12 @@ verdict admits one span. `refusal_complete` still states the rule only.
 `Driver.ManifestRefusals.decodeManifest_refused` does the same for the manifest: every refusal of
 `decodeManifest` cites a rule and a span at which the bytes break that rule. For text that is not
 TOML, or is nested too deeply, the span is where the specification's own recognizer stops, except that a
-malformed bare value is cited whole, which `Manifest.WholeBareValue` states over the text alone.
+malformed bare value is cited whole, which `Manifest.WholeBareValue` states over the text alone. It
+fixes both ends: two whole bare values of one text that overlap are the same.
+
+The evidence record format (`Records.format`) is now `8`. The recognizer reports a malformed bare value as its
+own error, and format `7`'s encoding of a depth error is the encoding of that new error, so a record
+of format `7` is refused by its number.
 
 No diagnostic changes. Where no decision fixes the location, the theorems state what is reported and
 the module headers record the question:

@@ -62,8 +62,8 @@ example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx
 
 /-! ## Malformed bare values are cited whole
 
-The production decoder's span for a malformed bare value, at both ends. A shorter span is no
-`WholeBareValue` of the same text, so the judgment `BrokenAt.badValue` states refuses it. -/
+The production decoder's span for a malformed bare value, at both ends. No other span that overlaps it
+is a `WholeBareValue` of the same text, so the judgment `BrokenAt.badValue` states refuses it. -/
 
 open Driver.Project (decodeManifest) in
 open ConcreteSpec.Project.Manifest (WholeBareValue) in
@@ -78,6 +78,40 @@ example :
 open ConcreteSpec.Project.Manifest in
 /-- No other end than the decoder's is a whole bare value that starts at the same byte. -/
 example (stop : Nat) : WholeBareValue "x = 1__0\n".toList ⟨4, stop⟩ → stop = 8 := fun whole =>
-  congrArg ByteSpan.stop (whole.unique (b := ⟨4, 8⟩) (parse_badValue (limit := depthLimit) (by cbv)) rfl)
+  congrArg ByteSpan.stop (whole.unique (b := ⟨4, 8⟩) (parse_badValue (limit := depthLimit) (by cbv))
+    (show 4 < 8 by decide) whole.nonempty)
+
+open Driver.Project (decodeManifest) in
+open ConcreteSpec.Project.Manifest in
+/-- No later start is a whole bare value either, after a `.` (`z` of `1.z`) or after the space between a
+date and a time (`07:32:60Z`). The decoder reports the whole value. -/
+example :
+    (decodeManifest "x = 1.z\n".toUTF8 = .error (.invalid (.badValue ⟨4, 7⟩)) ∧
+      ¬ WholeBareValue "x = 1.z\n".toList ⟨6, 7⟩) ∧
+    (decodeManifest "x = 1979-05-27 07:32:60Z\n".toUTF8 = .error (.invalid (.badValue ⟨4, 24⟩)) ∧
+      ¬ WholeBareValue "x = 1979-05-27 07:32:60Z\n".toList ⟨15, 24⟩) := by
+  refine ⟨⟨by cbv, fun part => ?_⟩, ⟨by cbv, fun part => ?_⟩⟩
+  · have := part.unique (parse_badValue (limit := depthLimit) (span := ⟨4, 7⟩) (by cbv)) (by decide) (by decide)
+    cases this
+  · have := part.unique (parse_badValue (limit := depthLimit) (span := ⟨4, 24⟩) (by cbv)) (by decide) (by decide)
+    cases this
+
+open ConcreteSpec.Project.Manifest in
+/-- The left boundary alone refuses `z` in `x = 1.z`: the suffix meets every other clause of
+`WholeBareValue`, and no atom character precedes it. -/
+example : ∃ before value after, "x = 1.z\n".toList = before ++ value ++ after ∧
+    (⟨6, 7⟩ : ByteSpan) =
+      ⟨(String.ofList before).utf8ByteSize, (String.ofList (before ++ value)).utf8ByteSize⟩ ∧
+    (∀ c ∈ before.getLast?, atomChar c = false) ∧ (∃ c ∈ value.head?, atomChar c = true) ∧
+    (∀ read rest, value = read ++ rest → read ≠ [] → rest ≠ [] → continues read (rest ++ after) = true) ∧
+    continues value after = false ∧ scalar? (String.ofList value) = none := by
+  refine ⟨"x = 1.".toList, ['z'], ['\n'], by decide, by decide, by decide, ⟨'z', rfl, by decide⟩, ?_, by decide,
+    by cbv⟩
+  intro read rest split left right
+  have := congrArg List.length split
+  have := List.length_pos_iff.mpr left
+  have := List.length_pos_iff.mpr right
+  simp at *
+  omega
 
 end ConcreteChecks.Certificate
