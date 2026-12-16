@@ -90,6 +90,13 @@ private theorem SameProjection.headSpan {toks toks' : List SurfaceToken} (h : Sa
     obtain ⟨token', rest', rfl, similar, -⟩ := h.cons
     simp [similar.read.1]
 
+/-- Every token's span is determined by the list's projection. -/
+theorem SameProjection.span {toks toks' : List SurfaceToken} (h : SameProjection toks toks') (k : Nat) :
+    toks[k]?.map Located.span = toks'[k]?.map Located.span := by
+  have dropped : SameProjection (toks.drop k) (toks'.drop k) := by
+    simp only [SameProjection, List.map_drop, show toks.map toSurface0Token = _ from h]
+  simpa only [List.head?_drop] using dropped.headSpan
+
 /-- **Derivation transport.** A derivation over one token list gives a derivation over any token
 list with the same lexical projection. -/
 theorem derives_transport {count : Nat} {g : SharedGrammar count} {slice : Slice} {n : Fin count}

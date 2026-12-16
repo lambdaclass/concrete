@@ -1231,6 +1231,31 @@ theorem emitBIR_validated_jobs {language : CoreLanguage}
         rw [hBody] at hVal
         exact ⟨rfl, (list_forM_except_ok_iff out.additionalJobs).mp hVal⟩
 
+/-- An emitted program's helper jobs all validate. -/
+private theorem helperJobs_valid {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {output : LCBInput profile}
+    (emitted : emitBIRUnvalidated (language := language) bir = .ok output) :
+    ∀ pair ∈ output.additionalJobs, validateJob pair.2 = .ok () := by
+  unfold emitBIRUnvalidated at emitted
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at emitted
+  repeat' split at emitted
+  all_goals first | cases emitted | skip
+  intro pair member
+  obtain ⟨⟨idx, _, _⟩, -, rfl⟩ := List.mem_map.mp member
+  exact helperJob_validateJob idx
+
+/-- Validation of an emitted program's jobs fails only at the body job. -/
+theorem validateJobs_body {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {output : LCBInput profile} {reason : CompileError}
+    (emitted : emitBIRUnvalidated (language := language) bir = .ok output)
+    (refused : validateJobs output = .error reason) :
+    validateJob (LCBJob.lcbFunctionJob output.body) = .error reason := by
+  unfold validateJobs at refused
+  cases body : validateJob (LCBJob.lcbFunctionJob output.body) with
+  | error => rw [body] at refused; exact refused
+  | ok =>
+    rw [body] at refused
+    exact nomatch ((list_forM_except_ok_iff output.additionalJobs).mpr (helperJobs_valid emitted)).symm.trans refused
 /-! ### Structural invariants of `emitUnvalidated` (all non-refinement conjuncts of `LCBEncoding`) -/
 
 private theorem additionalJobsFor_keys {A : Type} (entry : FnId) (functions : AList FnId A) :
@@ -1430,7 +1455,7 @@ private theorem decodeLiteralWord_some_of_ok {language : CoreLanguage}
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralWord; rw [hl]; rfl⟩
 
-private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
+theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {entryBlk : BIRBlock lang}
     (hMem : entryBlk ∈ graph.blocks.toList) (hId : entryBlk.id = graph.entry) :
     graph.entry ∈ BIR.reachableBlocks graph := by
@@ -1438,7 +1463,7 @@ private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage T
   rw [mem_reachGraph_iff]
   exact .refl (List.mem_map.mpr ⟨entryBlk, hMem, hId⟩) (by intro h; cases h)
 
-private theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
+theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {blk tgt : BIRBlock lang} {edge : CFGEdge (Sigma (SSARead Ty lang.literal))}
     (hReach : blk.id ∈ BIR.reachableBlocks graph)
     (hBlk : blk ∈ graph.blocks.toList) (hEdge : edge ∈ blk.ending.successors)
@@ -2988,3 +3013,11 @@ end Concrete.Backend.EmitLCB
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.collectSplitEdges.go.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instDefs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instWidth.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockBase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockPhiCount.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockSize.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instBase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.normalizeBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.normalizeTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.regIds.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.valueCount.eq_1

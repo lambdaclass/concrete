@@ -1050,6 +1050,64 @@ theorem lowerGraph_ok_of_unambiguous {language : CoreLanguage}
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure]
   rw [hfns]
 
+private theorem placeBody_definitions (locals : LocalTypes Ty) (fn : FnId) (block : BlockId)
+    {live : PlaceId → Option Bool} {body : List (LocatedOp (MemoryInst lang))}
+    {root : LocatedOp (MemoryInst lang) → PlaceId}
+    (defines : ∀ op ∈ body, definitionRoot locals op.instruction = some (root op))
+    (fresh : (body.map root).Nodup) (dead : ∀ op ∈ body, live (root op) = some false) :
+    placeBody locals fn block live body =
+      .ok (body.flatMap fun op => [⟨op.origin, .beginLifetime (root op)⟩, op]) := by
+  induction body generalizing live with
+  | nil => rfl
+  | cons op rest ih =>
+    obtain ⟨apart, fresh⟩ := List.nodup_cons.mp fresh
+    have here := defines op (.head _)
+    have kept (p : PlaceId) (ne : p ≠ root op) : lifetimeChange op.instruction p = none := by
+      generalize op.instruction = inst at here
+      cases inst <;> simp only [definitionRoot, Option.filter_none, reduceCtorEq] at here
+      all_goals
+        have same := Option.some.inj (Option.filter_eq_some_iff.mp here).1
+        simp only [lifetimeChange, same, Ne.symm ne, ite_false]
+    have tail := ih (live := fun p => (lifetimeChange op.instruction p).orElse fun _ => live p)
+      (fun o m => defines o (.tail _ m)) fresh (fun o m => by
+        have ne : root o ≠ root op := fun same => apart (same ▸ List.mem_map_of_mem m)
+        simp only [kept _ ne, Option.orElse_none]
+        exact dead o (.tail _ m))
+    simp only [placeBody, here, dead op (.head _), tail, bind, Except.bind, pure, Except.pure]
+    rfl
+
+/-- **Placement in a program of one straight-line block.** When every instruction defines its own
+declared root, each definition is preceded by that root's lifetime start, and nothing else
+changes. -/
+theorem lowerGraph_straightLine {mir : MIR lowering profile}
+    {prepared : PreparedGraphs lowering profile}
+    (prep : prepareGraph (language := language) mir = .ok prepared)
+    {fn : FnId} {locals : LocalTypes language.operands.Ty} {entry : BlockId}
+    {block : MemoryBlock lowering}
+    (single : prepared.functions = [(fn, locals, ⟨entry, #[block]⟩)])
+    (noParams : block.params = []) (noSuccessors : block.ending.successors = [])
+    {root : LocatedOp (MemoryInst lowering) → PlaceId}
+    (defines : ∀ op ∈ block.body, definitionRoot locals op.instruction = some (root op))
+    (fresh : (block.body.map root).Nodup) :
+    lowerGraph (language := language) mir = .ok {
+      project := mir.project
+      entry := mir.entry
+      signatures := mir.signatures
+      functions := [(fn, locals, ⟨entry, #[{block with
+        body := block.body.flatMap fun op => [⟨op.origin, .beginLifetime (root op)⟩, op]}]⟩)]
+      storage := prepared.storage
+      layouts := prepared.layouts
+      mutableLocals := mir.mutableLocals
+      declarations := mir.declarations} := by
+  have dead (p : PlaceId) : entryLifetime ⟨entry, #[block]⟩ block p = some false := by
+    simp [entryLifetime, noParams, noSuccessors]
+  have placed := placeBody_definitions locals fn block.id (live := entryLifetime ⟨entry, #[block]⟩ block)
+    defines fresh fun _ _ => dead _
+  unfold lowerGraph
+  rw [prep]
+  simp only [Except.mapError, bind, Except.bind, single, List.mapM_cons, List.mapM_nil,
+    placeFunction, placeGraph, placed, pure, Except.pure]
+
 end UnambiguousPlacement
 
 end Concrete.Memory

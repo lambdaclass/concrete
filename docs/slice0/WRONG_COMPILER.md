@@ -25,9 +25,8 @@ catalogue, see [Running the whole catalogue](#running-the-whole-catalogue). The 
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
-[`scripts/checks/compiler/wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean)
-(statements elaborated against the current definitions; it proves that one of them,
-`DefaultBudgetIsDecided`, holds today, and one control, that its predicate is false for R3), except
+[`ConcreteChecks/WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean)
+(statements elaborated against the current definitions), except
 the image checker's soundness, which is recorded as an obligation for the image-checker stream
 ([below](#obligation-handed-to-the-image-checker-stream-r-0754)).
 
@@ -43,8 +42,8 @@ finish makes the verdict `INCOMPLETE`, never a kill, a pass or a survivor (round
 
 1. the seal (`scripts/checks/stage_interfaces.sh`);
 2. the **theorem build**: `lake build` of `theoremTargets` (`Concrete.Stages`,
-   `Concrete.Slice0EndToEnd`, `Concrete.Driver.Refines`, `Concrete.Chain.NativeLinks` and the CLI
-   `concrete`). A failure without a Lean error at a source position is Lake's, `INCOMPLETE`
+   `Concrete.Slice0EndToEnd`, `Concrete.Driver.Refines`, `Concrete.Driver.NoOverRefusal`,
+   `Concrete.Chain.NativeLinks` and the CLI `concrete`). A failure without a Lean error at a source position is Lake's, `INCOMPLETE`
    (round 6, `lakeClass`). If it fails with one, nothing else runs. For a control that is
    `CONTROL FAILED`. Otherwise
    the verdict is `killed: build` only when some error that is not a linter's lies inside a
@@ -673,7 +672,6 @@ Re-run from the repository root inside `nix develop`, after `lake build` and
     lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
     lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration [ID...]   # the planted bugs of R-0756
     lake env lean --run scripts/checks/compiler/row_coverage.lean
-    lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean
 
 The runner refuses to start under `lake env` (round 7): its processes inherit its environment,
 and `lake env`'s `LEAN_PATH` and `PATH` would put the checkout's build behind each gate's own.
@@ -741,8 +739,8 @@ argument for each:
   can have the shape, so V4 can become a miscompile there. It stays in the catalogue and must be measured
   again in slice 3, with a witness that has the shape.
 - *E2* selects the CLI's claim under the unchecked route's key. The two phases the CLI runs,
-  `sourcePhaseOf` and `finishOf` (`Concrete/Driver/Registry.lean:865`, `:871`), do not read the key's
-  route. `cliRouteKey_inert` in [`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean)
+  `sourcePhaseOf` and `finishOf` (`Concrete/Driver/Registry.lean:875`, `:881`), do not read the key's
+  route. `cliRouteKey_inert` in [`WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean)
   proves that the selections made under the two keys have the same source phase and the same finishing phase,
   for either backend and every profile. `selectBuild` uses the selection for nothing else (read in the
   source, not proved). The receipt's route does not come from the key (`selectBuild` returns `.checked` itself). So E2 builds the
@@ -974,9 +972,10 @@ their required results, all 41 mutants have a final verdict, and none was carrie
   controls and measured the other 34. S2 and F2, cut in the first run, were measured from the start in the second.
 - *Verdicts that changed from round 12:* the seven it lacked. The other 34 are the same.
 - *The pristine control's rows:* 85 examples, 139 backend runs, `dual_route_harness: PASS=97 FAIL=0`.
-- The commits after `47173760` change documentation, `ISSUES.tsv` and the trust report's text
-  (`ConcreteChecks/TrustReport.lean`). They change no compiler source, mutant or check the runner
-  measures. The closure candidate is still measured again.
+- After `47173760`, the first commit changes only documentation, `ISSUES.tsv` and the trust report's text
+  (`ConcreteChecks/TrustReport.lean`). The next one merges main with #365, #366 and #367, which change compiler
+  sources and add `Concrete.Driver.NoOverRefusal` to the theorem build. The catalogue was not measured again on
+  the merge: these verdicts are `47173760`'s, and the closure candidate is measured again.
 
 In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
 and round 9's counts are above), the pristine control passed the seal, the theorem build (491
@@ -1057,8 +1056,9 @@ V4 and E2 are not filed as issues, for the [reasons given above](#the-mutants-no
 stop them: checking LLVM images is slice 1 work
 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)).
 
-**The six that refuse valid programs** are stopped on this commit by tests alone. #365 (R-0759), in progress on
-another branch, adds theorems about over-refusal; none of them is part of this measurement.
+**The six that refuse valid programs** are stopped at `47173760` by tests alone. #365 and #367 (R-0759), merged
+after that measurement, add theorems about over-refusal; none of them is part of it. With #365's, the theorem
+build stops all six ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)).
 
 No mutant is stopped by the proved image checker in this catalogue: the runner builds `x86_64-linux` images
 and the checker covers `aarch64-linux`. `source_exit_200` stops V1 together with `source_boundary`;
@@ -1139,10 +1139,42 @@ the lemma `identContinue?_iff` and an example read. R1 still dies in the theorem
 `scanIdentBody_sound`/`_complete`, the per-token soundness and completeness theorems.
 `Lex.lex_correct` states only soundness of a successful lexing.
 
+## Rerun of the refusing mutants (2026-12-16)
+
+The six mutants that refuse valid programs, rerun at commit `595ccc865` on `x86_64-linux`, with the
+pristine control (`control ok`). The theorem build now includes `Concrete.Driver.NoOverRefusal`, and it
+stops each of them. The round-3 table above is not changed.
+
+| mutant | verdict | stopped by |
+|---|---|---|
+| F5, L2, S1 | killed: build | `Memory.Slice0Shape.lowerInsts_residual_step` (`Concrete/Memory/Slice0SSA.lean`): the segment a residual addition lowers to |
+| S2 | killed: build | `Memory.Slice0Shape.lowerInsts_discharged`, the same for a discharged addition |
+| R2 | killed: build | `lowerInsts_residual_step`: the lowering succeeds on every residual addition |
+| R3 | killed: build | `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`) |
+
+A change that makes the SSA renaming check or LCB's body admission refuse a valid program other than
+for a resource limit is stopped by a theorem, since both are proved complete on slice 0 up to their limits
+(`Driver.NoOverRefusal.RenamingWork.accepts`, `Driver.NoOverRefusal.body_admitted`). So is one that
+refuses for a budget the program does not exceed: with LCB's block check lowered to 12 while
+still reporting the limit 64, `Backend.LCBLimits.validateSource_limit` no longer checks (by hand, in
+a scratch copy of the pinned package).
+
+Four more such changes, made by hand one at a time in a scratch copy of commit `1532dd3c0` on
+`x86_64-linux`. `lake build Concrete.Driver.NoOverRefusal` passes on the unchanged copy and fails under
+each. They are not mutants of the runner, and no row was run under them:
+
+| change | the build fails in |
+|---|---|
+| the renaming check refuses a residual addition when more than two bindings are live (`checkResidual`) | `passes_checkResidual` (`Concrete/Memory/SSARenamingComplete/Segment.lean`) |
+| the matching refuses a function with more than two additions (`matchFunctionAdds`) | `passes_matchFunctionAdds` (`Concrete/Memory/SSARenamingComplete/Adds.lean`) |
+| LCB's body admission refuses a block with more than two phis, other than for a limit (`validateSourceWithWork`) | `LCBComplete.validateSource_body` (`Concrete/Backend/LCBComplete/Admit.lean`), and `LCBLimits.validateSource_limit`, whose proof follows the function's text |
+| the emitter reverses each block's phis (`emitBlock`, `emitBlockFast`) | the older lemma `emitBlock_ok_inv` (`Concrete/Backend/ValidateEmit.lean`), before the completeness proof is reached |
+
 ## Coverage of the accepted language
 
-The theorems say nothing about which programs are accepted, and LLVM's code generation, the
-runtime and the published files are outside them, so for those the rows are the only check.
+By `Driver.NoOverRefusal.accepted_or_stopped`, the production run accepts every slice-0 program no rule
+forbids unless it stops at a named budget. LLVM's code generation, the runtime and the published files are
+outside the theorems, so for those the rows are the only check.
 `row_coverage.lean` runs every accepted `con:` row through `Driver.uncheckedCore` (the registered
 unchecked route's lexer, parser, elaborator, eligibility and typing), decodes the slice-0 program
 and matches it against 36 shapes of the accepted language. It refuses (exit 1):
@@ -1226,7 +1258,7 @@ value for the literal 177 alone, which no row uses, so it still survives, as a c
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | the frame check of the published x86-64 assembly (round 12, a test on the assembly text) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Only the replay control sees the comparison go: the published bytes do not change. | P4, P5, C2 | C2 shows the comparison is live; the replay control fails when it is gone (round 12, a test) | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). `Trace.inventory_lines` proves that the inventory lists every file of the run that SHA-256 accepts with its digest (it stops P2), not that it lists nothing else. | P2, P6 | for P2 the theorem; for P6 the replay control (round 12, a test); also two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
-| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none on this branch. | F5, L2, S1, S2, R2, R3 | no theorem in the theorem build: the producer's own validator refuses the program (for R3, the work budget does), the fixtures fail, and for all but R2 the rows fail too | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`DefaultBudgetIsDecided`). |
+| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5), the validators (`checkHandoff_iff`) and, on slice 0, the production run `Driver.run`, not the native steps of `concrete build` after it (`Driver.NoOverRefusal.accepted_or_stopped`: a program no rule forbids is accepted or stops at a named budget). | F5, L2, S1, S2, R2, R3 | at round 13's commit, no theorem: the producer's own validator refuses the program (for R3, the work budget does), the fixtures fail, and for all but R2 the rows fail too. R-0759's theorems, merged after that measurement, stop all six in the theorem build ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause, `Driver.NoOverRefusal.accepted_or_stopped` and `no_internal_failure`, and its decided budget rule, `Driver.defaultBudgetIsDecided`; all proved since). |
 | 7 | Closed in round 13. Through round 9 `tests.sh rows` built the `Concrete.Certificate` fixtures first, so a fixture failure hid the rows; since #340 (round 10) it builds only LCB's command line and the emitter's import closure. Measured in round 13: with fixtures failing under all six mutants, the rows run and end with a verdict. | F5, L2, S1, S2, R2, R3 | fixtures and, for all but R2, the rows | - |
 
 V4 and E2 change nothing a slice-0 build produces; the argument is in
@@ -1236,23 +1268,23 @@ triggers; its control makes it trigger.
 ## Missing theorems for the mutants no theorem stops
 
 Each mutant stopped only by tests, fixtures or the seal would be stopped by one of
-the statements below. All but the image checker's are in
-[`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean), each as a
-`def … : Prop` giving the exact statement. The file proves none of them for the compiler except
-`DefaultBudgetIsDecided` (`defaultBudgetIsDecided`, which holds today but lies in no theorem
-target); its one other theorem, `budgetCut_not_decided`, is a control. The image checker's is
+the statements below. The first two rows' have since been proved in a theorem target. P2's is in
+[`WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean) as a
+`def … : Prop` giving the exact statement, not proved. That file also holds `budgetCut_not_decided`, the
+control of R3's theorem, the first row's statement for the sources `concrete build` loads, as an
+instance of its theorem, and `cliRouteKey_inert`, which is about E2 and no missing theorem. The image checker's is
 an obligation in text, handed to the image-checker stream (round 6).
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
-| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4) | [R-0759](../../ROADMAP.md#r-0759) |
-| R3 | `DefaultBudgetIsDecided`: `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks`, with `decidedSSAWorkTicks = 64000000` written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. It holds today (`defaultBudgetIsDecided`, proved in the gaps file) and is false for R3's function (`budgetCut_not_decided`), but no theorem target states it, so R3 passes the theorem build | [R-0759](../../ROADMAP.md#r-0759) |
+| F5, L2, S1, S2, R2 | none now: `Driver.NoOverRefusal.no_internal_failure` states that no production run on a slice-0 source, on any profile and route, fails with a failure the CLI reports as `INTERNAL` (exit 4). The theorems it rests on stop these five mutants ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
+| R3 | none now: `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`, in the trust report) states `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD Manifest.ssaWorkTicksDefault`, where the specification's `ssaWorkTicksDefault = 64000000` is written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. The statement is false for R3's function (`budgetCut_not_decided`). The theorem stops the mutant ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
 | N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) (V1, V2 and V6, on LLVM, in slice 1) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan`. P2 is now stopped by the weaker `Trace.inventory_lines` (every file's line is listed); the equation is still not a theorem | 7d.4 |
 
 ## Obligation handed to the image-checker stream (R-0754)
 
-Rounds 4 and 5 stated the image checker's soundness in `wrong_compiler_gaps.lean`
+Rounds 4 and 5 stated the image checker's soundness in `WrongCompilerGaps.lean`
 (`ImageCheckerSound`). The round-5 review rejected it twice over: its producer clause checked only
 `w.program = p`, which one payload relabelled four times satisfies, and nothing in it connected a
 witness's Core and bytes to the registered backend and route; and its readiness came from one

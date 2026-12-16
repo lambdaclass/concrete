@@ -94,9 +94,9 @@ private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
     let sourceGraph := sourceRow.2.2
     have sourceFound : AList.lookup residualInput.functions mainFn =
         some (sourceRow.2.1, sourceGraph) := by rfl
-    let target ← requireSome ⟨``SegmentRenames, 1⟩ site (← meteredLookup site mainFn output.functions)
+    let target ← requireSome ⟨``SegmentRenames, 1, by decide⟩ site (← meteredLookup site mainFn output.functions)
     let blocks ← BlockIndex.build site target.val.2.blocks
-    let unique ← checkDistinctIndexed ⟨``SegmentRenames, 1⟩ site (target.val.2.blocks.toList.map Block.id)
+    let unique ← checkDistinctIndexed ⟨``SegmentRenames, 1, by decide⟩ site (target.val.2.blocks.toList.map Block.id)
     let witness := producerWitness residualInput mainFn
     let witnessIndex ← KeyIndex.build site witness.entries
     let supported ← checkSegmentSupport residualInput site

@@ -8,7 +8,7 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private abbrev Lang (slice : Slice) := EarlyLowering slice
+abbrev Lang (slice : Slice) := EarlyLowering slice
 
 /-- Finite local bindings. Only the first binding of a root is visible. -/
 structure CheckEnv (slice : Slice) where
@@ -201,13 +201,13 @@ instance {ty : EarlyTy} : DecidableEq (SSARead EarlyTy (Lang slice).literal ty) 
     else isFalse (fun eq => by cases eq; exact h rfl)
   | .value _, .literal _ | .literal _, .value _ => isFalse (by intro eq; cases eq)
 
-private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv slice) :
+def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv slice) :
     (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | key :: rest => do
     let lhs ← meteredLookup site key left.bindings
     let rhs ← meteredLookup site key right.bindings
-    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site lhs.val rhs.val
+    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1, by decide⟩ site lhs.val rhs.val
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail

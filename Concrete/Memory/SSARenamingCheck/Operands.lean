@@ -8,8 +8,8 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private abbrev Read (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal
-private abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
+abbrev Read (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal
+abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
 
 /-- Resolve the function-scoped tables once. Every operand site in the
 function shares the same rows and their lookup equations. -/
@@ -48,19 +48,19 @@ def checkPlace (memory : EarlyMem slice profile) (site : Occurrence)
   tick site
   let root ← rootTypeMetered memory site tables place.logical.root
   match typed : root.val with
-  | none => reject ⟨``Memory.rootType, 1⟩ site
+  | none => reject ⟨``Memory.rootType, 1, by decide⟩ site
   | some rootTy =>
     let declared : EarlyTy := rootTy
     let storage ← classAtMetered memory site tables place.logical.root
-    let classified ← require ⟨``Memory.classAt, 1⟩ site (storage.val = some place.storage)
+    let classified ← require ⟨``Memory.classAt, 1, by decide⟩ site (storage.val = some place.storage)
     let whole : PLift (place.logical.path = [] → declared = ty) ←
       if h : place.logical.path.isEmpty then do
-        let same ← requireEq ⟨``PlaceChecked, 1⟩ site declared ty
+        let same ← requireEq ⟨``PlaceChecked, 1, by decide⟩ site declared ty
         pure ⟨fun _ => same.down⟩
       else pure ⟨fun empty => (h (List.isEmpty_iff.mpr empty)).elim⟩
     let virtual : PLift (place.storage = .virtual → place.logical.path = []) ←
       if h : place.storage = .virtual then do
-        let empty ← requireEmpty ⟨``PlaceChecked, 1⟩ site place.logical.path
+        let empty ← requireEmpty ⟨``PlaceChecked, 1, by decide⟩ site place.logical.path
         pure ⟨fun _ => empty.down⟩
       else pure ⟨fun same => (h same).elim⟩
     return ⟨⟨rootTy, root.property.symm.trans typed, storage.property.symm.trans classified.down, whole.down, virtual.down⟩⟩
@@ -77,13 +77,13 @@ def checkLoad (site : Occurrence) (operandSite : CFGSite) (mode : ReadMode) {ty 
   tick site
   match fetched : body with
   | .synthetic actualSite (.load (ty := actualTy) actualMode reg actualPlace) :: tail =>
-    let h ← requireEq ⟨``ReadRenames, 1⟩ site actualTy ty
+    let h ← requireEq ⟨``ReadRenames, 1, by decide⟩ site actualTy ty
     have h := h.down
     let actualPlace := h ▸ actualPlace
     let reg := h ▸ reg
-    let sourced ← requireEq ⟨``ReadRenames, 1⟩ site actualSite operandSite
-    let sameMode ← require ⟨``ReadRenames, 1⟩ site (actualMode = mode)
-    let samePlace ← requireEq ⟨``ReadRenames, 1⟩ site actualPlace place
+    let sourced ← requireEq ⟨``ReadRenames, 1, by decide⟩ site actualSite operandSite
+    let sameMode ← require ⟨``ReadRenames, 1, by decide⟩ site (actualMode = mode)
+    let samePlace ← requireEq ⟨``ReadRenames, 1, by decide⟩ site actualPlace place
     return ⟨(reg, tail), by
       subst actualTy
       have hs := sourced.down
@@ -92,7 +92,7 @@ def checkLoad (site : Occurrence) (operandSite : CFGSite) (mode : ReadMode) {ty 
       subst actualSite
       subst actualMode
       exact fetched.trans (congrArg (fun p => .synthetic operandSite (.load mode reg p) :: tail) hp)⟩
-  | _ => reject ⟨``ReadRenames, 1⟩ site
+  | _ => reject ⟨``ReadRenames, 1, by decide⟩ site
 
 structure CheckedRead (memory : EarlyMem slice profile) (site : Occurrence) (operandSite : CFGSite)
     (env : CheckEnv slice) {ty : EarlyTy} (read : SourceRead slice ty) (body : Body slice) where
@@ -104,7 +104,7 @@ structure CheckedRead (memory : EarlyMem slice profile) (site : Occurrence) (ope
   static : ReadChecked memory site.fn read
   renamed : ReadRenames (language := sliceLanguage slice) operandSite env.rho read loads value envAfter.rho
 
-private def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
+def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (operandSite : CFGSite)
     (env : CheckEnv slice) {ty : EarlyTy} (place : MemoryPlace EarlyTy ty)
     (mode : ReadMode) (body : Body slice) :
@@ -124,7 +124,7 @@ private def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
     tick site
     let read ← env.lookupTypedMetered site place.logical.root ty
     match found : read.val with
-    | none => reject ⟨``ReadRenames, 1⟩ site
+    | none => reject ⟨``ReadRenames, 1, by decide⟩ site
     | some value =>
       let after ← env.eraseWhenMetered site place.logical.root (decide (mode ≠ .copy))
       return ⟨value, after.val, [], body, rfl, by cases mode <;> exact checked.down, by
@@ -227,7 +227,7 @@ def checkDest (memory : EarlyMem slice profile) (site : Occurrence)
   match dst, dest with
   | ⟨logical, .materialized⟩, .place place => do
     let checked ← checkPlace memory site tables ⟨logical, .materialized⟩
-    let same ← requireEq ⟨``DestRenames, 1⟩ site logical place
+    let same ← requireEq ⟨``DestRenames, 1, by decide⟩ site logical place
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .reg reg => do
     let checked ← checkPlace memory site tables (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
@@ -238,6 +238,9 @@ def checkDest (memory : EarlyMem slice profile) (site : Occurrence)
       cases empty
       rw [after.property, CheckEnv.rho_insert]
       exact .virtual⟩
-  | _, _ => reject ⟨``DestRenames, 1⟩ site
+  | _, _ => reject ⟨``DestRenames, 1, by decide⟩ site
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckedRead.mk.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

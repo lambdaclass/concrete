@@ -7,6 +7,7 @@ build, 1 by the seal (the theorem build fails too), 16 by tests (3 of them by th
 - Seven had no verdict in round 12. V2 (a wrong trap word in the LLVM output) is stopped by five registered rows and
   the dual-route harness. No theorem stops V2, V1 or V6: checking LLVM images is slice 1 work. The other six (F5,
   L2, S1, S2, R2, R3) make the compiler refuse valid programs and are stopped by fixtures, all but R2 by rows too.
+  That measurement predates R-0759's theorems, with which the theorem build stops those six.
 - ISS-0195 is fixed: when the compiler refuses a program that a control of `tests.sh` needs, the control fails and
   names the program and the refusal. Before, some controls ended as a tool failure and the gate gave no verdict.
 - The runner observes every witness row even when the compiler refuses an earlier one, and `--resume` reads

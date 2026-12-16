@@ -229,9 +229,11 @@ open ConcreteSpec.Project ConcreteSpec.Project.Manifest
 instance : Canonical ByteSpan :=
   ofEquiv (β := Nat × Nat) (fun (s, e) => ⟨s, e⟩) (fun s => (s.start, s.stop)) (fun _ => rfl)
 instance : Canonical Manifest.Error :=
-  ofEquiv (β := ByteSpan ⊕ ByteSpan ⊕ (List String × ByteSpan))
-    (fun | .inl s => .malformed s | .inr (.inl s) => .depth s | .inr (.inr (p, s)) => .redefined p s)
-    (fun | .malformed s => .inl s | .depth s => .inr (.inl s) | .redefined p s => .inr (.inr (p, s)))
+  ofEquiv (β := ByteSpan ⊕ ByteSpan ⊕ ByteSpan ⊕ (List String × ByteSpan))
+    (fun | .inl s => .malformed s | .inr (.inl s) => .badValue s | .inr (.inr (.inl s)) => .depth s
+         | .inr (.inr (.inr (p, s))) => .redefined p s)
+    (fun | .malformed s => .inl s | .badValue s => .inr (.inl s) | .depth s => .inr (.inr (.inl s))
+         | .redefined p s => .inr (.inr (.inr (p, s))))
     (fun e => by cases e <;> rfl)
 instance : Canonical Item :=
   ofEquiv (β := List String ⊕ List String ⊕ List String)

@@ -11,6 +11,26 @@ structure CheckFailure where
   rule : RuleId
   site : Occurrence
 
+/-- The rule a check stops with when its work budget runs out. -/
+abbrev workRule : RuleId := ⟨``Validation.Checker.tick, 1⟩
+
+/-- A rule a check may refuse under: any but the work rule, so a check that reports the work rule ran
+out of budget. -/
+structure CheckRule where
+  name : Lean.Name
+  rev : Nat
+  notWork : (⟨name, rev⟩ : RuleId) ≠ workRule
+
+/-- The rule identifier it reports. -/
+def CheckRule.id (rule : CheckRule) : RuleId := ⟨rule.name, rule.rev⟩
+
+/-- `step` needs `units` of work and then gives `out`, leaving the rest of the budget; on any smaller
+budget it stops with the work rule, which `out` itself never reports. -/
+def Meters (step : Nat → Except CheckFailure (α × Nat)) (units : Nat) (out : Except CheckFailure α) : Prop :=
+  (∀ budget, units ≤ budget → step budget = out.map (·, budget - units)) ∧
+  (∀ budget, budget < units → ∃ site, step budget = .error ⟨workRule, site⟩) ∧
+  ∀ failure, out = .error failure → failure.rule ≠ workRule
+
 /-- The SSA checker's monad: a computation from the remaining work budget. The constructor and
 the state-passing field are private to this module, so the types prevent code elsewhere from
 building a `CheckM` from a function (which would refund, refill or forge the budget), from
@@ -24,13 +44,15 @@ the constructor, the field and the raw projection anywhere outside this module, 
 (a check whose units and value a `Spends` proof pins, also returning the units it spent; it passes
 on the budget the check left). There is no
 `MonadStateOf`, `MonadExceptOf` (so no `tryCatch`, `orElse` or `tryFinally`), `MonadControl` or
-transparent state-passing view. The private field `spends` makes the budget monotone: a check
-that succeeds never returns more budget than it received (`CheckM.run_le`), so the work a run
-spends is the difference of its budgets. -/
+transparent state-passing view. The private field `metered` fixes how a check depends on its budget:
+it needs some number of units, stops with the work rule at every smaller budget, and from there on
+gives one result whatever the budget, never a refusal under the work rule (`CheckM.needs`). In particular a check that succeeds never
+returns more budget than it received (`CheckM.run_le`), so the work a run spends is the difference
+of its budgets. -/
 structure CheckM (α : Type) where
   private mk ::
   private step : Nat → Except CheckFailure (α × Nat)
-  private spends : ∀ budget value remaining, step budget = .ok (value, remaining) → remaining ≤ budget
+  private metered : ∃ units out, Meters step units out
 
 namespace CheckM
 
@@ -40,22 +62,73 @@ def run (check : CheckM α) (budget : Nat) : Except CheckFailure (α × Nat) :=
 
 /-- A successful run returns at most the budget it received. -/
 theorem run_le {check : CheckM α} {budget : Nat} {value : α} {remaining : Nat}
-    (ran : check.run budget = .ok (value, remaining)) : remaining ≤ budget :=
-  check.spends budget value remaining ran
+    (ran : check.run budget = .ok (value, remaining)) : remaining ≤ budget := by
+  obtain ⟨units, out, enough, short, -⟩ := check.metered
+  change check.step budget = _ at ran
+  by_cases paid : units ≤ budget
+  · rw [enough budget paid] at ran
+    cases out with
+    | error => cases ran
+    | ok => cases ran; exact Nat.sub_le _ _
+  · obtain ⟨_, stopped⟩ := short budget (Nat.lt_of_not_le paid)
+    rw [stopped] at ran; cases ran
+
+/-- Every check needs a definite amount of work, and its result from there on does not depend on the
+budget. -/
+theorem needs (check : CheckM α) : ∃ units out, Meters check.run units out := check.metered
+
+/-- The work a check needs and the result it then gives are unique. -/
+theorem _root_.Concrete.Memory.SSARenamingCheck.Meters.unique {step : Nat → Except CheckFailure (α × Nat)}
+    {units units' : Nat} {out out' : Except CheckFailure α}
+    (first : Meters step units out) (second : Meters step units' out') : units = units' ∧ out = out' := by
+  have least : ∀ {units units' out out'}, Meters step units out → Meters step units' out' → units ≤ units' := by
+    intro units units' out out' first second
+    refine Nat.le_of_not_lt fun under => ?_
+    obtain ⟨site, stopped⟩ := first.2.1 _ under
+    have ran := (second.1 units' (Nat.le_refl _)).symm.trans stopped
+    cases out' with
+    | ok => cases ran
+    | error failure => cases ran; exact second.2.2 _ rfl rfl
+  obtain rfl := Nat.le_antisymm (least first second) (least second first)
+  have same := (first.1 units (Nat.le_refl _)).symm.trans (second.1 units (Nat.le_refl _))
+  refine ⟨rfl, ?_⟩
+  cases out <;> cases out' <;> cases same <;> rfl
+
+private theorem Meters.sequence {first : Nat → Except CheckFailure (α × Nat)}
+    {next : α → Nat → Except CheckFailure (β × Nat)} (head : ∃ units out, Meters first units out)
+    (tail : ∀ a, ∃ units out, Meters (next a) units out) :
+    ∃ units out, Meters (fun budget => match first budget with
+      | .ok (a, rest) => next a rest
+      | .error failure => .error failure) units out := by
+  obtain ⟨units, out, enough, short, refused⟩ := head
+  cases out with
+  | error failure =>
+    refine ⟨units, .error failure, fun budget paid => ?_, fun budget under => ?_,
+      fun _ same => refused _ (by cases same; rfl)⟩
+    · dsimp only; rw [enough budget paid]; rfl
+    · obtain ⟨site, stopped⟩ := short budget under
+      exact ⟨site, by dsimp only; rw [stopped]⟩
+  | ok a =>
+    obtain ⟨more, out, enough', short', refused'⟩ := tail a
+    refine ⟨units + more, out, fun budget paid => ?_, fun budget under => ?_, refused'⟩
+    · dsimp only
+      rw [enough budget (by omega)]
+      exact (enough' _ (by omega)).trans (by rw [Nat.sub_sub])
+    · by_cases paid : units ≤ budget
+      · dsimp only
+        rw [enough budget paid]
+        exact short' _ (by omega)
+      · obtain ⟨site, stopped⟩ := short budget (Nat.lt_of_not_le paid)
+        exact ⟨site, by dsimp only; rw [stopped]⟩
 
 protected def pure (a : α) : CheckM α :=
-  ⟨fun remaining => .ok (a, remaining), fun _ _ _ ran => by cases ran; exact Nat.le_refl _⟩
+  ⟨fun remaining => .ok (a, remaining), ⟨0, .ok a, fun _ _ => rfl, nofun, nofun⟩⟩
 
 protected def bind (first : CheckM α) (next : α → CheckM β) : CheckM β :=
   ⟨fun remaining =>
     match first.step remaining with
     | .ok (a, rest) => (next a).step rest
-    | .error failure => .error failure, fun budget value remaining ran => by
-    split at ran
-    · rename_i a rest firstRan
-      exact Nat.le_trans ((next a).spends rest value remaining ran)
-        (first.spends budget a rest firstRan)
-    · cases ran⟩
+    | .error failure => .error failure, Meters.sequence first.metered fun a => (next a).metered⟩
 
 instance instMonad : Monad CheckM where
   pure := CheckM.pure
@@ -90,38 +163,35 @@ instance : LawfulMonad CheckM := LawfulMonad.mk'
 end CheckM
 
 @[inline] def tick (site : Occurrence) : CheckM Unit :=
-  ⟨Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩, fun budget _ remaining ran => by
-    cases budget with
-    | zero => cases ran
-    | succ budget =>
-      cases (rfl : Validation.Checker.tick (⟨⟨``Validation.Checker.tick, 1⟩, site⟩ : CheckFailure)
-        (budget + 1) = .ok ((), budget)).symm.trans ran
-      exact Nat.le_succ _⟩
+  ⟨Validation.Checker.tick ⟨workRule, site⟩,
+    1, .ok (), fun budget paid => by cases budget with | zero => cases paid | succ => rfl,
+    fun budget under => ⟨site, by cases Nat.lt_one_iff.mp under; rfl⟩, nofun⟩
 
-def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  ⟨fun _ => .error ⟨rule, site⟩, fun _ _ _ ran => by cases ran⟩
+def reject {α : Type} (rule : CheckRule) (site : Occurrence) : CheckM α :=
+  ⟨fun _ => .error ⟨rule.id, site⟩, 0, .error ⟨rule.id, site⟩, fun _ _ => rfl, nofun,
+    fun _ same => by cases same; exact rule.notWork⟩
 
 /-- A tick in terms of the shared checker step. It is not `@[simp]`: as a rewrite it would preempt
 `run_tick_zero` and `run_tick_succ`, which state the result for a literal budget without the
 private helper `Validation.Checker.runRemaining`. -/
 theorem CheckM.run_tick (site : Occurrence) (budget : Nat) :
-    (tick site).run budget = Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ budget :=
+    (tick site).run budget = Validation.Checker.tick ⟨workRule, site⟩ budget :=
   rfl
 
 /-- An empty budget refuses a tick with the tick rule at its site. -/
 @[simp] theorem CheckM.run_tick_zero (site : Occurrence) :
-    (tick site).run 0 = .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ := rfl
+    (tick site).run 0 = .error ⟨workRule, site⟩ := rfl
 
 /-- A tick spends exactly one unit of a positive budget. -/
 @[simp] theorem CheckM.run_tick_succ (site : Occurrence) (budget : Nat) :
     (tick site).run (budget + 1) = .ok ((), budget) := rfl
 
-@[simp] theorem CheckM.run_reject (rule : RuleId) (site : Occurrence) (budget : Nat) :
-    (reject rule site : CheckM α).run budget = .error ⟨rule, site⟩ := rfl
+@[simp] theorem CheckM.run_reject (rule : CheckRule) (site : Occurrence) (budget : Nat) :
+    (reject rule site : CheckM α).run budget = .error ⟨rule.id, site⟩ := rfl
 
 /-- Test a decidable obligation after spending its budget unit. The evidence
 is erased at runtime and is available directly to callers' soundness proofs. -/
-def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
+def require (rule : CheckRule) (site : Occurrence) (p : Prop) [Decidable p] :
     CheckM (PLift p) := do
   tick site
   if h : p then pure ⟨h⟩ else reject rule site
@@ -152,16 +222,14 @@ class EqualityWork (α : Type) where
 @[inline] def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
   ⟨fun remaining =>
     if count ≤ remaining then .ok ((), remaining - count)
-    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩, fun budget _ remaining ran => by
-    split at ran
-    · cases ran
-      exact Nat.sub_le budget count
-    · cases ran⟩
+    else .error ⟨workRule, site⟩,
+    count, .ok (), fun _ paid => ite_eq_left paid,
+    fun _ under => ⟨site, ite_eq_right (Nat.not_le_of_lt under)⟩, nofun⟩
 
 theorem CheckM.run_chargeCount (site : Occurrence) (count budget : Nat) :
     (chargeCount site count).run budget =
       if count ≤ budget then .ok ((), budget - count)
-      else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ := rfl
+      else .error ⟨workRule, site⟩ := rfl
 
 def meteredNameChars (site : Occurrence) (name : ConcreteSpec.Name) :
     CheckM { chars // chars = name.text.toList } := do
@@ -301,7 +369,7 @@ def meteredBEq [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α]
   | .isTrue same => return ⟨true, by simp [same]⟩
   | .isFalse different => return ⟨false, by simp [beq_eq_false_iff_ne, different]⟩
 
-def requireEq [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence)
+def requireEq [DecidableEq α] [EqualityWork α] (rule : CheckRule) (site : Occurrence)
     (a b : α) : CheckM (PLift (a = b)) := do
   match ← meteredEq site a b with
   | .isTrue same => return ⟨same⟩
@@ -312,7 +380,7 @@ def eachRow (site : Occurrence) (visit : α → CheckM Unit) (rows : List α) : 
     tick site
     visit row
 
-def requireEmpty (rule : RuleId) (site : Occurrence) (rows : List α) :
+def requireEmpty (rule : CheckRule) (site : Occurrence) (rows : List α) :
     CheckM (PLift (rows = [])) := do
   let empty ← require rule site rows.isEmpty
   return ⟨List.isEmpty_iff.mp empty.down⟩
@@ -363,7 +431,7 @@ def meteredErase {κ : Type} [DecidableEq κ] [EqualityWork κ] (site : Occurren
     | .isTrue h => return ⟨tail.val, by simp [AList.erase, h, tail.property]⟩
     | .isFalse h => return ⟨(candidate, value) :: tail.val, by simp [AList.erase, h, tail.property]⟩
 
-private def findArrayFrom (site : Occurrence) (accepts : α → Bool)
+def findArrayFrom (site : Occurrence) (accepts : α → Bool)
     (test : (a : α) → CheckM { ok // ok = accepts a }) (rows : Array α) (index : Nat) :
     CheckM { result : Option α // result = (rows.toList.drop index).find? accepts } := do
   if h : index < rows.size then
@@ -403,7 +471,7 @@ def meteredArrayRows (site : Occurrence) (rows : Array α) :
   let result ← arrayRowsFrom site rows 0
   return ⟨result.val, by simpa only [List.drop_zero] using result.property⟩
 
-def requireSome (rule : RuleId) (site : Occurrence) {expected : Option α}
+def requireSome (rule : CheckRule) (site : Occurrence) {expected : Option α}
     (observed : { result : Option α // result = expected }) :
     CheckM { result : α // expected = some result } := do
   tick site
@@ -412,7 +480,7 @@ def requireSome (rule : RuleId) (site : Occurrence) {expected : Option α}
   | some value => return ⟨value, observed.property.symm.trans found⟩
 
 /-- Check each pair of keys at most once. -/
-def checkDistinctSmall {α : Type} [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence) :
+def checkDistinctSmall {α : Type} [DecidableEq α] [EqualityWork α] (rule : CheckRule) (site : Occurrence) :
     (keys : List α) → CheckM (PLift keys.Nodup)
   | [] => pure ⟨List.nodup_nil⟩
   | key :: keys => do
@@ -427,7 +495,7 @@ def checkDistinctSmall {α : Type} [DecidableEq α] [EqualityWork α] (rule : Ru
 pair as a structural recursion would, in the same order, but its recursive call is a tail call, so
 the compiled loop runs in constant stack however long the lists are (audit 2026-12-11 B6). `same`
 carries the proof: equal remainders give equal originals. -/
-private def listEqualLoop (rule : RuleId) (site : Occurrence)
+private def listEqualLoop (rule : CheckRule) (site : Occurrence)
     (compare : (a b : α) → CheckM (PLift (a = b))) {left right : List α} :
     (as bs : List α) → (as = bs → left = right) → Nat →
       Except CheckFailure (PLift (left = right) × Nat)
@@ -440,40 +508,83 @@ private def listEqualLoop (rule : RuleId) (site : Occurrence)
       | .error failure => .error failure
       | .ok (head, rest) =>
         listEqualLoop rule site compare as bs (fun tail => same (by rw [head.down, tail])) rest
-  | _, _, _, _ => .error ⟨rule, site⟩
+  | _, _, _, _ => .error ⟨rule.id, site⟩
 
-private theorem listEqualLoop_le (rule : RuleId) (site : Occurrence)
+private theorem listEqualLoop_metered (rule : CheckRule) (site : Occurrence)
     (compare : (a b : α) → CheckM (PLift (a = b))) {left right : List α} :
-    ∀ (as bs : List α) (same : as = bs → left = right) (budget : Nat) value remaining,
-      listEqualLoop rule site compare as bs same budget = .ok (value, remaining) →
-        remaining ≤ budget
-  | [], [], _, _, _, _, ran => by
-    simp only [listEqualLoop, Except.ok.injEq, Prod.mk.injEq] at ran
-    exact Nat.le_of_eq ran.2.symm
-  | [], _ :: _, _, _, _, _, ran => by simp [listEqualLoop] at ran
-  | _ :: _, [], _, _, _, _, ran => by simp [listEqualLoop] at ran
-  | a :: as, b :: bs, same, budget, value, remaining, ran => by
-    unfold listEqualLoop at ran
-    split at ran
-    · cases ran
-    · rename_i afterTick ticked
-      split at ran
-      · cases ran
-      · rename_i head rest compared
-        exact Nat.le_trans (listEqualLoop_le rule site compare as bs _ rest value remaining ran)
-          (Nat.le_trans ((compare a b).spends afterTick head rest compared)
-            ((tick site).spends budget () afterTick ticked))
+    ∀ (as bs : List α) (same : as = bs → left = right),
+      ∃ units out, Meters (listEqualLoop rule site compare as bs same) units out
+  | [], [], same => ⟨0, .ok ⟨same rfl⟩, fun _ _ => by simp [listEqualLoop, Except.map], nofun, nofun⟩
+  | [], _ :: _, _ | _ :: _, [], _ =>
+    ⟨0, .error ⟨rule.id, site⟩, fun _ _ => by simp [listEqualLoop, Except.map], nofun,
+      fun _ same => by cases same; exact rule.notWork⟩
+  | a :: as, b :: bs, same => by
+    have steps := CheckM.Meters.sequence (tick site).metered fun _ =>
+      CheckM.Meters.sequence (compare a b).metered fun head =>
+        listEqualLoop_metered rule site compare as bs fun tail => same (by rw [head.down, tail])
+    obtain ⟨units, out, metered⟩ := steps
+    refine ⟨units, out,
+      (funext fun budget => ?_ : listEqualLoop rule site compare (a :: as) (b :: bs) same = _).symm ▸ metered⟩
+    conv => lhs; unfold listEqualLoop
+    cases (tick site).step budget with
+    | error => rfl
+    | ok ticked =>
+      dsimp only
+      cases (compare a b).step ticked.2 <;> rfl
 
 /-- Compare two lists pair by pair: one tick per pair, then `compare`; a length mismatch refuses
 with `rule`. Constant stack (`listEqualLoop`). -/
-def requireListEqual (rule : RuleId) (site : Occurrence)
+def requireListEqual (rule : CheckRule) (site : Occurrence)
     (compare : (a b : α) → CheckM (PLift (a = b))) (left right : List α) :
     CheckM (PLift (left = right)) :=
   ⟨listEqualLoop rule site compare left right id,
-    listEqualLoop_le rule site compare left right id⟩
+    listEqualLoop_metered rule site compare left right id⟩
+
+private theorem listEqualLoop_same (rule : CheckRule) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) {left right left' right' : List α} :
+    ∀ (as bs : List α) (same : as = bs → left = right) (same' : as = bs → left' = right')
+      (imp : left' = right' → left = right) (budget : Nat),
+      listEqualLoop rule site compare as bs same budget =
+        (listEqualLoop rule site compare as bs same' budget).map fun out => (⟨imp out.1.down⟩, out.2)
+  | [], [], _, _, _, _ => by simp [listEqualLoop, Except.map]
+  | [], _ :: _, _, _, _, _ | _ :: _, [], _, _, _, _ => by simp [listEqualLoop, Except.map]
+  | a :: as, b :: bs, same, same', imp, budget => by
+    rw [listEqualLoop, listEqualLoop]
+    cases (tick site).step budget with
+    | error => rfl
+    | ok ticked =>
+      dsimp only
+      cases (compare a b).step ticked.2 with
+      | error => rfl
+      | ok head => exact listEqualLoop_same rule site compare as bs _ _ imp _
+
+/-- `requireListEqual` as the structural recursion it runs. -/
+theorem requireListEqual_cons (rule : CheckRule) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) (a b : α) (as bs : List α) :
+    requireListEqual rule site compare (a :: as) (b :: bs) = (do
+      tick site
+      let head ← compare a b
+      let tail ← requireListEqual rule site compare as bs
+      return ⟨by rw [head.down, tail.down]⟩) := by
+  refine CheckM.ext fun budget => ?_
+  change listEqualLoop rule site compare (a :: as) (b :: bs) id budget = _
+  rw [listEqualLoop]
+  simp only [CheckM.run_bind]
+  simp only [CheckM.run]
+  cases (tick site).step budget with
+  | error => rfl
+  | ok ticked =>
+    dsimp only
+    cases (compare a b).step ticked.2 with
+    | error => rfl
+    | ok head =>
+      dsimp only
+      rw [listEqualLoop_same rule site compare as bs _ id (fun tail => by rw [head.1.down, tail])]
+      simp only [requireListEqual]
+      cases listEqualLoop rule site compare as bs id head.2 <;> rfl
 
 /-- Check the two columns of a transfer one element at a time. -/
-def requireColumnsEqual {α : Type} [DecidableEq α] [EqualityWork α] (elementRule lengthRule : RuleId) (site : Occurrence) :
+def requireColumnsEqual {α : Type} [DecidableEq α] [EqualityWork α] (elementRule lengthRule : CheckRule) (site : Occurrence) :
     (expected actual : List α) → CheckM (PLift (expected = actual))
   | [], [] => pure ⟨rfl⟩
   | x :: xs, y :: ys => do
@@ -603,7 +714,7 @@ def argsRows {Ty : Type} {F : Ty → Type} :
   | _, .nil => []
   | _, .cons head tail => ⟨_, head⟩ :: argsRows tail
 
-private def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
+def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
     (eligible : B → Bool) (compare : (row : B) → M { result : Bool // result = eligible row }) :
     (rows : List B) → M (Option { hit : B × List B //
       eligible hit.1 = true ∧ rows.Perm (hit.1 :: hit.2) })
@@ -617,7 +728,7 @@ private def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
       return tail.map fun ⟨(chosen, remaining), valid, perm⟩ =>
         ⟨(chosen, row :: remaining), valid, (perm.cons row).trans (.swap _ _ _)⟩
 
-private abbrev Matching {A B : Type} (eligible : A → B → Bool)
+abbrev Matching {A B : Type} (eligible : A → B → Bool)
     (sources : List A) (targets : List B) :=
   { pairs : List (A × B) // pairs.map Prod.fst = sources ∧
     targets.Perm (pairs.map Prod.snd) ∧ ∀ pair ∈ pairs, eligible pair.1 pair.2 = true }
@@ -656,7 +767,7 @@ def dropRows (site : Occurrence) (rows : List α) (count : Nat) :
   chargeCount site count
   return ⟨rows.drop count, rfl⟩
 
-def stripPrefix [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence) :
+def stripPrefix [DecidableEq α] [EqualityWork α] (rule : CheckRule) (site : Occurrence) :
     (wanted rows : List α) → CheckM { rest : List α // rows = wanted ++ rest }
   | [], rows => pure ⟨rows, rfl⟩
   | _ :: _, [] => reject rule site
@@ -780,14 +891,14 @@ def meteredFilterMapOption (site : Occurrence) (f : α → Option (Option β))
         simp only [List.filterMapM_cons, ← head.property, found, ← tail.property]
         cases entry <;> cases tail.val <;> rfl⟩
 
-def requireAbsent [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence)
+def requireAbsent [DecidableEq α] [EqualityWork α] (rule : CheckRule) (site : Occurrence)
     (key : α) (rows : List α) : CheckM (PLift (key ∉ rows)) := do
   let present ← meteredContains site rows key
   let absent ← require rule site (present.val = false)
   return ⟨fun member => Bool.noConfusion (absent.down.symm.trans
     (present.property.trans (List.contains_iff_mem.mpr member)))⟩
 
-private def meteredDedupLoop [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α] (site : Occurrence) :
+def meteredDedupLoop [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α] (site : Occurrence) :
     (rows seen : List α) → CheckM { result : List α //
       result = List.eraseDupsBy.loop (· == ·) rows seen }
   | [], seen => do
@@ -941,7 +1052,7 @@ use these equations to keep the reference's exact budget behaviour. -/
 def Spends (site : Occurrence) (check : CheckM α) (units : Nat) (value : α) : Prop :=
   ∀ remaining, check.run remaining =
     if units ≤ remaining then .ok (value, remaining - units)
-    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
+    else .error ⟨workRule, site⟩
 
 theorem Spends.eq {site : Occurrence} {check other : CheckM α} {units : Nat} {value : α}
     (spends : Spends site check units value) (same : Spends site other units value) :
@@ -1075,12 +1186,23 @@ def measured {check : CheckM α} {units : Nat} {value : α} (site : Occurrence)
           simp only [Prod.mk.injEq, true_and]
           omega
         · simp only [enough, ↓reduceIte, reduceCtorEq] at run⟩, rest)
-    | .error failure => .error failure, fun budget value remaining ran => by
-    split at ran
-    · next result rest same =>
-      cases ran
-      exact CheckM.run_le same
-    · cases ran⟩
+    | .error failure => .error failure,
+    by
+      refine ⟨units, .ok ⟨(value, units), rfl⟩, fun budget paid => ?_, fun budget under => ?_, nofun⟩
+      · have ran : check.run budget = .ok (value, budget - units) := by rw [spends budget, ite_eq_left paid]
+        dsimp only
+        split
+        · next result rest run =>
+          cases run.symm.trans ran
+          simp only [Except.map, Except.ok.injEq, Prod.mk.injEq, Subtype.mk.injEq, true_and, and_true]
+          omega
+        · next run => cases run.symm.trans ran
+      · have stopped := spends budget
+        rw [ite_eq_right (Nat.not_le_of_lt under)] at stopped
+        dsimp only
+        split
+        · next run => cases run.symm.trans stopped
+        · next run => cases run.symm.trans stopped; exact ⟨site, rfl⟩⟩
 
 theorem spends_measured {check : CheckM α} {units : Nat} {value : α} (site : Occurrence)
     (spends : Spends site check units value) :
@@ -1152,5 +1274,11 @@ theorem spends_meteredFoldl (site : Occurrence) (f : β → α → β)
     exact spends_bind (spends_tick site) (spends_bind (each a List.mem_cons_self init)
       (spends_bind (ih _ fun b member => each b (List.mem_cons_of_mem _ member)) (spends_pure_eq site _ _) rfl)
       rfl) (by simp only [List.map_cons, List.sum_cons]; omega)
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.findArrayFrom.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredContains.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckRule.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredBEq.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

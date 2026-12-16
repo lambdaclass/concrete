@@ -503,7 +503,7 @@ def mutants : List Mutant := [
   { id := "E2-cli-unchecked-route-key", stage := "evidence", intent := "concrete build selects its claim with the unchecked route key"
     patches := [⟨"Concrete/Driver/Build.lean", "    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩", "    ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩"⟩]
     witnesses := [chain, checkedOverflow]
-    expected := "nothing: it changes neither phase the CLI runs (wrong_compiler_gaps.lean, cliRouteKey_inert); checked_overflow would build and trap on the unchecked route" },
+    expected := "nothing: it changes neither phase the CLI runs (ConcreteChecks/WrongCompilerGaps.lean, cliRouteKey_inert); checked_overflow would build and trap on the unchecked route" },
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
   { id := "C1-planted-survivor", stage := "control", intent := "planted: the LLVM component decodes the literal 177 as 178"
@@ -656,7 +656,7 @@ of particular programs rather than prove a property of every program. The theore
 first for every mutant; when it passes, the mutant goes on to the default build, the rows and the
 witnesses even if the fixtures fail, so the verdict says whether anything beyond them stops it. -/
 def theoremTargets : String :=
-  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Chain.NativeLinks concrete"
+  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Driver.NoOverRefusal Concrete.Chain.NativeLinks concrete"
 
 def occurrences (text pattern : String) : Nat :=
   if pattern.isEmpty then 0 else (text.length - (text.replace pattern "").length) / pattern.length
@@ -3150,11 +3150,9 @@ def traceControl (base : FilePath) : IO (Option String) := do
 
 /-! ## Driver -/
 
-/-- The catalogue's two other files, which no gate runs: `--check` runs both, so a change to the
-definitions they read fails here instead of leaving them unusable. -/
+/-- The catalogue's file that no gate and no `lake build` runs: `--check` runs it, so a change to the
+definitions it reads fails here instead of leaving it unusable. -/
 def companions : List (String × String) := [
-  ("the missing theorems' statements elaborate",
-    "lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean && echo wrong_compiler_gaps.lean"),
   ("the coverage of the accepted language",
     "lake env lean --run scripts/checks/compiler/row_coverage.lean")]
 

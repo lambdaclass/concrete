@@ -509,22 +509,64 @@ exactly those tests (it does not run when the comparator is unexercised). The ar
 with the extension `arena.tsv`) has every checker's verdict, Q's judgement, time and peak RSS on
 every test.
 
-**State on x86_64 at `2e7d4b4`** (a local run, recorded under `40d24b1`, a commit of the same tree;
-CI's runs are the record of both architectures). It predates the axiom-policy verdict, the
-enforcement check and the timeout control's present form. The run fails on the comparator alone (PASS=50, FAIL=2): this host's AppArmor refuses bwrap's
-user-namespace setup, so every comparator run is an error, Q finds it unexercised (238
-incomplete) and it has no verdict on the roots; CI lifts that restriction. No checker gives a wrong
-verdict on the arena. Qualified, with their incomplete tests: `leanchecker` (none), lean4lean (nine
-perf tests, five accept and four reject, stopped at its default fuel), con-leche (ten declines and a
-time-out on `perf/proj-app-lazy-delta`), nanoda `7aa17cf` (four declines; it now refuses the six
-reject tests `998e0a8` accepted), kefir (none), nano-lean (none) and Tenet
-(`perf/magma-list-deep-n36`, exit 139 under the 16 GiB limit). Counted acceptances of the roots: 6
-of 8 (`leanchecker`, lean4lean, con-leche, nanoda, nano-lean, Tenet). kefir gives no verdict: it
-stops with `internal.allocation` (exit 3) after 6874 of 25683 declaration records under the 12 GiB
-limit. The controls that ran: X on `leanchecker`, lean4lean, con-leche, nanoda, nano-lean and Tenet,
-Y on con-leche, nano-lean and Tenet, A on con-leche, nanoda and nano-lean; each was refused, and
-the attribution check tried the 16 pairs they give. No control ran on kefir or the comparator,
-which did not accept the honest roots, so W, which only the comparator targets, was not run.
+**Results on the final roots, from CI on main.** Two final-roots runs, each successful on both
+architectures (PASS=62, FAIL=0 on each leg) on GitHub's hosted runners (4 CPUs, 15 GiB of memory as
+`free -g` reports it): run 49777469707 at `d4b7adde95b1918bed5916798097439190f15ba3`, and run
+49806536936 at `d9bbc55dbcbb784323af051886eb25521b3e0488`. Every number in the tables is from the records
+those runs uploaded (`final-roots.tsv`, `final-roots.arena.tsv`), which GitHub keeps for 90 days.
+Where a cell holds two values, the first is run 49777469707's and the second run 49806536936's.
+"Accept" is an acceptance that counts (COUNTED). The arena columns count the checker's 238 judged
+tests of 268; every checker gave at least one correct acceptance and one correct rejection, so all
+eight are qualified.
+
+On x86-64 (`ubuntu-24.04`):
+
+| Checker | Pinned version | Verdict on the roots | Time, s | Peak RSS, KiB | Arena: wrong | Arena: incomplete |
+| --- | --- | --- | --- | --- | --- | --- |
+| leanchecker | Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release) | accept | 208.65 / 205.06 | 2180596 / 2179156 | 0 | 0 |
+| lean4lean | digama0/lean4lean 396a638ba1c05439045caaefbb57d329840835bc | accept | 296.89 / 288.26 | 2161640 / 2161140 | 0 | 9 |
+| con-leche | leanprover/con-leche ae1f31983ecd085c6140d0f8d433f23ee7eab72b | accept | 76.82 / 74.99 | 1559268 / 1561204 | 0 | 11 |
+| nanoda | ammkrn/nanoda_lib 7aa17cf6d5aca6a298db935f5a317076db2d1e25 | accept | 22.41 / 22.51 | 1520988 / 1540824 | 0 | 4 |
+| kefir | DmitryKorolev/kefir 9f2ddbe16f394b36112cb49e52bdf50e9b95d824 | NO VERDICT: error (exit 3) (internal_error (internal.allocation) after 6874 of 25683 declarations) | 42.58 / 46.48 | 7221304 / 7221236 | 0 | 0 |
+| nano-lean | sdiehl/nano-lean cd5f470d6be6cd921842e9d119eaa60cf89604ae | accept | 4.22 / 4.43 | 2142412 / 2115060 | 0 | 0 |
+| Tenet | keithadler/tenet 50464880ee2ac902f0a44b7ced3a0a9b51a52363 | accept | 81.68 / 83.84 | 3100360 / 3090292 | 0 | 1 |
+| comparator | lake comparator (Lake version 5.0.0-src+eb6cafb (Lean version 4.35.0)) | accept | 214.39 / 211.31 | 1115944 / 1116168 | 0 | 3 |
+
+On aarch64 (`ubuntu-24.04-arm`):
+
+| Checker | Pinned version | Verdict on the roots | Time, s | Peak RSS, KiB | Arena: wrong | Arena: incomplete |
+| --- | --- | --- | --- | --- | --- | --- |
+| leanchecker | Lean (version 4.35.0, aarch64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release) | accept | 134.15 / 146.97 | 2130608 / 2138420 | 0 | 0 |
+| lean4lean | digama0/lean4lean 396a638ba1c05439045caaefbb57d329840835bc | accept | 191.10 / 201.92 | 2150224 / 2145220 | 0 | 9 |
+| con-leche | leanprover/con-leche ae1f31983ecd085c6140d0f8d433f23ee7eab72b | accept | 49.59 / 52.62 | 1562068 / 1561972 | 0 | 10 |
+| nanoda | ammkrn/nanoda_lib 7aa17cf6d5aca6a298db935f5a317076db2d1e25 | accept | 11.55 / 12.34 | 1537624 / 1545768 | 0 | 4 |
+| kefir | DmitryKorolev/kefir 9f2ddbe16f394b36112cb49e52bdf50e9b95d824 | NO VERDICT: error (exit 3) (internal_error (internal.allocation) after 6874 of 25683 declarations) | 29.07 / 31.61 | 7220520 / 7220492 | 0 | 0 |
+| nano-lean | sdiehl/nano-lean cd5f470d6be6cd921842e9d119eaa60cf89604ae | accept | 1.68 / 1.87 | 1999132 / 2076188 | 0 | 0 |
+| Tenet | keithadler/tenet 50464880ee2ac902f0a44b7ced3a0a9b51a52363 | accept | 42.16 / 45.16 | 2765944 / 2657824 | 0 | 1 |
+| comparator | lake comparator (Lake version 5.0.0-src+eb6cafb (Lean version 4.35.0)) | accept | 145.53 / 157.35 | 1091140 / 1106680 | 0 | 3 |
+
+The incomplete arena tests: lean4lean stops at its default fuel on nine perf tests; con-leche declines
+ten tests, and on x86-64 also times out on `perf/proj-app-lazy-delta`; nanoda declines four; Tenet
+exits 139 on `perf/magma-list-deep-n36`; the comparator's axiom policy refuses three tests its
+kernel accepts.
+
+Checkers with no verdict on the roots:
+
+- **kefir**: it runs and is qualified on the arena, but on the roots it stops with
+  `internal.allocation` (exit 3) after 6874 of 25683 declaration records, on both architectures,
+  under the 12 GiB address-space limit. It neither accepts nor rejects them. How much memory it
+  would need is not recorded. Control X does not run on it, since it did not accept the honest
+  roots.
+- **FrankenLean**: it is not one of the runner's eight checkers, so neither run holds a result for
+  it: its verdict, time, peak RSS and arena qualification are not recorded. It is built for Lean
+  v4.36.0 and refuses the roots' v4.35.0 `.olean` at the header, and it reads no `lean4export`
+  stream (above).
+
+So seven of the nine checkers [R-0762](../../ROADMAP.md#r-0762) names accept the roots on both
+architectures: the original five, and two of the four added on 2026-12-14 (nano-lean and Tenet).
+Whether slice 0's closure needs all four added checkers to accept is an
+[open owner question](../../docs/decisions.md#decided-2026-12-14-more-lean-checkers); this record
+does not answer it.
 
 Each checker run on the roots and the controls is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`), each run on an arena test to 16 GiB (`arenaMemory`).
 
@@ -550,12 +592,13 @@ declaration's line and the digest. The comparator cannot catch such a weakening,
 reference and the roots would share it; the gate that hands it the reference (`challenge`) runs
 the reference's export only when S holds, and the comparator takes its challenge only as the
 `Challenge golden` that gate returns, a value carrying the proof that its closure is the golden's
-text. Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
+text. The gate takes no path: the challenge's stream is the path its export returns (`exportModule`,
+which returns the path it wrote and qualified). Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
 private constructor, that the type enforces. Control D is a stale digest: the golden's rows under
 the weakened reference's digest, as a weakening whose 64-bit row hash collided would read. It
 differs from the golden only in the digest, so a gate comparing the rows alone admits it (the run
 checks the rows are the golden's); `challenge` must never invoke the export for it and must invoke
-it once for the honest closure.
+it once for the honest closure, whose challenge names the path that export returned.
 
 **Exports are qualified by `external.sh`'s path.** `leanexport` must exit 0 with nothing on
 standard error; then `external.sh qualify MODULE EXPORT ROOTS PREFIX` runs the same functions
@@ -568,11 +611,16 @@ this; the roots' stream also holds every root as a theorem, declares only the st
 carries `external.sh`'s F controls: a definition forged under unchanged statements (its body, or
 an added universe parameter) is reported by the fidelity comparison. `export_inventory.py` refuses
 a stream whose first record is not the metadata alone, or any record that repeats a key (readers
-keeping the first and the last would read different records), or a name, level or expression index
-that is not a natural number (a negative one, or a fraction) or is defined twice, or a name whose
-prefix is undefined; each refusal is named, with an N control in `external.sh`. A record
-referring to an undefined level or expression, or lacking a field, still fails closed with a Python
-traceback rather than a named refusal.
+keeping the first and the last would read different records), or that is not of exactly its kind's
+shape (`KINDS`: the keys of the record and of the objects in it, none missing and none more, lists
+where its kind has them, and every reference a natural number, so not `true` or `1.0`, which Python's dict identifies with 1),
+or a name, level or expression index that is not a natural number (a negative one, or a fraction)
+or is defined twice, or a name whose prefix is undefined; each refusal is named, with an N control
+in `external.sh`. A record referring to an undefined level or expression, and a line that is not a
+JSON object, still fail closed with a Python traceback rather than a named refusal. The shape check leaves the values that are not references unchecked: the
+metadata's other fields, the fields the canonical form erases (binder annotations, `nondep`,
+`mdata` data), and the flags, which the canonical form renders by truth value, so `1` for `true`
+reads the same.
 
 **Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
 with the reason it names, and a control is judged only for a checker whose acceptance of the

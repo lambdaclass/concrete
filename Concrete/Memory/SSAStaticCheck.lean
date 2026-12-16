@@ -132,7 +132,7 @@ open ReferenceSSA (EarlyLowering classifyResidualAdd)
 universe u
 variable {P I T : Type} {A B : Type u}
 
-private structure InstructionRow (P I T : Type) where
+structure InstructionRow (P I T : Type) where
   fn : FnId
   locals : LocalTypes EarlyTy
   graph : CFG P I T
@@ -140,16 +140,16 @@ private structure InstructionRow (P I T : Type) where
   index : Nat
   op : I
 
-private def InstructionRow.occ (row : InstructionRow P I T) : Occurrence :=
+def InstructionRow.occ (row : InstructionRow P I T) : Occurrence :=
   ⟨row.fn, row.block.id, .instruction row.index⟩
 
-private def instructionRows (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) :
+def instructionRows (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) :
     List (InstructionRow P I T) :=
   functions.flatMap fun (fn, locals, graph) =>
     graph.blocks.toList.flatMap fun block =>
       block.body.zipIdx.map fun (op, idx) => ⟨fn, locals, graph, block, idx, op⟩
 
-private theorem mem_instructionRows {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
+theorem mem_instructionRows {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
     {row : InstructionRow P I T} :
     row ∈ instructionRows functions ↔
       (row.fn, row.locals, row.graph) ∈ functions ∧ row.block ∈ row.graph.blocks.toList ∧
@@ -163,17 +163,17 @@ private theorem mem_instructionRows {functions : AList FnId (LocalTypes EarlyTy 
   · rintro ⟨hf, hb, atIdx⟩
     exact ⟨_, hf, _, hb, _, List.mk_mem_zipIdx_iff_getElem?.mpr atIdx, rfl⟩
 
-private inductive AddKind where
+inductive AddKind where
   | plain (ty : EarlyTy)
   | checked (width : IntTy)
   deriving DecidableEq
 
-private instance : EqualityWork AddKind where
+instance : EqualityWork AddKind where
   charge site
     | .plain ty => EqualityWork.charge site ty
     | .checked _ => pure ()
 
-private inductive SourceAdd (inst : MemoryInst (EarlyLowering slice)) : Type where
+inductive SourceAdd (inst : MemoryInst (EarlyLowering slice)) : Type where
   | plain (ty : EarlyTy) (valid : inst.IsNonResidualPlainAddAt ty)
   | checked (t : IntTy)
       (valid : ∃ dst flag lhs rhs, inst = .addWithOverflow t dst flag lhs rhs)
@@ -204,7 +204,7 @@ def classifyResidualAddPlan (site : Occurrence) (inst : MemoryInst (EarlyLowerin
   | .destructure .. => pure (.other (by intro h; exact h))
   | .call .. => pure (.other (by intro h; exact h))
 
-private def sourceOrdinaryPlan (site : Occurrence) :
+def sourceOrdinaryPlan (site : Occurrence) :
     (inst : MemoryInst (EarlyLowering slice)) → WorkPlan (Option (Option (SourceAdd inst)))
   | .op (opcode := .arithmetic (.plain .add)) (ty := ty) _ _ _ checks _ => do
     let clean ← WorkPlan.all site (fun c : OperationCheck => c.disposition != .residual) checks
@@ -214,7 +214,7 @@ private def sourceOrdinaryPlan (site : Occurrence) :
   | .addWithOverflow t dst flag lhs rhs => pure (some (some (.checked t ⟨dst, flag, lhs, rhs, rfl⟩)))
   | _ => pure (some none)
 
-private def sourceAddViewPlan (site : Occurrence) :
+def sourceAddViewPlan (site : Occurrence) :
     (inst : MemoryInst (EarlyLowering slice)) → ReferenceSSA.ResidualPlainAddView slice inst →
       WorkPlan (Option (Option (SourceAdd inst)))
   | _, .residual t dst lhs rhs _ _ _ active =>
@@ -222,12 +222,12 @@ private def sourceAddViewPlan (site : Occurrence) :
   | _, .malformed _ => pure none
   | inst, .other _ => sourceOrdinaryPlan site inst
 
-private def sourceAddPlan (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
+def sourceAddPlan (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
     WorkPlan (Option (Option (SourceAdd inst))) := do
   let view ← classifyResidualAddPlan site inst
   sourceAddViewPlan site inst view
 
-private def sourceAdd (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
+def sourceAdd (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
     Option (Option (SourceAdd inst)) := (sourceAddPlan site inst).spec ()
 
 private theorem sourceAdd_residual {inst : MemoryInst (EarlyLowering slice)}
@@ -242,12 +242,12 @@ private theorem sourceAdd_residual {inst : MemoryInst (EarlyLowering slice)}
   | malformed => contradiction
   | other absent => exact False.elim (absent residual)
 
-private def readsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty) :
+def readsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty) :
     (read : SSARead EarlyTy (EarlyLowering slice).literal ty) → Decidable (read = .value val)
   | .value other => decidable_of_iff (other.id = val.id) (by cases other; cases val; simp)
   | .literal _ => isFalse (by intro h; cases h)
 
-private def argReadsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty)
+def argReadsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty)
     (arg : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) :
     Decidable (arg = ⟨ty, .value val⟩) := by
   obtain ⟨actual, read⟩ := arg
@@ -257,7 +257,7 @@ private def argReadsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty)
     exact decidable_of_iff (read = .value val) (by simp)
   else exact isFalse (fun eq => h (congrArg Sigma.fst eq))
 
-private def argReadsValueMetered (site : Occurrence) {ty : EarlyTy} (val : SSAValue EarlyTy ty) :
+def argReadsValueMetered (site : Occurrence) {ty : EarlyTy} (val : SSAValue EarlyTy ty) :
     (arg : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) →
     CheckM { result : Bool // result = (argReadsValue val arg).decide }
   | ⟨actual, read⟩ => do
@@ -273,7 +273,7 @@ private def argReadsValueMetered (site : Occurrence) {ty : EarlyTy} (val : SSAVa
         cases same
         simp⟩
 
-private def guardShapePlan (site : Occurrence) (graph : SSAGraph (EarlyLowering slice))
+def guardShapePlan (site : Occurrence) (graph : SSAGraph (EarlyLowering slice))
     (block : SSABlock (EarlyLowering slice)) (idx : Nat) (origin : Origin) (t : IntTy)
     (dst : SSAValue EarlyTy ((EarlyLowering slice).intTy t))
     (flag : SSAValue EarlyTy (EarlyLowering slice).bool) (lhs rhs)
@@ -384,16 +384,16 @@ private theorem filterMapM_spec {f : A → Option (Option B)} {rows : List A} {o
             · exact valid _ member
           · simp [List.mem_cons, ha, members, eq_comm]
 
-private abbrev SourceRow (slice : Slice) :=
+abbrev SourceRow (slice : Slice) :=
   InstructionRow (Sigma (MemoryPlace EarlyTy)) (LocatedOp (MemoryInst (EarlyLowering slice)))
     (MemoryTerm (EarlyLowering slice))
 
-private abbrev TargetRow (slice : Slice) :=
+abbrev TargetRow (slice : Slice) :=
   InstructionRow (Sigma (SSAValue EarlyTy)) (SSAOp (EarlyLowering slice))
     (Terminator (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))
       (SSARead EarlyTy (EarlyLowering slice).literal (EarlyLowering slice).bool))
 
-private structure SourceEntry (m : Mem slice profile) where
+structure SourceEntry (m : Mem slice profile) where
   occ : Occurrence
   op : LocatedOp (MemoryInst (EarlyLowering slice))
   atOp : m.InstructionAt occ op
@@ -401,7 +401,7 @@ private structure SourceEntry (m : Mem slice profile) where
 
 variable {m : Mem slice profile} {s : Reg slice profile}
 
-private def sourceEntry {m : Mem slice profile}
+def sourceEntry {m : Mem slice profile}
     (row : {r : SourceRow slice // r ∈ instructionRows m.functions}) :
     Option (Option (SourceEntry m)) := do
   let classification ← sourceAdd row.val.occ row.val.op.instruction
@@ -409,18 +409,18 @@ private def sourceEntry {m : Mem slice profile}
   return classification.map fun add =>
     ⟨row.val.occ, row.val.op, ⟨_, _, _, _, fn, block, rfl, rfl, fetched⟩, add⟩
 
-private def SourceEntry.priority (entry : SourceEntry m) : Nat :=
+def SourceEntry.priority (entry : SourceEntry m) : Nat :=
   match entry.add with
   | .residual .. => 0
   | .checked .. => 1
   | .plain .. => 2
 
-private def SourceEntry.kind (entry : SourceEntry m) : AddKind :=
+def SourceEntry.kind (entry : SourceEntry m) : AddKind :=
   match entry.add with
   | .residual t _ | .checked t _ => .checked t
   | .plain ty _ => .plain ty
 
-private structure TargetEntry (s : Reg slice profile) where
+structure TargetEntry (s : Reg slice profile) where
   occ : Occurrence
   origin : Origin
   kind : AddKind
@@ -432,12 +432,12 @@ private structure TargetEntry (s : Reg slice profile) where
     | .checked t => Option (PLift (s.GuardAt occ t origin))
     | .plain _ => Unit
 
-private def TargetEntry.isGuard (entry : TargetEntry s) : Bool :=
+def TargetEntry.isGuard (entry : TargetEntry s) : Bool :=
   match entry with
   | ⟨_, _, .checked _, _, guard⟩ => guard.isSome
   | ⟨_, _, .plain _, _, _⟩ => false
 
-private def targetGuardPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
+def targetGuardPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
     (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
     (inGraph : row.block ∈ row.graph.blocks.toList) (origin : Origin) (t : IntTy)
     (lhs rhs : SSARead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)) :
@@ -452,7 +452,7 @@ private def targetGuardPlan {s : Reg slice profile} (site : Occurrence) (row : T
       (guardShapePlan site row.graph row.block row.index origin t sum overflow lhs rhs fetched).run
   | _, _, _ => pure none
 
-private def targetEntryPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
+def targetEntryPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
     (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
     (inGraph : row.block ∈ row.graph.blocks.toList) (op : SSAOp (EarlyLowering slice))
     (fetched : row.block.body[row.index]? = some op) :
@@ -472,24 +472,24 @@ private def targetEntryPlan {s : Reg slice profile} (site : Occurrence) (row : T
     | .isFalse _ => pure none
   | _ => pure (some none)
 
-private def targetEntryAt {s : Reg slice profile} (row : TargetRow slice)
+def targetEntryAt {s : Reg slice profile} (row : TargetRow slice)
     (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
     (inGraph : row.block ∈ row.graph.blocks.toList) (op : SSAOp (EarlyLowering slice))
     (fetched : row.block.body[row.index]? = some op) :
     Option (Option (TargetEntry s)) :=
   (targetEntryPlan row.occ row inFunction inGraph op fetched).spec ()
 
-private def targetEntry {s : Reg slice profile}
+def targetEntry {s : Reg slice profile}
     (row : {r : TargetRow slice // r ∈ instructionRows s.functions}) :
     Option (Option (TargetEntry s)) :=
   let facts := mem_instructionRows.mp row.property
   targetEntryAt row.val facts.1 facts.2.1 row.val.op facts.2.2
 
-private def eligible (src : SourceEntry m) (dst : TargetEntry s) : Bool :=
+def eligible (src : SourceEntry m) (dst : TargetEntry s) : Bool :=
   decide (src.occ.fn = dst.occ.fn ∧ src.op.origin = dst.origin ∧ src.kind = dst.kind) &&
     (src.priority != 0 || dst.isGuard)
 
-private def eligibleMetered (site : Occurrence) (src : SourceEntry m) (dst : TargetEntry s) :
+def eligibleMetered (site : Occurrence) (src : SourceEntry m) (dst : TargetEntry s) :
     CheckM { result : Bool // result = eligible src dst } := do
   let compared ← meteredEq site (src.occ.fn, src.op.origin, src.kind) (dst.occ.fn, dst.origin, dst.kind)
   match compared with
@@ -539,7 +539,7 @@ private theorem eligible_sound {m : Mem slice profile} {s : Reg slice profile}
       ⟨sameFn, _, _, Or.inl ⟨op.instruction, atOp, valid, guarded⟩⟩
     exact ⟨fun _ => pair, pair⟩
 
-private def reserveResidualFirst {m : Mem slice profile} (sources : List (SourceEntry m)) :
+def reserveResidualFirst {m : Mem slice profile} (sources : List (SourceEntry m)) :
     List (SourceEntry m) :=
   sources.filter (·.priority == 0) ++ sources.filter (·.priority == 1) ++
     sources.filter (·.priority == 2)
@@ -568,7 +568,7 @@ def addPairs (m : Mem slice profile) (s : Reg slice profile) :
 def checkAdds (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   (addPairs m s).isSome
 
-private def instructionRowsMetered (site : Occurrence)
+def instructionRowsMetered (site : Occurrence)
     (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) :
     CheckM { rows : List (InstructionRow P I T) // rows = instructionRows functions } :=
   meteredFlatMap site _ (fun (fn, locals, graph) => do
@@ -582,7 +582,7 @@ private def instructionRowsMetered (site : Occurrence)
         return ⟨rows.val, by rw [rows.property, indexed.property]⟩) blocks.val
     return ⟨rows.val, by rw [rows.property, blocks.property]⟩) functions
 
-private def sourceEntryMetered {m : Mem slice profile}
+def sourceEntryMetered {m : Mem slice profile}
     (row : {r : SourceRow slice // r ∈ instructionRows m.functions}) :
     CheckM { result // result = sourceEntry row } := do
   let classification ← (sourceAddPlan row.val.occ row.val.op.instruction).run
@@ -592,7 +592,7 @@ private def sourceEntryMetered {m : Mem slice profile}
       unfold sourceEntry
       cases eq : classification.val <;> simp [sourceAdd, ← classification.property, eq]⟩
 
-private def targetEntryMetered {s : Reg slice profile}
+def targetEntryMetered {s : Reg slice profile}
     (row : {r : TargetRow slice // r ∈ instructionRows s.functions}) :
     CheckM { result // result = targetEntry row } :=
   let facts := mem_instructionRows.mp row.property
@@ -718,7 +718,7 @@ private theorem matching_sound {m : Mem slice profile} {s : Reg slice profile}
     rw [kind] at proof
     exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
 
-private def orderSources (site : Occurrence) (src : List (SourceEntry m)) :
+def orderSources (site : Occurrence) (src : List (SourceEntry m)) :
     CheckM { ordered // ordered = reserveResidualFirst src } := do
   let first ← meteredFilter site (·.priority == 0) (fun _ => pure ⟨_, rfl⟩) src
   let second ← meteredFilter site (·.priority == 1) (fun _ => pure ⟨_, rfl⟩) src
@@ -729,7 +729,7 @@ private def orderSources (site : Occurrence) (src : List (SourceEntry m)) :
     rw [ordered.property, tail.property, first.property, second.property, third.property]
     simp [reserveResidualFirst, List.append_assoc]⟩
 
-private def matchFunctionAdds (site : Occurrence)
+def matchFunctionAdds (site : Occurrence)
     {sources : List (FnId × SourceEntry m)} {targets : List (FnId × TargetEntry s)}
     (sourceIndex : KeyBuckets sources) (targetIndex : KeyBuckets targets) :
     (keys : List FnId) → CheckM { pairs : List (SourceEntry m × TargetEntry s) //
@@ -743,7 +743,7 @@ private def matchFunctionAdds (site : Occurrence)
     let target ← targetIndex.find site fn
     let ordered ← orderSources site source.val
     let some here ← matchAllWith (tick site) eligible (eligibleMetered site) ordered.val target.val
-      | reject ⟨``ResidualAddsMatch, 1⟩ site
+      | reject ⟨``ResidualAddsMatch, 1, by decide⟩ site
     let tail ← matchFunctionAdds site sourceIndex targetIndex keys
     let pairs ← meteredAppend site tail.val here.val
     return ⟨pairs.val, by
@@ -774,7 +774,7 @@ private theorem mem_keyedBucket {α : Type} (key : α → FnId) {rows : List α}
 /-- Match within each function in stored order, reserving guarded targets first. -/
 def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
     CheckM (PLift (ResidualAddsGuarded (language := sliceLanguage slice) m s)) := do
-  let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
+  let rule : CheckRule := ⟨``ResidualAddsMatch, 1, by decide⟩
   let sourceRows ← instructionRowsMetered site m.functions
   let targetRows ← instructionRowsMetered site s.functions
   let sourceAttached ← attachRows site sourceRows.val
@@ -827,7 +827,7 @@ def checkOrigins (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   s.origins.all (fun origin => decide (origin ∈ m.origins)) &&
     m.origins.all (fun origin => decide (origin ∈ s.origins))
 
-private def originRows {I P T : Type} (site : Occurrence)
+def originRows {I P T : Type} (site : Occurrence)
     (functions : AList FnId (LocalTypes EarlyTy × CFG P I T))
     (origin : I → Option Origin) (ending : T → List Origin) :
     CheckM { result : List Origin // result = functions.flatMap fun row =>
@@ -856,7 +856,7 @@ def checkOriginsMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
     | .synthetic .. => none) Terminator.origins
   let sourceIndex ← KeySet.build site source.val
   let targetIndex ← KeySet.build site target.val
-  let rule : RuleId := ⟨``checkOrigins, 1⟩
+  let rule : CheckRule := ⟨``checkOrigins, 1, by decide⟩
   let fromTarget ← requireEach site (sourceIndex.requireMember site rule) targetIndex.keys
   let fromSource ← requireEach site (targetIndex.requireMember site rule) sourceIndex.keys
   return ⟨by
@@ -909,13 +909,13 @@ theorem checkHeader_iff (m : Mem slice profile) (s : Reg slice profile) :
         s.signatures = m.signatures ∧ s.declarations = m.declarations := by
   simp [checkHeader, and_assoc]
 
-private def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → CheckM (PLift (a = b))) :
+def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → CheckM (PLift (a = b))) :
     (a b : List A) → CheckM (PLift (a = b)) :=
-  requireListEqual ⟨``checkHeader, 1⟩ site value
+  requireListEqual ⟨``checkHeader, 1, by decide⟩ site value
 
 private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) := do
-  let path ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.path.raw.bytes b.path.raw.bytes
-  let source ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.source.bytes b.source.bytes
+  let path ← equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site) a.path.raw.bytes b.path.raw.bytes
+  let source ← equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site) a.source.bytes b.source.bytes
   return ⟨by
     have samePath := path.down
     have sameSource := source.down
@@ -928,24 +928,24 @@ private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) 
     rfl⟩
 
 mutual
-private def equalLayout (site : Occurrence) : (a b : Layout) → CheckM (PLift (a = b))
+def equalLayout (site : Occurrence) : (a b : Layout) → CheckM (PLift (a = b))
   | ⟨size, align, fields⟩, ⟨size', align', fields'⟩ => do
-    let sizes ← requireEq ⟨``checkHeader, 1⟩ site size size'
-    let aligns ← requireEq ⟨``checkHeader, 1⟩ site align align'
+    let sizes ← requireEq ⟨``checkHeader, 1, by decide⟩ site size size'
+    let aligns ← requireEq ⟨``checkHeader, 1, by decide⟩ site align align'
     let children ← equalFields site fields fields'
     return ⟨by rw [sizes.down, aligns.down, children.down]⟩
 termination_by structural a => a
 
-private def equalFields (site : Occurrence) :
+def equalFields (site : Occurrence) :
     (a b : LayoutFields) → CheckM (PLift (a = b))
   | .nil, .nil => pure ⟨rfl⟩
   | .cons name offset child rest, .cons name' offset' child' rest' => do
-    let names ← requireEq ⟨``checkHeader, 1⟩ site name name'
-    let offsets ← requireEq ⟨``checkHeader, 1⟩ site offset offset'
+    let names ← requireEq ⟨``checkHeader, 1, by decide⟩ site name name'
+    let offsets ← requireEq ⟨``checkHeader, 1, by decide⟩ site offset offset'
     let children ← equalLayout site child child'
     let tails ← equalFields site rest rest'
     return ⟨by rw [names.down, offsets.down, children.down, tails.down]⟩
-  | _, _ => reject ⟨``checkHeader, 1⟩ site
+  | _, _ => reject ⟨``checkHeader, 1, by decide⟩ site
 termination_by structural a => a
 end
 
@@ -966,18 +966,18 @@ def checkProjectMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
 producer's construction); the other header tables are compared here. -/
 def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
     (project : PLift (s.project = m.project)) : CheckM (PLift (checkHeader m s = true)) := do
-  let entry ← requireEq ⟨``checkHeader, 1⟩ site s.entry m.entry
+  let entry ← requireEq ⟨``checkHeader, 1, by decide⟩ site s.entry m.entry
   let layouts ← equalTable site
-    (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalLayout site))))
+    (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalLayout site))))
     s.layouts m.layouts
-  let signatures ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (fun a b => do
-    let params ← equalTable site (requireEq (α := EarlyTy) ⟨``checkHeader, 1⟩ site) a.parameters b.parameters
-    let result ← requireEq (α := Option EarlyTy) ⟨``checkHeader, 1⟩ site a.result b.result
+  let signatures ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (fun a b => do
+    let params ← equalTable site (requireEq (α := EarlyTy) ⟨``checkHeader, 1, by decide⟩ site) a.parameters b.parameters
+    let result ← requireEq (α := Option EarlyTy) ⟨``checkHeader, 1, by decide⟩ site a.result b.result
     return ⟨by cases a; cases b; exact FunctionSignature.mk.injEq .. |>.mpr ⟨params.down, result.down⟩⟩)) s.signatures m.signatures
-  let declarations ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (fun a b => do
-    let name ← requireEq ⟨``checkHeader, 1⟩ site a.name b.name
-    let copy ← requireEq ⟨``checkHeader, 1⟩ site a.copy b.copy
-    let fields ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (requireEq ⟨``checkHeader, 1⟩ site)) a.fields b.fields
+  let declarations ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (fun a b => do
+    let name ← requireEq ⟨``checkHeader, 1, by decide⟩ site a.name b.name
+    let copy ← requireEq ⟨``checkHeader, 1, by decide⟩ site a.copy b.copy
+    let fields ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (requireEq ⟨``checkHeader, 1, by decide⟩ site)) a.fields b.fields
     return ⟨by cases a; cases b; exact ConcreteSpec.StructDecl.mk.injEq .. |>.mpr ⟨name.down, copy.down, fields.down⟩⟩)) s.declarations m.declarations
   return ⟨(checkHeader_iff m s).mpr ⟨project.down,
     entry.down, layouts.down, signatures.down, declarations.down⟩⟩
@@ -1015,7 +1015,7 @@ def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
     site (fun fn => do
       let source ← sourceIndex.find site fn
       let target ← targetIndex.find site fn
-      let same ← require ⟨``checkDefined, 1⟩ site (source.val.isSome = target.val.isSome)
+      let same ← require ⟨``checkDefined, 1, by decide⟩ site (source.val.isSome = target.val.isSome)
       return ⟨by simp [Memory.graphAt, ← source.property, ← target.property, same.down]⟩)
     keys.val
   return ⟨(checkDefined_iff m s).mp (by
@@ -1036,7 +1036,7 @@ def checkMutableMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
           let classAt ← classIndex.find site root
           return ⟨classAt.val == some .materialized, by rw [classAt.property]⟩) roots
       return ⟨(fn, kept.val), by rw [kept.property, classes.property]⟩) m.mutableLocals
-  let matched ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalTable site (requireEq ⟨``checkHeader, 1⟩ site)))
+  let matched ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site)))
     s.mutableLocals filtered.val
   return ⟨by
     rw [matched.down, filtered.property]
@@ -1053,7 +1053,7 @@ def checkFrameCompat (m : Mem slice profile) (s : Reg slice profile) (fn : FnId)
           ((AList.lookup m.mutableLocals fn).getD []).contains root)
     else true
 
-private def checkFrameRows (site : Occurrence)
+def checkFrameRows (site : Occurrence)
     {locals physical : LocalTypes EarlyTy} {classes : AList PlaceId StorageClass}
     {sourceMutable targetMutable : List PlaceId}
     (localIndex : KeyIndex locals) (physicalIndex : KeyIndex physical)
@@ -1063,7 +1063,7 @@ private def checkFrameRows (site : Occurrence)
       AList.lookup physical root = some ty ∧ targetMutable.contains root = sourceMutable.contains root))
   | [] => pure ⟨fun _ _ h => nomatch h⟩
   | (root, ty) :: rest => do
-    let rule : RuleId := ⟨``checkFrameCompat, 1⟩
+    let rule : CheckRule := ⟨``checkFrameCompat, 1, by decide⟩
     let declared ← localIndex.find site root
     let classified ← classIndex.find site root
     let declaredType ← meteredEq site declared.val (some ty)
@@ -1094,7 +1094,7 @@ def checkFrameMetered (m : Mem slice profile) (s : Reg slice profile) (site : Oc
     (targetIndex : KeyIndex s.functions) (storageIndex : KeyIndex m.storage)
     (sourceMutability : KeyIndex m.mutableLocals) (targetMutability : KeyIndex s.mutableLocals) :
     CheckM (PLift (FrameCompat (language := sliceLanguage slice) m s site.fn)) := do
-  let target ← requireSome ⟨``checkFrameCompat, 1⟩ site (← targetIndex.find site site.fn)
+  let target ← requireSome ⟨``checkFrameCompat, 1, by decide⟩ site (← targetIndex.find site site.fn)
   let classes ← storageIndex.find site site.fn
   let sourceMutable ← sourceMutability.find site site.fn
   let targetMutable ← targetMutability.find site site.fn
@@ -1158,6 +1158,8 @@ theorem StaticFacts.buildsSSAWith {m : Mem slice profile} {s : Reg slice profile
 #guard_msgs (drop info) in #print axioms checkDefined.eq_1
 #guard_msgs (drop info) in #print axioms checkFrameCompat.eq_1
 #guard_msgs (drop info) in #print axioms checkStatic.eq_1
+#guard_msgs (drop info) in #print axioms sourceOrdinaryPlan._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms SourceAdd.plain.congr_simp
 
 end SSAChecker
 

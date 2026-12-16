@@ -15,6 +15,7 @@ Five of the seven planted miscompilations nothing stopped are now stopped, each 
 V4 and E2 are still not stopped. They change nothing a slice-0 build produces.
 
 Repaired on the way: the runner's source-range helper failed whenever a build had errors in two files;
-`row_coverage.lean` and `wrong_compiler_gaps.lean` had stopped elaborating, and `--check` now runs both. The
+`row_coverage.lean` and the missing theorems' file had stopped elaborating. `--check` now runs the first; the
+second is now `ConcreteChecks/WrongCompilerGaps.lean`, which `lake build` elaborates. The
 runner takes the caller's `LEAN_NUM_THREADS` and runs named mutants in the order named. Verdicts, commits and
 the mutants still without one are in [the catalogue](docs/slice0/WRONG_COMPILER.md#revision-measured).
