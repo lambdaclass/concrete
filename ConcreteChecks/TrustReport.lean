@@ -377,7 +377,11 @@ def tests : List Test := [
     fun _ => "slice-0 programs up to a bound, on both backends and routes, against the specification: every " ++
     "program of the slice-0 grammar with at most N tokens whose names and literals are the representatives of " ++
     "`Exhaustive.Grammar.slice0Alphabet` (`--tokens N`; `Exhaustive.Grammar.enumeration_correct`), or four " ++
-    "hand-chosen families (`--atoms N`); no run result is recorded", .onDemand ".github/workflows/slice0-exhaustive.yml", [], [],
+    "hand-chosen families (`--atoms N`); at 14 tokens every landing; larger bounds nightly and on demand in " ++
+    "`.github/workflows/slice0-exhaustive.yml`, with no run result recorded here",
+    .landing ["Slice 0 exhaustive (x86-64, 14 tokens)"],
+    [⟨".github/workflows/lean_action_ci.yml", "--shard 0/1 --tokens 14 --jobs 4"⟩,
+     ⟨".github/workflows/slice0-exhaustive.yml", "  schedule:\n"⟩], [],
     []⟩,
   ⟨"R-0757", "41 compiler mutants, measured in round 8; 1 survivor (V6)",
     fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at `b25c56ad3` " ++

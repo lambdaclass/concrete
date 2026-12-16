@@ -786,6 +786,43 @@ jobs:
             isa-conformance-recording.txt
           if-no-files-found: error
 
+  # R-0756: the slice-0 grammar's enumeration at 14 tokens (724 cases, 62 of them built), both routes
+  # and both backends, against the specification, after the harness's controls. Larger bounds run
+  # nightly, on aarch64 too (slice0-exhaustive.yml). Measured: on ubuntu-24.04-arm (4 vCPUs) the build took 5 min and the
+  # controls 12 min (CI run 48657135889); on a 30-core x86-64 machine the run took 86 s at 6 jobs, 14
+  # CPU-minutes. That is about 25 min here, not yet measured on ubuntu-latest; the limit is twice it.
+  exhaustive-small:
+    name: Slice 0 exhaustive (x86-64, 14 tokens)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Build the compiler and the harness
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
+      - name: Build the unchecked builder (a separate Lake project under .lake)
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean prepare
+      - name: Harness controls (planted wrong answers and observation faults are reported)
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
+      - name: Every program of at most 14 tokens, on both routes and both backends
+        run: |
+          nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \
+            --shard 0/1 --tokens 14 --jobs 4 --log "$RUNNER_TEMP/exhaustive"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slice0-exhaustive-small
+          path: ${{ runner.temp }}/exhaustive
+          if-no-files-found: ignore
+
   landing-gates:
     name: Landing gates
     if: ${{ always() }}
@@ -809,6 +846,7 @@ jobs:
       - compare-linux
       - nix-package
       - isa-conformance
+      - exhaustive-small
     runs-on: ubuntu-latest
     defaults:
       run:

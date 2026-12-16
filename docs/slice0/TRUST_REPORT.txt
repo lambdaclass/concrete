@@ -40,7 +40,7 @@ TRUSTED BASE (appendix B to D)
 
 TESTED ONLY (tests, never proofs; appendix E)
 - rows: every row of `tests/manifest.tsv`; every landing.
-- R-0756: enumerated programs up to a size bound, against the specification; on demand.
+- R-0756: enumerated programs up to a size bound, against the specification; every landing.
 - R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
 - R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
 - R-0760: seeded, bounded byte fuzzing of the native front end against the Lean one; every landing.

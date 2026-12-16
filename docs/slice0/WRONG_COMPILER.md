@@ -666,6 +666,7 @@ Re-run from the repository root inside `nix develop`, after `lake build` and
 
     lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration [ID...]   # the planted bugs of R-0756
     lake env lean --run scripts/checks/compiler/row_coverage.lean
     lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean
 

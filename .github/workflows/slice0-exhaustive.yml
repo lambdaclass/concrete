@@ -1,15 +1,24 @@
 # SLICE 0 EXHAUSTIVE DIFFERENTIAL RUN (owner-approved 2026-12-09).
 #
-# On demand only: every case of the enumerated slice-0 space (ConcreteChecks/Exhaustive/Programs.lean)
-# up to the `atoms` bound, each program on the checked route (`concrete build`) and on the unchecked
-# route (the unchecked builder `prepare` compiles), is built for both backends; both native images
-# run, and each observation is compared with the specification's answer
+# Nightly on main, and on demand: every case of a space of slice-0 programs
+# (ConcreteChecks/Exhaustive/Space.lean), each program on the checked route (`concrete build`) and on
+# the unchecked route (the unchecked builder `prepare` compiles), is built for both backends; both
+# native images run, and each observation is compared with the specification's answer
 # (ConcreteChecks/Exhaustive/Expect.lean). The harness is ConcreteChecks/Exhaustive/Harness.lean,
 # entered through scripts/checks/compiler/slice0_exhaustive.lean. A shard fails unless every one of
 # its cases has a `pass` line: a MISMATCH, GAP, TIMEOUT or INFRA line fails it, and so does a case
 # left unrun (exit 3). Its log is uploaded either way and a rerun into the same log resumes it
 # (TIMEOUT and INFRA are retried). It never runs on a push, pull request or merge group, so it gates
-# no landing.
+# no landing; lean_action_ci.yml runs a small bound there (`exhaustive-small`).
+#
+# Spaces. `tokens`: the programs of the slice-0 grammar with at most `bound` tokens over a fixed set of
+# names and literals (`Grammar.enumeration_correct` states which). `atoms`: four hand-chosen families.
+# The nightly run is `tokens` at 19, one run for each architecture. 19 is the largest bound whose
+# estimated run fits 8 hours on both runners (changelog.d/2026-12-16-slice0-enumeration-theorem.md);
+# the owner fixes the bound once a full run has been measured.
+#
+# Planted bugs. On x86-64 the `planted` job checks that a bug planted in each backend and one in the
+# specification's evaluator are each caught by a named program of the enumeration.
 #
 # Builders. One `builders` job per run (so per target and candidate) builds `concrete` and the
 # unchecked builder, runs the harness controls, and writes a bundle (the harness's `bundle`
@@ -28,21 +37,17 @@
 # clang and the LCB toolchain twice (the CLI's pinned replay). aarch64 runs on GitHub's
 # ubuntu-24.04-arm runner (4 vCPUs; use jobs 4 there) until an aarch64 self-hosted runner exists.
 #
-# Time. The builders job builds the compiler and the harness from scratch (Lake caches are off); a
-# build of every library took about 16 minutes on concrete-ci-2 (CI run 48356346424, "Lean build"),
-# and these targets are a subset. Each shard then builds the harness library (`lean --run` needs its
-# imports) and `Concrete.Native.Verify`, the library `concrete build` reads beside its executable
-# (Concrete/Native/Library.lean), a subset whose time is not measured here. The cases: a local run of
-# bound 3 before repeated texts were dropped (33,980 cases, 3,843 accepted builds; now 32,790 and
-# 3,753) took 1,895 s with 8 jobs at
-# nice 19 on a shared 30-core machine (load about 15). Bound 4 has 7.4 times its accepted builds
-# (28,623) and 18 times its refusals (544,167), so it takes between 4 and 9.5 hours at 8 jobs on
-# such a machine: per shard of 8 at jobs 6, about 40 to 95 minutes plus its build, and
-# about 4 to 7.5 hours for the 4 waves. These are extrapolations, not measurements of concrete-ci-2 or of
-# the 4-vCPU arm runner (slower); the 360-minute job limit bounds each shard.
+# Time. Measured on this workflow's bound-4 runs of `atoms` (572,790 cases, 28,623 of them built),
+# before builds hashed the library: the builders' job took 9 min on concrete-ci-2 (CI run 48800076313)
+# and 18 min on ubuntu-24.04-arm (48657135889), a shard of 8 at most 54 min and 110 min. `tokens` at 19
+# (820,444 cases, 17,065 of them built) is estimated at 48 min and 94 min a shard, plus its build. The
+# limits below hold about twice the longest measured job. No `tokens` run on these runners is measured.
 name: slice0-exhaustive
 
 on:
+  schedule:
+    - cron: "23 22 * * *" # x86-64
+    - cron: "41 22 * * *" # aarch64
   workflow_dispatch:
     inputs:
       arch:
@@ -51,10 +56,16 @@ on:
         default: x86-64
         type: choice
         options: [x86-64, aarch64]
-      atoms:
-        description: "Leaf bound of family A (4: 572,790 cases; 3: 32,790), each program on both routes"
+      space:
+        description: "tokens (the grammar's enumeration) or atoms (the hand-chosen families)"
         required: true
-        default: "4"
+        default: tokens
+        type: choice
+        options: [tokens, atoms]
+      bound:
+        description: "Bound of the space (tokens 14: 724 cases; 17: 60,556; 19: 820,444; atoms 3: 32,790; 4: 572,790)"
+        required: true
+        default: "19"
       shards:
         description: "Total shard count N"
         required: true
@@ -74,16 +85,21 @@ permissions:
 env:
   LAKE_NO_CACHE: 'true'
   LAKE_ARTIFACT_CACHE: 'false'
+  ARCH: ${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'aarch64' || 'x86-64' }}
+  SPACE: ${{ inputs.space || 'tokens' }}
+  BOUND: ${{ inputs.bound || '19' }}
+  SHARDS: ${{ inputs.shards || '8' }}
+  JOBS: ${{ inputs.jobs || '6' }}
 
 concurrency:
-  group: slice0-exhaustive-${{ inputs.arch }}
+  group: slice0-exhaustive-${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'aarch64' || 'x86-64' }}
   cancel-in-progress: false
 
 jobs:
   builders:
-    name: Slice 0 exhaustive builders (${{ inputs.arch }})
-    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
-    timeout-minutes: 120
+    name: Slice 0 exhaustive builders (${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'aarch64' || 'x86-64' }})
+    runs-on: ${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -112,21 +128,21 @@ jobs:
       - name: Upload the bundle
         uses: actions/upload-artifact@v4
         with:
-          name: slice0-exhaustive-builders-${{ inputs.arch }}
+          name: slice0-exhaustive-builders-${{ env.ARCH }}
           path: ${{ runner.temp }}/builders
           retention-days: 30
           if-no-files-found: error
 
   shard:
-    name: Slice 0 exhaustive (${{ inputs.arch }}, atoms ${{ inputs.atoms }}, shard ${{ matrix.shard }}/${{ inputs.shards }})
+    name: Slice 0 exhaustive (${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'aarch64' || 'x86-64' }}, ${{ inputs.space || 'tokens' }} ${{ inputs.bound || '19' }}, shard ${{ matrix.shard }}/${{ inputs.shards || '8' }})
     needs: builders
-    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
-    timeout-minutes: 360
+    runs-on: ${{ (inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
+    timeout-minutes: 220
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: ${{ fromJSON(inputs.shard-list) }}
+        shard: ${{ fromJSON(inputs.shard-list || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     defaults:
       run:
         shell: bash
@@ -146,25 +162,50 @@ jobs:
       - name: Download the bundle
         uses: actions/download-artifact@v4
         with:
-          name: slice0-exhaustive-builders-${{ inputs.arch }}
+          name: slice0-exhaustive-builders-${{ env.ARCH }}
           path: ${{ runner.temp }}/builders
 
       - name: Run the shard (the harness refuses a bundle that does not reproduce its manifest)
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
-          ATOMS: ${{ inputs.atoms }}
-          JOBS: ${{ inputs.jobs }}
         run: |
           nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \
-            --shard "$SHARD/$SHARDS" --atoms "$ATOMS" --jobs "$JOBS" --builders "$RUNNER_TEMP/builders" \
+            --shard "$SHARD/$SHARDS" "--$SPACE" "$BOUND" --jobs "$JOBS" --builders "$RUNNER_TEMP/builders" \
             --log "$RUNNER_TEMP/exhaustive"
 
       - name: Upload the shard log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: slice0-exhaustive-${{ inputs.arch }}-atoms${{ inputs.atoms }}-shard${{ matrix.shard }}of${{ inputs.shards }}
+          name: slice0-exhaustive-${{ env.ARCH }}-${{ env.SPACE }}${{ env.BOUND }}-shard${{ matrix.shard }}of${{ env.SHARDS }}
           path: ${{ runner.temp }}/exhaustive
           retention-days: 30
           if-no-files-found: error
+
+  planted:
+    name: Slice 0 exhaustive planted bugs (x86-64)
+    # After the shards, whatever their result, so that this run never has more than two heavy jobs.
+    needs: shard
+    if: ${{ !cancelled() && !(inputs.arch == 'aarch64' || github.event.schedule == '41 22 * * *') }}
+    runs-on: ${{ vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
+    # The three plants took 3 min 42 s on a 30-core x86-64 machine (9 CPU-minutes); the build about 2 min
+    # on concrete-ci-2. The limit leaves room for a 4-vCPU runner, which is not measured.
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/install-nix
+
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - name: Build the compiler and the harness
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
+
+      - name: Each planted bug is caught by its named program, and by the planted part alone
+        run: nix develop --command lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration
