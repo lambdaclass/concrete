@@ -1069,16 +1069,24 @@ example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profil
     omega
   | lcbJob => cases same
 
--- LCB: a job-limit refusal is a `BudgetStop` only above the limit, so a validator that refused 13
--- blocks while reporting the limit 64 would not be covered. The body is the one emitted for the run.
-example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} :
+-- LCB: no job-limit refusal whose measured size is within its limit, equality included, is a `BudgetStop`,
+-- whatever the resource.
+private theorem lcbWithin {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile}
+    {resource : String} {measured limit : Nat} (within : measured ≤ limit) :
     ¬ NoOverRefusal.BudgetStop profile memory
-      (.invalidLCBJob (.admission (.resourceLimit "blocks" 13 64))) := by
+      (.invalidLCBJob (.admission (.resourceLimit resource measured limit))) := by
   generalize same : StageFailure.invalidLCBJob _ = failure
   intro stop
   cases stop with
   | lcbJob _ _ _ over => cases same; omega
   | ssaWork | frameSlots | trapSites => cases same
+
+-- The measured mutant: a validator that refuses above 12 blocks while reporting the limit 64 is not
+-- covered on the 13 blocks it refuses.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.invalidLCBJob (.admission (.resourceLimit "blocks" 13 64))) :=
+  lcbWithin (by decide)
 
 /-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/
 private def coreSparseOk (text : String) : Bool :=
