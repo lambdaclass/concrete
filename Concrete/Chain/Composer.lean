@@ -161,7 +161,8 @@ def Claim (backend : BackendKind) (bundle : Bundle) (route : Route)
 /-- **The chain composer.** A witness that every slot of the route meets its exact contract at
 the bundle, in pipeline order, composes one successful run from a ready input into the chain's
 claim: the witness realizes the run slot by slot (`SlotChainProof.realize`), the realized
-handoffs compose into the run conclusion (`route_refines_lcb`, `route_refines_llvm`), and the
+handoffs compose into the run conclusion (`route_refines_lcb`; on LLVM `route_refines_llvm` at
+`llvmBehaviors`, with the printer contract the emitter's slot proves), and the
 image conclusion composes from it: on LCB with the proved output-to-image link
 (`lcb_outputImage`, `lcb_sourceImage`); on LLVM with the module semantics, the
 module-to-link-input and link-input-to-image links under the named premises
@@ -172,16 +173,17 @@ theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
     (run : NativeRun backend bundle route profile)
     (ready : (Registry.pipeline (bundle (nativeProfile backend profile)) route).Ready run.input) :
     Claim backend bundle route profile run := by
-  have realized := spine.realize ready run.ran
   cases backend with
   | lcb =>
-    have root := route_refines_lcb realized
+    have root := route_refines_lcb (spine.realize ready run.ran)
     refine ⟨root, fun _ => ?_⟩
     intro Env platform n tools resolve build handoffs premises
     obtain ⟨launch, maximal, progress⟩ := lcb_outputImage run n tools resolve build handoffs premises
     exact root.imp fun _ refines => lcb_sourceImage refines launch maximal progress
   | llvm =>
-    have root := route_refines_llvm realized
+    have ⟨before, emit⟩ := spine.before_emit
+    have root : SourceToLLVM _ run.input run.output :=
+      route_refines_llvm before emit.1 (registeredPrints_of_sound emit) ready run.ran
     refine ⟨root, fun _ => ?_⟩
     intro Env platform n tools resolve build _handoffs premises
     exact root.imp fun _ refines => llvm_sourceImage refines premises

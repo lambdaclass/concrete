@@ -88,6 +88,11 @@ theorem lcbEmit {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} 
     Stage.Sound (passes (LCBProfile target maxSlots maxStack maxWork)) .emit :=
   Backend.ValidateEmit.emit_sound_lcb _ rfl rfl
 
+/-- The spine of either route's slots before the emitter, at every profile. -/
+theorem birSpine {profile : Profile} : (route : Route) → SlotChainProof (passes profile) (birSlots route)
+  | .checked => checkedSpine .nil
+  | .unchecked => uncheckedSpine .nil
+
 /-- The checked LCB spine. -/
 theorem checkedLCBSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
     SlotChainProof (passes (LCBProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
@@ -341,23 +346,43 @@ bundle `passes`, at any profile of either backend, ran its emitter on a well-for
 input's project, and the source program the run lexes and parses is safe and behaviorally refined
 by that BIR. No premise enters, so on an LLVM profile what `registered_refines_llvm` still owes
 its printer premise is one instance of the printer contract, at this BIR and the run's output
-(`Chain.SourceBIRRefines.llvm`). -/
+(`SourceBIRRefines.llvm`). -/
 theorem registered_refines_bir {profile : Profile} (route : Route) {input : Source}
     {output : BackendOutput profile}
     (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
     ∃ bir, (registry (passes profile)).emit.run bir = .ok output ∧
       bir.WF (language := sliceLanguage slice0) ∧ bir.project = input.project ∧
       SourceToBIR (passes profile) input bir := by
-  have spine : SlotChainProof (passes profile) (birSlots route) := match route with
-    | .checked => checkedSpine .nil
-    | .unchecked => uncheckedSpine .nil
-  obtain ⟨bir, realized, emitted⟩ := spine.realize_bir (ready ran) ran
+  obtain ⟨bir, realized, emitted⟩ := (birSpine route).realize_bir (ready ran) ran
   obtain ⟨project, wf, refines⟩ := route_refines_bir realized
   refine ⟨bir, emitted, wf, project, refines ?_⟩
   have success := ((Backend.ValidateEmit.emit_validated (passes profile) rfl).1 bir output
     (((passes profile).emitEntry_inputInvariant bir).mpr wf) emitted).2
   obtain ⟨backend, _, _, _, _⟩ := profile
   cases backend <;> exact success.1
+
+/-- The registered printer contract at the trusted interpretation is the catalog's printer
+premise. -/
+theorem registeredPrintsUnder_llvmBehaviors {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (bundle : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) :
+    RegisteredPrintsUnder llvmBehaviors bundle = Premises.P_registered_print bundle :=
+  propext <| forall_congr' fun bir => forall_congr' fun output => forall_congr' fun _ =>
+    forall_congr' fun _ => printsUnder_llvmBehaviors bir output
+
+/-- **Slice 0 source-to-LLVM theorem, for every interpretation of the emitted bytes.** At any
+interpretation for which the production bundle's printer contract holds at every well-formed BIR it
+emits, the source program of a successful run is safe and refined by the exact module pair. It is
+`Chain.route_refines_llvm`, from which the composer takes `registered_refines_llvm`, on the
+production bundle; at `llvmBehaviors` its hypothesis is `Premises.P_registered_print`
+(`registeredPrintsUnder_llvmBehaviors`). -/
+theorem registered_refines_llvm_under {interpreted : LLVMInterpretation} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat} (route : Route) {input : Source}
+    {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
+    (print : RegisteredPrintsUnder interpreted (passes (LLVMProfile target maxSlots maxStack maxWork)))
+    (ran : (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run
+      input = .ok output) :
+    SourceToLLVMUnder interpreted (passes (LLVMProfile target maxSlots maxStack maxWork)) input output :=
+  Chain.route_refines_llvm (birSpine route) (Backend.ValidateEmit.emit_validated _ rfl) print (ready ran) ran
 
 /-- **Slice 0 source-to-LLVM theorem, the module endpoint.** Under the exact printer premise of
 the production bundle, a successful run of either Slice 0 route of `passes` on an LLVM profile
@@ -368,7 +393,8 @@ behavior the trusted interpretation `llvmBehaviors` gives the exact component an
 behavior, a termination with the same observation and trace or a divergence with the same visible
 trace, and none goes wrong (`SourceLLVMRefines`).
 
-The proof is the chain composer applied to the route's LLVM spine and the run.
+The proof is the chain composer applied to the route's LLVM spine and the run; the composer's LLVM
+step is `Chain.route_refines_llvm` at `llvmBehaviors`.
 `Driver.run_refines_llvm` instantiates the theorem at the run whose modules `concrete build`
 writes. The step from the module pair to a native image is `registered_llvm_image`. -/
 theorem registered_refines_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
@@ -400,8 +426,9 @@ every route and native profile, every build whose pinned handoff consumes the ex
 a successful run of the production bundle (`Premises.RegistryLLVMHandoffs`) and satisfies the named
 LLVM-path premises at it (`Premises.RegistryLLVMPremises`: the modules' well-formedness and
 semantics, the object compilation, the link inputs and the image premises) yields an image the
-source program corresponds with (`Chain.SourceImage`): the chain composer's image conclusion. No
-checker examines an LLVM image; that is slice 1's. -/
+source program corresponds with (`Chain.SourceImage`): the chain composer's image conclusion. The
+claim is conditional on those named premises: slice 0 does not independently check the LLVM image a
+build produces (docs/decisions.md, 2026-12-16). -/
 theorem registered_llvm_image (route : Route) (profile : ImageTheorem.Profile)
     (run : Premises.NativeRun .llvm passes route profile)
     (print : Premises.P_registered_print (passes (Premises.nativeProfile .llvm profile)))

@@ -20,10 +20,10 @@ Both backends share the composition up to the BIR the emitter reads (`route_refi
 adds its emitter's step:
 
 * LCB (`route_refines_lcb`): behavioral refinement of the BIR by the LCB output, a theorem;
-* LLVM (`route_refines_llvm`): the printer contract `P_print` at that BIR and output, which is the
-  trusted part of the realized emitter handoff. The conclusion is about the exact bytes of the
-  module pair under the trusted interpretation `llvmBehaviors`. The step itself
-  (`SourceBIRRefines.llvm`) holds for every interpretation the contract holds for.
+* LLVM (`route_refines_llvm`): the bundle's printer contract, for any interpretation of the exact
+  bytes of the module pair (`RegisteredPrintsUnder`). The registered chains take it at the trusted
+  interpretation `llvmBehaviors`, where it is the trusted part of the emitter's own contract
+  (`registeredPrints_of_sound`).
 
 The MIR → Memory contract matches every Memory result except `.resourceExhausted`
 (`LowersMemory.refines_through`). A BIR that the backend's feature scan accepts has no such result
@@ -88,6 +88,16 @@ theorem printsUnder_llvmBehaviors {profile : Profile}
     PrintsUnder llvmBehaviors bir output ↔ P_print (language := sliceLanguage slice0) bir output := by
   refine ⟨fun print safe behavior occurs => ?_, fun print safe behavior occurs => ?_⟩ <;>
     cases behavior <;> exact print safe _ occurs
+
+/-- The registered printer contract for an interpretation of the emitted bytes: `PrintsUnder` at
+every well-formed BIR the bundle's registered LLVM edge emits, with the output it emits. At
+`llvmBehaviors` it is the catalog's premise `Premises.P_registered_print`
+(`registeredPrintsUnder_llvmBehaviors`). -/
+def RegisteredPrintsUnder (interpreted : LLVMInterpretation) {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
+  ∀ bir output, bir.WF (language := sliceLanguage slice0) →
+    (registry passes).emit.run bir = .ok output → PrintsUnder interpreted bir output
 
 /-- The source program is safe, and every behavior `interpreted` gives the exact bytes of the
 emitted module pair (`LLVMInput.packageBytes`: the component's and the launcher's) is a source
@@ -310,8 +320,16 @@ def SourceToLCB {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (output : LCBInput (LCBProfile target maxSlots maxStack maxWork)) : Prop :=
   SourceProgram passes input fun program => SourceLCBRefines input.project program output
 
-/-- The conclusion of the Slice 0 source-to-LLVM theorem for one run: source safety with
-refinement by the exact module pair of the output. -/
+/-- The conclusion of the Slice 0 source-to-LLVM theorem for one run, for an interpretation of the
+emitted bytes: source safety with refinement by the exact module pair of the output. -/
+def SourceToLLVMUnder (interpreted : LLVMInterpretation) {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) (input : Source)
+    (output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
+  SourceProgram passes input fun program =>
+    SourceLLVMRefinesUnder interpreted input.project program output
+
+/-- `SourceToLLVMUnder` at the trusted interpretation `llvmBehaviors`. -/
 def SourceToLLVM {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) (input : Source)
     (output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
@@ -388,19 +406,32 @@ theorem route_refines_lcb {target : Backend.LCB.Target} {maxSlots maxStack maxWo
   rw [project] at birLCB
   exact (refines supported).imp fun _ source => ⟨source.1, behaviorTrans source.2 birLCB⟩
 
-/-- **LLVM route composition.** On either route, the realized chain's refinement by its BIR
-(`route_refines_bir`) composes with the printer contract at that BIR and output, which the
-realized emitter handoff carries as its trusted part (`P_print`). -/
-theorem route_refines_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+/-- **LLVM route composition**, for every interpretation of the emitted bytes. On either route, a
+witness for the slots before the emitter realizes the BIR the emitter read on a successful run
+(`SlotChainProof.realize_bir`), the source program is refined by that BIR (`route_refines_bir`), and
+the printer contract of the bundle carries the refinement to the module pair. The emitter's
+unconditional validation says that its feature scan accepted the BIR. -/
+theorem route_refines_llvm {interpreted : LLVMInterpretation} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)} {route : Route}
-    {input : Source} {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
-    (realized : (routeSlots route).Realizes (registry passes) input output) :
-    SourceToLLVM passes input output := by
-  obtain ⟨bir, prefixed, emitted, emit, last⟩ := realizes_bir realized
-  cases (last : emitted = output)
-  obtain ⟨-, -, success, print⟩ := stage_corresponds emit
-  exact ((route_refines_bir prefixed).2.2 success.1).imp fun _ source =>
-    source.llvm ((printsUnder_llvmBehaviors bir _).mpr print)
+    (before : SlotChainProof passes (birSlots route)) (validated : (registry passes).emit.Validated)
+    (print : RegisteredPrintsUnder interpreted passes) {input : Source}
+    {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    SourceToLLVMUnder interpreted passes input output := by
+  obtain ⟨bir, realized, emitted⟩ := before.realize_bir ready ran
+  obtain ⟨-, wf, refines⟩ := route_refines_bir realized
+  have success := (validated.1 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted).2
+  exact (refines success.1).imp fun _ source => source.llvm (print bir output wf emitted)
+
+/-- The emitter's contract on an LLVM bundle gives the registered printer contract at the trusted
+interpretation: `P_print` is the trusted part of the emitter's edge. -/
+theorem registeredPrints_of_sound {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)}
+    (sound : Stage.Sound passes .emit) : RegisteredPrintsUnder llvmBehaviors passes :=
+  fun bir output wf emitted => (printsUnder_llvmBehaviors bir output).mpr
+    (sound.2 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted)
 
 /-- **The registered runtime of a realized route renders the output's trap table in the input's
 project**, on either route: the emitted output's runtime input is the rendering of its trap table

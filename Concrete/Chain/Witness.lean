@@ -210,6 +210,27 @@ theorem SlotChainProof.assemble_sound {slice : Slice} {profile : Profile}
     exact ⟨pipelineAppend_sound (slot.sound contract) ih.1 (bridged.compatible ih.2),
       bridged.append ih.2⟩
 
+/-- A witness for appended sequences is a witness for each. -/
+theorem SlotChainProof.of_append {slice : Slice} {profile : Profile} {passes : Passes slice profile} :
+    {a b c : Point} → (first : SlotSeq a b) → {rest : SlotSeq b c} →
+      SlotChainProof passes (first.append rest) →
+      SlotChainProof passes first ∧ SlotChainProof passes rest
+  | _, _, _, .nil, _, proof => ⟨.nil, proof⟩
+  | _, _, _, .cons slot first, rest, proof => by
+    cases (show SlotChainProof passes (.cons slot (first.append rest)) from proof) with
+    | cons contract tail =>
+      obtain ⟨before, after⟩ := of_append first tail
+      exact ⟨.cons contract before, after⟩
+
+/-- A route's witness is a witness for its slots before the emitter, with the emitter's contract. -/
+theorem SlotChainProof.before_emit {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {route : Route} (proof : SlotChainProof passes (routeSlots route)) :
+    SlotChainProof passes (birSlots route) ∧ Stage.Sound passes .emit := by
+  rw [routeSlots_eq] at proof
+  obtain ⟨before, emit⟩ := SlotChainProof.of_append _ proof
+  cases emit with
+  | cons contract _ => exact ⟨before, contract⟩
+
 /-! ## Realized handoffs -/
 
 /-- A run realized slot by slot: each slot's pipeline corresponds from the value it receives
