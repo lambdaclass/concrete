@@ -223,7 +223,7 @@ private theorem lowerInsts_residual_step {cls : AList PlaceId StorageClass} {t :
     virtual, whole, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false]
   split
   · rename_i failed
-    exact nomatch failed.symm.trans lowered
+    cases failed.symm.trans lowered
   · rename_i done
     cases Except.ok.inj (done.symm.trans lowered)
     rfl

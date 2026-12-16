@@ -12286,6 +12286,7 @@ _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.loop	Q
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.map	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.mapM	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.ok	
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.operand	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.other	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.relabeled	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.admit_measures	Classical.choice Quot.sound propext

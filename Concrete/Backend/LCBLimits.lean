@@ -141,14 +141,22 @@ private theorem Measures.mapM {f : Source.Function} {ε α β : Type} [LimitErro
   intro r m l ran
   exact list rows.toList r m l (by rw [← Array.toList_mapM, ran]; rfl)
 
-/-- Admission of one operand: it is refused by kind, or for an unknown name or a wrong width. -/
-local macro "measure_operand" value:ident : tactic => `(tactic|
-  cases $value:ident with
-  | constant => exact .ok
-  | symbol | threadSymbol => exact .other (by nofun)
-  | temporary =>
-    exact .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .absent (by nofun) fun _ =>
-      .guard (fun _ => .other (by nofun)) fun _ => .ok)
+/-- Admission of one operand: it is refused by kind, or for an unknown name or a wrong width. The
+package's admission function `step` is private, so each use infers it and checks these four cases. -/
+private theorem Measures.operand {f : Source.Function} {α : Type}
+    {step : LeanCompilerBackend.Operand → Except AdmissionError α} (value : LeanCompilerBackend.Operand)
+    (constant : ∀ v, Measures f (step (.constant v)) := by exact fun _ => .ok)
+    (symbol : ∀ v, Measures f (step (.symbol v)) := by exact fun _ => .other (by nofun))
+    (threadSymbol : ∀ v, Measures f (step (.threadSymbol v)) := by exact fun _ => .other (by nofun))
+    (temporary : ∀ v, Measures f (step (.temporary v)) := by
+      exact fun _ => .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .absent (by nofun) fun _ =>
+        .guard (fun _ => .other (by nofun)) fun _ => .ok) :
+    Measures f (step value) := by
+  cases value with
+  | constant v => exact constant v
+  | symbol v => exact symbol v
+  | threadSymbol v => exact threadSymbol v
+  | temporary v => exact temporary v
 
 -- The package's private helpers are named here only by unification, which unfolds them.
 set_option smartUnfolding false in
@@ -187,7 +195,7 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
     · refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
       obtain ⟨_, value⟩ := entry
       refine .bind ?_ fun _ _ => .ok
-      measure_operand value
+      exact .operand value
     refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
   all_goals
     refine .bind (.arrayLoop fun statement _ _ => ?_) fun _ _ => ?_
@@ -198,28 +206,28 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
         refine .guard (fun _ => .other (by nofun)) fun _ => ?_
         refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
         cases operation with
-        | copy value => exact .bind (.map (by measure_operand value)) fun _ _ => .ok
+        | copy value => exact .bind (.map (.operand value)) fun _ _ => .ok
         | binary op lhs rhs =>
           refine .bind (by cases op <;> exact .ok) fun _ _ => ?_
-          refine .bind (by measure_operand lhs) fun _ _ => ?_
-          exact .bind (by measure_operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
+          refine .bind (.operand lhs) fun _ _ => ?_
+          exact .bind (.operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
         | compare op _ lhs rhs =>
           refine .guard (fun _ => .other (by nofun)) fun _ => ?_
           refine .bind (by cases op <;> first | exact .ok | exact .other (by nofun)) fun _ _ => ?_
-          refine .bind (by measure_operand lhs) fun _ _ => ?_
-          exact .bind (by measure_operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
+          refine .bind (.operand lhs) fun _ _ => ?_
+          exact .bind (.operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
         | divide op lhs rhs =>
-          refine .bind (by measure_operand lhs) fun _ _ => ?_
-          exact .bind (by measure_operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
+          refine .bind (.operand lhs) fun _ _ => ?_
+          exact .bind (.operand rhs) fun _ _ => .bind .ok fun _ _ => .ok
         | _ => exact .other (by nofun)
       | _ => exact .other (by nofun)
     · split
       · rename_i value _
-        exact .bind (.map (by measure_operand value)) fun _ _ => .ok
+        exact .bind (.map (.operand value)) fun _ _ => .ok
       · exact .other (by nofun)
       · exact .bind (.map (.absent (by nofun) fun _ => .ok)) fun _ _ => .ok
       · rename_i condition _ _ _
-        refine .bind (by measure_operand condition) fun _ _ => ?_
+        refine .bind (.operand condition) fun _ _ => ?_
         refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
         exact .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
       · exact .other (by nofun)

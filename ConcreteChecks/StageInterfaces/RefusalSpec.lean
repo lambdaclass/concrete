@@ -581,10 +581,10 @@ example : ∀ route,
     OnlyLocatedUnder route r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 27) ∧
     OnlyLocatedUnder route r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
     OnlyLocatedUnder route r"fn main() -> u8 { return 1u99; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 29) ∧
-    OnlyLocatedUnder route "fn main() -> u8 { return \"a\\q\"; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
-    OnlyLocatedUnder route "fn main() -> u8 { return \"a" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 27) ∧
-    OnlyLocatedUnder route "fn main() -> u8 { return '\\n; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
-    OnlyLocatedUnder route "fn main() -> u8 { // a\x01" ⟨``Slice0Rules.Lexed, 2⟩ (at' 22 23) := by
+    OnlyLocatedUnder route r#"fn main() -> u8 { return "a\q"; }"# ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route r#"fn main() -> u8 { return "a"# ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 27) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return '\n; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route (r"fn main() -> u8 { // a" ++ "\x01") ⟨``Slice0Rules.Lexed, 2⟩ (at' 22 23) := by
   intro route
   cases route <;>
     exact ⟨only_located (by decide +kernel) (by decide),
