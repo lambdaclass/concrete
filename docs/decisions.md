@@ -56,8 +56,8 @@ Findings on point 3, for the coordinator (not rulings):
   `provedStack` and `conditionalStack` are the two forms of `Certificate.ImageClaim`, and both
   include the image's correctness (`ImageCorrect`). Slice 0 needs another way to state an LLVM
   image's stack status, or a ruling that moves this clause too.
-- *R-0757.* Its three LLVM mutants V1, V2 and V6 can no longer count on the image checker in
-  slice 0. Registered rows stop V1 and V2 (round 8's measurement). Nothing stops V6 today, so slice 0 needs a test that
+- *R-0757.* Of its six LLVM mutants (V1 to V6), the three assigned to the image checker, V1, V2 and
+  V6, can no longer count on it in slice 0. Registered rows stop V1 and V2 (round 8's measurement). Nothing stops V6 today, so slice 0 needs a test that
   does: a registered row that traps at slot 2 or later, or an R-0756 mismatch. By the enumerator's
   definition the latter needs a bound of at least 4 leaves (a trap at the third addition). These
   would be listed as stopped by tests, not by proofs.
@@ -2731,7 +2731,7 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
+8. Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): the final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up (R-0754).
 9. [Who the outside reviewers are and when they review, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
@@ -3834,8 +3834,8 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   - <a id="foundation-q8"></a>*Question 8*, [native image](proposals/FOUNDATION.md#q8): R-0505's later
     native-image closure and Q8.1's conditional endpoint stay. Amended 2026-12-09 by the
     [owner's decision](#decided-2026-12-09-final-image-checker): the image theorem and checker move
-    into slice 0 under R-0754, for each target the owner requires before slice 0 closes (which
-    targets is open; LLVM images [move to slice 1](#decided-2026-12-16-llvm-images-slice1),
+    into slice 0 under R-0754, for each target the owner requires before slice 0 closes
+    (aarch64-linux only, [2026-12-10](#decided-2026-12-10-libc-target); LLVM images [move to slice 1](#decided-2026-12-16-llvm-images-slice1),
     2026-12-16); images the checker has not accepted keep
     the conditional endpoint, and R-0505 keeps the later native-profile obligations.
   - <a id="foundation-q9"></a>*Question 9*, [trap kinds](proposals/FOUNDATION.md#q9): the trap kind names and
