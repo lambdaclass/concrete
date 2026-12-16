@@ -7959,7 +7959,6 @@ Concrete.Native.StepAccepted.lowering	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.output	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.outputs	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.step	Classical.choice Quot.sound propext
-Concrete.Native.Trace.files.eq_1	
 Concrete.Native.Trace.inputsOf.eq_1	
 Concrete.Native.Trace.inventory_lines	Classical.choice Quot.sound propext
 Concrete.Native.Trace.lcbBuild.eq_1	Quot.sound propext

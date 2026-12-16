@@ -87,6 +87,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`Int.tmod, "lean_int_mod"), -- Compute the truncated integer remainder.
     (`Lean.Name.beq, "lean_name_eq"), -- Compare Lean names for equality.
     (`Nat.add, "lean_nat_add"), -- Add natural numbers.
+    (`Nat.beq, "lean_nat_dec_eq"), -- Test equality of natural numbers (the confinement check, `Arm64Confine`).
     (`Nat.ble, "lean_nat_dec_le"), -- Test less-than-or-equal for natural numbers.
     (`Nat.decEq, "lean_nat_dec_eq"), -- Test equality of natural numbers.
     (`Nat.decLe, "lean_nat_dec_le"), -- Test less-than-or-equal for natural numbers.
