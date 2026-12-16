@@ -207,7 +207,7 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
   | key :: rest => do
     let lhs ← meteredLookup site key left.bindings
     let rhs ← meteredLookup site key right.bindings
-    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site lhs.val rhs.val
+    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1, by decide⟩ site lhs.val rhs.val
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail

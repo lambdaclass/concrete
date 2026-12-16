@@ -2087,12 +2087,13 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `8` (`Concrete/Evidence/Records.lean:55`). This
+5. **A fresh format number.** `Records.format` is `9` (`Concrete/Evidence/Records.lean:59`). This
    branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
-   format `5` as `6`; the merged library was `7`. Format `8` (R-0754,
-   2026-12-16) adds the compiler-checked evidence of an image-validated receipt. The CLI's registration records format `0`
-   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `7`
-   (`ConcreteChecks/Evidence/ReplayRefusal.lean:146`).
+   format `5` as `6`; the merged library was `7`, format `8` adds
+   the malformed bare manifest value (R-0759), and format `9` the compiler-checked evidence of an
+   image-validated receipt (R-0754). The CLI's registration records format `0`
+   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `8`
+   (`ConcreteChecks/Evidence/ReplayRefusal.lean:150`).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
    the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
    kernel) and states every conjunct the checked term decides (`outcome`). The cases:
@@ -2385,7 +2386,7 @@ What is missing, with estimates (Lean lines unless stated):
    three parts:
    * an envelope version ahead of the certificate;
    * a typed extension point for item 5's evidence;
-   * a new format number with refusal controls for format `8`.
+   * a new format number with refusal controls for format `9`.
 
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and

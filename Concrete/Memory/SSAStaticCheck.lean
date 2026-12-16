@@ -743,7 +743,7 @@ private def matchFunctionAdds (site : Occurrence)
     let target ← targetIndex.find site fn
     let ordered ← orderSources site source.val
     let some here ← matchAllWith (tick site) eligible (eligibleMetered site) ordered.val target.val
-      | reject ⟨``ResidualAddsMatch, 1⟩ site
+      | reject ⟨``ResidualAddsMatch, 1, by decide⟩ site
     let tail ← matchFunctionAdds site sourceIndex targetIndex keys
     let pairs ← meteredAppend site tail.val here.val
     return ⟨pairs.val, by
@@ -774,7 +774,7 @@ private theorem mem_keyedBucket {α : Type} (key : α → FnId) {rows : List α}
 /-- Match within each function in stored order, reserving guarded targets first. -/
 def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
     CheckM (PLift (ResidualAddsGuarded (language := sliceLanguage slice) m s)) := do
-  let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
+  let rule : CheckRule := ⟨``ResidualAddsMatch, 1, by decide⟩
   let sourceRows ← instructionRowsMetered site m.functions
   let targetRows ← instructionRowsMetered site s.functions
   let sourceAttached ← attachRows site sourceRows.val
@@ -856,7 +856,7 @@ def checkOriginsMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
     | .synthetic .. => none) Terminator.origins
   let sourceIndex ← KeySet.build site source.val
   let targetIndex ← KeySet.build site target.val
-  let rule : RuleId := ⟨``checkOrigins, 1⟩
+  let rule : CheckRule := ⟨``checkOrigins, 1, by decide⟩
   let fromTarget ← requireEach site (sourceIndex.requireMember site rule) targetIndex.keys
   let fromSource ← requireEach site (targetIndex.requireMember site rule) sourceIndex.keys
   return ⟨by
@@ -911,11 +911,11 @@ theorem checkHeader_iff (m : Mem slice profile) (s : Reg slice profile) :
 
 private def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → CheckM (PLift (a = b))) :
     (a b : List A) → CheckM (PLift (a = b)) :=
-  requireListEqual ⟨``checkHeader, 1⟩ site value
+  requireListEqual ⟨``checkHeader, 1, by decide⟩ site value
 
 private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) := do
-  let path ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.path.raw.bytes b.path.raw.bytes
-  let source ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.source.bytes b.source.bytes
+  let path ← equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site) a.path.raw.bytes b.path.raw.bytes
+  let source ← equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site) a.source.bytes b.source.bytes
   return ⟨by
     have samePath := path.down
     have sameSource := source.down
@@ -930,8 +930,8 @@ private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) 
 mutual
 private def equalLayout (site : Occurrence) : (a b : Layout) → CheckM (PLift (a = b))
   | ⟨size, align, fields⟩, ⟨size', align', fields'⟩ => do
-    let sizes ← requireEq ⟨``checkHeader, 1⟩ site size size'
-    let aligns ← requireEq ⟨``checkHeader, 1⟩ site align align'
+    let sizes ← requireEq ⟨``checkHeader, 1, by decide⟩ site size size'
+    let aligns ← requireEq ⟨``checkHeader, 1, by decide⟩ site align align'
     let children ← equalFields site fields fields'
     return ⟨by rw [sizes.down, aligns.down, children.down]⟩
 termination_by structural a => a
@@ -940,12 +940,12 @@ private def equalFields (site : Occurrence) :
     (a b : LayoutFields) → CheckM (PLift (a = b))
   | .nil, .nil => pure ⟨rfl⟩
   | .cons name offset child rest, .cons name' offset' child' rest' => do
-    let names ← requireEq ⟨``checkHeader, 1⟩ site name name'
-    let offsets ← requireEq ⟨``checkHeader, 1⟩ site offset offset'
+    let names ← requireEq ⟨``checkHeader, 1, by decide⟩ site name name'
+    let offsets ← requireEq ⟨``checkHeader, 1, by decide⟩ site offset offset'
     let children ← equalLayout site child child'
     let tails ← equalFields site rest rest'
     return ⟨by rw [names.down, offsets.down, children.down, tails.down]⟩
-  | _, _ => reject ⟨``checkHeader, 1⟩ site
+  | _, _ => reject ⟨``checkHeader, 1, by decide⟩ site
 termination_by structural a => a
 end
 
@@ -966,18 +966,18 @@ def checkProjectMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
 producer's construction); the other header tables are compared here. -/
 def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
     (project : PLift (s.project = m.project)) : CheckM (PLift (checkHeader m s = true)) := do
-  let entry ← requireEq ⟨``checkHeader, 1⟩ site s.entry m.entry
+  let entry ← requireEq ⟨``checkHeader, 1, by decide⟩ site s.entry m.entry
   let layouts ← equalTable site
-    (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalLayout site))))
+    (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalLayout site))))
     s.layouts m.layouts
-  let signatures ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (fun a b => do
-    let params ← equalTable site (requireEq (α := EarlyTy) ⟨``checkHeader, 1⟩ site) a.parameters b.parameters
-    let result ← requireEq (α := Option EarlyTy) ⟨``checkHeader, 1⟩ site a.result b.result
+  let signatures ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (fun a b => do
+    let params ← equalTable site (requireEq (α := EarlyTy) ⟨``checkHeader, 1, by decide⟩ site) a.parameters b.parameters
+    let result ← requireEq (α := Option EarlyTy) ⟨``checkHeader, 1, by decide⟩ site a.result b.result
     return ⟨by cases a; cases b; exact FunctionSignature.mk.injEq .. |>.mpr ⟨params.down, result.down⟩⟩)) s.signatures m.signatures
-  let declarations ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (fun a b => do
-    let name ← requireEq ⟨``checkHeader, 1⟩ site a.name b.name
-    let copy ← requireEq ⟨``checkHeader, 1⟩ site a.copy b.copy
-    let fields ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (requireEq ⟨``checkHeader, 1⟩ site)) a.fields b.fields
+  let declarations ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (fun a b => do
+    let name ← requireEq ⟨``checkHeader, 1, by decide⟩ site a.name b.name
+    let copy ← requireEq ⟨``checkHeader, 1, by decide⟩ site a.copy b.copy
+    let fields ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (requireEq ⟨``checkHeader, 1, by decide⟩ site)) a.fields b.fields
     return ⟨by cases a; cases b; exact ConcreteSpec.StructDecl.mk.injEq .. |>.mpr ⟨name.down, copy.down, fields.down⟩⟩)) s.declarations m.declarations
   return ⟨(checkHeader_iff m s).mpr ⟨project.down,
     entry.down, layouts.down, signatures.down, declarations.down⟩⟩
@@ -1015,7 +1015,7 @@ def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
     site (fun fn => do
       let source ← sourceIndex.find site fn
       let target ← targetIndex.find site fn
-      let same ← require ⟨``checkDefined, 1⟩ site (source.val.isSome = target.val.isSome)
+      let same ← require ⟨``checkDefined, 1, by decide⟩ site (source.val.isSome = target.val.isSome)
       return ⟨by simp [Memory.graphAt, ← source.property, ← target.property, same.down]⟩)
     keys.val
   return ⟨(checkDefined_iff m s).mp (by
@@ -1036,7 +1036,7 @@ def checkMutableMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
           let classAt ← classIndex.find site root
           return ⟨classAt.val == some .materialized, by rw [classAt.property]⟩) roots
       return ⟨(fn, kept.val), by rw [kept.property, classes.property]⟩) m.mutableLocals
-  let matched ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalTable site (requireEq ⟨``checkHeader, 1⟩ site)))
+  let matched ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1, by decide⟩ site) (equalTable site (requireEq ⟨``checkHeader, 1, by decide⟩ site)))
     s.mutableLocals filtered.val
   return ⟨by
     rw [matched.down, filtered.property]
@@ -1063,7 +1063,7 @@ private def checkFrameRows (site : Occurrence)
       AList.lookup physical root = some ty ∧ targetMutable.contains root = sourceMutable.contains root))
   | [] => pure ⟨fun _ _ h => nomatch h⟩
   | (root, ty) :: rest => do
-    let rule : RuleId := ⟨``checkFrameCompat, 1⟩
+    let rule : CheckRule := ⟨``checkFrameCompat, 1, by decide⟩
     let declared ← localIndex.find site root
     let classified ← classIndex.find site root
     let declaredType ← meteredEq site declared.val (some ty)
@@ -1094,7 +1094,7 @@ def checkFrameMetered (m : Mem slice profile) (s : Reg slice profile) (site : Oc
     (targetIndex : KeyIndex s.functions) (storageIndex : KeyIndex m.storage)
     (sourceMutability : KeyIndex m.mutableLocals) (targetMutability : KeyIndex s.mutableLocals) :
     CheckM (PLift (FrameCompat (language := sliceLanguage slice) m s site.fn)) := do
-  let target ← requireSome ⟨``checkFrameCompat, 1⟩ site (← targetIndex.find site site.fn)
+  let target ← requireSome ⟨``checkFrameCompat, 1, by decide⟩ site (← targetIndex.find site site.fn)
   let classes ← storageIndex.find site site.fn
   let sourceMutable ← sourceMutability.find site site.fn
   let targetMutable ← targetMutability.find site site.fn

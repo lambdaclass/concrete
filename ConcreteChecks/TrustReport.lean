@@ -124,13 +124,14 @@ def registeredClaims : List Claim :=
 
 /-- Proved claims no statement registry pairs with a statement: the traced LCB source-to-image
 composition (the last of `Native.tracedLinks .lcb`), the image step of a build with an
-image-validated receipt, the refusal theorems (R-0759) and the proved
-parts of the independent-semantics comparison (R-0758). -/
+image-validated receipt, the refusal theorems and the decided default of the SSA work budget
+(R-0759), and the proved parts of the independent-semantics comparison (R-0758). -/
 def extraClaims : List Claim :=
   [``Concrete.Native.lcb_tracedImage, `Concrete.NativeImage.Receipt.issue_bytes_image,
    `Concrete.Driver.Refusals.refusal_sound, `Concrete.Driver.Refusals.refusal_complete,
-   `Concrete.Driver.Refusals.forbids_unique, `Concrete.Driver.Refusals.unsupported_refusal_primary,
-   `Concrete.Driver.Refusals.not_forbids_of_ok,
+   `Concrete.Driver.Refusals.forbids_unique, `Concrete.Driver.Refusals.forbidsAt_unique,
+   `Concrete.Driver.Refusals.not_forbids_of_ok, `Concrete.Driver.NoOverRefusal.accepted_or_stopped,
+   `Concrete.Driver.ManifestRefusals.decodeManifest_refused, `Concrete.Driver.defaultBudgetIsDecided,
    `ConcreteChecks.IndependentSpec.Agreement.decode_agrees,
    `ConcreteChecks.IndependentSpec.Agreement.run_agree,
    `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees].map (⟨·, none⟩)
@@ -308,7 +309,7 @@ structure Trusted where
   anchors : List Anchor
 
 def trustedOutside : List Trusted := [
-  ⟨"Toolchains and Nix seed", "the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the bootstrap seed",
+  ⟨"Toolchains and Nix seed", "prebuilt Lean, nixpkgs' LLVM, musl, macOS SDK, bootstrap seed",
     "Lean is the prebuilt v4.35.0 release archive (fetched by `flake.nix`, installed by elan in CI); the LLVM " ++
     "tools, musl and, on aarch64-darwin, the macOS SDK (`apple-sdk_15`) the native build uses come from the " ++
     "pinned nixpkgs, possibly from its binary cache; that nixpkgs' bootstrap tools seed every Nix build; nothing " ++
@@ -455,9 +456,11 @@ def notCovered : List Gap := [
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
-  ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
-    "digit limit or a backend limit), and the primary span of every refusal rule but the two of " ++
-    "`unsupported_refusal_primary`", "R-0759"⟩,
+  ⟨"valid programs never refused, some primary spans", "that a valid program is refused only for a resource " ++
+    "limit (the SSA renaming check, on both backends, or LCB's admission of the function body may refuse " ++
+    "one for another reason), and where a refusal under `LocalsUsed@1`, `Lexed@2`, " ++
+    "`EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
+    "theorems state the reported span, and no decision fixes it", "ISS-0193, R-0759"⟩,
   ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
     "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
     "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++
@@ -1738,8 +1741,8 @@ def controls : TermElabM (List (String × Bool)) := do
     (withLookup ``Concrete.Premises.Slice0SourceToLCB fun d => { d with value := d.value.map weakenBody }))]
   out := out ++ [("staleness rejects a changed definition a statement reaches (`SourceLCBRefines`)", ← stale
     (withLookup ``Concrete.Slice0EndToEnd.SourceLCBRefines fun d => { d with value := d.value.map weakenBody }))]
-  out := out ++ [("staleness rejects a weakened unregistered claim (`unsupported_refusal_primary`)", ← stale
-    (withLookup `Concrete.Driver.Refusals.unsupported_refusal_primary fun d => { d with type := mkConst ``True }))]
+  out := out ++ [("staleness rejects a weakened unregistered claim (`forbidsAt_unique`)", ← stale
+    (withLookup `Concrete.Driver.Refusals.forbidsAt_unique fun d => { d with type := mkConst ``True }))]
   out := out ++ [("staleness rejects a changed docstring (`refusal_complete`)", ← stale
     (withLookup `Concrete.Driver.Refusals.refusal_complete fun d => { d with doc := some "Reworded." }))]
   out := out ++ [("staleness rejects a changed field docstring a premise explains (`stderrAndExitAvailable`)", ← stale

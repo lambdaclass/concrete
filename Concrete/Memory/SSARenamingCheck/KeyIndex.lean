@@ -549,7 +549,7 @@ private structure TrieIndex {κ α : Type} [DecidableEq κ] [DistinctKey κ] (ro
   lookup_eq : ∀ key, trie.lookup (DistinctKey.path key) = AList.lookup rows key
 
 private def TrieIndex.buildWith {κ α : Type} [DecidableEq κ] [DistinctKey κ]
-    (site : Occurrence) (uniqueRule : Option RuleId) :
+    (site : Occurrence) (uniqueRule : Option CheckRule) :
     (rows : AList κ α) → CheckM { _index : TrieIndex rows //
       uniqueRule.isSome → (List.map Prod.fst rows).Nodup }
   | [] => pure ⟨⟨.empty, fun _ => KeyTrie.lookup_empty _⟩, fun _ => .nil⟩
@@ -609,7 +609,7 @@ def KeyIndex.build {κ α : Type} [DecidableEq κ] [DistinctKey κ] (site : Occu
     return .large (← TrieIndex.buildWith site none rows).val
 
 def KeyIndex.buildUnique {κ α : Type} [DecidableEq κ] [DistinctKey κ] [EqualityWork κ]
-    (site : Occurrence) (rule : RuleId) (rows : AList κ α) :
+    (site : Occurrence) (rule : CheckRule) (rows : AList κ α) :
     CheckM { _index : KeyIndex rows // (List.map Prod.fst rows).Nodup } := do
   let small ← shortTable site 8 rows
   if short : small.val = true then
@@ -660,7 +660,7 @@ def BlockIndex.find {P I T : Type} (site : Occurrence) {blocks : Array (Block P 
 /-- Check all keys by following their paths once, retaining list uniqueness
 evidence for the checker. -/
 def checkDistinctIndexed {α : Type} [DecidableEq α] [DistinctKey α] [EqualityWork α]
-    (rule : RuleId) (site : Occurrence) (keys : List α) : CheckM (PLift keys.Nodup) := do
+    (rule : CheckRule) (site : Occurrence) (keys : List α) : CheckM (PLift keys.Nodup) := do
   let small ← shortTable site 8 keys
   if small.val then
     checkDistinctSmall rule site keys
@@ -847,7 +847,7 @@ def dedupIndexed {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
   dedupIndexedLoop site rows KeySet.empty
 
 def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
-    [DistinctKey α] [EqualityWork α] (site : Occurrence) (rule : RuleId)
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) (rule : CheckRule)
     {rows : List α} (set : KeySet rows) (key : α) : CheckM (PLift (key ∈ rows)) :=
   match saved : set.stored with
   | .small keys _ _ => do

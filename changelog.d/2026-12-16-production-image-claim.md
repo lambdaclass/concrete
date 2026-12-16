@@ -19,10 +19,10 @@ certificate `lcb.cert`, or `lcb.image-receipt-refused` with the reason there is 
   manifest bytes resolve to. `Native.lcb_exe_image` states the result for the published `lcb.exe`.
 - The certificate's `route` line is the compilation route (`trap` images: `unchecked`), in version 2 of
   the certificate text; `concrete verify-image` expects `checked`. Version 1 files are refused.
-- Record format 8: the final-image node of an image-validated receipt records compiler-checked evidence
+- Record format 9: the final-image node of an image-validated receipt records compiler-checked evidence
   (`EdgeEvidence.compilerChecked`), since compiled code makes the image's checks. `concrete facts`, the
   trust report and the verifier's documentation name `P_lean_compiler` for that claim. Receipts of
-  format 7 are refused.
+  format 8 are refused.
 - On aarch64-linux the verify controls require that `lcb.cert` and `lcb.image-receipt` are issued.
 - `issue_returnWords`: O-IW holds at the traced image, on either route. The premise catalog lists it as
   the discharge of `RouteReturnWords`.

@@ -1112,9 +1112,9 @@ certificate file name the same project, source and route, and `issue_bytes_image
 resolution and the run on the bytes read. The certificate is the one the image's bytes determine
 (`Arm64Check.certificateOf`), not only one `verify` accepts.
 
-**What the receipt records (record format 8).** The final-image node of an image-validated receipt
+**What the receipt records (record format 9).** The final-image node of an image-validated receipt
 carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the image's checks and no
-kernel evaluates them for a published image. Format 7 said `kernelChecked` there.
+kernel evaluates them for a published image. Format 8 said `kernelChecked` there.
 
 **Nothing assumes a check accepted.** `issue` runs `CertificateFile.verify` on the exact text of
 `lcb.cert`, compares its certificate with the one the image determines, and runs the image checks on

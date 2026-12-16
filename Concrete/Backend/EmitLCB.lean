@@ -1231,6 +1231,31 @@ theorem emitBIR_validated_jobs {language : CoreLanguage}
         rw [hBody] at hVal
         exact ⟨rfl, (list_forM_except_ok_iff out.additionalJobs).mp hVal⟩
 
+/-- An emitted program's helper jobs all validate. -/
+private theorem helperJobs_valid {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {output : LCBInput profile}
+    (emitted : emitBIRUnvalidated (language := language) bir = .ok output) :
+    ∀ pair ∈ output.additionalJobs, validateJob pair.2 = .ok () := by
+  unfold emitBIRUnvalidated at emitted
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at emitted
+  repeat' split at emitted
+  all_goals first | cases emitted | skip
+  intro pair member
+  obtain ⟨⟨idx, _, _⟩, -, rfl⟩ := List.mem_map.mp member
+  exact helperJob_validateJob idx
+
+/-- Validation of an emitted program's jobs fails only at the body job. -/
+theorem validateJobs_body {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {output : LCBInput profile} {reason : CompileError}
+    (emitted : emitBIRUnvalidated (language := language) bir = .ok output)
+    (refused : validateJobs output = .error reason) :
+    validateJob (LCBJob.lcbFunctionJob output.body) = .error reason := by
+  unfold validateJobs at refused
+  cases body : validateJob (LCBJob.lcbFunctionJob output.body) with
+  | error => rw [body] at refused; exact refused
+  | ok =>
+    rw [body] at refused
+    exact nomatch ((list_forM_except_ok_iff output.additionalJobs).mpr (helperJobs_valid emitted)).symm.trans refused
 /-! ### Structural invariants of `emitUnvalidated` (all non-refinement conjuncts of `LCBEncoding`) -/
 
 private theorem additionalJobsFor_keys {A : Type} (entry : FnId) (functions : AList FnId A) :

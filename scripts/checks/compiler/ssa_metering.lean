@@ -105,19 +105,19 @@ def forge {σ ε : Type} (next : σ → σ) : StateT σ (Except ε) Unit :=
 noncomputable def opaqueAction : StateT Nat (Except Unit) Unit :=
   Classical.choice ⟨fun state => .ok ((), state)⟩
 
+open Concrete.Memory.SSARenamingCheck in
 /-- A budget transition whose construction the audit does not see, chosen with the proof field
 `CheckM` requires beside a step. -/
-noncomputable def opaqueMonotone : { step : Nat → Except Concrete.Memory.SSARenamingCheck.CheckFailure
-    (Unit × Nat) // ∀ budget value remaining, step budget = .ok (value, remaining) → remaining ≤ budget } :=
-  Classical.choice ⟨⟨fun state => .ok ((), state), fun _ _ _ ran => by cases ran; exact Nat.le_refl _⟩⟩
+noncomputable def opaqueMetered : { step : Nat → Except CheckFailure (Unit × Nat) //
+    ∃ units out, Meters step units out } :=
+  Classical.choice ⟨⟨fun state => .ok ((), state), 0, .ok (), fun _ _ => rfl, nofun, nofun⟩⟩
 
 noncomputable def opaqueStep : Nat → Except Concrete.Memory.SSARenamingCheck.CheckFailure (Unit × Nat) :=
-  opaqueMonotone.1
+  opaqueMetered.1
 
 /-- A proof is not scanned, so a planted constructor reports only the constructor. -/
-theorem opaqueStep_spends : ∀ budget value remaining,
-    opaqueStep budget = .ok (value, remaining) → remaining ≤ budget :=
-  opaqueMonotone.2
+theorem opaqueStep_metered : ∃ units out, Concrete.Memory.SSARenamingCheck.Meters opaqueStep units out :=
+  opaqueMetered.2
 
 open Concrete.Memory.SSARenamingCheck in
 section
@@ -1566,19 +1566,19 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let stepType ← mkArrow (mkConst ``Nat)
       (mkApp2 (mkConst ``Except [Level.zero, Level.zero]) failureType
         (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Unit) (mkConst ``Nat)))
-    -- The minor premise binds both fields: the step and its private budget proof.
+    -- The minor premise binds both fields: the step and its private metering proof.
     let step ← withLocalDeclD `step stepType fun step => do
-      let spendsType ← inferType (mkConst ``SSAMetering.Probe.opaqueStep_spends)
-      let spendsType := spendsType.replace fun term =>
+      let meteredType ← inferType (mkConst ``SSAMetering.Probe.opaqueStep_metered)
+      let meteredType := meteredType.replace fun term =>
         if term.isConstOf ``SSAMetering.Probe.opaqueStep then some step else none
-      withLocalDeclD `spends spendsType fun spends => mkLambdaFVars #[step, spends] (mkNatLit 0)
+      withLocalDeclD `metered meteredType fun metered => mkLambdaFVars #[step, metered] (mkNatLit 0)
     let motive ← withLocalDeclD `check (mkApp checkMonad (mkConst ``Unit)) fun check =>
       mkLambdaFVars #[check] (mkConst ``Nat)
     unusedLet (mkApp4 (.const (checkM ++ `casesOn) [Level.one]) (mkConst ``Unit) motive charge step) body
   | .checkConstructor =>
     -- Run, not held, so that only the constructor is reported.
     discardThen (mkApp3 (mkConst (← privateDecl (checkM ++ `mk))) (mkConst ``Unit)
-      (mkConst ``SSAMetering.Probe.opaqueStep) (mkConst ``SSAMetering.Probe.opaqueStep_spends)) body
+      (mkConst ``SSAMetering.Probe.opaqueStep) (mkConst ``SSAMetering.Probe.opaqueStep_metered)) body
   | .partialLoop =>
     unusedLet (mkApp2 (mkConst ``SSAMetering.Probe.spin) (mkNatLit 1000000) (mkNatLit 0)) body
   | .whileLoop => discardThen (mkApp (mkConst ``SSAMetering.Probe.whileCheck) (mkNatLit 1000000)) body
