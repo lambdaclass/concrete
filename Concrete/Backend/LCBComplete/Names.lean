@@ -1,5 +1,4 @@
 import LeanCompilerBackend.IR
-import Std.Data.String.ToNat
 
 /-!
 # The names the package gives a numbered body
@@ -19,7 +18,8 @@ theorem numbered_injective {letter : Char} {i j : Nat} (same : numbered letter i
   have lists := congrArg String.toList same
   simp only [numbered, String.toList_append, String.toList_singleton, List.cons_append,
     List.nil_append, List.cons.injEq, true_and] at lists
-  exact Nat.repr_injective (String.toList_injective lists)
+  have digits := congrArg (fun digits => Nat.ofDigitChars 10 digits 0) lists
+  simpa only [Nat.toString_eq_repr, Nat.toList_repr, Nat.ofDigitChars_ten_toDigits] using digits
 
 theorem numbered_valid {letter : Char} (alpha : letter.isAlpha = true) (ascii : letter.toNat < 128) (i : Nat) :
     validIdentifier (numbered letter i) = true := by
