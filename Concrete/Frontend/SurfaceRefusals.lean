@@ -1,4 +1,5 @@
 import Concrete.Frontend.Validate
+import Concrete.ExceptLemmas
 
 /-!
 # Surface-preparation refusals: soundness and completeness
@@ -30,6 +31,7 @@ namespace Concrete.Frontend.SurfaceRefusals
 open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageInterface.SurfacePreparation
 open ConcreteSpec.Surface0 (Program Statement Binding Expr checkBody checkLocatedBody)
 open Concrete.Frontend.Validate
+open Concrete.ExceptLemmas
 
 /-- `Reaches names stmts names' tail`: `tail` follows the leading bindings of `stmts`, entered
 with the locals `names` in scope; `names'` adds those bindings' names, innermost first. -/
@@ -157,14 +159,6 @@ inductive FirstViolation (program : Program) : RuleId → ConcreteSpec.Surface0.
       FirstViolation program rule location
 
 /-! ## Except lemmas -/
-
-private theorem bind_eq_error {ε α β : Type _} {x : Except ε α} {f : α → Except ε β} {e : ε} :
-    (x >>= f) = .error e ↔ x = .error e ∨ ∃ a, x = .ok a ∧ f a = .error e := by
-  cases x <;> simp [bind, Except.bind]
-
-private theorem bind_eq_ok {ε α β : Type _} {x : Except ε α} {f : α → Except ε β} {b : β} :
-    (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x <;> simp [bind, Except.bind]
 
 private theorem error_bind {ε α β : Type _} {e : ε} {f : α → Except ε β} :
     (Except.error e >>= f) = .error e := rfl

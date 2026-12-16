@@ -20,7 +20,10 @@ structure ByteSpan where
   deriving DecidableEq, Repr
 
 inductive Error where
+  /-- The text is no TOML at `span`, other than at a bare value. -/
   | malformed (span : ByteSpan)
+  /-- The bare value at `span` is no TOML value. `parse_badValue`: `span` is the whole bare value. -/
+  | badValue (span : ByteSpan)
   | depth (span : ByteSpan)
   /-- A table header or key whose full path an earlier header or assignment already defines. -/
   | redefined (path : List String) (span : ByteSpan)
@@ -40,16 +43,16 @@ private def look (eof : ByteSpan) (tokens : List Token) : ByteSpan :=
   (tokens.head?.map Token.span).getD eof
 
 -- A list, not `String.contains`, which the kernel does not evaluate.
-private def punctuation (c : Char) : Bool :=
+def punctuation (c : Char) : Bool :=
   ['[', ']', '{', '}', '.', ',', '='].contains c
 
 /-- A character that continues a bare token: a bare key segment or the text of a bare value up to
 its next `.` (a float's fraction or a time's seconds fraction is joined by `value`). -/
-private def atomChar (d : Char) : Bool :=
+def atomChar (d : Char) : Bool :=
   !d.isWhitespace && !punctuation d && d != '#' && d != '"' && d != '\''
 
 /-- The shape of a TOML full date, `YYYY-MM-DD` (its ranges are `dateTime?`'s). -/
-private def dateShape : List Char → Bool
+def dateShape : List Char → Bool
   | [y1, y2, y3, y4, '-', m1, m2, '-', d1, d2] => [y1, y2, y3, y4, m1, m2, d1, d2].all Char.isDigit
   | _ => false
 
@@ -520,7 +523,7 @@ private def value (eof : ByteSpan) (fuel budget : Nat) (tokens : List Token)
       let (text, stop, ⟨tail, joinedRest⟩) := joined span.stop atom rest
       match scalar? text with
       | some classified => .ok (classified, [], ⟨tail, by simp; omega⟩)
-      | none => .error (.malformed ⟨span.start, stop⟩)
+      | none => .error (.badValue ⟨span.start, stop⟩)
     | ⟨.mark '[', span⟩ :: rest => do
       let ⟨items, shorter⟩ := skipLines rest
       return (.array, [], ← array fuel span budget items (by simp_all <;> omega) (by simp_all <;> omega))
@@ -679,12 +682,1095 @@ private def document (eof : ByteSpan) (limit fuel : Nat) (header : List String) 
 termination_by structural fuel
 
 
+/-! ### The whole bare value
+
+Where a bare value ends is stated over the text alone, without the recognizer's tokens. -/
+
+/-- The atom characters at the end of `value`, after its last `.` or space. -/
+def lastAtom (value : List Char) : List Char := (value.reverse.takeWhile atomChar).reverse
+
+/-- Two digits and a colon: the start of a time of day. -/
+def timeStart : List Char → Bool
+  | h1 :: h2 :: ':' :: _ => h1.isDigit && h2.isDigit
+  | _ => false
+
+/-- A bare value that reads `value` so far continues into `rest`: with an atom character, a `.`, or
+the one space TOML 1.0.0 allows between a full date and a time of day. -/
+def continues (value : List Char) : List Char → Bool
+  | [] => false
+  | c :: rest => atomChar c || c == '.' || (c == ' ' && dateShape (lastAtom value) && timeStart rest)
+
+/-- `span` is one whole bare value of `text`: it starts with an atom character that no atom character
+precedes, continues at every later character, and ends where it no longer continues. -/
+def WholeBareValue (text : List Char) (span : ByteSpan) : Prop :=
+  ∃ before value after, text = before ++ value ++ after ∧
+    span = ⟨(String.ofList before).utf8ByteSize, (String.ofList (before ++ value)).utf8ByteSize⟩ ∧
+    (∀ c ∈ before.getLast?, atomChar c = false) ∧ (∃ c ∈ value.head?, atomChar c = true) ∧
+    (∀ read rest, value = read ++ rest → read ≠ [] → rest ≠ [] → continues read (rest ++ after) = true) ∧
+    continues value after = false ∧ scalar? (String.ofList value) = none
+
+/-- The end of a whole bare value is determined by its start. -/
+theorem WholeBareValue.unique {text : List Char} {a b : ByteSpan} (left : WholeBareValue text a)
+    (right : WholeBareValue text b) (start : a.start = b.start) : a = b := by
+  obtain ⟨p, v, s, rfl, rfl, -, ⟨c, hc, -⟩, inner, stop, -⟩ := left
+  obtain ⟨q, w, t, same, rfl, -, ⟨d, hd, -⟩, inner', stop', -⟩ := right
+  have prefixes : ∀ {p q x y : List Char}, p ++ x = q ++ y →
+      (String.ofList p).utf8ByteSize = (String.ofList q).utf8ByteSize → p = q := by
+    intro p
+    induction p with
+    | nil =>
+      intro q x y _ size
+      cases q with
+      | nil => rfl
+      | cons c q =>
+        have := c.utf8Size_pos
+        simp [String.ofList_cons, String.utf8ByteSize_append] at size
+        omega
+    | cons c p ih =>
+      intro q x y same size
+      cases q with
+      | nil =>
+        have := c.utf8Size_pos
+        simp [String.ofList_cons, String.utf8ByteSize_append] at size
+        omega
+      | cons d q =>
+        simp only [List.cons_append, List.cons.injEq] at same
+        obtain ⟨rfl, same⟩ := same
+        rw [ih same (by simpa [String.ofList_cons, String.utf8ByteSize_append] using size)]
+  have starts := prefixes (by simpa [List.append_assoc] using same) start
+  subst starts
+  have same : v ++ s = w ++ t := by simpa [List.append_assoc] using same
+  have nonempty : v ≠ [] := by rintro rfl; cases hc
+  have nonempty' : w ≠ [] := by rintro rfl; cases hd
+  rcases List.append_eq_append_iff.mp same with ⟨more, rfl, rfl⟩ | ⟨more, rfl, rfl⟩
+  · cases more with
+    | nil => simp
+    | cons c more => rw [inner' v (c :: more) rfl nonempty (by simp)] at stop; cases stop
+  · cases more with
+    | nil => simp
+    | cons c more => rw [inner w (c :: more) rfl nonempty' (by simp)] at stop'; cases stop'
+
+private abbrev bytes (cs : List Char) : Nat := (String.ofList cs).utf8ByteSize
+
+@[simp] private theorem bytes_nil : bytes [] = 0 := rfl
+
+@[simp] private theorem bytes_cons (c : Char) (cs : List Char) : bytes (c :: cs) = c.utf8Size + bytes cs := by
+  simp [bytes, String.ofList_cons, String.utf8ByteSize_append]
+
+@[simp] private theorem bytes_append (a b : List Char) : bytes (a ++ b) = bytes a + bytes b := by
+  simp [bytes, String.ofList_append, String.utf8ByteSize_append]
+
+/-- Reading `rest` after `cs` moves from `pos` to `stop` by the bytes of what was read. -/
+private def Advances (pos : Nat) (cs : List Char) (stop : Nat) (rest : List Char) : Prop :=
+  ∃ read, cs = read ++ rest ∧ stop = pos + bytes read
+
+private theorem Advances.refl (pos : Nat) (cs : List Char) : Advances pos cs pos cs := ⟨[], rfl, rfl⟩
+
+private theorem Advances.trans {a b c : Nat} {x y z : List Char} (left : Advances a x b y)
+    (right : Advances b y c z) : Advances a x c z := by
+  obtain ⟨p, rfl, rfl⟩ := left
+  obtain ⟨q, rfl, rfl⟩ := right
+  exact ⟨p ++ q, by simp, by simp [Nat.add_assoc]⟩
+
+private theorem Advances.char (pos : Nat) (c : Char) (cs : List Char) :
+    Advances pos (c :: cs) (pos + c.utf8Size) cs := ⟨[c], rfl, by simp⟩
+
+/-- As `Advances`, over at least one character, between atoms and not inside one. -/
+private def Moves (pos : Nat) (cs : List Char) (stop : Nat) (rest : List Char) : Prop :=
+  ∃ read, cs = read ++ rest ∧ stop = pos + bytes read ∧ read ≠ [] ∧
+    ((∀ c ∈ read.getLast?, atomChar c = false) ∨ ∀ c ∈ rest.head?, atomChar c = false)
+
+private theorem Moves.one {c : Char} (atom : atomChar c = false) (pos : Nat) (cs : List Char) :
+    Moves pos (c :: cs) (pos + c.utf8Size) cs := ⟨[c], rfl, by simp, by simp, .inl (by simpa using atom)⟩
+
+/-- As `Advances`, and the last character read is `last`. -/
+private def Ends (last : Char) (pos : Nat) (cs : List Char) (stop : Nat) (rest : List Char) : Prop :=
+  ∃ read, cs = read ++ rest ∧ stop = pos + bytes read ∧ read.getLast? = some last
+
+private theorem Advances.ends {last : Char} {a b c : Nat} {x y z : List Char} (left : Advances a x b y)
+    (right : Ends last b y c z) : Ends last a x c z := by
+  obtain ⟨p, rfl, rfl⟩ := left
+  obtain ⟨q, rfl, rfl, ends⟩ := right
+  exact ⟨p ++ q, by simp, by simp [Nat.add_assoc], by simp [ends]⟩
+
+private theorem Ends.moves {last : Char} {a b : Nat} {x y : List Char} (h : Ends last a x b y)
+    (atom : atomChar last = false) : Moves a x b y := by
+  obtain ⟨p, rfl, rfl, ends⟩ := h
+  exact ⟨p, rfl, rfl, fun none => by simp [none] at ends, .inl (by rw [ends]; simpa using atom)⟩
+
+private theorem Moves.length {a b : Nat} {x y : List Char} (h : Moves a x b y) : y.length < x.length := by
+  obtain ⟨p, rfl, -, nonempty, -⟩ := h
+  simpa using List.length_pos_iff.mpr nonempty
+
+private theorem Advances.cons {pos stop : Nat} {c : Char} {cs rest : List Char}
+    (h : Advances (pos + c.utf8Size) cs stop rest) : Advances pos (c :: cs) stop rest :=
+  (Advances.char pos c cs).trans h
+
+private theorem hex_size {d : Char} {v : Nat} (h : hex d = some v) : d.utf8Size = 1 := by
+  have order : ∀ {a b : Char}, a ≤ b → a.val.toNat ≤ b.val.toNat := fun h => h
+  have small : d.val.toNat ≤ 127 := by
+    unfold hex at h
+    split at h
+    · rename_i digit
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at digit
+      exact Nat.le_trans (order digit.2) (by decide)
+    · split at h
+      · rename_i letter
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at letter
+        by_cases upper : d.val ≥ 'A'.val ∧ d.val ≤ 'Z'.val
+        · exact Nat.le_trans upper.2 (by decide)
+        · have lower : d.toLower = d := by exact dite_eq_right upper
+          rw [lower] at letter
+          exact Nat.le_trans (order letter.2) (by decide)
+      · cases h
+  exact ite_eq_left (show d.val ≤ 0x7f from small)
+
+/-- A loop whose every step moves the position by its character's bytes moves it by all of them. -/
+private theorem forIn_position {f : Char → Nat × Nat → Except ByteSpan (ForInStep (Nat × Nat))}
+    (step : ∀ {d s r}, f d s = .ok r → ∃ s', r = .yield s' ∧ s'.2 = s.2 + d.utf8Size) :
+    ∀ {cs : List Char} {s s' : Nat × Nat}, forIn cs s f = .ok s' → s'.2 = s.2 + bytes cs
+  | [], _, _, h => by cases h; rfl
+  | d :: cs, s, s', h => by
+    rw [List.forIn_cons] at h
+    cases first : f d s with
+    | error e => rw [first] at h; cases h
+    | ok r =>
+      obtain ⟨t, rfl, moved⟩ := step first
+      rw [first] at h
+      rw [forIn_position step (s := t) h, moved, bytes_cons, Nat.add_assoc]
+
+private theorem escape_advances {pos stop : Nat} {cs rest : List Char} {c : Char}
+    (h : escape pos cs = .ok (c, stop, rest)) : Advances pos cs stop rest := by
+  cases cs with
+  | nil => simp [escape, throw, throwThe, MonadExceptOf.throw] at h
+  | cons d tail =>
+    have plain : ∀ {x : Char}, (pure (x, pos + d.utf8Size, tail) : Except ByteSpan _) = .ok (c, stop, rest) →
+        Advances pos (d :: tail) stop rest := by
+      intro x same
+      cases same
+      exact .char _ _ _
+    unfold escape at h
+    simp only at h
+    split at h
+    all_goals first
+      | exact plain h
+      | (cases h; done)
+      | skip
+    all_goals
+      generalize (ite (_ = true) 4 8 : Nat) = n at h
+      rw [List.splitAt_eq] at h
+      simp only [bind, Except.bind] at h
+      split at h
+      · cases h
+      rename_i loop
+      have moved := forIn_position (by
+        intro d s r same
+        split at same
+        · rename_i v read
+          cases same
+          exact ⟨_, rfl, by simp [hex_size read]⟩
+        · cases same) loop
+      split at h
+      · cases h
+      split at h
+      · cases h
+      cases h
+      exact .cons ⟨_, (List.take_append_drop _ _).symm, by simpa using moved⟩
+
+private theorem continuationPadding_advances (pos : Nat) (cs : List Char) :
+    Advances pos cs (continuationPadding pos cs).1 (continuationPadding pos cs).2 := by
+  fun_induction continuationPadding pos cs with
+  | case1 pos rest ih => exact .cons ih
+  | case2 pos rest ih => exact .cons ih
+  | case3 pos rest ih => exact .cons ih
+  | case4 pos rest ih => exact .cons (.cons ih)
+  | case5 => exact .refl _ _
+
+private theorem comment_advances {pos stop : Nat} {cs rest : List Char}
+    (h : lex.comment pos cs = .ok (stop, rest)) : Advances pos cs stop rest := by
+  induction cs generalizing pos with
+  | nil => cases h; exact .refl _ _
+  | cons c cs ih =>
+    unfold lex.comment at h
+    split at h
+    · cases h; exact .refl _ _
+    · split at h
+      · cases h
+      · exact .cons (ih h)
+
+private theorem comment_head {pos stop : Nat} {cs rest : List Char}
+    (h : lex.comment pos cs = .ok (stop, rest)) : ∀ c ∈ rest.head?, atomChar c = false := by
+  induction cs generalizing pos with
+  | nil => cases h; simp
+  | cons c cs ih =>
+    unfold lex.comment at h
+    split at h
+    · rename_i line
+      cases h
+      simp only [Bool.or_eq_true, beq_iff_eq] at line
+      rcases line with rfl | rfl <;> simp <;> decide
+    · split at h
+      · cases h
+      · exact ih h
+
+private theorem quoted_ends {delim : Char} {multi : Bool} {fuel pos stop : Nat}
+    {cs acc rest : List Char} {text : String} (narrow : delim.utf8Size = 1)
+    (h : quoted delim multi fuel pos cs acc = .ok (text, stop, rest)) : Ends delim pos cs stop rest := by
+  induction fuel generalizing pos cs acc with
+  | zero => cases h
+  | succ fuel ih =>
+    cases cs with
+    | nil => cases h
+    | cons c cs =>
+      unfold quoted at h
+      dsimp only at h
+      split at h
+      · split at h
+        · rename_i same _
+          obtain rfl := eq_of_beq same
+          cases h; exact ⟨[c], rfl, by simp, rfl⟩
+        · split at h
+          · cases h
+            rename_i pair
+            obtain ⟨more, rfl⟩ : ∃ more, cs = delim :: delim :: more := by
+              match cs, pair with
+              | [], pair | [_], pair => simp at pair
+              | a :: b :: more, pair => exact ⟨more, by simp_all⟩
+            have same : ∀ {n : Nat} {l : List Char},
+                bytes ((l.take n).takeWhile (· == delim)) = ((l.take n).takeWhile (· == delim)).length := by
+              intro n l
+              generalize l.take n = l
+              induction l with
+              | nil => rfl
+              | cons a l ih =>
+                by_cases equal : (a == delim) = true
+                · have := eq_of_beq equal
+                  subst this
+                  simp [ih, narrow, Nat.add_comm]
+                · simp [equal]
+            have within : (more.take 2).takeWhile (· == delim) <+: more :=
+              (List.takeWhile_prefix _).trans (List.take_prefix _ _)
+            have last : (delim :: (more.take 2).takeWhile (· == delim)).getLast? = some delim := by
+              have all : ∀ d ∈ delim :: (more.take 2).takeWhile (· == delim), d = delim := by
+                intro d member
+                rcases List.mem_cons.mp member with rfl | member
+                · rfl
+                · exact eq_of_beq (List.all_eq_true.mp List.all_takeWhile d member)
+              rw [List.getLast?_eq_some_getLast (by simp)]
+              exact congrArg some (all _ (List.getLast_mem _))
+            refine (Advances.char _ _ _).ends
+              ⟨delim :: delim :: (more.take 2).takeWhile (· == delim), ?_, ?_, by simpa using last⟩
+            · simpa using (List.prefix_iff_eq_append.mp within).symm
+            · simp [same, narrow]
+              omega
+          · exact (Advances.char _ _ _).ends (ih h)
+      · split at h
+        · split at h
+          · exact ((Advances.char _ _ _).trans (continuationPadding_advances _ _)).ends (ih h)
+          · simp only [bind, Except.bind] at h
+            split at h
+            · cases h
+            · rename_i read
+              exact ((Advances.char _ _ _).trans (escape_advances read)).ends (ih h)
+        · split at h
+          · rename_i ending
+            obtain ⟨more, rfl⟩ : ∃ more, cs = '\n' :: more := by
+              cases cs with
+              | nil => simp at ending
+              | cons a more => exact ⟨more, by simp_all⟩
+            exact ((Advances.char _ _ _).trans (.char _ '\n' _)).ends (ih h)
+          · split at h
+            · cases h
+            · exact (Advances.char _ _ _).ends (ih h)
+
+/-- A bare token: one run of atom characters, or a date, a space and a time, that no atom character
+follows. -/
+private def Atom (atom rest : List Char) : Prop :=
+  (∃ c ∈ atom.head?, atomChar c = true) ∧
+  (∀ read more, atom = read ++ more → read ≠ [] → more ≠ [] → continues read (more ++ rest) = true) ∧
+  (continues atom rest = true → rest.head? = some '.')
+
+/-- The tokens the lexer reads from `cs` at `pos`, as far as a bare value needs them: which are bare
+tokens and dots, and that each token starts where its characters do. -/
+private inductive Lexed : Nat → List Char → List Token → Prop
+  | done (pos : Nat) : Lexed pos [] []
+  | stuck {pos : Nat} {c : Char} {cs : List Char} {tok : Token} : atomChar c = false → c ≠ '.' →
+      (∀ text, tok.kind ≠ .bare text) → tok.kind ≠ .mark '.' → Lexed pos (c :: cs) [tok]
+  | skip {pos stop : Nat} {c : Char} {cs rest : List Char} {tokens : List Token} : atomChar c = false →
+      c ≠ '.' → Moves pos (c :: cs) stop rest → Lexed stop rest tokens →
+      Lexed pos (c :: cs) tokens
+  | other {pos stop : Nat} {c : Char} {cs rest : List Char} {tok : Token} {tokens : List Token} :
+      atomChar c = false → c ≠ '.' → (∀ text, tok.kind ≠ .bare text) → tok.kind ≠ .mark '.' →
+      Moves pos (c :: cs) stop rest → Lexed stop rest tokens →
+      Lexed pos (c :: cs) (tok :: tokens)
+  | dot {pos : Nat} {cs : List Char} {tokens : List Token} : Lexed (pos + 1) cs tokens →
+      Lexed pos ('.' :: cs) (⟨.mark '.', ⟨pos, pos + 1⟩⟩ :: tokens)
+  | bare {pos : Nat} {atom rest : List Char} {tokens : List Token} : Atom atom rest →
+      Lexed (pos + bytes atom) rest tokens →
+      Lexed pos (atom ++ rest) (⟨.bare (String.ofList atom), ⟨pos, pos + bytes atom⟩⟩ :: tokens)
+
+private theorem dropWhile_head {p : Char → Bool} {cs : List Char} :
+    ∀ c ∈ (cs.dropWhile p).head?, p c = false := by
+  intro c member
+  simpa using List.head?_dropWhile_not p cs |> fun h => by rw [Option.mem_def.mp member] at h; exact h
+
+private theorem drop_run (cs : List Char) : cs.drop (cs.takeWhile atomChar).length = cs.dropWhile atomChar := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => by_cases h : atomChar c = true <;> simp [h, ih]
+
+private theorem mem_run {c : Char} {cs : List Char} (h : c ∈ cs.takeWhile atomChar) : atomChar c = true :=
+  List.all_eq_true.mp List.all_takeWhile c h
+
+private theorem lastAtom_run {value : List Char} (run : ∀ c ∈ value, atomChar c = true) :
+    lastAtom value = value := by
+  unfold lastAtom
+  rw [← List.append_nil value.reverse, List.takeWhile_append_of_pos (by simpa using run)]
+  simp
+
+/-- The last atom of a run after a character that ends atoms is the run. -/
+private theorem lastAtom_append {value run : List Char} (ended : lastAtom value = []) :
+    lastAtom (value ++ run) = lastAtom run := by
+  have ended : value.reverse.takeWhile atomChar = [] := by simpa [lastAtom] using ended
+  unfold lastAtom
+  rw [List.reverse_append, List.takeWhile_append]
+  split
+  · rename_i whole
+    rw [ended, List.append_nil, (List.takeWhile_prefix _).eq_of_length whole]
+  · rfl
+
+private theorem continues_atom {value rest : List Char} {c : Char} (h : atomChar c = true) :
+    continues value (c :: rest) = true := by simp [continues, h]
+
+/-- A run of atom characters up to where they end is a bare token, unless it is a date that a space
+and a time follow. -/
+private theorem atom_run {c : Char} {cs : List Char} (first : atomChar c = true)
+    (alone : ∀ time, cs.dropWhile atomChar = ' ' :: time →
+      (dateShape (c :: cs.takeWhile atomChar) && timeStart time) = false) :
+    Atom (c :: cs.takeWhile atomChar) (cs.dropWhile atomChar) := by
+  have run : ∀ d ∈ c :: cs.takeWhile atomChar, atomChar d = true := by
+    intro d member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact first
+    · exact mem_run member
+  refine ⟨⟨c, rfl, first⟩, ?_, ?_⟩
+  · intro read more split _ nonempty
+    cases more with
+    | nil => cases nonempty rfl
+    | cons d more => exact continues_atom (run d (by rw [split]; simp))
+  · intro more
+    have head := dropWhile_head (p := atomChar) (cs := cs)
+    cases rest : cs.dropWhile atomChar with
+    | nil => rw [rest] at more; cases more
+    | cons d time =>
+      rw [rest] at more head
+      have head := head d rfl
+      simp only [continues, head, Bool.false_or, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at more
+      rcases more with rfl | ⟨⟨rfl, date⟩, time'⟩
+      · rfl
+      · rw [lastAtom_run run] at date
+        simpa [date, time'] using alone time rest
+
+/-- A date, a space and the atom characters of a time are one bare token. -/
+private theorem atom_dateTime {date time : List Char} (shape : dateShape date = true)
+    (run : ∀ d ∈ date, atomChar d = true) (nonempty : date ≠ []) (start : timeStart time = true) :
+    Atom (date ++ ' ' :: time.takeWhile atomChar) (time.dropWhile atomChar) := by
+  obtain ⟨h1, h2, more, rfl⟩ : ∃ h1 h2 more, time = h1 :: h2 :: ':' :: more := by
+    unfold timeStart at start
+    split at start
+    · exact ⟨_, _, _, rfl⟩
+    · cases start
+  have digit : ∀ {d : Char}, d.isDigit = true → atomChar d = true := by
+    intro d h
+    have small : d.val.toNat ≤ 57 ∧ 48 ≤ d.val.toNat := by
+      simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact ⟨h.2, h.1⟩
+    have far : ∀ {e : Char}, e.val.toNat < 48 ∨ 57 < e.val.toNat → d ≠ e := by rintro e h rfl; omega
+    simp [atomChar, punctuation, Char.isWhitespace, far (e := ' ') (by decide), far (e := '\t') (by decide),
+      far (e := '\r') (by decide), far (e := '\n') (by decide), far (e := '[') (by decide),
+      far (e := ']') (by decide), far (e := '{') (by decide), far (e := '}') (by decide),
+      far (e := '.') (by decide), far (e := ',') (by decide), far (e := '=') (by decide),
+      far (e := '#') (by decide), far (e := '"') (by decide), far (e := '\'') (by decide)]
+  simp only [timeStart, Bool.and_eq_true] at start
+  have one := digit start.1
+  have two := digit start.2
+  have within : ∀ {d : Char}, d ∈ (h1 :: h2 :: ':' :: more).takeWhile atomChar → atomChar d = true := mem_run
+  have whole := List.takeWhile_append_dropWhile (p := atomChar) (l := h1 :: h2 :: ':' :: more)
+  have head := dropWhile_head (p := atomChar) (cs := h1 :: h2 :: ':' :: more)
+  have undated : dateShape ((h1 :: h2 :: ':' :: more).takeWhile atomChar) = false := by
+    simp only [List.takeWhile_cons, one, two, show atomChar ':' = true by decide, ite_true]
+    unfold dateShape
+    split
+    · rename_i same
+      simp only [List.cons.injEq] at same
+      obtain ⟨-, -, rfl, -⟩ := same
+      simp [show (':' : Char).isDigit = false by decide]
+    · rfl
+  generalize (h1 :: h2 :: ':' :: more).takeWhile atomChar = clock at *
+  generalize (h1 :: h2 :: ':' :: more).dropWhile atomChar = rest at *
+  have space : continues date (' ' :: clock ++ rest) = true := by
+    rw [List.cons_append, whole]
+    simp [continues, lastAtom_run run, shape, timeStart, start.1, start.2]
+  refine ⟨?_, ?_, ?_⟩
+  · cases date with
+    | nil => cases nonempty rfl
+    | cons d date => exact ⟨d, rfl, run d (by simp)⟩
+  · intro read tail split _ left
+    rcases List.append_eq_append_iff.mp split with ⟨middle, rfl, same⟩ | ⟨middle, rfl, rfl⟩
+    · cases middle with
+      | nil =>
+        simp only [List.nil_append] at same
+        subst same
+        simpa using space
+      | cons d middle =>
+        simp only [List.cons_append, List.cons.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        cases tail with
+        | nil => cases left rfl
+        | cons d tail => exact continues_atom (within (by simp))
+    · cases middle with
+      | nil => simpa using space
+      | cons d middle => exact continues_atom (run d (by simp))
+  · intro continued
+    cases rest with
+    | nil => cases continued
+    | cons d rest =>
+      have head := head d rfl
+      have last : lastAtom (date ++ ' ' :: clock) = clock := by
+        rw [show date ++ ' ' :: clock = (date ++ [' ']) ++ clock by simp, lastAtom_append]
+        · exact lastAtom_run fun _ => within
+        · simp [lastAtom, show atomChar ' ' = false by decide]
+      simp only [continues, head, last, undated, Bool.false_or, Bool.and_false, Bool.false_and, Bool.or_false,
+        beq_iff_eq] at continued
+      rw [continued]
+      rfl
+
+private theorem Advances.pair {a b : Char} {cs : List Char} (h : (cs.take 2 == [a, b]) = true)
+    (one : a.utf8Size = 1) (two : b.utf8Size = 1) (pos : Nat) : Advances pos cs (pos + 2) (cs.drop 2) := by
+  match cs, h with
+  | [], h | [_], h => simp at h
+  | x :: y :: more, h =>
+    simp only [List.take_succ_cons, List.take_zero, beq_iff_eq, List.cons.injEq, and_true] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[x, y], rfl, by simp [one, two]⟩
+
+private theorem lex_lexed : ∀ {fuel pos : Nat} {cs : List Char} {acc : List Token}, cs.length < fuel →
+    ∃ tokens, lex fuel pos cs acc = acc.reverse ++ tokens ∧ Lexed pos cs tokens
+  | 0, _, _, _, h => by cases h
+  | fuel + 1, pos, [], acc, _ => ⟨[], by simp [lex], .done pos⟩
+  | fuel + 1, pos, c :: cs, acc, h => by
+    have short : cs.length < fuel := by simpa using h
+    have skip : ∀ {stop rest}, atomChar c = false → c ≠ '.' → Moves pos (c :: cs) stop rest →
+        ∃ tokens, lex fuel stop rest acc = acc.reverse ++ tokens ∧ Lexed pos (c :: cs) tokens := by
+      intro stop rest atom dot moved
+      obtain ⟨tokens, same, lexed⟩ := lex_lexed (pos := stop) (acc := acc) (Nat.lt_of_lt_of_le moved.length (Nat.le_of_lt_succ h))
+      exact ⟨tokens, same, .skip atom dot moved lexed⟩
+    have other : ∀ {stop rest} {tok : Token}, atomChar c = false → c ≠ '.' →
+        (∀ text, tok.kind ≠ .bare text) → tok.kind ≠ .mark '.' → Moves pos (c :: cs) stop rest →
+        ∃ tokens, lex fuel stop rest (tok :: acc) = acc.reverse ++ tokens ∧ Lexed pos (c :: cs) tokens := by
+      intro stop rest tok atom dot bare mark moved
+      obtain ⟨tokens, same, lexed⟩ :=
+        lex_lexed (pos := stop) (acc := tok :: acc) (Nat.lt_of_lt_of_le moved.length (Nat.le_of_lt_succ h))
+      exact ⟨tok :: tokens, by simpa using same, .other atom dot bare mark moved lexed⟩
+    have stuck : ∀ {tok : Token}, atomChar c = false → c ≠ '.' → (∀ text, tok.kind ≠ .bare text) →
+        tok.kind ≠ .mark '.' →
+        ∃ tokens, (tok :: acc).reverse = acc.reverse ++ tokens ∧ Lexed pos (c :: cs) tokens :=
+      fun atom dot bare mark => ⟨[_], by simp, .stuck atom dot bare mark⟩
+    unfold lex
+    dsimp only
+    split
+    · rename_i blank
+      simp only [Bool.or_eq_true, beq_iff_eq] at blank
+      rcases blank with rfl | rfl <;> exact skip (by decide) (by decide) (.one (by decide) _ _)
+    split
+    · rename_i line
+      obtain rfl := eq_of_beq line
+      exact other (by decide) (by decide) (by simp) (by simp) (.one (by decide) _ _)
+    split
+    · rename_i line
+      simp only [Bool.and_eq_true, beq_iff_eq] at line
+      obtain ⟨rfl, line⟩ := line
+      obtain ⟨more, rfl⟩ : ∃ more, cs = '\n' :: more := by
+        cases cs with
+        | nil => cases line
+        | cons a more => exact ⟨more, by simpa using line⟩
+      exact other (by decide) (by decide) (by simp) (by simp)
+        ⟨['\r', '\n'], rfl, rfl, by simp, .inl (by simp; decide)⟩
+    split
+    · rename_i line
+      obtain rfl := eq_of_beq line
+      split
+      · exact stuck (by decide) (by decide) (by simp) (by simp)
+      · rename_i read
+        obtain ⟨body, rfl, rfl⟩ := comment_advances read
+        exact skip (by decide) (by decide)
+          ⟨'#' :: body, rfl, by simp [Nat.add_assoc], by simp, .inr (comment_head read)⟩
+    split
+    · rename_i quote
+      have narrow : c.utf8Size = 1 ∧ atomChar c = false ∧ c ≠ '.' := by
+        simp only [Bool.or_eq_true, beq_iff_eq] at quote
+        rcases quote with rfl | rfl <;> decide
+      split
+      · exact stuck narrow.2.1 narrow.2.2 (by simp) (by simp)
+      · rename_i read
+        refine other narrow.2.1 narrow.2.2 (by simp) (by simp) ?_
+        refine Ends.moves (Advances.ends (.cons ?_) (quoted_ends narrow.1 read)) narrow.2.1
+        have opened : Advances (pos + c.utf8Size) cs
+            (if (cs.take 2 == [c, c]) = true then (pos + c.utf8Size + 2, cs.drop 2) else (pos + c.utf8Size, cs)).1
+            (if (cs.take 2 == [c, c]) = true then (pos + c.utf8Size + 2, cs.drop 2) else (pos + c.utf8Size, cs)).2 := by
+          split
+          · exact .pair ‹_› narrow.1 narrow.1 _
+          · exact .refl _ _
+        refine opened.trans ?_
+        generalize (if (cs.take 2 == [c, c]) = true then (pos + c.utf8Size + 2, cs.drop 2)
+          else (pos + c.utf8Size, cs)) = body
+        split
+        · rename_i line
+          obtain ⟨start, body⟩ := body
+          obtain ⟨more, rfl⟩ : ∃ more, body = '\n' :: more := by
+            cases body with
+            | nil => simp at line
+            | cons a more => exact ⟨more, by simp_all⟩
+          exact .char _ '\n' more
+        · split
+          · rename_i line
+            exact .pair (Bool.and_eq_true_iff.mp line).2 rfl rfl _
+          · exact .refl _ _
+    split
+    · rename_i mark
+      by_cases dot : c = '.'
+      · subst dot
+        obtain ⟨tokens, same, lexed⟩ := lex_lexed (pos := pos + 1)
+          (acc := ⟨.mark '.', ⟨pos, pos + 1⟩⟩ :: acc) short
+        exact ⟨_ :: tokens, by simpa [show ('.' : Char).utf8Size = 1 from rfl] using same, .dot lexed⟩
+      · exact other (by simp [atomChar, mark]) dot (by simp) (by simpa using dot)
+          (.one (by simp [atomChar, mark]) _ _)
+    have solid : ∀ {d : Char}, punctuation d = false → d ≠ '.' := by rintro _ h rfl; cases h
+    split
+    · rename_i mark white
+      exact stuck (by simp [atomChar, white]) (solid (by simpa using mark)) (by simp) (by simp)
+    rename_i blank _ _ hash quote mark white
+    have first : atomChar c = true := by
+      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at quote
+      simp only [beq_iff_eq] at hash
+      simp [atomChar, mark, white, hash, quote]
+    have bare : ∀ {atom rest : List Char}, c :: cs = atom ++ rest → atom ≠ [] → Atom atom rest →
+        ∃ tokens, lex fuel (pos + bytes atom) rest
+            (⟨.bare (String.ofList atom), ⟨pos, pos + bytes atom⟩⟩ :: acc) = acc.reverse ++ tokens ∧
+          Lexed pos (c :: cs) tokens := by
+      intro atom rest split nonempty single
+      have shorter : rest.length < fuel := by
+        have := congrArg List.length split
+        have := List.length_pos_iff.mpr nonempty
+        simp at *
+        omega
+      obtain ⟨tokens, same, lexed⟩ := lex_lexed (pos := pos + bytes atom)
+        (acc := ⟨.bare (String.ofList atom), ⟨pos, pos + bytes atom⟩⟩ :: acc) shorter
+      rw [split]
+      exact ⟨_ :: tokens, by simpa using same, .bare single lexed⟩
+    have split' := List.takeWhile_append_dropWhile (p := atomChar) (l := cs)
+    simp only [drop_run]
+    have alone : (∀ time, cs.dropWhile atomChar = ' ' :: time →
+        (dateShape (c :: cs.takeWhile atomChar) && timeStart time) = false) → _ := fun date =>
+      bare (atom := c :: cs.takeWhile atomChar) (rest := cs.dropWhile atomChar) (by rw [List.cons_append, split'])
+        (by simp) (atom_run first date)
+    split
+    · rename_i h1 h2 time space
+      split
+      · rename_i date
+        simp only [Bool.and_eq_true] at date
+        have single := atom_dateTime (date := c :: cs.takeWhile atomChar) (time := h1 :: h2 :: ':' :: time)
+          date.1.1 (by
+            intro d member
+            rcases List.mem_cons.mp member with rfl | member
+            · exact first
+            · exact mem_run member) (by simp) (by simp [timeStart, date.1.2, date.2])
+        exact bare (by
+          dsimp only
+          rw [← List.cons_append, List.append_assoc, List.cons_append, List.cons_append, List.takeWhile_append_dropWhile, ← space,
+            split']) (by simp) single
+      · rename_i date
+        refine alone fun time' same => ?_
+        rw [space] at same
+        obtain rfl := (List.cons.inj same).2
+        simpa [timeStart, and_assoc] using date
+    · rename_i other'
+      refine alone fun time same => ?_
+      rw [Bool.and_eq_false_iff]
+      refine .inr (Bool.eq_false_iff.mpr fun start => ?_)
+      unfold timeStart at start
+      split at start
+      · exact other' _ _ _ same
+      · cases start
+
+/-- Every token list the parser reaches is the end of the lexer's: a step that succeeds leaves such an
+end, and one that refuses a bare value refuses a bare token of one, joined with what adjoins it. -/
+private def BadAt (tokens : List Token) (span : ByteSpan) : Prop :=
+  ∃ atom sp rest, (⟨.bare atom, sp⟩ :: rest) <:+ tokens ∧ scalar? (joined sp.stop atom rest).1 = none ∧
+    span = ⟨sp.start, (joined sp.stop atom rest).2.1⟩
+
+private theorem tail_suffix {tok : Token} {rest tokens : List Token} (h : tokens = tok :: rest) : rest <:+ tokens :=
+  h ▸ List.suffix_cons _ _
+
+private theorem BadAt.of_suffix {small large : List Token} {span : ByteSpan} (h : BadAt small span)
+    (suffix : small <:+ large) : BadAt large span := by
+  obtain ⟨atom, sp, rest, within, bad⟩ := h
+  exact ⟨atom, sp, rest, within.trans suffix, bad⟩
+
+private theorem joined_suffix : ∀ (ts : List Token) (stop : Nat) (text : String),
+    (joined stop text ts).2.2.val <:+ ts
+  | [], _, _ => List.suffix_rfl
+  | tok :: rest, stop, text => by
+    unfold joined
+    dsimp only
+    split
+    · exact (joined_suffix rest _ _).trans (List.suffix_cons _ _)
+    · exact List.suffix_rfl
+
+private theorem skipLines_suffix (ts : List Token) : (skipLines ts).val <:+ ts := List.dropWhile_suffix _
+
+private theorem key_refusal {tok : Token} {span : ByteSpan} (h : key tok = .error (.badValue span)) : False := by
+  unfold key at h
+  split at h
+  · rename_i contents _
+    cases contents <;> cases h
+  · cases h
+  · split at h <;> cases h
+  · cases h
+
+/-- What a step over `tokens` leaves ends them, and the bare value it refuses is in them. -/
+private def Located {α : Type} (tokens : List Token) (rest : α → List Token) (x : Except Error α) : Prop :=
+  (∀ {a}, x = .ok a → rest a <:+ tokens) ∧ (∀ {span}, x = .error (.badValue span) → BadAt tokens span)
+
+private theorem Located.bind {α β : Type} {tokens : List Token} {rest : α → List Token}
+    {rest' : β → List Token} {x : Except Error α} {f : α → Except Error β} (first : Located tokens rest x)
+    (next : ∀ a, rest a <:+ tokens → Located (rest a) rest' (f a)) : Located tokens rest' (x >>= f) := by
+  cases x with
+  | error e => exact ⟨fun h => by (cases h), fun h => first.2 (by cases h; rfl)⟩
+  | ok a =>
+    have within := first.1 rfl
+    exact ⟨fun h => ((next a within).1 h).trans within, fun h => ((next a within).2 h).of_suffix within⟩
+
+private theorem Located.mono {α : Type} {small large : List Token} {rest : α → List Token}
+    {x : Except Error α} (h : Located small rest x) (within : small <:+ large) : Located large rest x :=
+  ⟨fun same => (h.1 same).trans within, fun same => (h.2 same).of_suffix within⟩
+
+private theorem Located.ok {α : Type} {tokens : List Token} {rest : α → List Token} {a : α}
+    (within : rest a <:+ tokens) : Located tokens rest (.ok a) :=
+  ⟨fun h => by cases h; exact within, fun h => by cases h⟩
+
+private theorem Located.error {α : Type} {tokens : List Token} {rest : α → List Token} {e : Error}
+    (other : ∀ span, e ≠ .badValue span) : Located tokens rest (.error e) :=
+  ⟨fun h => by (cases h), fun h => by cases h; exact absurd rfl (other _)⟩
+
+/-- A refusing guard, then the rest. -/
+private theorem Located.guard {α : Type} {tokens : List Token} {rest : α → List Token} {c : Prop} [Decidable c]
+    {e : Error} {x : Except Error α} (other : ∀ span, e ≠ .badValue span) (h : Located tokens rest x) :
+    Located tokens rest (if c then (do throw e; x) else x) := by
+  split
+  · exact .error other
+  · exact h
+
+private theorem Located.unless {α : Type} {tokens : List Token} {rest : α → List Token} {c : Prop} [Decidable c]
+    {e : Error} {x : Except Error α} (other : ∀ span, e ≠ .badValue span) (h : Located tokens rest x) :
+    Located tokens rest (if c then x else (do throw e; x)) := by
+  split
+  · exact h
+  · exact .error other
+
+private theorem path_located (eof : ByteSpan) (budget : Nat) (ts : List Token) :
+    Located ts (·.2.val) (path eof budget ts) := by
+  have segment : ∀ {tok : Token} {ts : List Token} {f : String → Except Error (List String × Remainder ts.length)},
+      (∀ name, Located ts (·.2.val) (f name)) → Located ts (·.2.val) (key tok >>= f) := by
+    intro tok ts f next
+    cases found : key tok with
+    | error e => exact .error fun span same => key_refusal (same ▸ found)
+    | ok name => exact next name
+  fun_induction path eof budget ts with
+  | case1 => exact .error (by simp)
+  | case2 tok _ =>
+    refine .error fun span same => ?_
+    unfold pathLimitError at same
+    split at same
+    · cases same
+    · dsimp only at same
+      split at same <;> cases same
+    · cases same
+  | case3 budget tok _ rest ih =>
+    refine segment fun name => ?_
+    refine Located.mono (Located.bind ih fun r _ => ?_)
+      ((List.suffix_cons _ _).trans (List.suffix_cons _ _))
+    exact .ok List.suffix_rfl
+  | case4 budget tok rest => exact segment fun name => .ok (List.suffix_cons _ _)
+
+private theorem consumeMark_located (eof : ByteSpan) (mark : Char) (ts : List Token) :
+    Located ts (·.val) (consumeMark eof mark ts) := by
+  unfold consumeMark
+  split
+  · split
+    · exact .ok (List.suffix_cons _ _)
+    · exact .error (by simp)
+  · exact .error (by simp)
+
+private theorem value_located (eof : ByteSpan) : ∀ fuel : Nat,
+    (∀ budget tokens fueled, Located tokens (·.2.2.val) (value eof fuel budget tokens fueled)) ∧
+    (∀ {outer around bound} opener budget tokens within fueled,
+      Located tokens (fun r : Remainder bound => r.val)
+        (value.array eof outer around fuel opener budget tokens within fueled)) ∧
+    (∀ {outer around bound} opener budget seen entries tokens within fueled,
+      Located tokens (fun r : List Entry × Remainder bound => r.2.val)
+        (value.inlineTable eof outer around fuel opener budget seen entries tokens within fueled)) := by
+  intro fuel
+  induction fuel with
+  | zero => exact ⟨fun _ _ h => absurd h (Nat.not_lt_zero _), fun _ _ _ _ h => absurd h (Nat.not_lt_zero _),
+      fun _ _ _ _ _ _ h => absurd h (Nat.not_lt_zero _)⟩
+  | succ fuel ih =>
+    obtain ⟨value_ih, array_ih, table_ih⟩ := ih
+    refine ⟨?_, ?_, ?_⟩
+    · intro budget tokens fueled
+      unfold value
+      dsimp only
+      split
+      · rename_i contents _ _ _ _ _
+        cases contents with
+        | error e => exact .error (by simp)
+        | ok text => exact .ok (List.suffix_cons _ _)
+      · rename_i atom sp rest _ _ _
+        split
+        · exact .ok ((joined_suffix _ _ _).trans (List.suffix_cons _ _))
+        · rename_i bad
+          exact ⟨fun h => by (cases h), fun h => by
+            cases h; exact ⟨atom, sp, rest, List.suffix_rfl, bad, rfl⟩⟩
+      · rename_i rest _ _ _
+        refine Located.mono (Located.bind (array_ih _ _ _ _ _) fun _ _ => ?_)
+          ((skipLines_suffix _).trans (List.suffix_cons _ _))
+        exact .ok List.suffix_rfl
+      · refine Located.mono (Located.bind (table_ih _ _ _ _ _ _ _) fun _ _ => ?_) (List.suffix_cons _ _)
+        exact .ok List.suffix_rfl
+      · exact .error (by simp)
+    · intro outer around bound opener budget tokens within fueled
+      unfold value.array
+      dsimp only
+      split
+      · exact .error (by simp)
+      · exact .ok (List.suffix_cons _ _)
+      · refine Located.bind (value_ih _ _ _) fun r _ => ?_
+        refine Located.mono ?_ (skipLines_suffix _)
+        split
+        · rename_i same
+          exact Located.mono (.ok List.suffix_rfl) (tail_suffix same)
+        · rename_i same
+          exact (array_ih _ _ _ _ _).mono ((skipLines_suffix _).trans (tail_suffix same))
+        · exact .error (by simp)
+    · intro outer around bound opener budget seen entries tokens within fueled
+      unfold value.inlineTable
+      dsimp only
+      split
+      · exact .error (by simp)
+      · exact .ok (List.suffix_cons _ _)
+      · refine Located.bind (path_located _ _ _) fun r _ => ?_
+        refine Located.bind (consumeMark_located _ _ _) fun r _ => ?_
+        refine .guard (by simp) ?_
+        refine Located.bind (value_ih _ _ _) fun r _ => ?_
+        split
+        · rename_i same
+          exact Located.mono (.ok List.suffix_rfl) (tail_suffix same)
+        · rename_i same
+          exact (table_ih _ _ _ _ _ _ _).mono (tail_suffix same)
+        · exact .error (by simp)
+
+private theorem document_bad {eof : ByteSpan} {limit fuel : Nat} {header : List String} {defs : Definitions}
+    {doc : Document} {tokens : List Token} {fueled : tokens.length < fuel} :
+    Located tokens (fun _ => []) (document eof limit fuel header defs doc tokens fueled) := by
+  induction fuel generalizing header defs doc tokens with
+  | zero => exact absurd fueled (Nat.not_lt_zero _)
+  | succ fuel ih =>
+    unfold document
+    dsimp only
+    split
+    · exact .ok (List.nil_suffix)
+    · exact ih.mono (List.suffix_cons _ _)
+    · refine Located.mono ?_ ((List.suffix_cons _ _).trans (List.suffix_cons _ _))
+      refine .unless (by simp) ?_
+      refine Located.bind (path_located _ _ _) fun r _ => ?_
+      refine Located.bind (consumeMark_located _ _ _) fun r _ => ?_
+      refine .unless (by simp) ?_
+      refine Located.bind (consumeMark_located _ _ _) fun r _ => ?_
+      refine .guard (by simp) ?_
+      exact .unless (by simp) ih
+    · refine Located.mono ?_ (List.suffix_cons _ _)
+      refine Located.bind (path_located _ _ _) fun r _ => ?_
+      refine Located.bind (consumeMark_located _ _ _) fun r _ => ?_
+      refine .guard (by simp) ?_
+      exact .unless (by simp) ih
+    · refine Located.bind (path_located _ _ _) fun r _ => ?_
+      refine Located.bind (consumeMark_located _ _ _) fun r _ => ?_
+      refine .guard (by simp) ?_
+      refine Located.bind ((value_located _ _).1 _ _ _) fun r _ => ?_
+      exact .unless (by simp) ih
+
+/-- A value read from `value` as far as `rest`: it starts with an atom character, continues at every
+later one, and where it ends in an atom, only a `.` may continue it. -/
+private def Partial (value rest : List Char) : Prop :=
+  (∃ c ∈ value.head?, atomChar c = true) ∧
+  (∀ read more, value = read ++ more → read ≠ [] → more ≠ [] → continues read (more ++ rest) = true) ∧
+  (lastAtom value = [] ∨ (continues value rest = true → rest.head? = some '.'))
+
+private theorem Partial.dot {value rest : List Char} (h : Partial value ('.' :: rest)) :
+    Partial (value ++ ['.']) rest := by
+  obtain ⟨⟨c, first, atom⟩, inner, -⟩ := h
+  refine ⟨⟨c, by cases value <;> simp_all, atom⟩, ?_, .inl (by simp [lastAtom, show atomChar '.' = false by decide])⟩
+  intro read more split nonempty left
+  rcases List.append_eq_append_iff.mp split with ⟨middle, rfl, same⟩ | ⟨middle, rfl, rfl⟩
+  · cases middle with
+    | nil => simp only [List.nil_append] at same; subst same; simp [continues]
+    | cons d middle =>
+      simp only [List.cons_append, List.cons.injEq, List.nil_eq, List.append_eq_nil_iff] at same
+      exact absurd same.2.2 left
+  · cases middle with
+    | nil => simp [continues]
+    | cons d middle => simpa using inner read (d :: middle) rfl nonempty (by simp)
+
+private theorem Partial.atom {value atom rest : List Char} (h : Partial value (atom ++ rest))
+    (single : Atom atom rest) : Partial (value ++ atom) rest := by
+  obtain ⟨⟨c, first, start⟩, inner, last⟩ := h
+  obtain ⟨⟨d, first', start'⟩, inner', last'⟩ := single
+  obtain ⟨more, rfl⟩ : ∃ more, atom = d :: more := by
+    cases atom with
+    | nil => cases first'
+    | cons e more => cases first'; exact ⟨more, rfl⟩
+  have ended : lastAtom value = [] := last.resolve_right fun dot => by
+    have := dot (continues_atom start')
+    cases this
+    cases start'
+  have same : ∀ {run rest}, continues (value ++ run) rest = continues run rest := by
+    intro run rest
+    cases rest with
+    | nil => rfl
+    | cons => simp only [continues, lastAtom_append ended]
+  refine ⟨⟨c, by cases value <;> simp_all, start⟩, ?_, .inr (by rw [same]; exact last')⟩
+  intro read tail split nonempty left
+  rcases List.append_eq_append_iff.mp split with ⟨middle, rfl, rest⟩ | ⟨middle, rfl, rfl⟩
+  · rw [same]
+    cases middle with
+    | nil => simp only [List.nil_append] at rest; subst rest; exact continues_atom start'
+    | cons e middle => exact inner' _ tail rest (by simp) left
+  · cases middle with
+    | nil => exact continues_atom start'
+    | cons e middle => simpa using inner read (e :: middle) rfl nonempty (by simp)
+
+/-- A bare token or a `.` that does not start where its characters do starts later. -/
+private theorem Lexed.start {pos : Nat} {cs : List Char} {tok : Token} {tokens : List Token}
+    (h : Lexed pos cs (tok :: tokens)) (joins : (∃ text, tok.kind = .bare text) ∨ tok.kind = .mark '.') :
+    pos ≤ tok.span.start := by
+  generalize same : tok :: tokens = all at h
+  induction h with
+  | done => cases same
+  | stuck _ _ bare mark =>
+    cases same
+    rcases joins with ⟨text, kind⟩ | kind
+    · exact absurd kind (bare text)
+    · exact absurd kind mark
+  | skip _ _ moved _ ih =>
+    obtain ⟨_, _, rfl, -, -⟩ := moved
+    have := ih same
+    omega
+  | other _ _ bare mark =>
+    cases same
+    rcases joins with ⟨text, kind⟩ | kind
+    · exact absurd kind (bare text)
+    · exact absurd kind mark
+  | dot => cases same; exact Nat.le_refl _
+  | bare => cases same; exact Nat.le_refl _
+
+private theorem Partial.stop {value rest : List Char} {c : Char} (h : Partial value (c :: rest))
+    (atom : atomChar c = false) (dot : c ≠ '.') : continues value (c :: rest) = false := by
+  rcases h.2.2 with ended | last
+  · simp [continues, atom, dot, ended, dateShape]
+  · exact Bool.eq_false_iff.mpr fun more => dot (Option.some.inj (last more))
+
+private theorem joined_stop {tok : Token} {tokens : List Token} {stop : Nat} {text : String}
+    (apart : (∃ text, tok.kind = .bare text) ∨ tok.kind = .mark '.' → tok.span.start ≠ stop) :
+    (joined stop text (tok :: tokens)).1 = text ∧ (joined stop text (tok :: tokens)).2.1 = stop := by
+  have none : (if tok.span.start != stop then none else match tok.kind with
+      | .mark '.' => some "."
+      | .bare more => some more
+      | _ => none : Option String) = none := by
+    split
+    · rfl
+    · rename_i same
+      split
+      · exact absurd (by simpa using same) (apart (.inr ‹_›))
+      · exact absurd (by simpa using same) (apart (.inl ⟨_, ‹_›⟩))
+      · rfl
+  unfold joined
+  dsimp only
+  split
+  · rename_i next
+    exact absurd (none.symm.trans next) (by simp)
+  · exact ⟨rfl, rfl⟩
+
+/-- Joining what adjoins a bare token reads the value to where nothing continues it. -/
+private theorem joined_whole {pos : Nat} {rest : List Char} {tokens : List Token}
+    (lexed : Lexed pos rest tokens) : ∀ {value : List Char}, Partial value rest →
+    ∃ more after, rest = more ++ after ∧ (joined pos (String.ofList value) tokens).1 = String.ofList (value ++ more) ∧
+      (joined pos (String.ofList value) tokens).2.1 = pos + bytes more ∧ Partial (value ++ more) after ∧
+      continues (value ++ more) after = false := by
+  have halt : ∀ {pos : Nat} {c : Char} {cs : List Char} {tokens : List Token} {value : List Char},
+      atomChar c = false → c ≠ '.' → Partial value (c :: cs) →
+      (∀ tok ∈ tokens.head?, (∃ text, tok.kind = .bare text) ∨ tok.kind = .mark '.' → tok.span.start ≠ pos) →
+      ∃ more after, c :: cs = more ++ after ∧
+        (joined pos (String.ofList value) tokens).1 = String.ofList (value ++ more) ∧
+        (joined pos (String.ofList value) tokens).2.1 = pos + bytes more ∧ Partial (value ++ more) after ∧
+        continues (value ++ more) after = false := by
+    intro pos c cs tokens value atom dot read apart
+    refine ⟨[], c :: cs, rfl, ?_, ?_, by simpa using read, by simpa using read.stop atom dot⟩
+    · cases tokens with
+      | nil => simp [joined]
+      | cons tok tokens => simpa using (joined_stop (apart tok rfl)).1
+    · cases tokens with
+      | nil => rfl
+      | cons tok tokens => exact (joined_stop (apart tok rfl)).2
+  induction lexed with
+  | done pos => exact fun read => ⟨[], [], rfl, by simp [joined], rfl, by simpa using read, rfl⟩
+  | stuck atom dot bare mark =>
+    intro value read
+    refine halt atom dot read ?_
+    intro tok first
+    cases first
+    rintro (⟨text, kind⟩ | kind)
+    · exact absurd kind (bare text)
+    · exact absurd kind mark
+  | other atom dot bare mark =>
+    intro value read
+    refine halt atom dot read ?_
+    intro tok first
+    cases first
+    rintro (⟨text, kind⟩ | kind)
+    · exact absurd kind (bare text)
+    · exact absurd kind mark
+  | @skip _ _ c _ _ tokens atom dot moved later =>
+    intro value read
+    refine halt atom dot read ?_
+    intro tok first joins
+    cases tokens with
+    | nil => cases first
+    | cons _ tokens =>
+      cases first
+      obtain ⟨read', _, rfl, nonempty, -⟩ := moved
+      have := later.start joins
+      have : 0 < bytes read' := by
+        cases read' with
+        | nil => cases nonempty rfl
+        | cons d _ => have := d.utf8Size_pos; simp; omega
+      omega
+  | @dot pos cs tokens later ih =>
+    intro value read
+    obtain ⟨more, after, rfl, text, stop, whole⟩ := ih read.dot
+    refine ⟨'.' :: more, after, rfl, ?_, ?_, by simpa using whole⟩
+    · simpa [joined, String.ofList_append] using text
+    · simpa [joined, String.ofList_append, show ('.' : Char).utf8Size = 1 from rfl, Nat.add_assoc] using stop
+  | @bare pos atom rest tokens single later ih =>
+    intro value read
+    obtain ⟨more, after, rfl, text, stop, whole⟩ := ih (read.atom single)
+    refine ⟨atom ++ more, after, by simp, ?_, ?_, by simpa using whole⟩
+    · simpa [joined, String.ofList_append] using text
+    · simpa [joined, String.ofList_append, Nat.add_assoc] using stop
+
+/-- A bare token of `text` starts where no atom character precedes it, and what follows is read from
+where it stops. -/
+private theorem Lexed.at_bare {pos : Nat} {cs : List Char} {tokens : List Token} (lexed : Lexed pos cs tokens) :
+    ∀ {before : List Char} {name : String} {span : ByteSpan} {rest : List Token}, pos = bytes before →
+      ((∀ c ∈ before.getLast?, atomChar c = false) ∨ ∀ c ∈ cs.head?, atomChar c = false) →
+      (⟨.bare name, span⟩ :: rest) <:+ tokens →
+      ∃ before' atom after, before ++ cs = before' ++ atom ++ after ∧ name = String.ofList atom ∧
+        span = ⟨bytes before', bytes before' + bytes atom⟩ ∧
+        (∀ c ∈ before'.getLast?, atomChar c = false) ∧ Atom atom after ∧
+        Lexed (bytes before' + bytes atom) after rest := by
+  have apart : ∀ {pos stop : Nat} {cs rest before : List Char}, Moves pos cs stop rest → pos = bytes before →
+      ∃ read, cs = read ++ rest ∧ stop = bytes (before ++ read) ∧
+        ((∀ c ∈ (before ++ read).getLast?, atomChar c = false) ∨ ∀ c ∈ rest.head?, atomChar c = false) := by
+    rintro pos stop cs rest before ⟨read, rfl, rfl, nonempty, cut⟩ rfl
+    refine ⟨read, rfl, by simp, cut.imp_left fun last c member => last c ?_⟩
+    rw [List.getLast?_append, List.getLast?_eq_some_getLast nonempty] at member
+    rw [List.getLast?_eq_some_getLast nonempty]
+    exact member
+  induction lexed with
+  | done => intro _ _ _ _ _ _ member; cases List.suffix_nil.mp member
+  | stuck _ _ bare _ =>
+    intro _ name _ _ _ _ member
+    rcases List.suffix_cons_iff.mp member with same | member
+    · cases same; exact absurd rfl (bare name)
+    · cases List.suffix_nil.mp member
+  | skip atom dot moved later ih =>
+    intro before name span rest' at_ edge member
+    obtain ⟨read, same, at_, edge⟩ := apart moved at_
+    rw [same]
+    simpa using ih at_ edge member
+  | other atom dot bare mark moved later ih =>
+    intro before name span rest' at_ edge member
+    rcases List.suffix_cons_iff.mp member with same | member
+    · cases same; exact absurd rfl (bare name)
+    · obtain ⟨read, same, at_, edge⟩ := apart moved at_
+      rw [same]
+      simpa using ih at_ edge member
+  | dot later ih =>
+    intro before name span rest' at_ edge member
+    rcases List.suffix_cons_iff.mp member with same | member
+    · cases same
+    · simpa using ih (before := before ++ ['.']) (by rw [at_]; simp; rfl)
+        (.inl (by simp; decide)) member
+  | @bare pos atom rest tokens single later ih =>
+    intro before name span rest' at_ edge member
+    obtain ⟨c, first, start⟩ := single.1
+    rcases List.suffix_cons_iff.mp member with same | member
+    · cases same
+      subst at_
+      refine ⟨before, atom, rest, by simp, rfl, rfl, edge.resolve_right fun free => ?_, single, later⟩
+      have := free c (by cases atom <;> simp_all)
+      rw [start] at this
+      cases this
+    · rw [← List.append_assoc]
+      refine ih (by rw [at_]; simp) (.inr fun d member => ?_) member
+      cases rest with
+      | nil => cases member
+      | cons e rest =>
+        cases member
+        refine Bool.eq_false_iff.mpr fun more => ?_
+        cases single.2.2 (continues_atom more)
+        cases more
+
 /-- Recognize `text` and return its table headers and assignments. -/
 def parse (limit : Nat) (text : String) : Except Error Document :=
   let fuel := text.utf8ByteSize + 1
   let tokens := lex fuel 0 text.toList []
   document ⟨text.utf8ByteSize, text.utf8ByteSize⟩ limit (tokens.length + 1) [] {} ⟨[], []⟩ tokens
     (Nat.lt_succ_self _)
+
+/-- **A refused bare value is cited whole.** -/
+theorem parse_badValue {limit : Nat} {text : String} {span : ByteSpan}
+    (refused : parse limit text = .error (.badValue span)) : WholeBareValue text.toList span := by
+  have room : text.toList.length < text.utf8ByteSize + 1 := by
+    have count : ∀ cs : List Char, cs.length ≤ bytes cs := by
+      intro cs
+      induction cs with
+      | nil => exact Nat.le_refl _
+      | cons c cs ih => have := c.utf8Size_pos; simp; omega
+    have := count text.toList
+    simp only [bytes, String.ofList_toList] at this
+    omega
+  obtain ⟨tokens, same, lexed⟩ := lex_lexed (pos := 0) (acc := []) room
+  unfold parse at refused
+  dsimp only at refused
+  obtain ⟨atom, sp, rest, member, none, rfl⟩ := document_bad.2 refused
+  rw [same] at member
+  obtain ⟨before, value, after, split, rfl, rfl, edge, single, follows⟩ :=
+    lexed.at_bare (before := []) rfl (.inl (by simp)) (by simpa using member)
+  obtain ⟨more, after, rfl, read, stop, whole, ends⟩ :=
+    joined_whole follows (value := value) ⟨single.1, single.2.1, .inr single.2.2⟩
+  refine ⟨before, value ++ more, after, by simpa using split, ?_, edge, whole.1, whole.2.1, ends, by rw [← read]; exact none⟩
+  rw [stop]
+  simp [bytes, String.ofList_append, String.utf8ByteSize_append, Nat.add_assoc]
 
 def validate (limit : Nat) (text : String) : Except Error Unit :=
   (parse limit text).map fun _ => ()
@@ -1169,7 +2255,8 @@ def Refusal.rule : Refusal → Core.RuleId
 
 def Refusal.span : Refusal → ByteSpan
   | .size => ⟨byteLimit, byteLimit + 1⟩
-  | .invalid (.depth span) | .invalid (.malformed span) | .invalid (.redefined _ span) => span
+  | .invalid (.depth span) | .invalid (.malformed span) | .invalid (.badValue span)
+  | .invalid (.redefined _ span) => span
   | .pin _ span => span
   | .schema error => error.span
 

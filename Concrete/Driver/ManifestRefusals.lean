@@ -1,4 +1,5 @@
 import Concrete.Driver.Project
+import Concrete.ExceptLemmas
 
 /-!
 # Where a manifest refusal points
@@ -18,8 +19,11 @@ wrong `budgets.ssa-work-ticks` or `policy.max-stack-bytes`, at the whole value; 
 value at the whole token; an unknown table or key at its header or key. Findings, where it does
 not (nothing is ruled here):
 
-* `SchemaItemKnown@4` on a dotted path: is the span the whole header or key, or its first segment?
-  Reported: the first segment (`Header.span`, `Entry.key`), so `[a.b]` is cited at `a`.
+* `SchemaItemKnown@4` on a dotted path. The table's row reads "Unknown table, array of tables or key
+  after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@4` (revision 3 until 2026-12-11) | Table
+  or array-of-tables header, or key". Is the header of `[a.b]` its whole path, or its first segment?
+  Reported: the first segment (`Header.span`, `Entry.key`), so `[a.b]` is cited at `a`. If the row
+  means the whole header, that is a deviation from it.
 * `SizeAccepted@1`: is it the first byte past the limit, or the document? Reported: that byte.
 * `EncodingAccepted@1`: is it the byte where no scalar continues, or the whole ill-formed sequence?
   Reported: that byte.
@@ -28,9 +32,11 @@ not (nothing is ruled here):
 
 What the theorem does not say:
 
-* `SyntaxAccepted@3` and `DepthAccepted@3` are located by the specification's own recognizer
-  (`Manifest.parse`), which the compiler runs. No judgment independent of the recognizer states
-  where a text stops being TOML, so "the whole token" is the recognizer's word.
+* A malformed bare value is cited whole: `WholeBareValue` says over the text alone where such a value
+  starts and ends, and it fixes the end (`WholeBareValue.unique`). Which text the recognizer takes
+  for a bare value, and every other `SyntaxAccepted@3` or `DepthAccepted@3` location, is the
+  specification's own recognizer's word (`Manifest.parse`), which the compiler runs: no judgment
+  independent of the recognizer states where a text stops being TOML.
 * It states that the rule is broken at the span, not that this is the first violation.
 * `MANIFEST-READ` cites no rule and no span, and is raised by the file read before `decodeManifest`.
 -/
@@ -38,6 +44,7 @@ What the theorem does not say:
 namespace Concrete.Driver.ManifestRefusals
 
 open Concrete.Driver.Project
+open Concrete.ExceptLemmas
 open ConcreteSpec.Core (RuleId)
 open ConcreteSpec.Project
 open ConcreteSpec.Project.Manifest
@@ -59,9 +66,15 @@ inductive BrokenAt (bytes : ByteArray) : RuleId → ByteSpan → Prop
   /-- Not UTF-8: the first byte where no scalar continues. -/
   | encoding {offset : Nat} : ConcreteSpec.Surface0.FirstError bytes.data.toList offset →
       BrokenAt bytes encodingRule ⟨offset, min (offset + 1) bytes.size⟩
-  /-- Malformed or too deeply nested: where the specification's recognizer stops. -/
+  /-- A bare value that is no TOML value: the whole bare value (`WholeBareValue`, stated over the text
+  alone), and no other end. -/
+  | badValue {text : String} {span : ByteSpan} : manifestText bytes = .ok text →
+      parse depthLimit text = .error (.badValue span) → WholeBareValue text.toList span →
+      BrokenAt bytes syntaxRule span
+  /-- Malformed elsewhere, defined twice or too deeply nested: where the specification's recognizer
+  stops. -/
   | unrecognized {text : String} {error : Error} : manifestText bytes = .ok text →
-      parse depthLimit text = .error error →
+      parse depthLimit text = .error error → (∀ span, error ≠ .badValue span) →
       BrokenAt bytes (Refusal.invalid error).rule (Refusal.invalid error).span
   /-- No pin: the document start. -/
   | missingPin {doc : Document} : Recognized bytes doc →
@@ -94,24 +107,6 @@ inductive BrokenAt (bytes : ByteArray) : RuleId → ByteSpan → Prop
       admittedKey? admitted entry.path = some .maxStackBytes → ¬ MaxStackBytesAccepted entry.value →
       BrokenAt bytes maxStackBytesRule entry.span
 
-private theorem bind_error {ε α β : Type _} {x : Except ε α} {f : α → Except ε β} {e : ε}
-    (h : (x >>= f) = .error e) : x = .error e ∨ ∃ a, x = .ok a ∧ f a = .error e := by
-  cases x with
-  | error _ => exact .inl (show Except.error _ = _ from congrArg _ (Except.error.inj h))
-  | ok a => exact .inr ⟨a, rfl, h⟩
-
-private theorem mapError_error {ε ε' α : Type _} {x : Except ε α} {g : ε → ε'} {e : ε'}
-    (h : x.mapError g = .error e) : ∃ e', x = .error e' ∧ e = g e' := by
-  cases x with
-  | error e' => exact ⟨e', rfl, (Except.error.inj h).symm⟩
-  | ok _ => cases h
-
-private theorem mapError_ok {ε ε' α : Type _} {x : Except ε α} {g : ε → ε'} {a : α}
-    (h : x.mapError g = .ok a) : x = .ok a := by
-  cases x with
-  | error _ => cases h
-  | ok _ => exact congrArg _ (Except.ok.inj h)
-
 /-- A guarded step that fails fails its guard, with the guard's error. -/
 private theorem guard_error {ε β : Type _} {c : Prop} [Decidable c] {found e : ε} {s s' : β}
     (h : (if c then pure s else do throw found; pure s' : Except ε β) = .error e) :
@@ -128,7 +123,7 @@ private theorem forIn_error {ε α β : Type _} {f : α → β → Except ε (Fo
   | [], _, h => by cases h
   | x :: xs, init, h => by
     rw [List.forIn_cons] at h
-    rcases bind_error h with failed | ⟨step, -, rest⟩
+    rcases bind_eq_error.mp h with failed | ⟨step, -, rest⟩
     · exact ⟨x, List.mem_cons_self, init, failed⟩
     · cases step with
       | done _ => cases rest
@@ -148,11 +143,11 @@ private theorem schema_refused {bytes : ByteArray} {doc : Document} {pin : Pin} 
     (recognized : Recognized bytes doc) (refused : schemaV0_1 pin doc = .error error) :
     BrokenAt bytes error.rule error.span := by
   unfold schemaV0_1 schemaV0_1At at refused
-  rcases bind_error refused with header | ⟨_, -, refused⟩
+  rcases bind_eq_error.mp refused with header | ⟨_, -, refused⟩
   · obtain ⟨header, member, _, failed⟩ := forIn_error header
     obtain ⟨unknown, rfl⟩ := guard_error failed
     exact .unknownHeader recognized member (by simpa using unknown)
-  · rcases bind_error refused with failed | ⟨_, -, impossible⟩
+  · rcases bind_eq_error.mp refused with failed | ⟨_, -, impossible⟩
     · obtain ⟨entry, member, _, failed⟩ := forIn_error failed
       dsimp only at failed
       split at failed
@@ -205,7 +200,7 @@ theorem decodeManifest_refused {bytes : ByteArray} {refusal : ManifestRefusal}
     (refused : decodeManifest bytes = .error refusal) :
     ∃ rule span, refusal.reference = some (rule, span) ∧ BrokenAt bytes rule.val span := by
   unfold decodeManifest at refused
-  rcases bind_error refused with failed | ⟨text, read, refused⟩
+  rcases bind_eq_error.mp refused with failed | ⟨text, read, refused⟩
   · unfold manifestText at failed
     simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure] at failed
     split at failed
@@ -217,22 +212,23 @@ theorem decodeManifest_refused {bytes : ByteArray} {refusal : ManifestRefusal}
       · rename_i stop
         cases failed
         exact ⟨_, _, rfl, .encoding (Lex.decode_error_first stop)⟩
-  rcases bind_error refused with failed | ⟨doc, document, refused⟩
+  rcases bind_eq_error.mp refused with failed | ⟨doc, document, refused⟩
   · unfold manifestDocument at failed
     split at failed
     · rename_i large
       cases failed
       exact ⟨_, _, rfl, .textSize read large⟩
-    · obtain ⟨error, stopped, rfl⟩ := mapError_error failed
-      have broken := BrokenAt.unrecognized read stopped
-      cases error <;> exact ⟨_, _, rfl, broken⟩
+    · obtain ⟨error, stopped, rfl⟩ := mapError_eq_error.mp failed
+      cases error with
+      | badValue span => exact ⟨_, _, rfl, .badValue read stopped (parse_badValue stopped)⟩
+      | _ => exact ⟨_, _, rfl, .unrecognized read stopped (by simp)⟩
   have recognized : Recognized bytes doc := by
     unfold manifestDocument at document
     split at document
     · cases document
-    · exact ⟨text, read, mapError_ok document⟩
-  rcases bind_error refused with failed | ⟨pin, pinned, refused⟩
-  · obtain ⟨error, failed, rfl⟩ := mapError_error failed
+    · exact ⟨text, read, mapError_eq_ok.mp document⟩
+  rcases bind_eq_error.mp refused with failed | ⟨pin, pinned, refused⟩
+  · obtain ⟨error, failed, rfl⟩ := mapError_eq_error.mp failed
     unfold pin? at failed
     split at failed
     · cases failed
@@ -243,10 +239,10 @@ theorem decodeManifest_refused {bytes : ByteArray} {refusal : ManifestRefusal}
         cases failed
         exact ⟨_, _, rfl, .pinValue recognized (List.mem_of_find?_eq_some found)
           (by simpa using List.find?_some found) (by simp [LanguageRulesVersionValueAccepted, wrong])⟩
-  have pinned := mapError_ok pinned
+  have pinned := mapError_eq_ok.mp pinned
   dsimp only at refused
-  rcases bind_error refused with failed | ⟨version, selected, refused⟩
-  · obtain ⟨error, failed, rfl⟩ := mapError_error failed
+  rcases bind_eq_error.mp refused with failed | ⟨version, selected, refused⟩
+  · obtain ⟨error, failed, rfl⟩ := mapError_eq_error.mp failed
     have rejected : ¬ LanguagePinAccepted (supportedLanguage, .project (pin.map Pin.version)) :=
       fun accepted => by rw [(selectLanguage_correct _ _).mpr accepted] at failed; cases failed
     cases pin with
@@ -256,14 +252,14 @@ theorem decodeManifest_refused {bytes : ByteArray} {refusal : ManifestRefusal}
       have broken := BrokenAt.unsupportedPin recognized member path value rejected
       rw [span] at broken
       exact ⟨_, _, rfl, broken⟩
-  · have selected := selectLanguage_ok (mapError_ok selected)
+  · have selected := selectLanguage_ok (mapError_eq_ok.mp selected)
     subst selected
     cases pin with
-    | none => exact absurd ((selectLanguage_correct _ _).mp (mapError_ok ‹_›)) (by decide)
+    | none => exact absurd ((selectLanguage_correct _ _).mp (mapError_eq_ok.mp ‹_›)) (by decide)
     | some pin =>
       simp only [schemaOf?_supported] at refused
-      rcases bind_error refused with failed | ⟨_, -, impossible⟩
-      · obtain ⟨error, stopped, rfl⟩ := mapError_error failed
+      rcases bind_eq_error.mp refused with failed | ⟨_, -, impossible⟩
+      · obtain ⟨error, stopped, rfl⟩ := mapError_eq_error.mp failed
         have broken := schema_refused recognized stopped
         cases error <;> exact ⟨_, _, rfl, broken⟩
       · cases impossible

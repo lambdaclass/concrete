@@ -53,7 +53,7 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .size => "MANIFEST-SIZE"
   | .encoding _ => "MANIFEST-ENCODING"
   | .invalid (.depth _) => "MANIFEST-DEPTH"
-  | .invalid (.malformed _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
+  | .invalid (.malformed _) | .invalid (.badValue _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
   | .schema (.unknown ..) => "MANIFEST-KEY"
   | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..)
   | .schema (.clauseValue ..) | .schema (.maxStackBytes ..) => "MANIFEST-VALUE"
@@ -64,7 +64,7 @@ def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Ma
   | .size => some (⟨Manifest.sizeRule, by decide⟩, ⟨Manifest.byteLimit, Manifest.byteLimit + 1⟩)
   | .encoding span => some (⟨Manifest.encodingRule, by decide⟩, span)
   | .invalid (.depth span) => some (⟨Manifest.depthRule, by decide⟩, span)
-  | .invalid (.malformed span) | .invalid (.redefined _ span) =>
+  | .invalid (.malformed span) | .invalid (.badValue span) | .invalid (.redefined _ span) =>
     some (⟨Manifest.syntaxRule, by decide⟩, span)
   | .schema (.unknown _ span) => some (⟨Manifest.schemaItemRule, by decide⟩, span)
   | .schema (.languageRulesVersion _ span) =>
@@ -83,7 +83,7 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .size => s!"Concrete.toml exceeds {Manifest.byteLimit} bytes"
   | .encoding _ => "Concrete.toml must be UTF-8"
   | .invalid (.depth _) => s!"Concrete.toml exceeds the nesting limit of {Manifest.depthLimit}"
-  | .invalid (.malformed _) => "Concrete.toml is malformed"
+  | .invalid (.malformed _) | .invalid (.badValue _) => "Concrete.toml is malformed"
   | .invalid (.redefined path _) => s!"Concrete.toml defines `{dotted path}` more than once"
   | .schema (.unknown (.table path) _) => s!"Concrete.toml has unknown table '[{dotted path}]'"
   | .schema (.unknown (.arrayTable path) _) =>

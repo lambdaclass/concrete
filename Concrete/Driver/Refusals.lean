@@ -3,6 +3,7 @@ import Concrete.Frontend.SurfaceRefusals
 import Concrete.Frontend.CoreRefusals
 import Concrete.Frontend.GrammarTransport
 import Concrete.Parse
+import Concrete.ExceptLemmas
 
 /-!
 # Slice 0 refusals at the registered driver entry: soundness and completeness
@@ -137,6 +138,7 @@ about it.
 namespace Concrete.Driver.Refusals
 
 open Concrete.Interfaces
+open Concrete.ExceptLemmas
 open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-! ## The reported cause -/
@@ -567,18 +569,6 @@ theorem measured_of_lexStream {input : Source} {limit : Nat} {span : ConcreteSpe
     exact ⟨same, file, found, measured⟩
 
 /-! ## The production run, stage by stage -/
-
-private theorem bind_eq_error {ε α β : Type _} {x : Except ε α} {f : α → Except ε β} {e : ε} :
-    (x >>= f) = .error e ↔ x = .error e ∨ ∃ a, x = .ok a ∧ f a = .error e := by
-  cases x <;> simp [bind, Except.bind]
-
-private theorem mapError_eq_error {ε ε' α : Type _} {x : Except ε α} {g : ε → ε'} {e : ε'} :
-    x.mapError g = .error e ↔ ∃ e', x = .error e' ∧ g e' = e := by
-  cases x <;> simp [Except.mapError]
-
-private theorem mapError_eq_ok {ε ε' α : Type _} {x : Except ε α} {g : ε → ε'} {a : α} :
-    x.mapError g = .ok a ↔ x = .ok a := by
-  cases x <;> simp [Except.mapError]
 
 private theorem run_eq {profile : Profile} (route : Route) (input : Source) :
     run (production profile) route input =

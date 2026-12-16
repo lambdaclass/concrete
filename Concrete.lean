@@ -32,6 +32,7 @@ import Concrete.Profile
 import Concrete.Parse
 import Concrete.Core
 import Concrete.Elab
+import Concrete.ExceptLemmas
 import Concrete.Admission
 import Concrete.SourceCoreRefinement
 import Concrete.Slice0EndToEnd

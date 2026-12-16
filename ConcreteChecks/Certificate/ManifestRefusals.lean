@@ -1,4 +1,5 @@
 import ConcreteChecks.Certificate.Manifest
+import Concrete.Driver.ManifestRefusals
 
 /-!
 # Certificate controls: ManifestRefusals
@@ -58,5 +59,25 @@ example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx
       | .error (.schema (.unknown (.key ["policy", "x"]) ⟨40, 41⟩)) => true
       | _ => false) = true :=
   ⟨by cbv, by cbv, by cbv⟩
+
+/-! ## Malformed bare values are cited whole
+
+The production decoder's span for a malformed bare value, at both ends. A shorter span is no
+`WholeBareValue` of the same text, so the judgment `BrokenAt.badValue` states refuses it. -/
+
+open Driver.Project (decodeManifest) in
+open ConcreteSpec.Project.Manifest (WholeBareValue) in
+example :
+    decodeManifest "x = 1__0\n".toUTF8 = .error (.invalid (.badValue ⟨4, 8⟩)) ∧
+    decodeManifest "x = 01\n".toUTF8 = .error (.invalid (.badValue ⟨4, 6⟩)) ∧
+    decodeManifest "x = 1.5.5 # c\n".toUTF8 = .error (.invalid (.badValue ⟨4, 9⟩)) ∧
+    decodeManifest "x = [1, 2023-02-29]\n".toUTF8 = .error (.invalid (.badValue ⟨8, 18⟩)) ∧
+    decodeManifest "x = 1979-05-27 07:32:60Z\n".toUTF8 = .error (.invalid (.badValue ⟨4, 24⟩)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> cbv
+
+open ConcreteSpec.Project.Manifest in
+/-- No other end than the decoder's is a whole bare value that starts at the same byte. -/
+example (stop : Nat) : WholeBareValue "x = 1__0\n".toList ⟨4, stop⟩ → stop = 8 := fun whole =>
+  congrArg ByteSpan.stop (whole.unique (b := ⟨4, 8⟩) (parse_badValue (limit := depthLimit) (by cbv)) rfl)
 
 end ConcreteChecks.Certificate

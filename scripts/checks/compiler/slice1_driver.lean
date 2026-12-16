@@ -429,7 +429,7 @@ open ConcreteSpec.Core.Exec in
   for value in ["1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
       "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1900-02-29"] do
     match refusal (gated ++ value ++ "\n") with
-    | some e@(.invalid (.malformed span)) =>
+    | some e@(.invalid (.badValue span)) =>
       expect s!"0.2 with {value} is refused at its whole value before the pin gate"
         (span == ⟨gated.utf8ByteSize, gated.utf8ByteSize + value.utf8ByteSize⟩)
       expect s!"0.2 with {value} is a syntax refusal"
@@ -529,7 +529,7 @@ open ConcreteSpec.Core.Exec in
       "1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
       "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1979-05-27T07:32:61"] do
     match refusal (key ++ value ++ "\n") with
-    | some e@(.invalid (.malformed span)) =>
+    | some e@(.invalid (.badValue span)) =>
       expect s!"{value} is refused at its whole bare value"
         (span == ⟨key.utf8ByteSize, key.utf8ByteSize + value.utf8ByteSize⟩)
       expect s!"{value} is a syntax refusal"
