@@ -503,7 +503,7 @@ def mutants : List Mutant := [
   { id := "E2-cli-unchecked-route-key", stage := "evidence", intent := "concrete build selects its claim with the unchecked route key"
     patches := [⟨"Concrete/Driver/Build.lean", "    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩", "    ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩"⟩]
     witnesses := [chain, checkedOverflow]
-    expected := "equivalent if the CLI's phases (Registry.sourcePhaseOf, finishOf) ignore the key's route; checked_overflow would build and trap on the unchecked route" },
+    expected := "nothing: it changes neither phase the CLI runs (wrong_compiler_gaps.lean, cliRouteKey_inert); checked_overflow would build and trap on the unchecked route" },
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
   { id := "C1-planted-survivor", stage := "control", intent := "planted: the LLVM component decodes the literal 177 as 178"
@@ -531,7 +531,7 @@ def mutants : List Mutant := [
     patches := [⟨emitLLVM, "      let noIdx := match splits.find? (·.predIndex == j) with\n        | some sp => sp.splitIndex\n        | none => rawNoIdx\n",
       "      let noIdx := (splits.find? (·.predIndex == j)).elim rawNoIdx fun _ => rawNoIdx\n"⟩]
     witnesses := [chain, residualTrap, trapSlot2]
-    expected := "nothing: no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks)" },
+    expected := "nothing: no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks); slice 3 (value if/else, && and ||) is the first that can, and must measure it again" },
   { id := "V5-llvm-literal-left-refused", stage := "LLVM", intent := "the LLVM component refuses an arithmetic operation whose left operand is a literal"
     patches := [⟨emitLLVM, "                | .nil => do\n                  let lhs' ← emitRead language lhs\n",
       "                | .nil => do\n                  if let .literal _ := lhs then throw (.invalidInput invalidInputRule)\n                  let lhs' ← emitRead language lhs\n"⟩]
