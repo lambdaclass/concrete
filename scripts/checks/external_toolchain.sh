@@ -109,7 +109,8 @@ cp "$TMP/project/scripts/proofs/external.pins" "$TMP/pins"
 # Only Lean and the independent checkers are stubbed; this is an environment/locking test.
 python3 - "$TMP/stream.ndjson" "$TMP/compiler.ndjson" <<'CONTROL'
 import json, sys
-rows=[{"meta": {k: {"version": v} for k,v in [("lean","4.35.0"),("exporter","fixture"),("format","3.1.0")] }},
+rows=[{"meta": {"exporter": {"name": "fixture", "version": "fixture"}, "format": {"version": "3.1.0"},
+                "lean": {"githash": "fixture", "version": "4.35.0"}}},
       {"in":1,"str":{"pre":0,"str":"ConcreteSpec"}},
       {"ie":1,"sort":0}, {"natVal":0,"ie":2}, {"natVal":1,"ie":3},
       {"in":2,"str":{"pre":1,"str":"definition"}},

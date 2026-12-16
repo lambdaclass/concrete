@@ -612,15 +612,18 @@ carries `external.sh`'s F controls: a definition forged under unchanged statemen
 an added universe parameter) is reported by the fidelity comparison. `export_inventory.py` refuses
 a stream whose first record is not the metadata alone, or any record that repeats a key (readers
 keeping the first and the last would read different records), or that is not of exactly its kind's
-shape (`KINDS`: the keys of the record and of the objects in it, none missing and none more, lists
-where its kind has them, and every reference a natural number, so not `true` or `1.0`, which Python's dict identifies with 1),
+shape (`KINDS`: the keys of the record and of the objects in it, the metadata's and a definition's
+reducibility hints included, none missing and none more, lists where its kind has them, and every
+reference a natural number, so not `true` or `1.0`, which Python's dict identifies with 1),
 or a name, level or expression index that is not a natural number (a negative one, or a fraction)
 or is defined twice, or a name whose prefix is undefined; each refusal is named, with an N control
-in `external.sh`. A record referring to an undefined level or expression, and a line that is not a
-JSON object, still fail closed with a Python traceback rather than a named refusal. The shape check leaves the values that are not references unchecked: the
-metadata's other fields, the fields the canonical form erases (binder annotations, `nondep`,
-`mdata` data), and the flags, which the canonical form renders by truth value, so `1` for `true`
-reads the same.
+in `external.sh`. A reference to an undefined level or expression fails only when `decls` reaches it
+while rendering a declaration, with a Python traceback rather than a named refusal. In a record no
+declaration reaches, it is accepted and the output is unchanged. A line that is not a JSON object
+fails with a traceback too. Apart from the references and the two words a reducibility hint can be
+(`opaque`, `abbrev`), the shape check leaves values unchecked: the metadata's fields, the fields the
+canonical form erases (binder annotations, `nondep`, `mdata` data, whose keys are not fixed either),
+and the flags, which the canonical form renders by truth value, so `1` for `true` reads the same.
 
 **Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
 with the reason it names, and a control is judged only for a checker whose acceptance of the
