@@ -16,3 +16,8 @@ build, 1 by the seal (the theorem build fails too), 16 by tests (3 of them by th
 
 The command that runs the whole catalogue, and how long it takes, is in
 [the catalogue](docs/slice0/WRONG_COMPILER.md#running-the-whole-catalogue).
+
+The stack-bound analysis accepts an LLVM body that uses `rbp` as an ordinary register, which the
+twelve-site program is the first to make clang do. It may be read only while it holds data; reading
+it while it holds a frame address, addressing through it, or returning without the caller's value
+restored is still refused (seven new controls, and one known bound).
