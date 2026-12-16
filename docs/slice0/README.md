@@ -372,8 +372,10 @@ validators whose completeness is not proved refuses it (`Driver.NoOverRefusal.Un
 metered SSA renaming check, other than for its work budget, or the LCB job validator's admission of
 the function body, other than for a job limit. Each budget stop states the measurement of the run's own program (its SSA check's
 work, its SSA's frame slots, its BIR's trap sites, a size of its LCB body job) and that it is
-above the limit (`Driver.NoOverRefusal.BudgetStop`). The two validators leave it
-unproved that a valid program is never refused. By
+above the limit (`Driver.NoOverRefusal.BudgetStop`). What is
+unproved is that the two validators refuse a valid program only for a resource limit (ISS-0193). Such a
+refusal would be reported as internal (exit 4) or, where LCB's admission names an unsupported
+feature, as a backend-profile refusal (exit 2). By
 `Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as
 internal (exit 4) is a refusal by one of those two validators.
 

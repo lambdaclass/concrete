@@ -13,10 +13,14 @@ two validators whose completeness is not proved.
   work budget, and the LCB job validator's admission of the function body (`validateSource`), refusing
   other than for a job limit. The rest of the job validator accepts every job the emitter builds.
 
-So "no over-refusal" is not proved in full. `internal_unexcluded` gives the same for the CLI's exit
+So "no over-refusal" is not proved in full (ISS-0193). `internal_unexcluded` gives the same for the CLI's exit
 class: a run on a slice-0 source reported as internal (exit 4) is one of those two refusals.
+The converse is not claimed: LCB's admission can also refuse for an unsupported feature, which the
+CLI reports as a backend-profile refusal (exit 2), not as internal.
 `NoInternalFailure` stays in `ConcreteChecks/WrongCompilerGaps.lean`, with a proof that it follows from
-`ValidatorsComplete`, the statement that neither validator refuses the producers' output.
+`ValidatorsComplete`, the statement that on the producers' output the two validators refuse only for a
+resource limit. `ValidatorsComplete` also leaves only acceptance and the named budgets for a program
+no rule forbids (`accepted_or_budget_of_validatorsComplete`).
 
 Supporting proofs:
 

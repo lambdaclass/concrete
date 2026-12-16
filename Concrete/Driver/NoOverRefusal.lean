@@ -18,14 +18,16 @@ source that `Refusals.Forbids` names under no rule
   (`LeanCompilerBackend.Verified.validateSource`), for a reason other than a job limit, on the body
   emitted from a well-formed BIR program.
 
-So this is not yet "no over-refusal": that needs `Unexcluded` empty. No other refusal is left. MIR and Memory lowering
+So this is not yet "no over-refusal" (ISS-0193): that needs `Unexcluded` empty, that is, a proof that
+on these programs the two validators refuse only for a resource limit. No other refusal is left. MIR and Memory lowering
 refuse nothing; SSA promotion, the residual-check and lifetime preflights, register lowering and
 the `SSA.WF` check accept (`Slice0Shape.buildSSA_refusal_renaming`); the BIR build refuses only
 above the frame-slot budget; the feature scan and the linking check accept on both backends
 (`BIR.Slice0Supported`).
 
 `internal_unexcluded` gives the same for the CLI's exit class: a run the CLI reports as internal
-(exit 4) is `Unexcluded`.
+(exit 4) is `Unexcluded`. The converse fails: the CLI reports an `Unexcluded` refusal as internal, or,
+where LCB's admission names an unsupported feature, as a backend-profile refusal (exit 2).
 
 ## Findings
 
@@ -371,7 +373,8 @@ theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f 
         exact ⟨failure, same, memory, ⟨_, mir, front, lowered, ran⟩, stop⟩
 
 /-- **A slice-0 program no rule forbids is accepted, stops at a named budget, or is refused by one
-of the two validators in `Unexcluded`**, on either route and at every profile. -/
+of the two validators in `Unexcluded`, not for a resource limit**, on either route and at every
+profile. -/
 theorem accepted_or_stopped {profile : Profile} {route : Route} {input : Source}
     (wf : Source.WF input) (slice : input.slice = slice0) (allowed : ∀ rule, ¬ Forbids route input rule) :
     (∃ output, run (production profile) route input = .ok output) ∨
@@ -430,7 +433,8 @@ private theorem BudgetStop.exitCode {profile : Profile} {memory : EarlyMem slice
   cases stop <;> rfl
 
 /-- **An internal failure of the production run on a slice-0 source is `Unexcluded`**: a run the
-CLI reports as internal (exit 4) is refused by one of the two validators named there. -/
+CLI reports as internal (exit 4) is refused by one of the two validators named there, not for a
+resource limit. -/
 theorem internal_unexcluded {profile : Profile} {route : Route} {input : Source} {f : Failure}
     (wf : Source.WF input) (slice : input.slice = slice0)
     (ran : run (production profile) route input = .error f)
