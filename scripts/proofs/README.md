@@ -550,12 +550,13 @@ declaration's line and the digest. The comparator cannot catch such a weakening,
 reference and the roots would share it; the gate that hands it the reference (`challenge`) runs
 the reference's export only when S holds, and the comparator takes its challenge only as the
 `Challenge golden` that gate returns, a value carrying the proof that its closure is the golden's
-text. Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
+text. The gate takes no path: the challenge's stream is the path its export returns (`exportModule`,
+which returns the path it wrote and qualified). Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
 private constructor, that the type enforces. Control D is a stale digest: the golden's rows under
 the weakened reference's digest, as a weakening whose 64-bit row hash collided would read. It
 differs from the golden only in the digest, so a gate comparing the rows alone admits it (the run
 checks the rows are the golden's); `challenge` must never invoke the export for it and must invoke
-it once for the honest closure.
+it once for the honest closure, whose challenge names the path that export returned.
 
 **Exports are qualified by `external.sh`'s path.** `leanexport` must exit 0 with nothing on
 standard error; then `external.sh qualify MODULE EXPORT ROOTS PREFIX` runs the same functions
@@ -568,11 +569,16 @@ this; the roots' stream also holds every root as a theorem, declares only the st
 carries `external.sh`'s F controls: a definition forged under unchanged statements (its body, or
 an added universe parameter) is reported by the fidelity comparison. `export_inventory.py` refuses
 a stream whose first record is not the metadata alone, or any record that repeats a key (readers
-keeping the first and the last would read different records), or a name, level or expression index
-that is not a natural number (a negative one, or a fraction) or is defined twice, or a name whose
-prefix is undefined; each refusal is named, with an N control in `external.sh`. A record
-referring to an undefined level or expression, or lacking a field, still fails closed with a Python
-traceback rather than a named refusal.
+keeping the first and the last would read different records), or that is not of exactly its kind's
+shape (`KINDS`: the keys of the record and of the objects in it, none missing and none more, lists
+where its kind has them, and every reference a natural number, so not `true` or `1.0`, which Python's dict identifies with 1),
+or a name, level or expression index that is not a natural number (a negative one, or a fraction)
+or is defined twice, or a name whose prefix is undefined; each refusal is named, with an N control
+in `external.sh`. A record referring to an undefined level or expression, and a line that is not a
+JSON object, still fail closed with a Python traceback rather than a named refusal. The shape check leaves the values that are not references unchecked: the
+metadata's other fields, the fields the canonical form erases (binder annotations, `nondep`,
+`mdata` data), and the flags, which the canonical form renders by truth value, so `1` for `true`
+reads the same.
 
 **Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
 with the reason it names, and a control is judged only for a checker whose acceptance of the

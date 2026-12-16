@@ -56,8 +56,72 @@ def define(table, kind, i):
     return i
 
 
+# What each record kind holds (format 3.1.0): REF a reference (a name, level or expression index),
+# [X] a list of X, (X, X) a list of exactly two, a dict an object with exactly those keys,
+# ANY a value not checked here.
+REF, ANY = "reference", "any"
+CONST = {"name": REF, "levelParams": [REF], "type": REF}
+BINDER = {"name": REF, "type": REF, "body": REF, "binderInfo": ANY}
+KINDS = {
+    "in": {"str": {"pre": REF, "str": ANY}, "num": {"pre": REF, "i": ANY}},
+    "il": {"succ": REF, "max": (REF, REF), "imax": (REF, REF), "param": REF},
+    "ie": {"bvar": ANY, "natVal": ANY, "strVal": ANY, "sort": REF,
+           "const": {"name": REF, "us": [REF]}, "app": {"fn": REF, "arg": REF},
+           "lam": BINDER, "forallE": BINDER,
+           "letE": {"name": REF, "type": REF, "value": REF, "body": REF, "nondep": ANY},
+           "proj": {"typeName": REF, "idx": ANY, "struct": REF}, "mdata": {"data": ANY, "expr": REF}},
+    None: {"meta": ANY,
+           "axiom": CONST | {"isUnsafe": ANY},
+           "def": CONST | {"value": REF, "hints": ANY, "safety": ANY, "all": [REF]},
+           "thm": CONST | {"value": REF, "all": [REF]},
+           "opaque": CONST | {"value": REF, "all": [REF], "isUnsafe": ANY},
+           "quot": CONST | {"kind": ANY},
+           "inductive": {
+               "types": [CONST | {"numParams": ANY, "numIndices": ANY, "all": [REF], "ctors": [REF],
+                                  "numNested": ANY, "isRec": ANY, "isReflexive": ANY, "isUnsafe": ANY}],
+               "ctors": [CONST | {"induct": REF, "cidx": ANY, "numParams": ANY, "numFields": ANY,
+                                  "isUnsafe": ANY}],
+               "recs": [CONST | {"all": [REF], "numParams": ANY, "numIndices": ANY, "numMotives": ANY,
+                                 "numMinors": ANY, "k": ANY, "isUnsafe": ANY,
+                                 "rules": [{"ctor": REF, "nfields": ANY, "rhs": REF}]}]}},
+}
+# kind -> (the keys of its record, the form of its value)
+SHAPES = {kind: ({kind} if index is None else {index, kind}, form)
+          for index, kinds in KINDS.items() for kind, form in kinds.items()}
+
+
+def check(kind, form, v):
+    """Refuse a value not of its form. A reference is a JSON integer: Python's dict would identify
+    true and 1.0 with 1."""
+    if form is REF:
+        if type(v) is not int or v < 0:
+            refuse(f"{kind} record: the reference {v!r} is not a natural number")
+    elif type(form) in (list, tuple):
+        if type(v) is not list or type(form) is tuple and len(v) != len(form):
+            refuse(f"{kind} record: {v!r} is not a list of its form")
+        for x in v:
+            check(kind, form[0], x)         # a pair's two forms are the same
+    elif type(form) is dict:
+        if type(v) is not dict:
+            refuse(f"{kind} record: {v!r} is not an object")
+        if v.keys() != form.keys():
+            refuse(f"{kind} record: holds the keys {sorted(v)}, not {sorted(form)}")
+        for k, x in v.items():
+            check(kind, form[k], x)
+
+
 def load(line):
-    return json.loads(line.decode("utf-8"), object_pairs_hook=unique_keys)
+    """A record, of exactly its kind's shape: a reader looking only for the keys it needs would take
+    a record of two kinds for either."""
+    r = json.loads(line.decode("utf-8"), object_pairs_hook=unique_keys)
+    kind = next((k for k in r if k in SHAPES), None)
+    if kind is None:
+        refuse(f"a record of no known kind holds the keys {sorted(r)}")
+    keys, form = SHAPES[kind]
+    if r.keys() != keys:
+        refuse(f"{kind} record: holds the keys {sorted(r)}, not {sorted(keys)}")
+    check(kind, form, r[kind])
+    return r
 
 
 def records(path):

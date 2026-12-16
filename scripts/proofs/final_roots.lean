@@ -75,7 +75,8 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      `--challenge-from-export`, and only when S holds (`challenge`): with any line or the digest
      differing from the golden, no challenge is exported, the comparator does not run, no verdict
      of it is recorded and the run fails. The comparator takes its challenge only as a
-     `Challenge golden`, which carries the proof that its closure is the golden's text.
+     `Challenge golden`, which carries the proof that its closure is the golden's text and the
+     path that the gate's export returned.
 
   Q  the arena: every checker runs every test of the Lean Kernel Arena's CI set, rebuilt at the
      pinned release by nix/arena.nix from vendor/lean-kernel-arena (`CONCRETE_ARENA`; each export's
@@ -341,22 +342,22 @@ def pinned (golden : String) (closure : List String) : Bool := golden == render 
 challenge only as this type, so it runs on no stream that `challenge` did not admit. The
 constructor is private, but Lean's `private` is file-scoped: within this file what the type
 enforces is the proof field (no value exists without a proof that its closure is the golden's
-text), and `challenge` is the one place that builds it, so the stream is the one exported for
-that closure. -/
+text), and `challenge` is the one place that builds it, with the path its export returned. -/
 structure Challenge (golden : String) where
   private mk ::
   closure : List String
   isPinned : pinned golden closure = true
   stream : System.FilePath
 
-/-- The gate P goes through: exports and qualifies the reference's stream (`exportStream`, writing
-`stream`) only when its statement closure is pinned (S). With any line or the digest differing,
-`exportStream` is never invoked and there is no challenge, so the comparator neither runs nor is
-recorded. -/
-def challenge (golden : String) (closure : List String) (stream : System.FilePath)
-    (exportStream : IO Bool) : IO (Option (Challenge golden)) :=
+/-- The gate P goes through: exports and qualifies the reference's stream (`exportStream`, returning
+the path it wrote, or `none` when it failed) only when its statement closure is pinned (S). The
+challenge's stream is the path that export returns: the gate takes no path of its own, so its caller
+cannot name another beside the export. With any line or the digest differing, `exportStream` is
+never invoked and there is no challenge, so the comparator neither runs nor is recorded. -/
+def challenge (golden : String) (closure : List String)
+    (exportStream : IO (Option System.FilePath)) : IO (Option (Challenge golden)) :=
   if h : pinned golden closure = true then do
-    return if ← exportStream then some ⟨closure, h, stream⟩ else none
+    return (← exportStream).map (⟨closure, h, ·⟩)
   else pure none
 
 /-- A run refused with the given exit code (any nonzero one with `none`), its output naming every
@@ -727,14 +728,17 @@ def main (args : List String) : IO UInt32 := do
       let stale := weak.headD "" :: computed.tail
       let digestOnly := stale.tail == golden.tail.dropLast && stale.headD "" != golden.headD ""
       let exports ← IO.mkRef 0
-      let probe : IO Bool := do exports.modify (· + 1); pure true
-      let staleGate ← challenge goldenText stale (tmp / "probe.ndjson") probe
+      let probePath := tmp / "probe.ndjson"
+      let probe : IO (Option System.FilePath) := do exports.modify (· + 1); pure (some probePath)
+      let staleGate ← challenge goldenText stale probe
       let staleExports ← exports.get
-      let honestGate ← challenge goldenText computed (tmp / "probe.ndjson") probe
-      if sOk && digestOnly && staleGate.isNone && staleExports == 0 && honestGate.isSome && (← exports.get) == 1 then
-        ok tally "D: a stale digest over the golden's rows gets no challenge exported, and the honest closure gets one"
+      let honestGate ← challenge goldenText computed probe
+      let honestStream := honestGate.map (·.stream)
+      if sOk && digestOnly && staleGate.isNone && staleExports == 0 && honestStream == some probePath &&
+          (← exports.get) == 1 then
+        ok tally "D: a stale digest over the golden's rows gets no challenge exported, and the honest closure gets one, on the stream its export returned"
       else no tally s!"D: digest-only difference {digestOnly}, stale closure admitted {staleGate.isSome} \
-        ({staleExports} exports), honest closure admitted {honestGate.isSome} (S must hold)"
+        ({staleExports} exports), the honest closure's stream {honestStream} (S must hold)"
 
     let some ⟨lean4lean, conleche, nanoda, kefir, nanolean, tenet, arena, bwrap, sha, arch, leanVersion,
         lakeVersion⟩ := tools?
@@ -757,20 +761,21 @@ def main (args : List String) : IO UInt32 := do
     -- external.sh's own path (`external.sh qualify`: metadata, declaration fidelity against the
     -- exported module, here elaborated in `tmp` or built in the workspace). With `roots`, every
     -- root is a theorem of the stream, which declares only the standard axioms, and the
-    -- fidelity comparison's forged-declaration controls run on it.
-    let exportModule (module : String) (path : System.FilePath) (roots : Bool := false) : IO Bool := do
+    -- fidelity comparison's forged-declaration controls run on it. Returns `path` when both hold.
+    let exportModule (module : String) (path : System.FilePath) (roots : Bool := false) :
+        IO (Option System.FilePath) := do
       let (code, err) ← toFile "leanexport" (#[module, "--"] ++ targets) path childEnv
       unless code == 0 && err.isEmpty do
-        no tally s!"leanexport {module}: exit {code}: {lastLines err}"; return false
+        no tally s!"leanexport {module}: exit {code}: {lastLines err}"; return none
       let args := #["scripts/proofs/external.sh", "qualify", module, path.toString] ++
         (if roots then #[rootsFile.toString, "s8:Concrete"] else #["-", "-"])
       let q ← IO.Process.output { cmd := "bash", args, env := #[("PROOF_MODULE_DIR", some tmp.toString)] }
       for l in lines q.stdout do IO.println s!"    {module}: {l.trimAscii}"
       if q.exitCode == 0 then
         ok tally s!"leanexport {module}: {(← path.metadata).byteSize} bytes, qualified by external.sh"
-        return true
+        return some path
       no tally s!"leanexport {module}: external.sh qualify exited {q.exitCode}: {lastLines (q.stdout ++ q.stderr)}"
-      return false
+      return none
     let encoded (ns : List Name) : IO (List String) := do
       let file := tmp / "encode.txt"
       let noModules := tmp / "no-modules.txt"
@@ -779,12 +784,11 @@ def main (args : List String) : IO UInt32 := do
       let out ← capture "lean" #["--run", "scripts/proofs/export_anchors.lean", file.toString, noModules.toString]
       return (lines out).map fun l => (l.splitOn "\t").getLastD ""
     let rootsPath := tmp / "roots.ndjson"
-    let rootsOk ← exportModule "Concrete.FinalRoots" rootsPath (roots := true)
+    let rootsOk := (← exportModule "Concrete.FinalRoots" rootsPath (roots := true)).isSome
     let rootsEnc ← encoded rootNames
-    let refPath := tmp / "reference.ndjson"
     -- The comparator's challenge: only the pinned reference (S) whose stream is Lean's own (E).
     let pinnedRef ← match closure with
-      | some c => challenge goldenText c refPath (exportModule "Reference" refPath)
+      | some c => challenge goldenText c (exportModule "Reference" (tmp / "reference.ndjson"))
       | none => pure none
 
     let record ← IO.mkRef (#[] : Array String)
@@ -1215,8 +1219,7 @@ def main (args : List String) : IO UInt32 := do
     -- replays as well (T, and the comparator's own kernel run in P).
     let controlStream (name : String) : IO (Option System.FilePath) := do
       unless ← elaborate name do return none
-      let path := tmp / s!"{name}.ndjson"
-      unless ← exportModule name path do return none
+      let some path ← exportModule name (tmp / s!"{name}.ndjson") | return none
       let r ← timed tmp "leanchecker" #["--from-export", path.toString]
       if r.code == 0 && has r.out "Lean default kernel accepts the solution" then
         ok tally s!"{name}: Lean's kernel replays its stream: no defect a kernel finds"
