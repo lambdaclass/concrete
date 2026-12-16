@@ -73,16 +73,14 @@ Controls covered:
 4. Backend-parametric `FrameSizeSource` controls (F2 & F6b):
    - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
    - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
-5. B2 interim Coordinator Ruling controls:
+5. Stack-policy controls (B2):
    - `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`) resolves via
      `Driver.Project.resolve` / `Driver.imageStackBytesOf`;
    - `Driver.productionProfile` keeps `maxImageStackBytes = Driver.productionImageStackBytes`
      (`8388608`) on both LCB and LLVM (never instantiated with user `[policy] max-stack-bytes`);
    - `Driver.build` succeeds on both LCB and LLVM (neither backend refuses or accepts a build on
      the basis of LCB's 32-byte `planFrame` body-frame number alone);
-   - `Driver.lcbStackFact` and `Driver.llvmStackFact` BOTH report `status = "notEstablished"`,
-     `imageBoundBytes = none`, `policyStatus = "notEstablished"`, `accepted = false`, and
-     `rule = clauseRule` for every budget (`1`, `31`, `32`, `8388608`), while `lcbStackFact` keeps
-     `internalBodyFrameBytes = some 32` separate without comparing against budget;
+   - on a target without a final-image checker, `Driver.targetStackRefusal` refuses each of those
+     budgets on both backends, citing the key, and no manifest without the key;
    - `Concrete.Premises.stackBudgetStatus.render ∈ Concrete.Premises.trustedBaseLines`.
 -/

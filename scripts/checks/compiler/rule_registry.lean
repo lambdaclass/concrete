@@ -47,9 +47,9 @@ example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer 0) ⟨27, 28⟩))
     Manifest.ssaWorkTicksRule).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.maxStackBytes (.integer 0) ⟨26, 27⟩))).diagnosticAt
     Manifest.maxStackBytesRule).isSome = true := by decide
-example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnosticAt
+example : ((Refusal.stackBudget "LCB" (.exceeds 64) 32 ⟨40, 55⟩).diagnosticAt
     ConcreteSpec.Project.clauseRule).isSome = true := by decide
-example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnostic
+example : ((Refusal.stackBudget "LCB" (.exceeds 64) 32 ⟨40, 55⟩).diagnostic
     ``ConcreteSpec.Project.ClauseAccepted).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.languageRulesVersion (.string "0.01") ⟨25, 31⟩))).diagnosticAt
     Manifest.languageRulesVersionValueRule).isSome = true := by decide

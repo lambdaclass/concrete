@@ -368,7 +368,7 @@ open ConcreteSpec.Core.Exec in
         chosen.map (·.2.1.maxBIRSlots) == standalone.map (·.2.1.maxBIRSlots) &&
         chosen.map (·.2.1.maxImageStackBytes) == standalone.map (·.2.1.maxImageStackBytes) &&
         chosen.map (·.2.2) == standalone.map (·.2.2))
-  -- Under the 2026-12-09 interim ruling, a custom `[policy] max-stack-bytes` updates
+  -- By item 4 of the 2026-12-09 ruling, a custom `[policy] max-stack-bytes` updates
   -- `Driver.imageStackBytesOf` while keeping `productionProfile.maxImageStackBytes` at 8 MiB
   -- so `P_image_stack` is never instantiated with the user's policy budget.
   let smallStack := selected (some (pin ++ "[policy]\nmax-stack-bytes = 32\n").toUTF8)

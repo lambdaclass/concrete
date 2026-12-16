@@ -3,14 +3,14 @@ import Concrete.Driver.Build
 import ConcreteChecks.StageInterfaces.Backend.StackBound.BodyFrame
 
 /-!
-# Interim Coordinator Ruling controls for `[policy] max-stack-bytes`
+# Controls of `[policy] max-stack-bytes`
 
-Control 5 of `ConcreteChecks.StageInterfaces.Backend.StackBound`: the 2026-12-09 interim
-Coordinator Ruling. `[policy] max-stack-bytes` of `1`, `31`, `32` and `8388608` resolves through
-`Driver.Project.resolve` and `Driver.imageStackBytesOf`; `Driver.productionProfile` keeps
-`maxImageStackBytes` at `Driver.productionImageStackBytes` (8 MiB) on both backends;
-`Driver.build` succeeds on both for `fn main() -> u8 { return 20 + 22; }`; and both backends'
-stack facts report `notEstablished` at each of those four budgets.
+Control 5 of `ConcreteChecks.StageInterfaces.Backend.StackBound`. `[policy] max-stack-bytes` of `1`,
+`31`, `32` and `8388608` resolves through `Driver.Project.resolve` and `Driver.imageStackBytesOf`;
+`Driver.productionProfile` keeps `maxImageStackBytes` at `Driver.productionImageStackBytes` (8 MiB)
+on both backends; `Driver.build` succeeds on both for `fn main() -> u8 { return 20 + 22; }`; and on a
+target without a final-image checker every such manifest is refused (`Driver.targetStackRefusal`).
+The controls of the linked image are `ConcreteChecks.Evidence.ReplayStackPolicy`'s.
 -/
 
 namespace ConcreteChecks.StageInterfaces.Backend.StackBound
@@ -55,6 +55,8 @@ private def manifest32 : ByteArray :=
 private def manifest8M : ByteArray :=
   "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 8388608\n".toUTF8
 
+private def manifestPin : ByteArray := "language-rules-version = \"0.1\"\n".toUTF8
+
 set_option maxRecDepth 8192 in
 private theorem prodLCBSparse_ok :
     ((Driver.KernelEval.runSparse
@@ -88,37 +90,39 @@ theorem b2_both_backends_build_and_keep_8mib_profile :
   · rw [hLcb]; rfl
   · rw [hLlvm]; rfl
 
-private theorem lcbStackFact_notEstablished_of_frameBytes {profile : Profile}
-    {output : LCBInput profile} {bodyFrame budget : Nat}
-    (hFrame : (planFrame output.body).frameBytes = bodyFrame) :
-    (Driver.lcbStackFact output budget).status = "notEstablished" ∧
-    (Driver.lcbStackFact output budget).imageBoundBytes = none ∧
-    (Driver.lcbStackFact output budget).internalBodyFrameBytes = some bodyFrame ∧
-    (Driver.lcbStackFact output budget).budgetBytes = budget ∧
-    (Driver.lcbStackFact output budget).policyStatus = "notEstablished" ∧
-    (Driver.lcbStackFact output budget).accepted = false ∧
-    (Driver.lcbStackFact output budget).rule = clauseRule := by
-  unfold Driver.lcbStackFact
-  simp [lcbBodyFrameBytes, hFrame, stackPolicyRule]
+private theorem limits :
+    (∀ entry ∈ [(manifest1, 1), (manifest31, 31), (manifest32, 32), (manifest8M, 8388608)],
+      Driver.Project.stackLimitAt? (some entry.1) = some (entry.2, ⟨40, 55⟩)) ∧
+      Driver.Project.stackLimitAt? (some manifestPin) = none := by
+  decide +kernel
 
-private theorem llvmStackFact_notEstablished (budget : Nat) :
-    (Driver.llvmStackFact budget).status = "notEstablished" ∧
-    (Driver.llvmStackFact budget).imageBoundBytes = none ∧
-    (Driver.llvmStackFact budget).internalBodyFrameBytes = none ∧
-    (Driver.llvmStackFact budget).budgetBytes = budget ∧
-    (Driver.llvmStackFact budget).policyStatus = "notEstablished" ∧
-    (Driver.llvmStackFact budget).accepted = false ∧
-    (Driver.llvmStackFact budget).rule = clauseRule := by
-  unfold Driver.llvmStackFact
-  simp [stackPolicyRule]
+private theorem refused_without_checker (backend : BackendKind) :
+    ∀ target ∈ [Backend.LCB.Target.x86_64Linux, .aarch64Macos],
+      (∀ entry ∈ [(manifest1, 1), (manifest31, 31), (manifest32, 32), (manifest8M, 8388608)],
+        Driver.targetStackRefusal (some entry.1) target backend =
+          some (.stackBudget backend.displayName (.noChecker target) entry.2 ⟨40, 55⟩)) ∧
+      Driver.targetStackRefusal none target backend = none ∧
+      Driver.targetStackRefusal (some manifestPin) target backend = none := by
+  intro target member
+  have unchecked : Driver.checksImages target = false := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl <;> rfl
+  unfold Driver.targetStackRefusal
+  rw [unchecked]
+  refine ⟨fun entry member => ?_, rfl, ?_⟩
+  · rw [limits.1 entry member]; rfl
+  · rw [limits.2]; rfl
+
+private theorem status_published :
+    Concrete.Premises.stackBudgetStatus.render ∈ Concrete.Premises.trustedBaseLines :=
+  List.mem_append_left _ (List.mem_append_right _ (.tail _ (.tail _ (.head _))))
 
 /-- End-to-end B2 control: `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`) resolves via
-`Driver.Project.resolve` / `Driver.imageStackBytesOf`; BOTH `Driver.lcbStackFact` and
-`Driver.llvmStackFact` report `status = "notEstablished"`, `imageBoundBytes = none`,
-`policyStatus = "notEstablished"`, `accepted = false`, and `rule = clauseRule` across all four
-budgets (never accepting or refusing on LCB's 32-byte `internalBodyFrameBytes` alone); and
+`Driver.Project.resolve` / `Driver.imageStackBytesOf`, and the limit's key is the third line's
+(`Driver.Project.stackLimitAt?`); on a target without a final-image checker each of the four is
+refused before any native job, on both backends, and no manifest without the key is; and
 `Concrete.Premises.stackBudgetStatus`, rendered (`Prose.render`), is published in `Concrete.Premises.trustedBaseLines`. -/
-theorem b2_manifest_and_notEstablished_facts :
+theorem b2_manifest_and_target_refusals :
     (Driver.Project.resolve (some manifest1)).toOption.map
       (fun r => Driver.imageStackBytesOf r.settings) = some 1 ∧
     (Driver.Project.resolve (some manifest31)).toOption.map
@@ -127,15 +131,12 @@ theorem b2_manifest_and_notEstablished_facts :
       (fun r => Driver.imageStackBytesOf r.settings) = some 32 ∧
     (Driver.Project.resolve (some manifest8M)).toOption.map
       (fun r => Driver.imageStackBytesOf r.settings) = some 8388608 ∧
-    (∀ budget ∈ [1, 31, 32, 8388608],
-      let fLcb := Driver.lcbStackFact (Slice0EndToEnd.output .checked) budget
-      let fLlvm := Driver.llvmStackFact budget
-      fLcb.status = "notEstablished" ∧ fLcb.imageBoundBytes = none ∧
-      fLcb.internalBodyFrameBytes = some 32 ∧ fLcb.policyStatus = "notEstablished" ∧
-      fLcb.accepted = false ∧ fLcb.rule = clauseRule ∧
-      fLlvm.status = "notEstablished" ∧ fLlvm.imageBoundBytes = none ∧
-      fLlvm.internalBodyFrameBytes = none ∧ fLlvm.policyStatus = "notEstablished" ∧
-      fLlvm.accepted = false ∧ fLlvm.rule = clauseRule) ∧
+    (∀ backend : BackendKind, ∀ target ∈ [Backend.LCB.Target.x86_64Linux, .aarch64Macos],
+      (∀ entry ∈ [(manifest1, 1), (manifest31, 31), (manifest32, 32), (manifest8M, 8388608)],
+        Driver.targetStackRefusal (some entry.1) target backend =
+          some (.stackBudget backend.displayName (.noChecker target) entry.2 ⟨40, 55⟩)) ∧
+      Driver.targetStackRefusal none target backend = none ∧
+      Driver.targetStackRefusal (some manifestPin) target backend = none) ∧
     Concrete.Premises.stackBudgetStatus.render ∈ Concrete.Premises.trustedBaseLines := by
   have hDec1 : Driver.Project.decodeManifest manifest1 =
       .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 1, []⟩) := by cbv
@@ -169,11 +170,6 @@ theorem b2_manifest_and_notEstablished_facts :
       (fun r => Driver.imageStackBytesOf r.settings) = some 8388608 := by
     obtain ⟨id8M, hId8M⟩ := Option.isSome_iff_exists.mp hHash8M
     rw [Driver.Project.resolve_ok hDec8M hId8M]; rfl
-  refine ⟨hRes1, hRes31, hRes32, hRes8M, ?_, by simp [Concrete.Premises.trustedBaseLines]⟩
-  intro budget _
-  have hLcb := lcbStackFact_notEstablished_of_frameBytes (budget := budget) add_checked_frameBytes
-  have hLlvm := llvmStackFact_notEstablished budget
-  exact ⟨hLcb.1, hLcb.2.1, hLcb.2.2.1, hLcb.2.2.2.2.1, hLcb.2.2.2.2.2.1, hLcb.2.2.2.2.2.2,
-    hLlvm.1, hLlvm.2.1, hLlvm.2.2.1, hLlvm.2.2.2.2.1, hLlvm.2.2.2.2.2.1, hLlvm.2.2.2.2.2.2⟩
+  exact ⟨hRes1, hRes31, hRes32, hRes8M, refused_without_checker, status_published⟩
 
 end ConcreteChecks.StageInterfaces.Backend.StackBound

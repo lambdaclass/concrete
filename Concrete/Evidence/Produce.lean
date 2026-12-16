@@ -1015,20 +1015,37 @@ def refusalRecord (i : RefusalBuildInputs) (stage : RefusalStage) (refusal : Ref
   let d ← Digest.shaList .evidence (Canonical.encode (stage, refusal))
   pure ⟨Evidence.Records.format, id, stage, refusal, refusalGraph d⟩
 
+/-- The digest a stack-policy stage records of the refused image, `none` without one; no value for an
+image outside SHA-256's domain. -/
+def refusedImageDigest : Option ByteArray → Option (Option (Digest .executable))
+  | none => some none
+  | some image => (Digest.sha .executable image).map some
+
+/-- The refusal certificate of the stack policy's refusal of the inputs' image after both phases
+succeed at `profile`, recording the image's digest and the `[policy] max-stack-bytes` budget `stack`, or
+`none` if the policy does not refuse or the image is outside SHA-256's domain. -/
+def stackRefusalAt (i : RefusalBuildInputs) (profile : Interfaces.Profile) (stack : Nat) :
+    Option RefusalCertificate := do
+  let digest ← refusedImageDigest i.image
+  let r ← Driver.stackPolicyRefusal i.manifest profile.backendTarget profile.backend i.image
+  refusalRecord i (.stack profile digest stack) r
+
 /-- The refusal certificate of the stage that refuses with the target phase at `profile`, a
-target-phase stage recording the `[policy] max-stack-bytes` budget `stack`, or `none` if the build
-does not refuse. -/
+target-phase or stack-policy stage recording the `[policy] max-stack-bytes` budget `stack`, or `none`
+if the build does not refuse. -/
 def refusalAt (i : RefusalBuildInputs) (profile : Interfaces.Profile) (stack : Nat) :
     Option RefusalCertificate :=
   match Driver.KernelEval.phasesSparse profile i.input.stageSource with
   | some (.error r) => refusalRecord i .shared r
   | some (.ok (some (stage, r))) => refusalRecord i (.target profile stage stack) r
+  | some (.ok none) => stackRefusalAt i profile stack
   | _ => none
 
 /-- **The refusal producer.** Run the CLI's two phases on the source with the target phase at the
 production profile of the inputs' backend and target and the project's SSA work limit (through the
 sparse parse, `Driver.KernelEval.phasesSparse`), and record the refusal certificate of the stage
-that refuses, with the project's `[policy] max-stack-bytes` budget at a target-phase stage, or
+that refuses, with the project's `[policy] max-stack-bytes` budget at a target-phase stage; when both
+phases succeed, of the stack policy's refusal of the inputs' image (`stackRefusalAt`); or
 `none` if the build does not refuse or a check of the checked term would fail. -/
 def refusal (i : RefusalBuildInputs) : Option RefusalCertificate := do
   let (_, _, work, stack) ← manifestSelection i.manifest
@@ -1107,6 +1124,30 @@ theorem refusal_check {i : RefusalBuildInputs} {c : RefusalCertificate} (produce
     refine ⟨?_, rfl⟩
     show manifestSelection i.manifest = _
     rw [hselection, hm, hr]
+  · rename_i phases
+    simp only [stackRefusalAt, bind, Option.bind_eq_some_iff] at recorded
+    obtain ⟨digest, hashed, r, refused, recorded⟩ := recorded
+    obtain ⟨m', rules', w', stack', hselection', hstage, hrefusal, hm, hr, version, identity, d, hd, graph⟩ :=
+      refusalRecord_spec recorded
+    rw [hselection] at hselection'
+    cases hselection'
+    have digested : i.image.map (Digest.sha .executable) = digest.map some := by
+      cases image : i.image with
+      | none => rw [image] at hashed; cases hashed; rfl
+      | some bytes =>
+        rw [image] at hashed
+        obtain ⟨e, sha, rfl⟩ := Option.map_eq_some_iff.mp hashed
+        simp [sha]
+    rw [Bool.and_eq_true_iff]
+    refine ⟨decide_eq_true (inst := RefusalChecks.decidable _ _) ⟨version, identity, ⟨d, hd, graph⟩, ?_,
+        by rw [hstage]; exact ⟨rfl, rfl⟩⟩, ?_⟩
+    · rw [hstage]
+      refine ⟨?_, rfl⟩
+      show manifestSelection i.manifest = _
+      rw [hselection, hm, hr]
+    · rw [hstage, hrefusal]
+      simp only [replayRefusal, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+      exact ⟨⟨digested, refused⟩, phases⟩
   · cases recorded
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):

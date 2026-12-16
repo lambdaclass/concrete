@@ -40,7 +40,10 @@ example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesy
     | .published expected =>
       ∃ stage children, view before destination = none ∧ Separate stage destination ∧
         validate expected (entries children) = true ∧ view after destination = some (.directory children) ∧
-        (∀ path, Beneath stage path → view after path = none)
+        (∀ path, Beneath stage path → view after path = none) ∧
+        ∃ prepared, ops.admitted stage prepared ∧ prepared.inventory = expected ∧
+          ∃ held, view after destination = some (.directory held) ∧
+            ∀ file ∈ prepared.files, (file.1.toString, Node.file file.2) ∈ held
     | .refused _ cleanup =>
       view after destination = view before destination ∧
         match cleanup with
@@ -79,7 +82,7 @@ example {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
       (transaction ((publicationIO p selection env).interpret execute) occupied invalid destination).run resolved
-    TransactionPost destination (view before) result (view after) :=
+    TransactionPost (StackAdmitted env p selection) destination (view before) result (view after) :=
   publicationIO_contract occupied invalid before resolved runtime resolution exclusive
 
 private def executeBaseIO {α : Type} (action : BaseIO α) :
@@ -178,7 +181,7 @@ private theorem exclusive (p : Policy) (selection : Selection) (env : Evidence.R
 
 example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     let (result, after) := (transaction (ops p selection env) occupied occupied destination).run .resolved
-    TransactionPost destination (view .before) result (view after) := by
+    TransactionPost (StackAdmitted env p selection) destination (view .before) result (view after) := by
   have runtime : LeanRuntimePublication execute view (fun _ _ => False) (fun _ => 0)
       created p selection env destination destination occupied occupied .before .resolved := by
     exact fun _ _ => ⟨rfl, active, ⟨rfl, rfl⟩, laws p selection env⟩
@@ -287,14 +290,18 @@ private def error : IO.Error := IO.userError "producer refused"
 -- Both executions use the production candidate generator and retry the same exclusive mkdir.
 -- The producer outcome selects either cleanup or publication.
 private def ops (accept : Bool) : Ops (StateM World) IO.Error where
+  admitted _ prepared := prepared.files = []
   occupied path _ := fun before => (.ok (before.fs path).isSome, {before with time := before.time + 1})
   allocate _ := createFirstSibling mkdir candidates
-  prepare _ := pure (if accept then .ok ⟨(artifactNames []).toList, buildRecords []⟩
+  prepare _ := pure (if accept then .ok ⟨⟨(artifactNames []).toList, buildRecords [], []⟩, rfl⟩
     else .error error)
   write stage records := fun before =>
     let children := records.map fun (path, bytes) => (path.toString, Node.file bytes)
+    let present := match before.fs stage with
+      | some (.directory present) => present
+      | _ => []
     (.ok (), {before with fs := fun path =>
-      if path = stage then some (.directory children) else before.fs path})
+      if path = stage then some (.directory (present ++ children)) else before.fs path})
   inspect stage := fun before =>
     (match before.fs stage with
       | some (.directory children) => .ok (entries children)
@@ -326,13 +333,19 @@ private theorem laws (accept : Bool) : Contracts (ops accept) World.fs active Wo
     obtain ⟨apart, fresh, created, owned⟩ := effect.2 stage found
     exact ⟨apart, fresh, created, owned⟩
   · intro stage before apart ready
-    exact ready
+    obtain ⟨children, listing⟩ := ready.2.1
+    refine ⟨ready, fun prepared _ => ⟨children, listing, ?_⟩⟩
+    have none : prepared.val.files = [] := prepared.property
+    simp [none]
   · intro stage records before apart ready
-    refine ⟨?_, ⟨_, ite_eq_left rfl⟩, ready.2.2⟩
     have different : destination ≠ stage := fun h => apart.1 (h ▸ List.prefix_rfl)
-    exact (ite_eq_right different).trans ready.1
+    refine ⟨⟨(ite_eq_right different).trans ready.1, ⟨_, ite_eq_left rfl⟩, ready.2.2⟩, ?_⟩
+    rintro files ⟨children, listing, held⟩
+    refine ⟨_, ite_eq_left rfl, fun file mem => List.mem_append_left _ ?_⟩
+    rw [listing]
+    exact held file mem
   · intro stage before ready
-    exact ready
+    exact ⟨ready, fun _ held => held⟩
   · intro stage before ready actual result
     obtain ⟨children, listing⟩ := ready.2.1
     change (match before.fs stage with
@@ -395,7 +408,7 @@ example (accept : Bool) : (window accept stale withStale).Exclusive destination 
 
 private def retryResult := (transaction (ops false) error error destination).run withStale
 
-example : TransactionPost destination withStale.fs retryResult.1 retryResult.2.fs :=
+example : TransactionPost (ops false).admitted destination withStale.fs retryResult.1 retryResult.2.fs :=
   transaction_contract (laws false) error error withStale rfl
 
 example :
@@ -407,7 +420,7 @@ example :
 
 private def published := (transaction (ops true) error error destination).run withStale
 
-example : TransactionPost destination withStale.fs published.1 published.2.fs :=
+example : TransactionPost (ops true).admitted destination withStale.fs published.1 published.2.fs :=
   transaction_contract (laws true) error error withStale rfl
 
 example :
@@ -432,16 +445,18 @@ example (destination : System.FilePath) (label : String) :
 
 example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     publicationIO p selection env = {
+  admitted := StackAdmitted env p selection
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := publicationResult <| (toolIO "create the build stage" do
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
+    let ⟨_, within⟩ ← liftExcept (admitStack selection built.val)
     let receipts ← liftExcept (receiptRecords env selection built.val)
     let publication := prepared env p stage selection built.val
-    return { publication with records := publication.records ++ receipts }
-    : ExceptT Refusal IO Publication.Prepared).run
+    return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩
+    : ExceptT Refusal IO {prepared // StackAdmitted env p selection stage prepared}).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
@@ -870,6 +885,17 @@ private def lineFailures (name rendered : String) (expected : List String) : Lis
     if lines[n]? == expected[n]? then none else
       some s!"{name} line {n + 1}: rendered {repr (lines[n]?.getD "<none>")}, expected {repr (expected[n]?.getD "<none>")}"
 
+/-- The stack-bound lines `concrete facts` prints, one per target and backend: conditional on these
+premises on the one target with a final-image checker, `notEstablished` on the others. -/
+private def expectedStackFacts : List String :=
+  [("x86_64-linux", false), ("aarch64-linux", true), ("aarch64-macos", false)].flatMap fun (target, checked) =>
+    ["LLVM", "LCB"].map fun backend =>
+      s!"stack bound {backend} {target}: " ++
+        if checked then
+          "conditional on P_launch, P_stack_provision, P_isa, P_isa_aarch64, P_process_fidelity, P_build_orchestration, P_lean_compiler, P_lean_runtime for every image the final-image checker accepts, else notEstablished; compared with [policy] max-stack-bytes after linking"
+        else
+          s!"notEstablished (no final-image checker for {target}); a manifest that sets [policy] max-stack-bytes is refused"
+
 /-- The catalog prose the build receipt, `concrete facts` and the trusted-base table print, by
 where it is: each premise's statement, each image premise's name, each composed theorem's scope and
 image text, the build-route, image-obligation and stack-budget lines, and the chains' proved links
@@ -1156,7 +1182,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       composedEntries.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; " ++
         s!"image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
         s!"open beyond its conclusion: {", ".intercalate (lcbPremises.map Key.id)}") ++
-      Driver.chains.map expectedChainLine ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
+      Driver.chains.map expectedChainLine ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render] ++
+      expectedStackFacts
   let factsExpected := factsExpectedOf all composed
   let tableExpected := all.map fun p => expectedRow p (statusOf p)
   let facts := "\n".intercalate trustedBaseLines

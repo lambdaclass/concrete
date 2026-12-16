@@ -55,8 +55,11 @@ is refused by it (`ConcreteChecks.Evidence.ReplayRefusal`). Format `9` (R-0754) 
 `EdgeEvidence.compilerChecked`, which the final-image node of an image-validated receipt carries;
 format `8` recorded `kernelChecked` there, though compiled code made the check. The addition changes
 the encoding of kernel-checked evidence. No earlier schema used `9` (the CLI's registration records
-`0`, `Driver.cliClaims`). -/
-def format : Nat := 9
+`0`, `Driver.cliClaims`). Format `10` adds the stack-policy refusal stage (`RefusalStage.stack`: the
+profile, the refused image's digest and the budget) and records a stack-budget refusal's reason
+(`StackShortfall`) and the span of the manifest key that sets the limit; format `9` recorded an
+optional number and a text there, which are another encoding of `Refusal.stackBudget`. -/
+def format : Nat := 10
 
 /-! ## Components -/
 
@@ -127,12 +130,15 @@ instance : Canonical BackendInputs :=
     (fun | .llvm i => .inl i | .lcb i => .inr i) (fun i => by cases i <;> rfl)
 instance : Canonical Driver.TargetStage :=
   ofEnum (·.ctorIdx) [.lowering, .birSlots, .emission] (fun s => by cases s <;> rfl)
-/-- A refusal stage: the source phase, or a target-phase stage with its profile, the stage and the
-recorded `[policy] max-stack-bytes` budget. -/
+/-- A refusal stage: the source phase; a target-phase stage with its profile, the stage and the
+recorded `[policy] max-stack-bytes` budget; or the stack policy with its profile, the refused image's
+digest, if there is one, and that budget. -/
 instance : Canonical RefusalStage :=
-  ofEquiv (β := Unit ⊕ (Interfaces.Profile × Driver.TargetStage × Nat))
-    (fun | .inl () => .shared | .inr (p, s, b) => .target p s b)
-    (fun | .shared => .inl () | .target p s b => .inr (p, s, b)) (fun s => by cases s <;> rfl)
+  ofEquiv (β := Unit ⊕ (Interfaces.Profile × Driver.TargetStage × Nat) ⊕
+      (Interfaces.Profile × Option (Digest .executable) × Nat))
+    (fun | .inl () => .shared | .inr (.inl (p, s, b)) => .target p s b | .inr (.inr (p, i, b)) => .stack p i b)
+    (fun | .shared => .inl () | .target p s b => .inr (.inl (p, s, b)) | .stack p i b => .inr (.inr (p, i, b)))
+    (fun s => by cases s <;> rfl)
 instance : Canonical ImageClaim :=
   ofEnum (·.ctorIdx) [.conditionalStack, .provedStack] (fun c => by cases c <;> rfl)
 instance : Canonical ImageBinding :=

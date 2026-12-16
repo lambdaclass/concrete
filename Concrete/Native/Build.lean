@@ -2,6 +2,7 @@ import Concrete.Native.Runner
 import Concrete.Native.Receipt
 import Concrete.Native.Publication
 import Concrete.NativeImage.Receipt
+import Concrete.Native.StackFact
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -318,6 +319,43 @@ def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
      (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
+/-- The backend a plan's name names. -/
+def backendNamed : String → Option Interfaces.BackendKind
+  | "llvm" => some .llvm
+  | "lcb" => some .lcb
+  | _ => none
+
+/-- The linked image a build publishes, `<backend>.exe`, with its backend. Every build of a
+selection's plans has one (`built_image`). -/
+def AcceptedBuild.image? (build : AcceptedBuild) : Option (Interfaces.BackendKind × ByteArray) := do
+  let backend ← backendNamed build.backend
+  let image ← lookupPath (NativeImage.CertificateFile.imageName backend) (build.trace.files build.plan)
+  return (backend, image)
+
+/-- **The stack policy's refusal of a build**: that of the image it publishes
+(`Driver.imageStackRefusal`), under the selection's own manifest and target. A build without an image is
+refused; none of a selection's plans gives one (`built_image`). -/
+def AcceptedBuild.stackRefusal (selection : Selection) (build : AcceptedBuild) : Option Refusal :=
+  match build.image? with
+  | some (backend, image) => imageStackRefusal selection.manifestBytes selection.target backend image
+  | none => some (.internal s!"the {build.backend} build has no image")
+
+/-- Admit the builds under the stack policy, or give the first refusal, in plan order. -/
+def admitStack (selection : Selection) (built : List AcceptedBuild) :
+    Except Refusal {_u : Unit // ∀ build ∈ built, build.stackRefusal selection = none} :=
+  match first : built.findSome? (·.stackRefusal selection) with
+  | none => .ok ⟨(), List.findSome?_eq_none_iff.mp first⟩
+  | some refusal => .error refusal
+
+/-- The stack fact of a build's image (`StackFact`), and its file name. -/
+def stackFactName (backend : String) : String := s!"{backend}.stack-fact"
+
+def stackFactRecord (selection : Selection) (build : AcceptedBuild) : ByteArray :=
+  match build.image? with
+  | some (backend, image) =>
+    (StackFact.of backend selection.target selection.loaded.resolution.settings.maxStackBytes image).render.toUTF8
+  | none => ByteArray.empty
+
 /-- The name of a built image's certificate file, `<backend>.cert`, or, when it has none, of the
 note that says why, `<backend>.cert-refused`. -/
 def certificateName (backend : String) (issued : Bool) : String :=
@@ -386,16 +424,18 @@ def imageReceiptRecord (env : Evidence.Replay.Environment) (p : Policy) (stage :
   else (false, imageReceiptNote "the image has no certificate (lcb.cert-refused)")
 
 /-- The names of a built image's records, given whether its certificate and, on LCB, its
-image-validated receipt were issued. An LLVM image has no image-validated receipt. -/
+image-validated receipt were issued: the certificate or its note, the stack fact and, on LCB, the
+receipt or its note. An LLVM image has no image-validated receipt. -/
 def imageNames (backend : String) (certified validated : Bool) : List String :=
-  certificateName backend certified :: if backend = "lcb" then [imageReceiptName validated] else []
+  certificateName backend certified :: stackFactName backend :: if backend = "lcb" then [imageReceiptName validated] else []
 
-/-- A built image's records: its certificate file or note and, on LCB, its image-validated receipt
-or note. -/
+/-- A built image's records: its certificate file or note, its stack fact and, on LCB, its
+image-validated receipt or note. -/
 def imageRecordsOf (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath)
     (selection : Selection) (build : AcceptedBuild) : List (FilePath × ByteArray) :=
   let certificate := certificateRecord selection build
   (FilePath.mk (certificateName build.backend certificate.1), certificate.2) ::
+  (FilePath.mk (stackFactName build.backend), stackFactRecord selection build) ::
     if build.backend = "lcb" then
       let receipt := imageReceiptRecord env p stage selection build certificate
       [(FilePath.mk (imageReceiptName receipt.1), receipt.2)]
@@ -425,7 +465,10 @@ theorem imageReceipt_issued {env : Evidence.Replay.Environment} {p : Policy} {st
   · subst lcb
     refine ⟨rfl, text, ?_⟩
     simp only [↓reduceIte, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at mem ⊢
-    rcases mem with ⟨name, -⟩ | ⟨name, same⟩
+    rcases mem with ⟨name, -⟩ | ⟨name, -⟩ | ⟨name, same⟩
+    rotate_left
+    · exact absurd (congrArg FilePath.toString name) (by decide)
+    rotate_left
     · cases certified <;> exact absurd (congrArg FilePath.toString name) (by decide)
     · cases certified with
       | false => exact absurd (congrArg FilePath.toString name : "lcb.image-receipt" = "lcb.image-receipt-refused") (by decide)
@@ -440,6 +483,11 @@ theorem imageReceipt_issued {env : Evidence.Replay.Environment} {p : Policy} {st
             (by decide)
   · simp only [lcb, ↓reduceIte, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at mem
     exfalso
+    rcases mem with mem | mem
+    rotate_left
+    · have ends := congrArg (fun s => s.toList.reverse.take 8) (congrArg FilePath.toString mem.1)
+      have fact : (toString ".stack-fact").toList = ['.', 's', 't', 'a', 'c', 'k', '-', 'f', 'a', 'c', 't'] := rfl
+      simp [stackFactName, String.toList_append, fact] at ends
     have name := congrArg FilePath.toString mem.1
     change "lcb.image-receipt" = certificateName backend certified at name
     have ends := congrArg (fun s => s.toList.reverse.take 8) name
@@ -474,6 +522,118 @@ theorem lcb_image_published {p : Policy} {cwd : FilePath} {profile : Interfaces.
   simp [Trace.lcbBuild, Trace.produced, Step.outputs_process, Step.outputs_lower,
     Policy.assemble_eq, Policy.codeJob_outputs, Policy.link_outputs]
 
+/-- The published LLVM image is the output of the link job: among the files an accepted trace of an
+LLVM plan publishes, there is an `llvm.exe`. -/
+theorem llvm_image_published {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} {trace : Trace}
+    (planned : llvmPlan p cwd output = .ok plan) (accepted : check plan trace = .ok ()) :
+    ∃ image, lookupPath "llvm.exe" (trace.files plan) = some image := by
+  have shape := llvmPlan_ok planned
+  subst shape
+  obtain ⟨records⟩ := trace
+  have acc := checkFrom_sound accepted
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0, _⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1, _⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2, _⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  cases acc.nil_inv
+  cases a0.step; cases a1.step; cases a2.step
+  obtain ⟨oc, rfl, -⟩ := a0.output (by
+    rw [Step.outputs_process, Policy.compile_eq, Policy.codeJob_outputs])
+  obtain ⟨ol, rfl, -⟩ := a1.output (by
+    rw [Step.outputs_process, Policy.compile_eq, Policy.codeJob_outputs])
+  obtain ⟨img, rfl, -⟩ := a2.output (by rw [Step.outputs_process, Policy.link_outputs])
+  refine ⟨img, ?_⟩
+  delta Trace.files
+  simp [Step.outputs_process, Policy.compile_eq, Policy.codeJob_outputs, Policy.link_outputs]
+
+/-- A selection's plans are, by name, the LLVM plan of its LLVM output and the LCB plan of its LCB
+output, each planned exactly when the selection has that output. -/
+theorem selectionPlans_mem {selection : Selection} {p : Policy} {stage : FilePath}
+    {plans : List (String × Plan)} (planned : selectionPlans selection p stage = .ok plans) :
+    (∀ name plan, (name, plan) ∈ plans →
+      (name = "llvm" ∧ ∃ output ∈ selection.llvm, llvmPlan p stage output = .ok plan) ∨
+      (name = "lcb" ∧ ∃ output ∈ selection.lcb, lcbPlan p stage output.1 = .ok plan)) ∧
+    (selection.llvm.isSome = true → ∃ plan, ("llvm", plan) ∈ plans) ∧
+    (selection.lcb.isSome = true → ∃ plan, ("lcb", plan) ∈ plans) := by
+  obtain ⟨route, loaded, target, llvm, lcb⟩ := selection
+  unfold selectionPlans at planned
+  dsimp only at planned ⊢
+  rcases llvm with _ | output <;> rcases lcb with _ | ⟨output', body⟩
+  · cases planned; simp
+  · obtain ⟨_, none, planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    cases none
+    obtain ⟨plan, ok, planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    cases planned
+    rw [lcbPlanSelected_eq] at ok
+    simp [ok]
+  · obtain ⟨plan, ok, planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    cases planned
+    simp [ok]
+  · obtain ⟨plan, ok, planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    obtain ⟨_, one, planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    cases one
+    obtain ⟨plan', ok', planned⟩ := ExceptLemmas.bind_eq_ok.mp planned
+    cases planned
+    rw [lcbPlanSelected_eq] at ok'
+    simp only [List.cons_append, List.nil_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
+      or_false, Option.mem_def, Option.some.injEq, Option.isSome_some, true_implies]
+    refine ⟨?_, ⟨plan, by simp⟩, ⟨plan', by simp⟩⟩
+    rintro name _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · exact .inl ⟨rfl, output, rfl, ok⟩
+    · exact .inr ⟨rfl, _, rfl, ok'⟩
+
+/-- **Every build of a selection publishes one image per selected backend**: each accepted build of its
+plans has an image (`AcceptedBuild.image?`), and each backend the selection has an output of has a
+build whose image is that backend's. -/
+theorem built_image {selection : Selection} {p : Policy} {stage : FilePath}
+    (built : PlannedBuilds selection p stage) :
+    (∀ build ∈ built.val, ∃ backend image, build.image? = some (backend, image)) ∧
+    (selection.llvm.isSome = true → ∃ build ∈ built.val, ∃ image, build.image? = some (.llvm, image)) ∧
+    (selection.lcb.isSome = true → ∃ build ∈ built.val, ∃ image, build.image? = some (.lcb, image)) := by
+  obtain ⟨named, llvm, lcb⟩ := selectionPlans_mem built.property
+  have each : ∀ build ∈ built.val,
+      (build.backend = "llvm" ∧ ∃ image, build.image? = some (.llvm, image)) ∨
+      (build.backend = "lcb" ∧ ∃ image, build.image? = some (.lcb, image)) := by
+    intro build mem
+    obtain ⟨backend, plan, trace, accepted⟩ := build
+    rcases named backend plan (List.mem_map.mpr ⟨_, mem, rfl⟩) with
+      ⟨rfl, output, -, planned⟩ | ⟨rfl, output, -, planned⟩
+    · obtain ⟨image, found⟩ := llvm_image_published planned accepted
+      exact .inl ⟨rfl, image, by
+        simp only [AcceptedBuild.image?, backendNamed, NativeImage.CertificateFile.imageName,
+          Option.bind_eq_bind, Option.bind_some]
+        change (lookupPath "llvm.exe" (trace.files plan)).bind _ = _
+        rw [found]; rfl⟩
+    · have found := lcb_image_published planned accepted
+      exact .inr ⟨rfl, _, by
+        simp only [AcceptedBuild.image?, backendNamed, NativeImage.CertificateFile.imageName,
+          Option.bind_eq_bind, Option.bind_some]
+        change (lookupPath "lcb.exe" (trace.files plan)).bind _ = _
+        rw [found]; rfl⟩
+  refine ⟨fun build mem => ?_, fun some => ?_, fun some => ?_⟩
+  · rcases each build mem with ⟨-, image, found⟩ | ⟨-, image, found⟩ <;> exact ⟨_, image, found⟩
+  · obtain ⟨plan, mem⟩ := llvm some
+    obtain ⟨build, mem, same⟩ := List.mem_map.mp mem
+    have name : build.backend = "llvm" := congrArg Prod.fst same
+    rcases each build mem with ⟨-, found⟩ | ⟨other, -⟩
+    · exact ⟨build, mem, found⟩
+    · exact absurd (name.symm.trans other) (by decide)
+  · obtain ⟨plan, mem⟩ := lcb some
+    obtain ⟨build, mem, same⟩ := List.mem_map.mp mem
+    have name : build.backend = "lcb" := congrArg Prod.fst same
+    rcases each build mem with ⟨other, -⟩ | ⟨-, found⟩
+    · exact absurd (name.symm.trans other) (by decide)
+    · exact ⟨build, mem, found⟩
+
+/-- A build's image is one of the files it publishes, under the backend's image name. -/
+theorem AcceptedBuild.image?_mem {build : AcceptedBuild} {backend : Interfaces.BackendKind}
+    {image : ByteArray} (found : build.image? = some (backend, image)) :
+    (FilePath.mk (NativeImage.CertificateFile.imageName backend), image) ∈ build.trace.files build.plan := by
+  simp only [AcceptedBuild.image?, bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    Prod.mk.injEq] at found
+  obtain ⟨_, -, _, looked, rfl, rfl⟩ := found
+  exact lookupPath_mem looked
+
 /-- **The published `lcb.exe` of a build with an image-validated receipt.** For a build of a
 selection's plans whose records hold `lcb.image-receipt`, the file `lcb.exe` among those the build
 publishes is an image whose source-to-image correspondence holds, as `NativeImage.Receipt.issue_image`
@@ -496,13 +656,14 @@ theorem lcb_exe_image {env : Evidence.Replay.Environment} {p : Policy} {stage : 
   exact ⟨_, lcb_image_published own build.accepted, NativeImage.Receipt.issue_image issued⟩
 
 /-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
-receipt, and each image's records, `imageRecords`) and the records still to write, except the
+receipt, and each image's records, `imageRecords`), the builds' files, already in the stage, and the
+records still to write, except the
 evidence receipts and pre-link certificates (`receiptRecords`), which `publicationIO` adds. -/
 def prepared (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath) (selection : Selection)
     (built : List AcceptedBuild) : Publication.Prepared :=
   let images := imageRecords env p stage selection built
   ⟨(artifactNames (built.map AcceptedBuild.planned)).toList ++ images.map (·.1.toString),
-    buildRecords built ++ images⟩
+    buildRecords built ++ images, built.flatMap fun build => build.trace.files build.plan⟩
 
 /-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
 and accepted build of its plans, whatever the outcome of each image's certificate and receipt: the
@@ -568,6 +729,65 @@ theorem prepared_names_safe {env : Evidence.Replay.Environment} {selection : Sel
           List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
         cases x <;> cases y <;> cases x' <;> cases y' <;> decide
 
+/-- What publication admits for a selection: a preparation with the inventory and files of accepted
+builds of the selection's plans in the stage, none of which the stack policy refuses. -/
+def StackAdmitted (env : Evidence.Replay.Environment) (p : Policy) (selection : Selection)
+    (stage : FilePath) (prepared : Publication.Prepared) : Prop :=
+  ∃ built : PlannedBuilds selection p stage,
+    prepared.inventory = (Native.prepared env p stage selection built.val).inventory ∧
+    prepared.files = (Native.prepared env p stage selection built.val).files ∧
+    ∀ build ∈ built.val, build.stackRefusal selection = none
+
+/-- **The files publication admits include every selected backend's image, and each is within the
+project's stack limit**: the image's demand, computed from those bytes, is established and at most the
+limit when the project sets one. -/
+theorem StackAdmitted.images {env : Evidence.Replay.Environment} {p : Policy} {selection : Selection}
+    {stage : FilePath} {prepared : Publication.Prepared}
+    (admitted : StackAdmitted env p selection stage prepared) {backend : Interfaces.BackendKind}
+    (selected : match backend with
+      | .llvm => selection.llvm.isSome = true
+      | .lcb => selection.lcb.isSome = true) :
+    ∃ image, (FilePath.mk (NativeImage.CertificateFile.imageName backend), image) ∈ prepared.files ∧
+      ∀ limit, selection.loaded.resolution.settings.maxStackBytes = some limit →
+        ∃ demand, imageStackDemand selection.target image = some demand ∧ demand ≤ limit := by
+  obtain ⟨built, -, files, policy⟩ := admitted
+  obtain ⟨-, llvm, lcb⟩ := built_image built
+  obtain ⟨build, mem, image, found⟩ :
+      ∃ build ∈ built.val, ∃ image, build.image? = some (backend, image) := by
+    cases backend with
+    | llvm => exact llvm selected
+    | lcb => exact lcb selected
+  refine ⟨image, files ▸ List.mem_flatMap.mpr ⟨build, mem, AcceptedBuild.image?_mem found⟩, ?_⟩
+  have none := policy build mem
+  unfold AcceptedBuild.stackRefusal at none
+  rw [found] at none
+  exact (imageStackRefusal_eq_none_iff selection.loaded.resolved).mp none
+
+/-- **What the stack policy refuses of a selection's builds**: exactly when one has an image that
+`Driver.imageStackRefusal` refuses, and then the refusal is that image's, of the first such build in
+plan order (`Driver.imageStackRefusal_eq_some_iff` states its number, limit and key). -/
+theorem admitStack_error_iff {selection : Selection} {p : Policy} {stage : FilePath}
+    (built : PlannedBuilds selection p stage) {refusal : Refusal} :
+    admitStack selection built.val = .error refusal ↔
+      ∃ before build after backend image, built.val = before ++ build :: after ∧
+        (∀ earlier ∈ before, earlier.stackRefusal selection = none) ∧
+        build.image? = some (backend, image) ∧
+        imageStackRefusal selection.manifestBytes selection.target backend image = some refusal := by
+  have first : admitStack selection built.val = .error refusal ↔
+      built.val.findSome? (·.stackRefusal selection) = some refusal := by
+    unfold admitStack
+    split
+    · rename_i none; simp [none]
+    · rename_i found; simp [found]
+  rw [first, List.findSome?_eq_some_iff]
+  constructor
+  · rintro ⟨before, build, after, same, refused, none⟩
+    obtain ⟨backend, image, found⟩ := (built_image built).1 build (by rw [same]; simp)
+    exact ⟨before, build, after, backend, image, same, none, found, by
+      simpa [AcceptedBuild.stackRefusal, found] using refused⟩
+  · rintro ⟨before, build, after, backend, image, same, none, found, refused⟩
+    exact ⟨before, build, after, same, by simpa [AcceptedBuild.stackRefusal, found] using refused, none⟩
+
 def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with
   | .ok _ => pure true
@@ -620,16 +840,19 @@ def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Ex
 output-directory exclusivity premise. -/
 def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     Publication.Ops BaseIO Refusal where
+  admitted := StackAdmitted env p selection
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := publicationResult <| (toolIO "create the build stage" do
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
+    -- The images are linked and nothing is published: the stack policy is checked here.
+    let ⟨_, within⟩ ← liftExcept (admitStack selection built.val)
     let receipts ← liftExcept (receiptRecords env selection built.val)
     let publication := prepared env p stage selection built.val
-    return { publication with records := publication.records ++ receipts }
-    : ExceptT Refusal IO Publication.Prepared).run
+    return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩
+    : ExceptT Refusal IO {prepared // StackAdmitted env p selection stage prepared}).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
@@ -700,12 +923,61 @@ theorem publicationIO_contract {World : Type} {execute : {α : Type} → BaseIO 
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
       (transaction ((publicationIO p selection env).interpret execute) occupied invalid destination).run resolved
-    TransactionPost destination (view before) result (view after) := by
+    TransactionPost (StackAdmitted env p selection) destination (view before) result (view after) := by
   have ⟨same, _, inScope, contracts⟩ := runtime resolution exclusive
   have post := transaction_contract contracts occupied invalid resolved inScope
   generalize (transaction ((publicationIO p selection env).interpret execute)
     occupied invalid destination).run resolved = execution at post ⊢
   obtain ⟨result, after⟩ := execution
   exact TransactionPost.withBefore same post
+
+/-- The demand the policy compares is the registered native reference's, on every target that has one:
+the demand of the image claims (`Certificate.ImageClaim`), for an image of either backend. -/
+theorem imageStackDemand_eq_reference {target : Backend.LCB.Target}
+    {reg : ImageTheorem.RegisteredReference target}
+    (registered : ImageTheorem.nativeReference target = some reg) (image : ByteArray) :
+    imageStackDemand target image = reg.reference.stackDemand image := by
+  cases target <;> cases registered
+  rfl
+
+open Publication in
+/-- **Every image `concrete build` publishes is within the project's stack limit.** Under the premises
+of `publicationIO_contract`, when the transaction publishes, the destination is a directory that holds,
+for each backend the selection has an output of, a regular file of that backend's image name whose
+bytes have an established stack demand at most the project's `[policy] max-stack-bytes`, if it sets
+one. The directory has one entry of each name (`validate`). -/
+theorem published_images_within {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
+    {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
+    {created : World → Acquisition}
+    {p : Policy} {selection : Selection} {env : Evidence.Replay.Environment}
+    {original destination : FilePath} {occupied invalid : Refusal} {before resolved after : World}
+    (runtime : LeanRuntimePublication execute view changed time created p selection env
+      original destination occupied invalid before resolved)
+    (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
+    (exclusive : (executionWindow ((publicationIO p selection env).interpret execute)
+      changed time created occupied invalid destination before resolved).Exclusive destination)
+    {inventory : Inventory}
+    (published : (transaction ((publicationIO p selection env).interpret execute) occupied invalid
+      destination).run resolved = (.published inventory, after))
+    {backend : Interfaces.BackendKind}
+    (selected : match backend with
+      | .llvm => selection.llvm.isSome = true
+      | .lcb => selection.lcb.isSome = true) :
+    ∃ children image, view after destination = some (.directory children) ∧
+      (children.map (·.1)).Nodup ∧
+      (NativeImage.CertificateFile.imageName backend, Node.file image) ∈ children ∧
+      ∀ limit, selection.loaded.resolution.settings.maxStackBytes = some limit →
+        ∃ demand, imageStackDemand selection.target image = some demand ∧ demand ≤ limit := by
+  have post := publicationIO_contract occupied invalid before resolved runtime resolution exclusive
+  rw [published] at post
+  obtain ⟨_, children, -, -, valid, tree, -, _, admitted, -, found, same, holds⟩ := post
+  obtain ⟨image, mem, within⟩ := admitted.images selected
+  rw [tree] at same
+  cases same
+  refine ⟨children, image, tree, ?_, holds _ mem, within⟩
+  have names : (entries children).map (·.name) = children.map (·.1) := by
+    simp [entries, Function.comp_def]
+  rw [← names]
+  exact (validate_inventory valid).2.nodup_iff.mpr (validate_safe valid).2
 
 end Concrete.Native

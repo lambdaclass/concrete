@@ -1036,18 +1036,38 @@ def SelectedLLVMPreLinkChecks (registry : ClaimRegistry) {slice : ConcreteSpec.S
 refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
 `profile` and `stage` is the source phase succeeding and the target phase, run at exactly
 `profile` (`Driver.production profile`), failing at `stage` (`Driver.stagedAfterAdmission`)
-with a failure whose CLI refusal on the profile's backend is the refusal. -/
-def RegistryRefusalAt (input : Stages.Input) : RefusalStage → Refusal → Prop
+with a failure whose CLI refusal on the profile's backend is the refusal; a stack-policy refusal is
+both phases succeeding at `profile` and the stack policy (`Driver.stackPolicyRefusal`) refusing, under
+the project manifest, the linked image `image`, whose digest is the recorded one. That the build's
+jobs link `image` from the phases' output is not replayed: no term here runs them. -/
+def RegistryRefusalAt (input : Stages.Input) (manifest image : Option ByteArray) :
+    RefusalStage → Refusal → Prop
   | .shared, refusal => Driver.sourcePhase input.stageSource = .error refusal
   | .target profile stage _, refusal => ∃ admitted failure,
     Driver.sourcePhase input.stageSource = .ok admitted ∧
     Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure) ∧
     failure.toRefusal profile.backend = refusal
+  | .stack profile digest _, refusal => (∃ admitted output,
+      Driver.sourcePhase input.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production profile) admitted = .ok output) ∧
+    image.map (Digest.sha .executable) = digest.map some ∧
+    Driver.stackPolicyRefusal manifest profile.backendTarget profile.backend image = some refusal
+
+/-- **What `concrete build` of one backend refuses**, at the effective SSA work limit `ssaWork`: the
+refusal of its two phases (`Driver.build`), or, when they succeed, the stack policy's refusal of the
+linked image `image` under the project manifest (`none`: before any native job). -/
+def BuildRefuses (input : Stages.Input) (manifest image : Option ByteArray)
+    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+    (refusal : Refusal) : Prop :=
+  Driver.build backend target ssaWork input.stageSource = .error refusal ∨
+    (∃ output, Driver.build backend target ssaWork input.stageSource = .ok output) ∧
+      Driver.stackPolicyRefusal manifest target backend image = some refusal
 
 /-- The stages `concrete build --backend backend` on `target` at the effective SSA work limit
 `ssaWork` and resolved `[policy] max-stack-bytes` budget `policyStackBytes` can record: the
 source phase, or a target-phase stage at the production profile (whose `maxImageStackBytes`
-stays fixed at `Driver.productionImageStackBytes`) and `policyStackBytes`. -/
+stays fixed at `Driver.productionImageStackBytes`) and `policyStackBytes`, or the stack policy at that
+profile and budget. -/
 def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
     (ssaWork : Nat) (policyStackBytes : Nat := Driver.productionImageStackBytes) :
     RefusalStage → Prop
@@ -1055,35 +1075,52 @@ def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LC
   | .target profile _ recordedPolicyStack =>
     profile = Driver.productionProfile backend target ssaWork ∧
     recordedPolicyStack = policyStackBytes
+  | .stack profile _ recordedPolicyStack =>
+    profile = Driver.productionProfile backend target ssaWork ∧
+    recordedPolicyStack = policyStackBytes
 
 /-- A replayed refusal at a stage `concrete build` selects is that build's refusal. -/
-theorem RegistryRefusalAt.build {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
+theorem RegistryRefusalAt.build {input : Stages.Input} {manifest image : Option ByteArray}
+    {stage : RefusalStage} {refusal : Refusal}
     {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
     {ssaWork policyStackBytes : Nat}
-    (replayed : RegistryRefusalAt input stage refusal)
+    (replayed : RegistryRefusalAt input manifest image stage refusal)
     (selected : stage.Selects backend target ssaWork policyStackBytes) :
-    Driver.build backend target ssaWork input.stageSource = .error refusal := by
+    BuildRefuses input manifest image backend target ssaWork refusal := by
+  unfold BuildRefuses
   rw [Driver.build_eq_phases]
   cases stage with
+  | stack profile digest _ =>
+    obtain ⟨hProf, _⟩ := selected
+    subst hProf
+    obtain ⟨⟨admitted, output, source, staged⟩, -, refused⟩ := replayed
+    refine .inr ⟨⟨output, ?_⟩, refused⟩
+    rw [source]
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _
+    rw [← Driver.stagedAfterAdmission_mapError, staged]
+    rfl
   | shared =>
+    left
     change Driver.sourcePhase input.stageSource = .error refusal at replayed
     rw [replayed]; rfl
   | target profile stage _ =>
     obtain ⟨hProf, _⟩ := selected
     subst hProf
     obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
+    left
     rw [source]
     change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _
     rw [Driver.afterAdmission_error_of_staged staged, ← rendered]
     rfl
 
-/-- Every refusal of `concrete build` replays at a stage that build selects. -/
-theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
+/-- Every refusal of `concrete build`'s two phases replays at a stage that build selects. -/
+theorem RegistryRefusalAt.of_build {input : Stages.Input} {manifest image : Option ByteArray}
+    {refusal : Refusal}
     {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
     {ssaWork : Nat} (policyStackBytes : Nat := Driver.productionImageStackBytes)
     (refused : Driver.build backend target ssaWork input.stageSource = .error refusal) :
     ∃ stage, stage.Selects backend target ssaWork policyStackBytes ∧
-      RegistryRefusalAt input stage refusal := by
+      RegistryRefusalAt input manifest image stage refusal := by
   rw [Driver.build_eq_phases] at refused
   cases source : Driver.sourcePhase input.stageSource with
   | error r =>
@@ -1101,16 +1138,41 @@ theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
       exact ⟨.target (Driver.productionProfile backend target ssaWork) stage policyStackBytes,
         ⟨rfl, rfl⟩, admitted, failure, source, staged, rfl⟩
 
+/-- Every stack-policy refusal of `concrete build` replays at a stage that build selects, when the image
+it refused, if there is one, is within SHA-256's domain. -/
+theorem RegistryRefusalAt.of_stack {input : Stages.Input} {manifest image : Option ByteArray}
+    {refusal : Refusal} {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    {ssaWork : Nat} (policyStackBytes : Nat) {digest : Option (Digest .executable)}
+    (hashed : image.map (Digest.sha .executable) = digest.map some)
+    (built : ∃ output, Driver.build backend target ssaWork input.stageSource = .ok output)
+    (refused : Driver.stackPolicyRefusal manifest target backend image = some refusal) :
+    ∃ stage, stage.Selects backend target ssaWork policyStackBytes ∧
+      RegistryRefusalAt input manifest image stage refusal := by
+  obtain ⟨output, built⟩ := built
+  rw [Driver.build_eq_phases] at built
+  refine ⟨.stack (Driver.productionProfile backend target ssaWork) digest policyStackBytes, ⟨rfl, rfl⟩,
+    ?_, hashed, refused⟩
+  cases source : Driver.sourcePhase input.stageSource with
+  | error r => rw [source] at built; cases built
+  | ok admitted =>
+    rw [source] at built
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at built
+    rw [← Driver.stagedAfterAdmission_mapError] at built
+    cases staged : Driver.stagedAfterAdmission (Driver.production (Driver.productionProfile backend target ssaWork))
+        admitted with
+    | error _ => rw [staged] at built; cases built
+    | ok output => exact ⟨admitted, output, rfl, staged⟩
+
 /-- A recorded refusal stage, manifest identity and language-rules version against the replayed
 project's `manifest`: the manifest resolves to that identity and version (the CLI resolves it
 before the source phase, so a source-phase refusal also requires a manifest the CLI accepts), and
-a target-phase stage binds its SSA work limit and `policyMaxStackBytes` via `ProjectMatches`
+a target-phase or stack-policy stage binds its SSA work limit and `policyMaxStackBytes` via `ProjectMatches`
 while keeping `profile.maxImageStackBytes` at `Driver.productionImageStackBytes`. -/
 def RefusalStage.ProjectMatches (manifest : Option ByteArray)
     (identity : Driver.Project.ManifestIdentity) (version : ConcreteSpec.Project.LanguageRulesVersion) :
     RefusalStage → Prop
   | .shared => (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
-  | .target profile _ policyMaxStackBytes =>
+  | .target profile _ policyMaxStackBytes | .stack profile _ policyMaxStackBytes =>
     Certificate.ProjectMatches manifest identity version profile.maxSSAWork policyMaxStackBytes ∧
     profile.maxImageStackBytes = Driver.productionImageStackBytes
 
@@ -1126,7 +1188,7 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
     rw [resolved]; rfl
-  | .target _ _ _, selected => by
+  | .target _ _ _, selected | .stack _ _ _, selected => by
     obtain ⟨hProf, hPolicy⟩ := selected
     subst hProf; subst hPolicy
     exact ⟨resolved, rfl⟩
@@ -1138,17 +1200,17 @@ and profile through the registered driver (`RegistryRefusalAt`), and the recorde
 identity, language-rules version and stage's SSA work limit are the replayed project's
 (`RefusalStage.ProjectMatches`). -/
 def RegistryRefusalChecks (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext)
-    (input : Stages.Input) (manifest : Option ByteArray) (c : RefusalCertificate) : Prop :=
+    (input : Stages.Input) (manifest image : Option ByteArray) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays read c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
+  Replays read c.evidenceGraph .refusal (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
   c.stage.ProjectMatches manifest c.identity.manifest c.identity.languageRules
 
 /-- A refusal certificate with an empty evidence graph replays no refusal. -/
 example (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext) (input : Stages.Input)
-    (manifest : Option ByteArray) (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
-    ¬ RegistryRefusalChecks read ctx input manifest c := by
+    (manifest image : Option ByteArray) (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
+    ¬ RegistryRefusalChecks read ctx input manifest image c := by
   rintro ⟨_, _, _, ⟨_, ⟨node, member, _, _⟩, _⟩, _⟩
   rw [empty] at member
   exact List.not_mem_nil member

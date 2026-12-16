@@ -26,6 +26,7 @@ import Concrete.Driver.BytesRefines
 import Concrete.Driver.BytesFront
 import Concrete.Premises.Statements
 import Concrete.Driver.Slice0Registration
+import Concrete.Driver.StackPolicy
 
 namespace Concrete
 
@@ -370,8 +371,34 @@ def buildRoute : Prose :=
     (["; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: "] : Prose) ++
     llvmCoverage
 
+/-- The premises an image's stack fact rests on: the launch is admitted and provides the bound, the
+processor and the operating system behave as the checker's models say, the image is the one the build's
+jobs wrote, and the compiled checker computes what its Lean definition does. -/
+def stackFactPremises : List Key :=
+  [.image .launch, .image .stackProvision, .image .isa, .isaAarch64, .image .processFidelity,
+    .image .buildOrchestration, .leanCompiler, .leanRuntime]
+
+/-- What an image's stack bound covers. -/
+def stackFactScope : String :=
+  "the process's user stack below its entry stack pointer, from the image's entry to its exit: startup, main, concrete_body, concrete_rt_write_all and every library instruction the run reaches; not the kernel's stacks, and not whether the system provides the bound"
+
+/-- The stack-bound line of `concrete facts` for one backend's images at one target: the status of
+the bound and, where it is conditional, its premises. The bound of one image is in the `stack-fact`
+file published beside it (`Native.StackFact`). -/
+def stackFactLine (target : Backend.LCB.Target) (backend : Interfaces.BackendKind) : String :=
+  let subject := s!"stack bound {backend.displayName} {target.name}"
+  if Driver.checksImages target then
+    s!"{subject}: conditional on {", ".intercalate (stackFactPremises.map Key.id)} for every image the final-image checker accepts, else notEstablished; compared with [policy] max-stack-bytes after linking"
+  else
+    s!"{subject}: notEstablished (no final-image checker for {target.name}); a manifest that sets [policy] max-stack-bytes is refused"
+
+/-- The stack-bound lines of `concrete facts`, one per backend and target. -/
+def stackFactLines : List String :=
+  [.x86_64Linux, .aarch64Linux, .aarch64Macos].flatMap fun target =>
+    [.llvm, .lcb].map (stackFactLine target)
+
 def stackBudgetStatus : Prose :=
-  ["stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until the driver compares it with the demand decoded from each linked image (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and no build is refused for exceeding the 8 MiB default; an image-validated LCB receipt is issued only for an image whose decoded demand is within that default, and lists the image's stack budget as open (Concrete.NativeImage.Receipt.issue_stackStatus); LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
+  ["stack budget: after linking and before publication, concrete build compares [policy] max-stack-bytes with the stack demand of each linked image, computed from its exact bytes (", .decl `Concrete.Driver.imageStackDemand, "), and refuses (POLICY, exit 1) an image whose demand is above the limit and an image the final-image checker does not accept; on a target without a final-image checker it refuses such a manifest before any native job (", .decl `Concrete.Driver.targetStackRefusal, "). Without the key the limit is 8 MiB: every established demand is within it (", .decl `Concrete.Driver.imageStackDemand_le_default, "), and an image without an established demand is built and its stack fact says notEstablished. The bound covers ", .text stackFactScope, ". It is a number about the image's bytes under the checker's models, not a claim that the image is correct for the source. ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
@@ -379,7 +406,7 @@ def trustedBaseLines : List String :=
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
     Driver.chains.map Driver.ChainEntry.line ++
-    [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
+    [buildRoute.render, imageObligation.render, stackBudgetStatus.render] ++ stackFactLines
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

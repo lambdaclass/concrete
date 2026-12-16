@@ -137,11 +137,15 @@ every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_
 at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
 which fixes the backend, the target and every resource limit, together with the project's
 resolved `[policy] max-stack-bytes` budget (`policyMaxStackBytes`, kept separate from
-`profile.maxImageStackBytes`). -/
+`profile.maxImageStackBytes`); or the stack policy after both phases succeed (`stack`), with the same
+profile and budget and the digest of the linked image it refused, `none` when the build was refused
+before its native jobs (`Driver.targetStackRefusal`). -/
 inductive RefusalStage where
   | shared
   | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
       (policyMaxStackBytes : Nat := Driver.productionImageStackBytes)
+  | stack (profile : Interfaces.Profile) (image : Option (Digest .executable))
+      (policyMaxStackBytes : Nat)
 
 /-- A refused compilation's evidence binds the exact source, the stage and profile at which it
 refused, and the typed refusal. It has no successful BIR or image attachment. -/

@@ -726,8 +726,8 @@ returns (which the selection records whole), the caller's observation of the loa
 (`onLoad`, whose result the selection does not use), the SSA work limit of its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
 source phase of the first requested backend at that backend's source profile on that stage
 source, each requested backend's target phase at the production profile the target and that work
-limit select, through the shared claim selection (`selectClaim cliClaims`), and the interim stack
-policy (`stackPolicyRefusal`) of the resolution. The gate requires the code of the registered selection to be this
+limit select, through the shared claim selection (`selectClaim cliClaims`), and the stack
+policy of a target without a final-image checker (`targetStackRefusal`) on the manifest. The gate requires the code of the registered selection to be this
 code (`checkCli`), so every callback, every argument and every use of what the loading returns
 is pinned, not only the loading's. -/
 def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
@@ -762,7 +762,7 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  if let some refusal := targetStackRefusal loaded.manifest target first then throw refusal
   return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end CliSelection
@@ -2599,9 +2599,10 @@ def fixedWork (_ : ConcreteSpec.Project.Manifest.Settings) : Nat := 100
 `noLimitSelect`, which hands the parser a source of any token count and nesting. -/
 def noLimit (_ : ConcreteSpec.StageInterface.Source) : Option Concrete.Refusal := none
 
-/-- A stack policy that refuses nothing: the replacement of `Driver.stackPolicyRefusal` in
-`noPolicySelect`, which builds whatever `[policy] max-stack-bytes` asks. -/
-def noPolicy (_ : ConcreteSpec.Project.Manifest.Settings) (_ : Concrete.Interfaces.BackendKind) :
+/-- A stack policy that refuses nothing: the replacement of `Driver.targetStackRefusal` in
+`noPolicySelect`, which builds whatever `[policy] max-stack-bytes` asks on a target without a
+final-image checker. -/
+def noPolicy (_ : Option ByteArray) (_ : Concrete.Backend.LCB.Target) (_ : Concrete.Interfaces.BackendKind) :
     Option Concrete.Refusal := none
 
 section SecondLoad
@@ -2644,7 +2645,7 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal loaded.resolution.settings firstBackend then throw refusal
+  if let some refusal := targetStackRefusal loaded.manifest target firstBackend then throw refusal
   return ⟨.checked, loaded, target, llvm, lcb⟩
 
 /-- `selectBuild` whose LLVM request loads again, through `loadVia` with the `return 99` source
@@ -2686,7 +2687,7 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  if let some refusal := targetStackRefusal loaded.manifest target first then throw refusal
   return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end SecondLoad
@@ -2936,7 +2937,7 @@ open TheoremChain in
     ``TheoremChainControls.noManifestRead
   mutatedSelect `TheoremChainControls.discardSelect ``Loaded.input ``TheoremChainControls.otherInput
   mutatedSelect `TheoremChainControls.noLimitSelect ``sourceLimitRefusal ``TheoremChainControls.noLimit
-  mutatedSelect `TheoremChainControls.noPolicySelect ``stackPolicyRefusal ``TheoremChainControls.noPolicy
+  mutatedSelect `TheoremChainControls.noPolicySelect ``targetStackRefusal ``TheoremChainControls.noPolicy
   mutatedSelect `TheoremChainControls.bypassSelect ``BuildBytes.loadVia ``TheoremChainControls.bypassLoad
   mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
     ``TheoremChainControls.fixedArgument
@@ -2984,9 +2985,9 @@ open TheoremChain in
     ("a CLI selection without the source limits",
       { base with cli := some (`TheoremChainControls.noLimitSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.noLimitSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noLimit] where the restatement uses [Concrete.Driver.sourceLimitRefusal]"),
-    ("a CLI selection without the interim stack policy",
+    ("a CLI selection without the stack policy of an unchecked target",
       { base with cli := some (`TheoremChainControls.noPolicySelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.noPolicySelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noPolicy] where the restatement uses [Concrete.Driver.stackPolicyRefusal]"),
+      "TheoremChainControls.noPolicySelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noPolicy] where the restatement uses [Concrete.Driver.targetStackRefusal]"),
     ("a CLI selection that loads twice and compiles the second loading (agy's probe)",
       { base with cli := some (``TheoremChainControls.secondLoadSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.secondLoadSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.answer99Read] where the restatement uses []"),

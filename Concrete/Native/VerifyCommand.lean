@@ -14,7 +14,7 @@ policy (`selectionPlans`), and then:
 
 1. **Reads the publication once** (`readSnapshot`): its entries must be exactly the plans'
    published inventory (`artifactNames`, and for each image its certificate `<backend>.cert` or the
-   note `<backend>.cert-refused`, and for the LCB image its image-validated receipt
+   note `<backend>.cert-refused` and its stack fact `<backend>.stack-fact`, and for the LCB image its image-validated receipt
    `lcb.image-receipt` or the note `lcb.image-receipt-refused`, `expectedNames`), each a regular file no longer than its bound
    (`recordBound` for evidence receipts, the image-validated receipt and pre-link certificates,
    refused beyond it, as the kernel term refuses a
@@ -37,7 +37,7 @@ policy (`selectionPlans`), and then:
    build's runner over the snapshot, without starting a process, and every file it derives (the
    body, the runtime input, the runtime lowering, the inventory, the trace, the runtime premise
    receipt, the receipt and its tool pins, the certificate, the image's detached certificate or
-   note, and the LCB image's image-validated receipt or note) compared with the published bytes.
+   note, its stack fact, and the LCB image's image-validated receipt or note) compared with the published bytes; and the image is within the project's stack policy.
 
 Backends are checked in plan order, kernel then reproduction, and the first refusal ends the run.
 It accepts only when every backend passes both, and then prints, per backend, the declaration the
@@ -63,7 +63,7 @@ with the record-file encoding of that certificate (`Verify.LCBRead.published`,
 `Verify.LLVMRead.published`), hashing neither file; the executable's and the library's identity;
 and the native objects, the link inputs and the executable as the verifier's digests
 (`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`),
-`runtime-premises.txt`, the image's certificate or note and the image-validated receipt or note are not given to the kernel: the
+`runtime-premises.txt`, the image's certificate or note, its stack fact and the image-validated receipt or note are not given to the kernel: the
 reproduction compares them byte for byte with the files it derives (`Reproduce.check`,
 `Reproduce.checkImageRecords`), as it compares `lcb_rt.s` and, on Linux,
 `lcb_body.s`, in compiled code under `P_lean_compiler`. So the kernel checks no image certificate
@@ -342,7 +342,7 @@ def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans 
   return none
 
 /-- The files a publication of `plans` holds, given its `entries`: the plans' inventory and, for each
-image, its certificate if the directory has one, else the note. The reproduction, not this
+image, its certificate if the directory has one, else the note, and its stack fact. The reproduction, not this
 choice, decides which of the two the build writes (`Reproduce.checkImageRecords`); so too for the
 LCB image's image-validated receipt. -/
 def expectedNames (plans : List (String × Plan)) (entries : List String) : List String :=

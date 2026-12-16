@@ -943,13 +943,15 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
 /-! ## Refusal certificates -/
 
 /-- What the verifier hands the refusal term besides the certificate: the backend and target of
-the build it verifies, the loaded source, the root manifest's bytes and the replay environment. -/
+the build it verifies, the loaded source, the root manifest's bytes, the replay environment and, for a
+stack-policy refusal after linking, the refused image's bytes. -/
 structure RefusalBuildInputs where
   backend : Interfaces.BackendKind
   target : Backend.LCB.Target
   input : Stages.Input
   manifest : Option ByteArray
   env : Environment
+  image : Option ByteArray := none
 
 /-- What the verifier hands the refusal term: the build's inputs and the refusal certificate file's
 bytes. -/
@@ -963,26 +965,38 @@ def refusalEvidence (c : RefusalCertificate) : Option (Digest .evidence) :=
 
 /-- The refusal replayed through the sparse parse: at a `shared` stage the source phase refuses
 with the refusal; at a target stage the source phase admits and the target phase at the recorded
-profile fails at the recorded stage with the refusal (`Driver.KernelEval.phasesSparse`). -/
-def replayRefusal (input : Stages.Input) : RefusalStage → Refusal → Bool
+profile fails at the recorded stage with the refusal (`Driver.KernelEval.phasesSparse`); at a
+stack-policy stage both phases succeed, the image's digest is the recorded one, and the policy,
+recomputed from the manifest and the image, refuses with the refusal. -/
+def replayRefusal (input : Stages.Input) (manifest image : Option ByteArray) : RefusalStage → Refusal → Bool
   | .shared, refusal =>
     Driver.KernelEval.phasesSparse (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork)
       input.stageSource == some (.error refusal)
   | .target profile stage _, refusal =>
     Driver.KernelEval.phasesSparse profile input.stageSource == some (.ok (some (stage, refusal)))
+  | .stack profile digest _, refusal =>
+    decide (image.map (Digest.sha .executable) = digest.map some) &&
+      Driver.stackPolicyRefusal manifest profile.backendTarget profile.backend image == some refusal &&
+      Driver.KernelEval.phasesSparse profile input.stageSource == some (.ok none)
 
-theorem replayRefusal_sound {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
-    (replayed : replayRefusal input stage refusal = true) : RegistryRefusalAt input stage refusal := by
+theorem replayRefusal_sound {input : Stages.Input} {manifest image : Option ByteArray}
+    {stage : RefusalStage} {refusal : Refusal}
+    (replayed : replayRefusal input manifest image stage refusal = true) :
+    RegistryRefusalAt input manifest image stage refusal := by
   cases stage with
   | shared => exact Driver.KernelEval.source_refusal_of_sparse (beq_iff_eq.mp replayed)
   | target profile stage _ => exact Driver.KernelEval.target_refusal_of_sparse (beq_iff_eq.mp replayed)
+  | stack profile digest _ =>
+    simp only [replayRefusal, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at replayed
+    exact ⟨Driver.KernelEval.target_ok_of_sparse replayed.2, replayed.1.1, replayed.1.2⟩
 
 instance (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdentity)
     (version : ConcreteSpec.Project.LanguageRulesVersion) (stage : RefusalStage) :
     Decidable (stage.ProjectMatches manifest identity version) :=
   match stage with
   | .shared => inferInstanceAs (Decidable (_ = _))
-  | .target _ _ _ => inferInstanceAs (Decidable (Certificate.ProjectMatches _ _ _ _ _ ∧ _ = _))
+  | .target _ _ _ | .stack _ _ _ =>
+    inferInstanceAs (Decidable (Certificate.ProjectMatches _ _ _ _ _ ∧ _ = _))
 
 /-- The evidence graph of a refusal certificate whose refusal evidence digest is `d`: one
 kernel-checked refusal node. -/
@@ -999,17 +1013,19 @@ theorem refusalGraph_checks (d : Digest .evidence) :
 /-- The recorded stage is one `concrete build --backend i.backend` on `i.target` can record
 (`RefusalStage.Selects`) at the SSA work limit its profile records and the `[policy]
 max-stack-bytes` budget it records, which `RefusalStage.ProjectMatches` binds to the project's: the
-source phase, or a target-phase stage at the production profile of the verifier's backend and
-target. -/
+source phase, or a target-phase or stack-policy stage at the production profile of the verifier's
+backend and target. -/
 def StageSelected (i : RefusalBuildInputs) : RefusalStage → Prop
   | .shared => True
   | .target profile stage stack =>
     (RefusalStage.target profile stage stack).Selects i.backend i.target profile.maxSSAWork stack
+  | .stack profile image stack =>
+    (RefusalStage.stack profile image stack).Selects i.backend i.target profile.maxSSAWork stack
 
 instance (i : RefusalBuildInputs) (stage : RefusalStage) : Decidable (StageSelected i stage) :=
   match stage with
   | .shared => inferInstanceAs (Decidable True)
-  | .target _ _ _ => inferInstanceAs (Decidable (_ = _ ∧ _ = _))
+  | .target _ _ _ | .stack _ _ _ => inferInstanceAs (Decidable (_ = _ ∧ _ = _))
 
 /-- What the refusal term checks of a decoded certificate, besides the replay: the format, the
 identity, an evidence graph that is exactly the one kernel-checked node of the replayed refusal (the
@@ -1048,7 +1064,7 @@ theorem StageSelected.selects {i : RefusalBuildInputs} {stage : RefusalStage}
     cases resolved : manifestSelection i.manifest with
     | none => rw [resolved] at project; cases project
     | some s => exact ⟨s.2.2.1, s.2.2.2, rfl, trivial⟩
-  | target profile _ stack =>
+  | target profile _ stack | stack profile _ stack =>
     have resolved : manifestSelection i.manifest = some (identity, version, profile.maxSSAWork, stack) :=
       project.1
     exact ⟨profile.maxSSAWork, stack, by rw [resolved]; rfl, selected⟩
@@ -1061,7 +1077,7 @@ def checkRefusalWith (read : List UInt8 → Option RefusalCertificate) (i : Refu
   match read i.file with
   | none => false
   | some c =>
-    @decide _ (RefusalChecks.decidable i.toRefusalBuildInputs c) && replayRefusal i.input c.stage c.refusal
+    @decide _ (RefusalChecks.decidable i.toRefusalBuildInputs c) && replayRefusal i.input i.manifest i.image c.stage c.refusal
 
 /-- **The refusal term**: `checkRefusalWith` the certificate read within the record limits. -/
 def checkRefusal (i : RefusalInputs) : Bool :=
@@ -1081,29 +1097,30 @@ theorem registryRefusalChecks_of {i : RefusalBuildInputs} {c : RefusalCertificat
     (version : c.schemaVersion = Evidence.Records.format) (identity : IdentityChecks i.env i.input c.identity)
     (graph : c.evidenceGraph = refusalGraph d)
     (project : c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules)
-    (replayed : RegistryRefusalAt i.input c.stage c.refusal)
+    (replayed : RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal)
     {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
-    {read : Digest .evidence → Prop → Prop} (reading : read d (RegistryRefusalAt i.input c.stage c.refusal)) :
-    RegistryRefusalChecks read ctx i.input i.manifest c :=
+    {read : Digest .evidence → Prop → Prop} (reading : read d (RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal)) :
+    RegistryRefusalChecks read ctx i.input i.manifest i.image c :=
   let ⟨ordered, refusals, node⟩ := refusalGraph_checks d
   ⟨version, identity.matches env_id, graph ▸ ordered, ⟨d, graph ▸ node, replayed, reading⟩,
     graph ▸ refusals, project⟩
 
 /-- **Refusal replay soundness.** A passing check decodes the file within the record limits to a
 refusal certificate whose refusal the registered driver gives at the recorded stage and profile
-(`RegistryRefusalAt`), which is the refusal of `concrete build` with the verifier's backend and
-target at the project's effective SSA work limit (`Driver.build`), and at every replay context the
+(`RegistryRefusalAt`), which is what `concrete build` with the verifier's backend and target refuses at
+the project's effective SSA work limit (`Certificate.BuildRefuses`: the two phases' refusal, or, when
+they succeed, the stack policy's refusal of the verifier's image), and at every replay context the
 environment identifies, the certificate passes `RegistryRefusalChecks` for every evidence reader
 that reads its recorded refusal evidence digest (`refusalEvidence`) as that replay. -/
 theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
     ∃ c, Records.refusalFile.readBounded Records.within i.file = some c ∧
-      RegistryRefusalAt i.input c.stage c.refusal ∧
+      RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal ∧
       (∃ work, (manifestSelection i.manifest).map (·.2.2.1) = some work ∧
-        Driver.build i.backend i.target work i.input.stageSource = .error c.refusal) ∧
+        BuildRefuses i.input i.manifest i.image i.backend i.target work c.refusal) ∧
       ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph d ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
-      ∀ (read : Digest .evidence → Prop → Prop), read d (RegistryRefusalAt i.input c.stage c.refusal) →
-        RegistryRefusalChecks read ctx i.input i.manifest c := by
+      ∀ (read : Digest .evidence → Prop → Prop), read d (RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal) →
+        RegistryRefusalChecks read ctx i.input i.manifest i.image c := by
   unfold checkRefusal checkRefusalWith at passed
   split at passed
   · cases passed

@@ -226,7 +226,7 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
       | .error e => return e.render
     let otherRoute : Interfaces.Route := if b.selection.route = .checked then .unchecked else .checked
     cases := cases ++ [
-      (s!"{name}.con's build ({if b.selection.route = .checked then "checked" else "unchecked"} route)", recordsText records, "lcb.cert; lcb.image-receipt"),
+      (s!"{name}.con's build ({if b.selection.route = .checked then "checked" else "unchecked"} route)", recordsText records, "lcb.cert; lcb.stack-fact; lcb.image-receipt"),
       (s!"{name}.con's published records", published b records, "accepted"),
       (s!"{name}.con's certificate with the build's inventory and route", ← verify b.selection.route, "verified"),
       (s!"{name}.con's certificate where the other route is claimed", ← verify otherRoute,
@@ -236,9 +236,9 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
   let relinkedRecords (b : Built) (bytes : ByteArray) : IO String :=
     return recordsText (recordsOf b (← relinked b.lcb bytes))
   let noCertificate := "lcb.cert-refused: no certificate: " ++ NativeImage.CertificateFile.Refusal.observation.render ++
-    "; lcb.image-receipt-refused: no image-validated receipt: the image has no certificate (lcb.cert-refused)" ++
+    "; lcb.stack-fact; lcb.image-receipt-refused: no image-validated receipt: the image has no certificate (lcb.cert-refused)" ++
     "; the claim of lcb.receipt stays conditional on its open premises"
-  let returnWords := "lcb.cert; lcb.image-receipt-refused: no image-validated receipt: " ++
+  let returnWords := "lcb.cert; lcb.stack-fact; lcb.image-receipt-refused: no image-validated receipt: " ++
     NativeImage.Receipt.Refusal.returnWords.render ++ "; the claim of lcb.receipt stays conditional on its open premises"
   -- `ConcreteChecks.NativeImage.ImageReceipt.unnamed` and `ReturnCheckControls`' `reentry`,
   -- `reenterable` and `dataLoad`, on the bytes this build linked.
@@ -254,6 +254,8 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
       published answer (replace (recordsOf answer) "lcb.image-receipt" flip), differs "lcb.image-receipt"),
     ("answer.con's records with one byte of the certificate changed",
       published answer (replace (recordsOf answer) "lcb.cert" flip), differs "lcb.cert"),
+    ("answer.con's records with one byte of the stack fact changed",
+      published answer (replace (recordsOf answer) "lcb.stack-fact" flip), differs "lcb.stack-fact"),
     ("zero.con's build linking the answer image", ← relinkedRecords zero (image answer), noCertificate),
     ("answer.con's build linking the trap LCB image", ← relinkedRecords answer (image trap), noCertificate),
     ("answer.con's build linking its image without a concrete_body symbol", ← relinkedRecords answer unnamed, returnWords),

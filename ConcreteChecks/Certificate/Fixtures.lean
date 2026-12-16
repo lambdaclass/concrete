@@ -675,7 +675,7 @@ verifier's inputs, the test environment among them, at the stage and refusal it 
 def refusalInputs (input : Stages.Input) (manifest : Option ByteArray := none)
     (backend : Interfaces.BackendKind := .llvm) (target : Backend.LCB.Target := .x86_64Linux) :
     Evidence.Replay.RefusalBuildInputs :=
-  ⟨backend, target, input, manifest, testEnv⟩
+  ⟨backend, target, input, manifest, testEnv, none⟩
 
 /-- **The refusal certificate of the test build**: the producer's (`Evidence.Produce.refusalRecord`)
 of `refusal` at `stage`. -/
@@ -697,12 +697,12 @@ theorem refusalOf_spec {input : Stages.Input} {stage : RefusalStage} {refusal : 
   subst hm hrules
   exact ⟨w, stack, selected, stage, refusal, version, identity, d, graph⟩
 
-/-- The manifest selects the SSA work limit and the `[policy] max-stack-bytes` budget a target stage
-records, at a profile whose image stack budget is the production one; a shared stage records
+/-- The manifest selects the SSA work limit and the `[policy] max-stack-bytes` budget a target or
+stack-policy stage records, at a profile whose image stack budget is the production one; a shared stage records
 none. -/
 def SelectsLimit (manifest : Option ByteArray) : RefusalStage → Prop
   | .shared => True
-  | .target profile _ stack =>
+  | .target profile _ stack | .stack profile _ stack =>
     (manifestSelection manifest).map (·.2.2) = some (profile.maxSSAWork, stack) ∧
       profile.maxImageStackBytes = Driver.productionImageStackBytes
 
@@ -714,7 +714,7 @@ theorem stageProject {manifest : Option ByteArray} {identity : Driver.Project.Ma
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
     rw [selected]; rfl
-  | .target profile _ policy, ⟨limit, stackFixed⟩ => by
+  | .target profile _ policy, ⟨limit, stackFixed⟩ | .stack profile _ policy, ⟨limit, stackFixed⟩ => by
     refine ⟨?_, stackFixed⟩
     change manifestSelection manifest = some (identity, version, profile.maxSSAWork, policy)
     simp only [selected, Option.map_some, Option.some.injEq, Prod.mk.injEq] at limit
@@ -728,8 +728,8 @@ from the producer's records). -/
 theorem refusalChecksAt (input : Stages.Input) {manifest : Option ByteArray} {stage : RefusalStage}
     {refusal : Refusal} {backend : Interfaces.BackendKind} {target : Backend.LCB.Target} {c : RefusalCertificate}
     (produced : refusalOf input stage refusal manifest backend target = some c)
-    (replayed : RegistryRefusalAt input stage refusal) (limit : SelectsLimit manifest stage) :
-    RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest c := by
+    (replayed : RegistryRefusalAt input manifest none stage refusal) (limit : SelectsLimit manifest stage) :
+    RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest none c := by
   obtain ⟨_, _, selected, rfl, rfl, version, identity, d, graph⟩ := refusalOf_spec produced
   exact Evidence.Replay.registryRefusalChecks_of (i := refusalInputs input manifest backend target) version
     identity graph (stageProject selected limit) replayed testEnv_identity trivial

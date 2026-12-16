@@ -192,6 +192,27 @@ inductive SourceMeasure where
   | nesting
   deriving DecidableEq
 
+/-- The name of a native target, the one `Target.ofName` reads (`Target.ofName_name`). -/
+def Backend.LCB.Target.name : Backend.LCB.Target → String
+  | .x86_64Linux => "x86_64-linux"
+  | .aarch64Linux => "aarch64-linux"
+  | .aarch64Macos => "aarch64-macos"
+
+theorem Backend.LCB.Target.ofName_name (target : Backend.LCB.Target) :
+    Backend.LCB.Target.ofName target.name = some target := by
+  cases target <;> rfl
+
+/-- Why a linked image does not meet the project's `[policy] max-stack-bytes` limit
+(docs/decisions.md#amendment-2026-12-06-stack-budget, items 3 and 5). -/
+inductive StackShortfall where
+  /-- The image's stack demand, in bytes, is above the limit. -/
+  | exceeds (demand : Nat)
+  /-- No final-image checker exists for the target, so no image of it has a bound. -/
+  | noChecker (target : Backend.LCB.Target)
+  /-- The final-image checker does not accept the linked image, so it has no bound. -/
+  | notAccepted
+  deriving DecidableEq
+
 inductive Refusal where
   | source (cause : RefusalCause)
   | path (failure : SourcePath.Refusal)
@@ -200,9 +221,11 @@ inductive Refusal where
   /-- The SSA checker attempted tick `attempted`, the first beyond the effective
   `budgets.ssa-work-ticks` limit `limit` (`Profile.maxSSAWork`). -/
   | ssaWork (backend : String) (attempted limit : Nat)
-  /-- Post-link / policy stack-budget refusal (`[policy] max-stack-bytes`,
-  `ConcreteSpec.Project.ClauseAccepted@1`, exit 1). -/
-  | stackBudget (backend : String) (measured : Option Nat) (limit : Nat) (detail : String)
+  /-- The stack-policy refusal of `backend`'s image at the project's limit `limit`
+  (`[policy] max-stack-bytes`, `ConcreteSpec.Project.ClauseAccepted@1`, exit 1), which `key`, the key
+  of that assignment in `Concrete.toml`, sets (`Driver.imageStackRefusal`,
+  `Driver.targetStackRefusal`). -/
+  | stackBudget (backend : String) (shortfall : StackShortfall) (limit : Nat) (key : Manifest.ByteSpan)
   /-- The lexed source leaves the `concrete build` limit `limit` on `measure` at the token `span`:
   its token count reaches `limit + 1` there, or its delimiter nesting does
   (`Slice0Rules.WithinLimit@1`, `RESOURCE`, exit 2; `Driver.sourceLimitRefusal`). -/
@@ -255,13 +278,15 @@ def Refusal.messageIn (source : Option ConcreteSpec.StageInterface.Source) : Ref
   | .ssaWork backend attempted limit =>
     s!"incomplete ({backend} backend: SSA checking: attempted tick {groupedDigits attempted} \
       exceeds `{".".intercalate Manifest.ssaWorkTicksPath}` = {groupedDigits limit} in `Concrete.toml`)"
-  | .stackBudget backend (some measured) limit detail =>
-    let extra := if detail.isEmpty then "" else s!" ({detail})"
-    s!"{backend} backend: static stack bound {groupedDigits measured} bytes exceeds \
-      `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes{extra}"
-  | .stackBudget backend none limit detail =>
-    s!"{backend} backend: static stack bound not established ({detail}) against \
+  | .stackBudget backend (.exceeds demand) limit _ =>
+    s!"{backend} backend: static stack bound {groupedDigits demand} bytes exceeds \
       `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
+  | .stackBudget backend (.noChecker target) limit _ =>
+    s!"{backend} backend: static stack bound not established (no final-image checker for \
+      {target.name}) against `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
+  | .stackBudget backend .notAccepted limit _ =>
+    s!"{backend} backend: static stack bound not established (the final-image checker does not accept \
+      the linked image) against `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
   | .sourceLimit .nesting span limit =>
     s!"delimiter nesting at byte {span.startOffset} exceeds limit {limit}"
   | .sourceLimit .tokens span limit =>
@@ -392,13 +417,12 @@ theorem renderTrapLine_locationText (kind : TrapKind)
       s!"concrete: trap: {kind.name} at {locationText site.location} (site {site.id.id})\n" := by
   simp [ConcreteSpec.Transition.renderTrapLine, locationText, String.append_assoc, toString]
 
-/-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, bytes of
-`Concrete.toml`, or a backend's policy check. -/
+/-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, or bytes of
+`Concrete.toml`. -/
 inductive Refusal.Site where
   | file (span : ConcreteSpec.StageInterface.FileSpan)
   | path (start stop : Nat)
   | manifest (span : Manifest.ByteSpan)
-  | policy (backend : String)
 
 /-- The registered rule a refusal cites and where, as `render` prints them; `none` for a refusal
 with no rule (a tool failure, a usage error, a resource limit, an internal error). -/
@@ -410,8 +434,7 @@ def Refusal.reference : Refusal → Option (RegisteredRule × Refusal.Site)
     let rule : RegisteredRule := ⟨reason.ruleId, by cases reason <;> decide⟩
     some (rule, .path loc.offset (min (loc.offset + 1) loc.stop))
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
-  | .stackBudget backend .. =>
-    some (⟨ConcreteSpec.Project.clauseRule, by decide⟩, .policy backend)
+  | .stackBudget _ _ _ key => some (⟨ConcreteSpec.Project.clauseRule, by decide⟩, .manifest key)
   | .sourceLimit _ span _ =>
     some (⟨⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩, by decide⟩, .file span)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
@@ -445,8 +468,8 @@ structure FilesRead where
   manifest : Option ByteArray := none
 
 /-- The position in a file where a citation starts: in the source file its span names, when the
-source read has that file, or in `Concrete.toml`, when its bytes were read. The `SOURCE` argument and
-a policy check are not files and have none. -/
+source read has that file, or in `Concrete.toml`, when its bytes were read. The `SOURCE` argument is
+not a file and has none. -/
 def Refusal.Site.position (read : FilesRead) :
     Refusal.Site → Option ConcreteSpec.Transition.DiagnosticLocation
   | .file span => do
@@ -454,7 +477,7 @@ def Refusal.Site.position (read : FilesRead) :
     return positionInFile file span.startOffset
   | .manifest span => read.manifest.map fun bytes =>
     positionIn "Concrete.toml" (.ofBytes bytes.data.toList) span.start
-  | .path .. | .policy _ => none
+  | .path .. => none
 
 /-- A citation's site: its position in a file (`Refusal.Site.position`) as `path:line:col`, then its
 half-open byte range. Without the file, a source span is named by its file index and a manifest span
@@ -465,7 +488,6 @@ def Refusal.Site.renderIn (read : FilesRead) (site : Refusal.Site) : String :=
   | .file s => s!"{place.getD s!"file {s.file.index}"}, bytes {s.startOffset}..{s.endOffset}"
   | .path start stop => s!"path, bytes {start}..{stop}"
   | .manifest span => s!"{place.getD "Concrete.toml"}, bytes {span.start}..{span.stop}"
-  | .policy backend => backend
 
 /-- A cited span of a file that the source read has is printed at that file's path, with the line and
 column `lineAt_columnAt_prefix` states of the span's start. No theorem here states that every source
@@ -559,12 +581,12 @@ theorem Refusal.source_diagnosticAt_iff (cause : RefusalCause) (rule : RuleId) :
     rw [ite_eq_right same]
     exact ⟨nofun, fun h => (same h.symm).elim⟩
 
-theorem Refusal.stackBudget_diagnosticAt_iff (backend : String) (measured : Option Nat)
-    (limit : Nat) (detail : String) (rule : RuleId) :
-    ((Refusal.stackBudget backend measured limit detail).diagnosticAt rule).isSome = true ↔
+theorem Refusal.stackBudget_diagnosticAt_iff (backend : String) (shortfall : StackShortfall)
+    (limit : Nat) (key : Manifest.ByteSpan) (rule : RuleId) :
+    ((Refusal.stackBudget backend shortfall limit key).diagnosticAt rule).isSome = true ↔
       rule = ConcreteSpec.Project.clauseRule := by
   change (if ConcreteSpec.Project.clauseRule = rule then
-      some ⟨.stackBudget backend measured limit detail,
+      some ⟨.stackBudget backend shortfall limit key,
         ⟨ConcreteSpec.Project.clauseRule, by decide⟩⟩
     else (none : Option Diagnostic)).isSome = true ↔
       rule = ConcreteSpec.Project.clauseRule

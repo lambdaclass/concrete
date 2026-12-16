@@ -370,12 +370,12 @@ def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String × O
 /-- What `concrete build` (`Driver.selectBuild`) refuses beyond the registered chain's verdict
 `chain` on the bytes: a loaded source past the token or nesting limit (`sourceLimitRefusal`,
 before the source phase), and, after an acceptance, a manifest that sets
-`[policy] max-stack-bytes` (`stackPolicyRefusal`). -/
+`[policy] max-stack-bytes` on a target without a final-image checker (`targetStackRefusal`). -/
 def cliRefusal (bytes : BuildBytes) (chain : Verdict) : Option Refusal :=
   match bytes.load, chain with
   | .error _, _ => none
   | .ok loaded, .accepted .. =>
-    sourceLimitRefusal loaded.input.stageSource <|> stackPolicyRefusal loaded.resolution.settings .lcb
+    sourceLimitRefusal loaded.input.stageSource <|> targetStackRefusal loaded.manifest target .lcb
   | .ok loaded, _ => sourceLimitRefusal loaded.input.stageSource
 
 /-- The source the CLI renders a refusal against: the loaded stage source, `none` when loading
