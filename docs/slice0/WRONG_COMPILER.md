@@ -665,6 +665,7 @@ Re-run from the repository root inside `nix develop`, after `lake build` and
 
     lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration [ID...]   # the planted bugs of R-0756
     lake env lean --run scripts/checks/compiler/row_coverage.lean
 
 The runner refuses to start under `lake env` (round 7): its processes inherit its environment,
@@ -1012,14 +1013,21 @@ The witnesses are the runner's, not registered rows: this round changes no row.
 - **V6-llvm-trap-word-saturates** (`Concrete/Backend/EmitLLVM.lean:283`). The LLVM component
   returns trap word `256 + min slot 1`. Every theorem, fixture and registered row passes, because
   no registered row traps after slot 1. A program whose third residual addition overflows prints
-  the second site's trap line on LLVM. LCB is right. This is weak spot 1.
+  the second site's trap line on LLVM. LCB is right. This is weak spot 1. Since R-0756 the exhaustive
+  enumeration catches it: at 17 tokens or more it contains `return 0 + 0 + 1 + 255` on the unchecked
+  route, whose LLVM image then prints site 1's trap line where the specification answers site 2's.
+  `--enumeration` plants V6 and requires exactly that mismatch, and the nightly
+  [`slice0-exhaustive.yml`](../../.github/workflows/slice0-exhaustive.yml) runs it. This is a test, not a
+  proof: no theorem covers the LLVM trap word, the required pull-request run (14 tokens) is too small to
+  hold the program, and the catalogue's own steps, whose verdicts the tables above record, still do not
+  stop V6.
 - C1 is the planted survivor and is reported as one, as required.
 
 ## Weak spots and the roadmap rows that close them
 
 | # | weak spot | mutants | what stops them today | closed by |
 |---|---|---|---|---|
-| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6 (survivor), C1 | rows that happen to use the value (V1, V2); nothing for V6 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). Until then, rows for `trap at slot 2 or later` and `exit 128..254` would stop V6 and C1. |
+| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6 (survivor), C1 | rows that happen to use the value (V1, V2); for V6 no theorem, fixture or row, only the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly) | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). Until then, rows for `trap at slot 2 or later` and `exit 128..254` would stop V6 and C1. |
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Nothing else sees a replay difference. | P4, P5, C2 | C2 shows the comparison is live; with it gone, nothing notices | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
