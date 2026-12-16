@@ -26,8 +26,9 @@ observation against the source semantics' observation of the source's program. W
 LLVM image reached by equivalence, the LCB image and its certificate) `verify` refuses: a transfer
 needs the equivalence proof of milestone 3 part B. A source the CLI cannot load is its refusal;
 otherwise the verifier's verdict. The executable evaluates `verify` as compiled code, so its
-verdict rests on `P_lean_compiler`; it is not the planned kernel replay `concrete verify`
-(docs/decisions.md, 2026-12-09 bar item 4). -/
+verdict rests on `P_lean_compiler`. It is another command than `concrete verify`
+(`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4), which replays a whole
+publication's receipts in the kernel. -/
 def verifyImage (source image certificate inventory : FilePath) (lcb : Option (FilePath × FilePath)) :
     ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit) := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
@@ -52,6 +53,7 @@ def verifyImageCommand :
   | ["verify-image", source, image, certificate, inventory, "--lcb", lcbImage, lcbCertificate] =>
     some (verifyImage source image certificate inventory (some (lcbImage, lcbCertificate)))
   | _ => none
+
 /-- Report the verifier's verdict: exit 0 and `verified` when it accepts; exit 1 and the reason
 when it refuses. -/
 def reportVerdict (verdict : Except NativeImage.CertificateFile.Refusal Unit) : IO UInt32 := do

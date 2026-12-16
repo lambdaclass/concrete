@@ -26,9 +26,11 @@ def key (route : Interfaces.Route) : Driver.InstanceKey :=
 def claim : Driver.ClaimId :=
   ((registry.claims (key .checked)).map (·.claim)).getD ⟨key .checked, .anonymous, 0, 0⟩
 
-/-- The production native profile on `x86_64-linux`, with no tool pins. -/
+/-- The production LLVM profile on `x86_64-linux`, listing the invocations of the LLVM plan's
+fixture pins (`llvmPins`). -/
 def profile : ImageTheorem.Profile :=
-  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
+   (llvmPins .x86_64Linux).map (·.invocation)⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/
@@ -49,34 +51,47 @@ def build (route : Interfaces.Route) (target : Backend.LCB.Target := .x86_64Linu
 set_option maxRecDepth 100000
 
 /-- The kernel evaluates the LLVM producer on the run: it records a receipt. -/
-theorem produced : (Produce.llvmReceipt registry claim profile [] (build .checked)).isSome = true := by
+theorem produced : (Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked)).isSome = true := by
   decide +kernel
 
 /-- The produced receipt. -/
-def receipt : Receipt := (Produce.llvmReceipt registry claim profile [] (build .checked)).get produced
+def receipt : Receipt := (Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked)).get produced
 
 /-- The checked term on the file of receipt `r`, with the verifier's inputs `i`. -/
 def replay (i : Replay.LLVMBuildInputs) (r : Receipt) : Bool :=
   Replay.checkLLVM registry ⟨i, Records.receiptFile.encode r⟩
 
 /-- The produced receipt, as the producer returns it. -/
-theorem receipt_eq : Produce.llvmReceipt registry claim profile [] (build .checked) = some receipt :=
+theorem receipt_eq : Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked) = some receipt :=
   (Option.some_get produced).symm
 
 /-- **What the checked term decides of a receipt with the produced certificate**
-(`Produce.llvmReceipt_check_fields`): exactly the record limits and the receipt's own fields. -/
+(`Produce.llvmReceipt_check_fields`): exactly the record limits, the receipt's own fields and the
+admission of its two graphs against a Slice 0 run, which has no SSA-pass fields
+(`Certificate.ssaFieldsOf_other`), so neither graph may hold an SSA-pass node. -/
 theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
     (digest : r.certificateDigest = receipt.certificateDigest) :
     replay (build .checked) r =
-      (Records.within (Records.receiptFile.encode r) && decide (Replay.ReceiptFieldChecks env native.executable r .llvm)) := by
-  have decided := Produce.llvmReceipt_check_fields receipt_eq cert digest
-  exact decided
+      (Records.within (Records.receiptFile.encode r) &&
+        (decide (Replay.ReceiptFieldChecks env native.executable r .llvm) && decide (Replay.Admits none r))) := by
+  obtain ⟨fields, other, -, decided⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  rw [other (by decide)] at decided
+  exact decided cert digest
 
 /-- The produced receipt passes its own field checks (`Produce.receiptOf_fields`). -/
 theorem receipt_fields : Replay.ReceiptFieldChecks env native.executable receipt .llvm := by
-  obtain ⟨_, _, _, _, _, _, _, _, cert, cd, certified, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
-  rw [recorded]
-  obtain ⟨-, -, -, -, -, -, -, -, -, rfl⟩ := Produce.llvmCertificate_spec certified
-  exact Produce.receiptOf_fields rfl .llvm
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
+  obtain ⟨_, -, graph, -⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  rw [recorded] at graph ⊢
+  exact Produce.receiptOf_fields graph .llvm
+
+/-- The produced receipt's two graphs are admitted against a Slice 0 run, which has no SSA-pass fields
+(`Produce.receiptOf_attested`, `Certificate.ssaFieldsOf_other`). -/
+theorem receipt_admits : Replay.Admits none receipt := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
+  obtain ⟨_, other, graph, -⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  obtain rfl := other (by decide)
+  rw [recorded] at graph ⊢
+  exact (Produce.receiptOf_attested graph).2.2
 
 end ConcreteChecks.Evidence.ReplayLLVM

@@ -1,5 +1,6 @@
 import Concrete.Premises
 import Concrete.Native.VerifyImage
+import Concrete.Native.VerifyCommand
 
 /-!
 # The development CLI's commands
@@ -8,6 +9,9 @@ import Concrete.Native.VerifyImage
 parameter: `Main.lean` passes `Native.buildInto`, and the publication qualification entry point
 (`scripts/checks/compiler/publication_control.lean`) passes `Native.buildIntoControlled`. Both entry points therefore
 select, build and verify a program by the same code and differ only in the qualification barrier.
+The publication step records receipts against the development replay environment
+(`Native.Library.environment`). `concrete verify` (`Native.VerifyCommand.verify`) exists in this CLI
+only.
 -/
 
 open System
@@ -16,11 +20,13 @@ namespace Concrete.Native.DevCli
 
 open Concrete Concrete.Driver Concrete.NativePolicy
 
-/-- The publication step: publish a selection built with a verified policy into a directory. -/
-abbrev Publish := Policy → FilePath → Selection → ExceptT Refusal IO Unit
+/-- The publication step: publish a selection built with a verified policy into a directory,
+recording its receipts against a replay environment. -/
+abbrev Publish := Policy → FilePath → Selection → Evidence.Replay.Environment → ExceptT Refusal IO Unit
 
 def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
+    "concrete verify OUTPUT-DIRECTORY SOURCE.con | " ++
     "concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
     "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | concrete help"
 
@@ -36,6 +42,16 @@ private def report (source : Option ConcreteSpec.StageInterface.Source) (refusal
   | .ok () => return refusal.exitCode
   | .error outputFailure => return outputFailure.exitCode
 
+private def detectTarget : ExceptT Refusal IO Target :=
+  toolIO "detect native target" do
+    IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
+
+private def loadPolicy (target : Target) : ExceptT Refusal IO Policy :=
+  toolIO "load the development native tool policy" do
+    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
+    verifyFiles policy
+    return policy
+
 private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
     (source dir : FilePath) (backend : Option String) : ExceptT Refusal IO Unit := do
   let kind : Option Interfaces.BackendKind := backend.bind fun
@@ -43,26 +59,45 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
   let selectedTarget ← IO.mkRef none
   let selection ← selectBuild source kind
     (do
-      let target ← toolIO "detect native target" do
-        IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
+      let target ← detectTarget
       selectedTarget.set (some target)
       return target.lcb)
     (fun input => read.set (some input.stageSource))
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
-  let policy ← toolIO "load the development native tool policy" do
-    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
-    verifyFiles policy
-    return policy
-  publish policy dir selection
+  let policy ← loadPolicy target
+  publish policy dir selection (← Native.Library.environment)
+
+/-- `concrete verify DIR SOURCE` at the development shell's target and tool policy: the refusal, if
+the verifier refuses the publication. -/
+private def verify (read : IO.Ref (Option ConcreteSpec.StageInterface.Source)) (dir source : FilePath) :
+    ExceptT Refusal IO (Option String) := do
+  let target ← detectTarget
+  Native.VerifyCommand.verify dir source target.lcb (← loadPolicy target)
+    (fun input => read.set (some input.stageSource))
+
+/-- Run `concrete verify`: exit 0 when every backend passes both layers of
+`Native.VerifyCommand.verify` (the kernel's check of its declaration and the compiled reproduction),
+1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
+code otherwise. -/
+private def verifyMain (dir source : FilePath) : IO UInt32 := do
+  let read ← IO.mkRef none
+  let result ← try (verify read dir source).run catch e => pure (.error (.internal (toString e)))
+  match result with
+  | .ok none => return 0
+  | .ok (some refused) =>
+    match ← (writeOutput "stderr" IO.getStderr s!"verify refused: {refused}\n").run with
+    | .ok () => return 1
+    | .error outputFailure => return outputFailure.exitCode
+  | .error e => report (← read.get) e
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  match verifyImageCommand args with
-  | some command =>
+  if let some command := verifyImageCommand args then
     match ← (try command.run catch e => pure (.error (.internal (toString e)))) with
-    | .ok verdict => reportVerdict verdict
-    | .error e => report none e
-  | none =>
+    | .ok verdict => return ← reportVerdict verdict
+    | .error e => return ← report none e
+  if let ["verify", dir, source] := args then
+    return ← verifyMain dir source
   let read ← IO.mkRef none
   let result ← try
     match args with

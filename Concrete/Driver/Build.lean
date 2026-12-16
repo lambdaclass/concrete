@@ -53,8 +53,13 @@ def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String
 of the project's manifest. `policyMaxStackBytes` carries the resolved `[policy] max-stack-bytes`
 budget (`Driver.imageStackBytesOf`) separately from `productionProfile.maxImageStackBytes` (fixed
 at the 8 MiB OS-provisioning allowance for `P_image_stack`). An LCB output carries the body
-assembly `EmitLCB.assemble` produces from it, so assembly refusals precede publication. -/
+assembly `EmitLCB.assemble` produces from it, so assembly refusals precede publication.
+`route` is the registered route the outputs were run on (`concrete build` selects `.checked`).
+`manifestBytes` is the root manifest's exact bytes (`none` in single-file mode), the bytes the
+selection resolved (`Driver.Project.resolve`) and the bytes a receipt binds
+(`Concrete.Native.Receipt`). -/
 structure Selection where
+  route : Interfaces.Route
   version : ConcreteSpec.Project.LanguageRulesVersion
   target : LCB.Target
   ssaWork : Nat
@@ -64,6 +69,7 @@ structure Selection where
     {body : String // EmitLCB.assemble output = .ok body})
   input : Stages.Input
   manifest : Project.ManifestIdentity
+  manifestBytes : Option ByteArray
 
 /-- Why the stack policy cannot be checked yet: the reason `stackPolicyRefusal` reports. -/
 def stackBoundPending : String :=
@@ -99,7 +105,8 @@ theorem stackPolicyRefusal_spec (settings : ConcreteSpec.Project.Manifest.Settin
 `none`). `target` runs only after the source phase, so a source refusal wins over installation and
 target failures. `onLoad` is told the loaded input once, after loading and before the source limits
 and the source phase, so a CLI can render every later refusal against the source it read
-(`Refusal.renderIn`); it returns nothing the selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
+(`Refusal.renderIn`); it returns nothing the selection uses. `concrete verify` selects a source
+through this function, so it loads the project as `concrete build` does. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
 (`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09 interim
 Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's internal
 `planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays fixed at
@@ -116,6 +123,7 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- the source file's bytes as the project's only file.
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     BuildBytes.cliReadManifest BuildBytes.cliReadSource
+  let manifestBytes := loaded.manifest
   let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
@@ -155,8 +163,8 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
     some <$> liftExcept (sel.finish admitted)
   -- Source and target refusals precede the stack policy, which precedes every native job.
   if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity⟩
+  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity, manifestBytes⟩
 
 /-! ## Per-backend stack-bound facts (2026-12-09 interim ruling: `notEstablished` on both backends) -/
 

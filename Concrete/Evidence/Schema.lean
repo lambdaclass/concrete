@@ -2,6 +2,7 @@ import Concrete.Theorem
 import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Evidence.Digest
+import Concrete.Driver.Slice1Payload
 
 /-!
 # The evidence schema (R-0743 step 7d.4)
@@ -52,6 +53,10 @@ inductive Obligation where
   | frontend | bir | llvmPrint | lcbAdapter | lcbProfile
   | toolHandoffs | finalImage | refusal
   | external (premise : ExternalPremise)
+  /-- The SSA passes of a Slice 1 run: the carrier they hand on is related to the carrier
+  `buildSSA` hands off (`Driver.Slice1.SSAPassExact`). Its evidence is a payload
+  (`EdgeEvidence.ssaPass`), admitted only against the selected run (`Certificate.SSAPassAdmitted`). -/
+  | ssaPasses
   deriving DecidableEq
 
 /-- An evidence reference for one obligation in the artifact's dependency graph. -/
@@ -59,6 +64,9 @@ inductive EdgeEvidence where
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
+  /-- The SSA-pass payload of a Slice 1 run (`Driver.Slice1.SSAPassPayload`): the digests of the
+  two SSA carriers (`Digest .ssa`, of their canonical encodings) and the work beside each. -/
+  | ssaPass (payload : Driver.Slice1.SSAPassPayload (Digest .ssa))
   deriving DecidableEq
 
 /-- A dependency node names its obligation, the evidence used at production, and the exact
@@ -173,6 +181,9 @@ inductive FactJudgment where
   | sourceCorrespondence | birCorrespondence | llvmModuleCorrespondence
   | lcbAdapterCorrespondence | lcbProfileValidation | buildHandoffs
   | imageCorrespondence
+  /-- The SSA-pass correspondence of a Slice 1 run (`Driver.Slice1.SSAPassExact` between the run's
+  SSA endpoints), projected from an admitted SSA-pass node. -/
+  | ssaPassCorrespondence
   deriving DecidableEq
 
 /-- A fact with its production status and its direct dependencies in the evidence graph. -/

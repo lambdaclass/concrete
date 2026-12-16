@@ -95,7 +95,7 @@ example (graph : List EvidenceNode) (fact : Fact) (h : fact ∈ factsFromEvidenc
     fact.dependencies ≠ [] := by
   unfold factsFromEvidence at h
   obtain ⟨node, _, found⟩ := List.mem_filterMap.mp h
-  dsimp at found
+  unfold EvidenceNode.fact at found
   split at found <;> cases found <;> simp
 
 example : (.external .imageStack : Obligation) ∈
@@ -439,11 +439,11 @@ example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   obtain ⟨cd', -, rfl⟩ := receiptFor_spec tampered
   refine ⟨fun ⟨_, h⟩ => ?_, fun ⟨_, h⟩ => ?_, fun ⟨_, h⟩ => ?_⟩
-  · exact absurd h.2.2.2.2.2.2.1
+  · exact absurd h.2.2.2.2.2.2.2.1
       (pinnedOnly_project.ne fun same => pinnedOnly_ne_tampered (congrArg Prod.fst same))
-  · exact absurd h.2.2.2.2.2.2.1
+  · exact absurd h.2.2.2.2.2.2.2.1
       (spacedOnly_project.ne fun same => pinnedOnly_ne_spaced ((congrArg Prod.fst same).trans pinned).symm)
-  · exact absurd h.2.2.2.2.2.2.1
+  · exact absurd h.2.2.2.2.2.2.2.1
       (projectMatches_standalone.ne fun same => pinnedOnly_ne_absent ((congrArg Prod.fst same).trans pinned).symm)
 
 /-- **Recorded limit only (LCB receipt).** The producer's receipt of every registered run's
@@ -460,7 +460,7 @@ example (run : LCBRun) (assembly : String)
       (testNoteFormat answerImage) run.input none r bir output (registeredBuild run.carriers.output assembly)
       answerImage := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
-  exact fun h => projectMatches_standalone.ne (limit_ne (Nat.ne_of_lt (Nat.lt_succ_self _))) h.2.2.2.2.2.2.1
+  exact fun h => projectMatches_standalone.ne (limit_ne (Nat.ne_of_lt (Nat.lt_succ_self _))) h.2.2.2.2.2.2.2.1
 
 /-- **Recorded version only (LCB receipt).** The producer's receipt of every registered run's
 certificate produced in single-file mode, which passes there (`receiptChecksAt`), is refused there
@@ -473,7 +473,7 @@ example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   exact fun ⟨_, h⟩ => projectMatches_standalone.ne
     (fun same => (by decide : ConcreteSpec.Project.supportedLanguage ≠ ⟨0, 2⟩) (congrArg (·.2.1) same))
-    h.2.2.2.2.2.2.1
+    h.2.2.2.2.2.2.2.1
 
 /-- The producer's receipt of every registered run's certificate produced against the pin-only
 manifest passes against that manifest, at the receipt profile's default limit, which that manifest
@@ -502,8 +502,8 @@ example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir
       ¬ checksOf run.route run.input bir output assembly r' unsupportedOnly := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec unpinned
   obtain ⟨cd', -, rfl⟩ := receiptFor_spec unsupported
-  exact ⟨fun ⟨_, h⟩ => ProjectMatches.refused unpinnedOnly_refused h.2.2.2.2.2.2.1,
-    fun ⟨_, h⟩ => ProjectMatches.refused unsupportedOnly_refused h.2.2.2.2.2.2.1⟩
+  exact ⟨fun ⟨_, h⟩ => ProjectMatches.refused unpinnedOnly_refused h.2.2.2.2.2.2.2.1,
+    fun ⟨_, h⟩ => ProjectMatches.refused unsupportedOnly_refused h.2.2.2.2.2.2.2.1⟩
 
 /-- **Absence only (LCB receipt).** The producer's receipt of every registered run's certificate
 produced in single-file mode, which passes there, is refused against the pin-only manifest, which
@@ -515,7 +515,7 @@ example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir
     ¬ checksOf run.route run.input bir output assembly r pinnedOnly := by
   have absent := (selected_identity projectMatches_standalone certified).1
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
-  exact fun ⟨_, h⟩ => absurd h.2.2.2.2.2.2.1
+  exact fun ⟨_, h⟩ => absurd h.2.2.2.2.2.2.2.1
     (pinnedOnly_project.ne fun same => pinnedOnly_ne_absent ((congrArg Prod.fst same).trans absent))
 
 /-! #### `[policy] max-stack-bytes` budget and the production image stack bound (LCB receipt)
@@ -559,9 +559,9 @@ example (run : LCBRun) (assembly : String)
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   obtain ⟨cd', -, rfl⟩ := receiptFor_spec recordedCustom
   exact ⟨fun ⟨_, h⟩ => projectMatches_standalone.ne
-      (stack_ne (by decide : Driver.productionImageStackBytes ≠ 4096)) h.2.2.2.2.2.2.1,
+      (stack_ne (by decide : Driver.productionImageStackBytes ≠ 4096)) h.2.2.2.2.2.2.2.1,
     fun ⟨_, h⟩ => customStackManifest_project.ne
-      (stack_ne (by decide : (4096 : Nat) ≠ Driver.productionImageStackBytes)) h.2.2.2.2.2.2.1⟩
+      (stack_ne (by decide : (4096 : Nat) ≠ Driver.productionImageStackBytes)) h.2.2.2.2.2.2.2.1⟩
 
 /-- **Recorded image stack bound only (LCB receipt).** The producer's receipt of every registered
 run's certificate produced against the custom-stack manifest, with only its recorded image stack
@@ -579,7 +579,7 @@ example (run : LCBRun) (assembly : String)
       (testNoteFormat answerImage) run.input customStackManifest r bir output
       (registeredBuild run.carriers.output assembly) answerImage := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
-  exact fun h => (by decide : (4096 : Nat) ≠ Driver.productionImageStackBytes) h.2.2.2.2.2.2.2.2
+  exact fun h => (by decide : (4096 : Nat) ≠ Driver.productionImageStackBytes) h.2.2.2.2.2.2.2.2.2
 
 /-- The zero-slot LCB profile of the receipt controls. -/
 private abbrev sampleNoSlot : Profile := { sampleProfile with maxBIRSlots := 0 }
@@ -607,7 +607,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
       answerInput none r bir output (registeredBuild c.output assembly) answerImage := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   intro h
-  obtain ⟨other, ranOther, _⟩ := h.2.2.2.2.2.1
+  obtain ⟨other, ranOther, _⟩ := h.2.2.2.2.2.2.1
   obtain ⟨_, _, source, staged, _⟩ := answerSampleNoSlot
   exact no_carriers_of_refusal source staged other ranOther
 

@@ -1,5 +1,5 @@
 import Concrete.Native.Runner
-import Concrete.Driver.Build
+import Concrete.Native.Receipt
 import Concrete.Native.Publication
 import Concrete.NativeImage.CertificateFile
 
@@ -10,9 +10,11 @@ import Concrete.NativeImage.CertificateFile
 (`Driver.selectBuild`): for each backend it builds the plan (`llvmPlan`, `lcbPlan`) for the stage
 directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
 run of the same plans in a private replay directory must write the same bytes at every output.
-The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`) and
-trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs, and,
-for each image, its detached certificate (`<backend>.cert`) or the note of why it has none
+The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`), trace
+(`<backend>.trace`), evidence receipt (`<backend>.receipt`) and pre-link certificate
+(`<backend>.certificate`, `Concrete.Native.Receipt`), and the runtime premise receipt, alongside
+the roots and job outputs, and, for each image, its detached certificate (`<backend>.cert`, another
+file than the pre-link certificate) or the note of why it has none
 (`<backend>.cert-refused`: the target is not aarch64-linux, or the reason the certificate's writer
 refuses; `certificateRecords`). The certificate's writer is given the build's published
 `sha256sum` inventory, which must name for the image the backend the image's code shows;
@@ -41,20 +43,66 @@ def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
   return llvm ++ lcb
 
 /-- The files one backend's plan publishes: its roots, its steps' outputs, its `sha256sum`
-inventory and its trace. -/
+inventory, its trace, its receipt and its certificate. -/
 def planNames (backend : String) (plan : Plan) : List String :=
   plan.roots.map (fun (path, _) => path.toString) ++
     (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
-    [s!"{backend}.link.sha256", s!"{backend}.trace"]
+    [s!"{backend}.link.sha256", s!"{backend}.trace", s!"{backend}.receipt", s!"{backend}.certificate"]
 
 /-- Outputs published for these plans, in addition to the shared premise receipt. -/
 def artifactNames (plans : List (String × Plan)) : Array String :=
   (plans.flatMap fun (backend, plan) => planNames backend plan).toArray.push "runtime-premises.txt"
 
+/-- The files a backend's build publishes, in plan order (`llvmPlan_names`,
+`lcbPlanSelected_names`). -/
+def backendNames : String → List String
+  | "llvm" => ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
+      "llvm.link.sha256", "llvm.trace", "llvm.receipt", "llvm.certificate"]
+  | "lcb" => ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o",
+      "lcb.exe", "lcb.link.sha256", "lcb.trace", "lcb.receipt", "lcb.certificate"]
+  | _ => []
+
+/-- The objects each backend's plan links, in link order (`llvmPlan_links`, `lcbPlanSelected_links`).
+`concrete verify` forms the link inputs of a publication from these. -/
+def llvmObjects : Array FilePath := #["component.o", "launcher.o"]
+def lcbObjects : Array FilePath := #["lcb_body.o", "lcb_rt.o"]
+
+theorem llvmPlan_links {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    plan.steps.getLast? = some ⟨.handoff .linker, .process (p.link cwd llvmObjects "llvm.exe")⟩ := by
+  rw [llvmPlan_ok planned]
+  rfl
+
+theorem lcbPlanSelected_links {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.steps.getLast? = some ⟨.handoff .linker, .process (p.link cwd lcbObjects "lcb.exe")⟩ := by
+  rw [lcbPlanSelected_eq] at planned
+  obtain ⟨_, _, rfl⟩ := lcbPlan_ok planned
+  rfl
+
+/-- **The LLVM plan pins the LLVM handoff roles, in order** (`Certificate.llvmRoles`), so the
+receipt `concrete build` records of it passes the production profile's role check. -/
+theorem llvmPlan_roles {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    plan.pins.map (·.role) = Certificate.llvmRoles := by
+  rw [llvmPlan_ok planned]
+  rfl
+
+/-- **The selected LCB plan pins the LCB handoff roles, in order** (`Certificate.lcbRoles`): it is
+the LCB plan (`lcbPlan_roles`). -/
+theorem lcbPlanSelected_roles {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.pins.map (·.role) = Certificate.lcbRoles := by
+  rw [lcbPlanSelected_eq] at planned
+  exact lcbPlan_roles planned
+
 private theorem llvmPlan_names {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
     {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
-    planNames "llvm" plan = ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
-      "llvm.link.sha256", "llvm.trace"] := by
+    planNames "llvm" plan = backendNames "llvm" := by
   unfold llvmPlan at planned
   cases same : sameTarget p profile with
   | error e => simp [same, bind, Except.bind] at planned
@@ -67,8 +115,7 @@ private theorem lcbPlanSelected_names {p : Policy} {cwd : FilePath} {profile : I
     {output : Interfaces.LCBInput profile}
     {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
     (planned : lcbPlanSelected p cwd output body = .ok plan) :
-    planNames "lcb" plan = ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o",
-      "lcb.exe", "lcb.link.sha256", "lcb.trace"] := by
+    planNames "lcb" plan = backendNames "lcb" := by
   unfold lcbPlanSelected at planned
   cases same : sameTarget p profile with
   | error e => simp [same, bind, Except.bind] at planned
@@ -203,6 +250,22 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   verifyRetained stage built
   return ⟨built, ran ▸ planned⟩
 
+/-- The replay environment of an executable without a verifier library (the installed package):
+`Receipt.environment` of its bytes as both the executable and the library. The development CLI
+records its library instead (`Native.Library.environment`). -/
+def executableEnvironment : ExceptT Refusal IO Evidence.Replay.Environment := do
+  let bytes ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
+  let some env := Receipt.environment bytes bytes
+    | throw (.toolFailure "the concrete executable is outside SHA-256's domain")
+  return env
+
+/-- Each accepted build's receipt and certificate files (`Receipt.files`). -/
+def receiptRecords (env : Evidence.Replay.Environment) (selection : Selection) (built : List AcceptedBuild) :
+    Except Refusal (List (FilePath × ByteArray)) :=
+  built.flatMapM fun build =>
+    (Receipt.files env selection build.backend build.plan build.trace).mapError fun reason =>
+      .toolFailure s!"{build.backend} receipt refused: {reason}"
+
 def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
     [(FilePath.mk s!"{build.backend}.link.sha256", build.inventory),
@@ -261,7 +324,8 @@ def certificateRecords (selection : Selection) (built : List AcceptedBuild) : Li
     (FilePath.mk (certificateName build.backend issued), bytes)
 
 /-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
-receipt, and each image's certificate file or note) and the records still to write. -/
+receipt, and each image's certificate file or note) and the records still to write, except the
+evidence receipts and pre-link certificates (`receiptRecords`), which `publicationIO` adds. -/
 def prepared (selection : Selection) (built : List AcceptedBuild) : Publication.Prepared :=
   let certificates := certificateRecords selection built
   ⟨(artifactNames (built.map AcceptedBuild.planned)).toList ++ certificates.map (·.1.toString),
@@ -322,7 +386,7 @@ theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePa
         rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨⟨k', y⟩, _ | ⟨q, rest⟩⟩⟩ <;>
           simp only [List.map_cons, List.map_nil] at planned <;> cases planned
         simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
-          List.append_nil, List.cons_append, List.nil_append, llvmPlan_names llvm, lcbPlanSelected_names lcb]
+          List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
         cases x <;> cases y <;> decide
 
 def occupiedPath (path : FilePath) : IO Bool := do
@@ -375,7 +439,7 @@ def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Ex
 
 /-- The concrete operations interpreted by `LeanRuntimePublication`, under the catalog's
 output-directory exclusivity premise. -/
-def publicationIO (p : Policy) (selection : Selection) :
+def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     Publication.Ops BaseIO Refusal where
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := publicationResult <| (toolIO "create the build stage" do
@@ -383,8 +447,9 @@ def publicationIO (p : Policy) (selection : Selection) :
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    -- Step 7d.4 adds receipt records here, using these accepted builds.
-    return prepared selection built.val
+    let receipts ← liftExcept (receiptRecords env selection built.val)
+    let publication := prepared selection built.val
+    return { publication with records := publication.records ++ receipts }
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
@@ -413,10 +478,11 @@ def buildIntoWith (ops : Publication.Ops BaseIO Refusal) (original : FilePath) :
     reportCleanup stage cleanup
     throw primary
 
-/-- Both CLIs select these operations and use the same publication transaction. -/
-def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
-    ExceptT Refusal IO Unit :=
-  buildIntoWith (publicationIO p selection) original
+/-- Both CLIs select these operations and use the same publication transaction; each names its
+replay environment (`executableEnvironment`, `Native.Library.environment`). -/
+def buildInto (p : Policy) (original : FilePath) (selection : Selection)
+    (env : Evidence.Replay.Environment) : ExceptT Refusal IO Unit :=
+  buildIntoWith (publicationIO p selection env) original
 
 open Publication in
 /-- The publication clause of the catalog's Lean runtime premise for one returning execution.
@@ -434,9 +500,9 @@ the policy-verified native producer, on inherited stream behavior, and on comple
 readDir enumeration (Contracts.enumerationComplete). -/
 def LeanRuntimePublication {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
-    (p : Policy) (selection : Selection) (original destination : FilePath)
-    (occupied invalid : Refusal) (before resolved : World) : Prop :=
-  let ops := (publicationIO p selection).interpret execute
+    (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
+    (original destination : FilePath) (occupied invalid : Refusal) (before resolved : World) : Prop :=
+  let ops := (publicationIO p selection env).interpret execute
   (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
   (executionWindow ops changed time created occupied invalid destination before resolved).Exclusive destination →
   view resolved destination = view before destination ∧
@@ -446,19 +512,19 @@ open Publication in
 theorem publicationIO_contract {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
     {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
     {created : World → Acquisition}
-    {p : Policy} {selection : Selection} {original destination : FilePath}
-    (occupied invalid : Refusal) (before resolved : World)
-    (runtime : LeanRuntimePublication execute view changed time created p selection
+    {p : Policy} {selection : Selection} {env : Evidence.Replay.Environment}
+    {original destination : FilePath} (occupied invalid : Refusal) (before resolved : World)
+    (runtime : LeanRuntimePublication execute view changed time created p selection env
       original destination occupied invalid before resolved)
     (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
-    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+    (exclusive : (executionWindow ((publicationIO p selection env).interpret execute)
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
-      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+      (transaction ((publicationIO p selection env).interpret execute) occupied invalid destination).run resolved
     TransactionPost destination (view before) result (view after) := by
   have ⟨same, _, inScope, contracts⟩ := runtime resolution exclusive
   have post := transaction_contract contracts occupied invalid resolved inScope
-  generalize (transaction ((publicationIO p selection).interpret execute)
+  generalize (transaction ((publicationIO p selection env).interpret execute)
     occupied invalid destination).run resolved = execution at post ⊢
   obtain ⟨result, after⟩ := execution
   exact TransactionPost.withBefore same post

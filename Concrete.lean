@@ -20,6 +20,9 @@ import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
 import Concrete.Native.VerifyImage
+import Concrete.Native.Receipt
+import Concrete.Native.Verify
+import Concrete.Native.VerifyCommand
 import Concrete.Native.DevCli
 import Concrete.Native.PublicationControl
 import Concrete.Lex

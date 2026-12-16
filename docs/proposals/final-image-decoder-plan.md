@@ -1017,8 +1017,10 @@ accepted builds with the equation tying them to the selection's plans (`Native.P
 (`Native.verifyImage`, in both the development CLI and the packaged one, `nix/PackageCli.lean`),
 where `INVENTORY` is the build's `<backend>.link.sha256`, loads the source as `concrete build`
 does and runs `verify`; it takes no backend and no route.
-It is compiled code, so its verdict rests on `P_lean_compiler`; it is named apart from the planned
-kernel-replay `concrete verify` of the 2026-12-09 bar, item 4.
+It is compiled code, so its verdict rests on `P_lean_compiler`. It is another command than
+`concrete verify OUTPUT-DIRECTORY SOURCE.con` (the 2026-12-09 bar, item 4), which has the kernel
+replay a publication's receipts and reproduces its other files in compiled code, `<backend>.cert`
+or `<backend>.cert-refused` among them (`Native.Reproduce.checkImageCertificate`).
 
 **Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, the real writer and
 verifier on the committed images): the four images' texts written by `issue` and accepted, each

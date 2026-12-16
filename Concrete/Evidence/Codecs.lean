@@ -42,10 +42,11 @@ import Concrete.Driver.Registry
 
 ## Kernel replay: the checked terms and what they establish
 
-`concrete verify` (not yet written: the CLI producer and verifier wait for the reseal) will read
-local files only and ask the Lean kernel to evaluate one closed Boolean term in the environment of
-the pinned library: `Replay.check registry inputs = true` for an LCB receipt, `Replay.checkLLVM`
-for an LLVM receipt, `Replay.checkRefusal` for a refusal certificate. Owner decision 2026-12-09
+`concrete verify` (`Concrete.Native.VerifyCommand`) reads local files only and asks the Lean
+kernel to evaluate one closed Boolean term in the environment of the pinned library: for an LCB
+receipt `Native.Verify.lcb`, whose replay is `Replay.check registry inputs = true`, and for an LLVM
+receipt `Native.Verify.llvm`, whose replay is `Replay.checkLLVM`. `Replay.checkRefusal` checks a
+refusal certificate; the CLI does not publish one. Owner decision 2026-12-09
 (round-5 brief of this step): the kernel re-derives the registered output from the source and
 compares digests, so what replay concludes of a re-derived output does not rest on
 `P_lean_compiler`. Three things happen outside the term, and each enters it as a field of its
@@ -94,11 +95,14 @@ Inside `Replay.check`, in order:
 5. **Checks** (`Replay.Checks`): the envelope (`EnvelopeChecks`: the record format, the
    verifier's executable digest, the certificate digest of the certificate's canonical encoding,
    and the environment's replay commands and execution-trust list); `Attested` (a driver-attested
-   image and an empty certificate graph: the format records no per-build witness, so an
-   image-validation binding or a certificate evidence node is refused rather than accepted
-   unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
+   image and no certificate evidence node other than the Slice 1 SSA-pass node: the format
+   records no other per-build witness, so an image-validation binding or another certificate
+   evidence node is refused rather than accepted unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
    identity (`IdentityChecks`: the entry file's digest and path, and the environment's compiler
    and specification digests); the project (`ProjectMatches` against the manifest bytes); the
+   production profile with its tool pins (`Certificate.ProductionProfile` at the LCB plan's roles,
+   `Certificate.lcbRoles`: the production BIR slot and image stack bounds, the profile's invocations
+   exactly the pins', in order, and their roles exactly the plan's handoff roles, in order); the
    recorded target, which must be the verifier's; the lowering path of that target; the BIR digest
    of the run's carrier; the LCB inputs
    (`LCBInputsAt`: the pinned revision and compiler identity, the digests of the run's function,
@@ -106,9 +110,14 @@ Inside `Replay.check`, in order:
    adapter and the profile, the digests of the published `lcb_body.s` and `lcb_rt.s`, and the
    native object digests); the native link-input digests in link order; and the recorded note
    digest, if any, against the digest of the expected executable note (`NoteDigestChecks`).
+6. **Admission** (`Replay.Admits`): the SSA-pass nodes of the certificate's graph and of the
+   receipt's are admitted against the selected run's fields (`Certificate.ssaFieldsOf`: at a Slice 1
+   run whose SSA endpoints are the registered passes', `Certificate.registeredEndpoints`; none at
+   every other run), by the same rule (`Certificate.SSAPassAdmitted`).
 
 `Replay.checkLLVM` is the same without step 4, at the LLVM profile, with `LLVMChecks` (the two
-modules the run renders, `LLVMInput.bytesAt`, by digest). `Replay.checkRefusal` decodes
+modules the run renders, `LLVMInput.bytesAt`, by digest, and `ProductionProfile` at the LLVM plan's
+roles, `Certificate.llvmRoles`). `Replay.checkRefusal` decodes
 `Records.refusalFile`, replays the refusal at its recorded stage and profile
 (`Replay.replayRefusal`, through `Driver.KernelEval.phasesSparse`), and checks `RefusalChecks`:
 the record format, the identity, an evidence graph that is exactly the one kernel-checked node of
@@ -119,7 +128,8 @@ project's effective SSA work limit (`Replay.StageSelected`).
 **What passing establishes, exactly.**
 
 * `Replay.sound`: the decoded receipt `r`, its selection `sel` at the verifier's key, `Attested r`,
-  the recorded target equal to the verifier's, a BIR carrier and output of the selected run with
+  `ProductionProfile lcbRoles` of the recorded profile and pins, the recorded target equal to the
+  verifier's, a BIR carrier and output of the selected run with
   `KernelBody` at the verifier's target, and, at every replay context with `IdentityOf`, every
   native build the verifier read (`ReadsBuild`), and every native tools and note format under
   which the certificate passes `PreLinkToolsMatch` and `NotePlaced`, `RegistryReceiptChecks` at
@@ -128,10 +138,12 @@ project's effective SSA work limit (`Replay.StageSelected`).
   and compiler identity are not hypotheses: `PreLinkToolsMatch` gives them through
   `Premises.RegistryLCBHandoffs`. The note's digest is not a hypothesis either: `NoteMatches` is
   `NoteDigest`, which the term checks, and `NotePlaced`, where the note sits in the executable.
-* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, the verifier's target,
-  `NoteDigest`, and a BIR carrier and output such that at every context with `IdentityOf` and
-  every native build with `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, and
-  `RegistryLLVMPreLinkChecks` whenever the certificate's tool pins pass `ToolPinsMatch`.
+* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, `ProductionProfile
+  llvmRoles` of the recorded profile and pins, the verifier's target, `NoteDigest`, and a BIR
+  carrier and output such that at every context with `IdentityOf` and every native build with
+  `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, the admission of SSA-pass nodes in both
+  graphs at the selected run (`ReceiptSSAPassAdmission`), and `RegistryLLVMPreLinkChecks` whenever
+  the certificate's tool pins pass `ToolPinsMatch`.
 * `Replay.soundRefusal`: the decoded certificate, `RegistryRefusalAt` at its recorded stage and
   refusal, that refusal as the result of `Driver.build` at the verifier's backend and target and
   the project's effective SSA work limit, its graph is `refusalGraph d` for its refusal evidence
@@ -160,18 +172,17 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
 
 **Fields replay accepts without a check of its own.**
 
-* `PreLinkCertificate.tools` and `Profile.tools`: the tool pins and invocations, checked only by
-  `PreLinkToolsMatch` / `ToolPinsMatch`, hypotheses of the soundness theorems (premises of the
-  native handoff).
+* The tool pins' binary digests (`PinnedInvocation.binary`): that each names the bytes the context
+  resolves its invocation to is `ToolPinsMatch` (through `PreLinkToolsMatch` on LCB), a hypothesis
+  of the soundness theorems (a premise of the native handoff). Everything else about the pins and
+  invocations is checked (`ProductionProfile`: the invocations are the pins', their roles the plan's
+  handoff roles in order, so no two pins name one invocation, `ProductionProfile.pins_unique`, and
+  each handoff role is listed once, `ProductionProfile.lcb_invocations` for the roles
+  `Premises.RegistryLCBHandoffs` reads and `ProductionProfile.llvm_invocations` on LLVM).
 * The executable note's placement: where the note sits in the executable (`NotePlaced`, a
   hypothesis of `Replay.sound`, observed only by the native tools). The recorded note digest
   (`Receipt.note`) is checked against the expected note (`NoteDigestChecks`); the producer records
   no note.
-* A receipt's `Profile.maxBIRSlots` and `Profile.maxImageStackBytes`: the run is at the recorded
-  values, and no policy bounds them; the image theorem's stack bound reads `maxImageStackBytes`
-  under its own premises. (A refusal's `.target` stage records a whole profile, which
-  `Replay.StageSelected` requires to be the production profile of the verifier's backend and
-  target at the project's SSA work limit, both bounds included.)
 * The loaded project's files other than the entry file (above).
 
 Every other field is checked: the profile's target against the verifier's and by the lowering path,
@@ -185,8 +196,9 @@ what a build chooses and records, the claim, the native profile and the resolved
 the checks compare as recorded (`Produce`, header). `Produce.lcbReceipt_check`,
 `Produce.llvmReceipt_check` and `Produce.refusal_check` prove that every record they return passes
 its checked term on its own file encoding, for every input, and `Produce.lcbReceipt_registry`
-gives the conclusion of `Replay.sound` for a produced receipt directly. The CLI does not call them
-yet.
+gives the conclusion of `Replay.sound` for a produced receipt directly. `concrete build` calls
+`Produce.lcbPublish` and `Produce.llvmReceipt` through `Native.Receipt` (`Receipt.files`);
+`Produce.refusal` is not called by the CLI.
 
 **Cost** (measured on the answer program, `LEAN_NUM_THREADS=4`, whole `lean` runs, library import
 included). Round 6: the LCB producer and `Replay.check` on its receipt, evaluated by the kernel
@@ -253,7 +265,7 @@ receipts that the guard-free term (`Replay.checkWith Records.receiptFile.read`) 
 bound, which replay accepts, and one past it, which replay refuses (for bytes, the receipt whose file
 is the magic and 1 MiB, and one a byte longer). A term that bypassed the guard would accept both, so
 the controls fail. The byte bound is also stated for all three terms: each refuses every file
-longer than the magic and 1 MiB. No receipt nests more than 21 nodes and no refusal certificate more
+longer than the magic and 1 MiB. No receipt nests more than 22 nodes and no refusal certificate more
 than 38 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
 record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`) and no control
 can show it refusing a well-formed record. The depth controls are on the files of 64 and 65 nested

@@ -10,14 +10,18 @@ import PackageVersion
 `nix/PackageMain.lean` (the installed `concrete`) passes `Native.buildInto`, and the package's
 publication qualification entry point (`nix/PackagePublicationControl.lean`, never installed as
 `concrete`) passes `Native.buildIntoControlled`. Both select, build and verify by the same code.
+The publication step records receipts against the installed executable's replay environment
+(`Native.executableEnvironment`).
 -/
 
 open Concrete System NativePolicy
 
 namespace Concrete.PackageCli
 
-/-- The publication step: publish a selection built with a verified policy into a directory. -/
-abbrev Publish := Policy → FilePath → Driver.Selection → ExceptT Refusal IO Unit
+/-- The publication step: publish a selection built with a verified policy into a directory,
+recording its receipts against a replay environment. -/
+abbrev Publish :=
+  Policy → FilePath → Driver.Selection → Evidence.Replay.Environment → ExceptT Refusal IO Unit
 
 private def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
@@ -42,7 +46,7 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
     (fun input => read.set (some input.stageSource))
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
-  publish policy dir selection
+  publish policy dir selection (← Native.executableEnvironment)
 
 /-- Refuse a loader override in the environment, before any command runs. -/
 private def checkLoader : ExceptT Refusal IO Unit :=
