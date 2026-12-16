@@ -46,10 +46,14 @@ evidence `EdgeEvidence.ssaPass` and the fact judgment `.ssaPassCorrespondence`, 
 "Obligations for 7d.4", `docs/compiler/STAGE_INTERFACES.md`), the other records the external
 premises `stackProvision` and `processFidelity` (R-0754 milestone 2) among an image's open
 premises, which shifts the tags of the premises after `imageStack` and of those after `isa`. The
-merged library writes both changes and is format `7`, so a record of either format `6` (and of
-format `5`) is refused by its number. No earlier schema used `7` (the CLI's registration records
-`0`, `Driver.cliClaims`). -/
-def format : Nat := 7
+merged library wrote both changes and was format `7`, so a record of either format `6` (and of
+format `5`) is refused by its number. Format `8` records a malformed bare manifest value as its own
+error (`Manifest.Error.badValue`, before `depth`; R-0759), which format `7` recorded as `malformed`.
+That shifts the tags of `depth` and `redefined`: format `7`'s encoding of a depth error is format
+`8`'s of a malformed bare value, so only the number tells the two apart, and a record of format `7`
+is refused by it (`ConcreteChecks.Evidence.ReplayRefusal`). No earlier schema used `8` (the CLI's
+registration records `0`, `Driver.cliClaims`). -/
+def format : Nat := 8
 
 /-! ## Components -/
 
