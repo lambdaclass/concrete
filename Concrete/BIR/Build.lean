@@ -386,6 +386,32 @@ private theorem build_restoreSSA_eq {Ty : Type} {lang : LoweringLanguage Ty} {pr
       simp only [restoreSSA] at functions ⊢
       rw [functions]
 
+/-- Every function and block of the built program is one of the source's, with the same
+parameters and body. The ending is the source's, up to the trap slot. -/
+theorem build_blocks {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
+    ∀ entry ∈ bir.functions, ∃ graph, (entry.1, entry.2.1, graph) ∈ ssa.functions ∧
+      ∀ block ∈ entry.2.2.blocks.toList, ∃ source ∈ graph.blocks.toList,
+        source.params = block.params ∧ source.body = block.body ∧
+        match block.ending with
+        | .jump edge => source.ending = .jump edge
+        | .branch test yes no => source.ending = .branch test yes no
+        | .ret value => source.ending = .ret value
+        | .trap _ => True := by
+  intro entry member
+  refine ⟨restoreGraph bir.sites entry.2.2,
+    (build_restores ok).1 ▸ List.mem_map_of_mem (f := restoreEntry bir.sites) member,
+    fun block inBlocks => ⟨restoreBlock bir.sites block, ?_, rfl, rfl, ?_⟩⟩
+  · simp only [restoreGraph, Array.toList_map]
+    exact List.mem_map_of_mem inBlocks
+  · simp only [restoreBlock]
+    cases block.ending <;> first | rfl | trivial
+
+theorem build_signatures {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
+    bir.signatures = ssa.signatures :=
+  congrArg SSA.signatures (build_restoreSSA_eq ok)
+
 theorem build_trapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
     bir.TrapSlotsWF := by

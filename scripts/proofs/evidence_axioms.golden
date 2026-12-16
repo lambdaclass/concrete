@@ -16,7 +16,6 @@ ByteArray.get.eq_1
 Char.isAlpha.eq_1	
 Char.isAlphanum.eq_1	
 Char.isLower.eq_1	
-Char.isWhitespace.eq_1	
 Char.le.eq_1	
 Char.val.eq_1	
 ConcreteSpec.Core.BackendPolicyRegistry.addWithOverflowAccepted	propext

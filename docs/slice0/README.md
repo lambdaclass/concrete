@@ -365,10 +365,46 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
   `ExpectedTypeLiteral@1`, `ReachableBody@1` and `Returns@1`;
 * the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
 
-The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
-`DecimalLiteral@1`, as the span of the first out-of-slice event
-(`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
-are not covered. Neither are the source limits: before the driver entry, `concrete build` lexes
+`Driver.NoOverRefusal.accepted_or_stopped` states what the run does with a slice-0 source no rule
+forbids, on either route and at every profile. It is accepted; or it stops at a named budget (the
+digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit); or one of two
+validators whose completeness is not proved refuses it (`Driver.NoOverRefusal.Unexcluded`): the
+metered SSA renaming check, other than for its work budget, or the LCB job validator's admission of
+the function body, other than for a job limit. Each budget stop states the measurement of the run's own program (its SSA check's
+work, its SSA's frame slots, its BIR's trap sites, a size of its LCB body job) and that it is
+above the limit (`Driver.NoOverRefusal.BudgetStop`). What is
+unproved is that the two validators refuse a valid program only for a resource limit (ISS-0193). Such a
+refusal would be reported as internal (exit 4) or, where LCB's admission names an unsupported
+feature, as a backend-profile refusal (exit 2). By
+`Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as
+internal (exit 4) is a refusal by one of those two validators.
+
+`refusal_sound` also fixes the primary span: the refused source breaks the reported rule at
+exactly that span (`Driver.Refusals.ForbidsAt`), and at no other (`forbidsAt_unique`):
+
+| Rule | Primary span |
+|---|---|
+| `Lexed@2` | the byte at the first source failure, or a byte-order mark's three; otherwise where reading the first text that is no whitespace, comment or token stops; whether it should start at that text's first byte awaits a ruling (F3) |
+| `Parsed@1` | the first unexpected token: the tokens before it have a continuation with a derivation, and those through it have none; or the zero-width end of the file |
+| `AdmittedProduction@3`, `DecimalLiteral@1` | the first out-of-slice event |
+| `LocalBound@1`, `ExpectedTypeLiteral@1` | the operand |
+| `NamedBinding@1`, `FreshLocal@1`, `UnreservedLocal@2` | the binder's name |
+| `EntryName@1`, `ReachableBody@1`, `Returns@1` | the function name; the statement after `return`; the closing brace |
+| `LiteralTyped@1`, `AdditionFits@1` | the first literal operand that does not fit; the addition |
+| `LocalsUsed@1` | the `return`; whether it should be the unused binder awaits a ruling (F1) |
+
+F1 and F3 are the findings of `ConcreteChecks/IndependentSpec/Compare.lean`;
+`Driver.Refusals.ForbidsAt.ruled` states what each ruling must admit for the reported span to be
+the decided one. No decision was found that fixes the span of `EntryName@1`, `FreshLocal@1`,
+`ExpectedTypeLiteral@1` or `LiteralTyped@1`: for these the table records what is reported.
+
+Manifest refusals precede the driver entry. `Driver.ManifestRefusals.decodeManifest_refused` states
+that the manifest breaks the cited rule at the cited span; for malformed or too deeply nested text
+that span is where the specification's own recognizer stops, except that a malformed bare value is
+cited whole (`Manifest.WholeBareValue`). The spans no decision fixes are
+listed in that module's header.
+
+The theorems do not cover the source limits: before the driver entry, `concrete build` lexes
 the source and refuses one with more than 8,192 tokens (`Driver.tokenLimit`) or whose `(` and `{`
 nest deeper than 256 (`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1`
 (`RESOURCE`, exit 2). It cites the first token past either limit, for example

@@ -449,6 +449,40 @@ def prepareGraph (mir : MIR lang profile) :
     storage := promoted.storage
     layouts}
 
+/-- When every declared local is virtual, preparation succeeds with no layouts. -/
+theorem prepareGraph_of_virtual {mir : MIR lang profile}
+    (virtual : ∀ f ∈ (mir.logicalView (language := language)).functions, ∀ l ∈ f.2.1,
+      storageClass (language := language) mir f.1 l.1 l.2 = .virtual) :
+    prepareGraph (language := language) mir = .ok
+      ⟨(mir.promotionView (language := language)).functions,
+        (mir.promotionView (language := language)).storage,
+        List.map (fun f => (f.1, ([] : AList PlaceId ConcreteSpec.StageInterface.Layout)))
+          (mir.logicalView (language := language)).functions⟩ := by
+  have empty (fn : FnId) (locals : LocalTypes language.operands.Ty)
+      (all : ∀ l ∈ locals, storageClass (language := language) mir fn l.1 l.2 = .virtual) :
+      rootLayouts (language := language) mir fn locals = .ok [] := by
+    unfold rootLayouts
+    induction locals with
+    | nil => rfl
+    | cons l rest ih =>
+      rw [List.filterMapM_cons]
+      simp only [all l (.head _), bind, Except.bind, pure, Except.pure]
+      exact ih fun m h => all m (.tail _ h)
+  have layouts : ∀ fs : List (FnId × LocalTypes language.operands.Ty × MemoryGraph lang),
+      (∀ f ∈ fs, ∀ l ∈ f.2.1, storageClass (language := language) mir f.1 l.1 l.2 = .virtual) →
+      fs.mapM (fun (fn, locals, _) => do
+        return (fn, ← rootLayouts (language := language) mir fn locals)) =
+        Except.ok (fs.map fun f => (f.1, ([] : AList PlaceId ConcreteSpec.StageInterface.Layout))) := by
+    intro fs all
+    induction fs with
+    | nil => rfl
+    | cons f rest ih =>
+      rw [List.mapM_cons, ih fun g h => all g (.tail _ h)]
+      simp only [empty f.1 f.2.1 (all f (.head _)), bind, Except.bind, pure, Except.pure,
+        List.map_cons]
+  unfold prepareGraph
+  exact congrArg (· >>= fun tables => Except.ok (PreparedGraphs.mk _ _ tables)) (layouts _ virtual)
+
 /-- MIR handoff and the executable lowering use the same classification, including the
 storage tag on each individual place in every function. -/
 theorem prepareGraph_promotionView {mir : MIR lang profile} {graphs : PreparedGraphs lang profile}

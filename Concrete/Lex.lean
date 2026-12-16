@@ -596,6 +596,118 @@ theorem checkSource_error_first {bs : List UInt8} {e : DecodeError}
   simp only [Nat.zero_add] at hk
   exact hk ▸ hf
 
+/-- A byte-order mark (U+FEFF, the bytes `EF BB BF`) stands at byte `offset`, after whole scalars. -/
+def MarkAt (bytes : List UInt8) (offset : Nat) : Prop :=
+  (∃ cs, Utf8.Decodes (bytes.take offset) cs) ∧ (bytes.drop offset).take 3 = [0xEF, 0xBB, 0xBF]
+
+private theorem mark_encodes : Utf8.Encodes 0xFEFF [0xEF, 0xBB, 0xBF] := by
+  refine ⟨?_, by decide⟩
+  rw [Utf8.three_iff]
+  decide
+
+private theorem encodes_mark {chunk : List UInt8} (enc : Utf8.Encodes 0xFEFF chunk) :
+    chunk = [0xEF, 0xBB, 0xBF] := by
+  match chunk, enc with
+  | [a], ⟨one, value⟩ =>
+    rw [Utf8.one_iff] at one
+    omega
+  | [a, b], ⟨two, value⟩ =>
+    rw [Utf8.two_iff] at two
+    omega
+  | [a, b, c], ⟨three, value⟩ =>
+    rw [Utf8.three_iff] at three
+    have ha : a = 0xEF := UInt8.toNat_inj.mp (show a.toNat = 239 by omega)
+    have hb : b = 0xBB := UInt8.toNat_inj.mp (show b.toNat = 187 by omega)
+    have hc : c = 0xBF := UInt8.toNat_inj.mp (show c.toNat = 191 by omega)
+    rw [ha, hb, hc]
+  | [a, b, c, d], ⟨four, value⟩ =>
+    rw [Utf8.four_iff] at four
+    omega
+
+private theorem markAt_zero {input : List UInt8} (mark : MarkAt input 0) :
+    ∃ rest, input = [0xEF, 0xBB, 0xBF] ++ rest :=
+  ⟨input.drop 3, by rw [← mark.2, List.drop_zero, List.take_append_drop]⟩
+
+private theorem markAt_cons {c : Nat} {chunk rest : List UInt8} {k : Nat} (enc : Utf8.Encodes c chunk) :
+    MarkAt (chunk ++ rest) (chunk.length + k) ↔ MarkAt rest k := by
+  unfold MarkAt
+  rw [List.take_length_add_append, List.drop_length_add_append]
+  refine and_congr_left fun _ => ⟨fun ⟨_, decodes⟩ => ?_, fun ⟨_, decodes⟩ => ⟨_, .cons enc decodes⟩⟩
+  obtain ⟨_, -, tail⟩ := decodes_head_inv enc decodes
+  exact ⟨_, tail⟩
+
+private theorem scalarFailure_not_mark {input : List UInt8} {k : Nat} (failed : ScalarFailure input k) :
+    ¬ MarkAt input k := by
+  rintro ⟨⟨cs, decodes⟩, mark⟩
+  generalize taken : input.take k = before at decodes
+  cases decodes with
+  | nil =>
+    rcases List.take_eq_nil_iff.mp taken with zero | empty
+    · subst zero
+      obtain ⟨rest, same⟩ := markAt_zero ⟨⟨[], .nil⟩, mark⟩
+      exact scalarFailure_no_head mark_encodes (same ▸ failed)
+    · subst empty
+      simp at mark
+  | cons enc _ => exact scalarPrefix_unfinished_no_head (failed.1 k (Nat.le_refl _)) failed.2.1 enc taken
+
+private theorem decodeStep_error_reason {off : Nat} {input : List UInt8} {e : DecodeError}
+    (h : decodeStep off input = .error e) : e.reason ≠ .bom := by
+  unfold decodeStep at h
+  repeat' split at h
+  all_goals cases h
+  all_goals simp only [leadReason, secondReason, ne_eq]
+  all_goals repeat' split
+  all_goals simp
+
+/-- The source check reports the reason `bom` exactly when a byte-order mark stands where it
+stops. -/
+private theorem sourceLoop_error_mark (off : Nat) (input : List UInt8) (acc : List Nat)
+    {e : DecodeError} (h : decodeLoop true off input acc = .error e) :
+    ∃ k, e.offset = off + k ∧ (e.reason = .bom ↔ MarkAt input k) := by
+  rw [decodeLoop_eq_spec] at h
+  induction off, input, acc using decodeLoopSpec.induct true with
+  | case1 off acc => rw [decodeLoopSpec.eq_def] at h; cases h
+  | case2 off acc a bs e' he =>
+    rw [decodeLoopSpec.eq_def] at h
+    simp only [he] at h
+    cases h
+    obtain ⟨k, failed, same⟩ := decodeStep_error_first he
+    exact ⟨k, same, fun bom => (decodeStep_error_reason he bom).elim,
+      fun mark => (scalarFailure_not_mark failed mark).elim⟩
+  | case3 off acc a bs s hs hn =>
+    rw [decodeLoopSpec.eq_def] at h
+    simp only [hs, hn, ↓reduceIte] at h
+    cases h
+    have zero : s.value = 0 := by simpa using hn
+    refine ⟨0, by simp, nofun, fun mark => ?_⟩
+    obtain ⟨rest, same⟩ := markAt_zero mark
+    have value := (encodes_step_unique s.encodes mark_encodes (s.split.symm.trans same)).1
+    rw [zero] at value
+    cases value
+  | case4 off acc a bs s hs hn hb =>
+    rw [decodeLoopSpec.eq_def] at h
+    simp only [hs, hn, hb, Bool.false_eq_true, ↓reduceIte] at h
+    cases h
+    have bom : s.value = 0xFEFF := by simpa using hb
+    refine ⟨0, by simp, fun _ => ⟨⟨[], .nil⟩, ?_⟩, fun _ => rfl⟩
+    have chunk := encodes_mark (bom ▸ s.encodes)
+    refine (congrArg (fun bytes => (bytes.drop 0).take 3) s.split).trans ?_
+    rw [chunk]
+    rfl
+  | case5 off acc a bs s hs hn hb ih =>
+    rw [decodeLoopSpec.eq_def] at h
+    simp only [hs, hn, hb, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨k, same, mark⟩ := ih h
+    refine ⟨s.chunk.length + k, by omega, mark.trans ?_⟩
+    rw [← markAt_cons (rest := s.rest) s.encodes]
+    exact iff_of_eq (congrArg (MarkAt · (s.chunk.length + k)) s.split.symm)
+
+theorem checkSource_error_mark {bs : List UInt8} {e : DecodeError} (h : checkSource bs = .error e) :
+    e.reason = .bom ↔ MarkAt bs e.offset := by
+  obtain ⟨k, same, mark⟩ := sourceLoop_error_mark 0 bs [] h
+  simp only [Nat.zero_add] at same
+  exact same ▸ mark
+
 /-- A refused source has no permitted declarative decoding. -/
 theorem checkSource_error_not_sourceOk {bs : List UInt8} {e : DecodeError}
     (h : checkSource bs = .error e) : ¬ SourceOk bs := by
@@ -2276,6 +2388,20 @@ theorem decoded_width {bytes : List UInt8} {cs : List Nat}
   | nil => simp
   | cons enc _ ih => simp [ih, advance_width enc, Nat.add_assoc]
 
+/-- A digit run longer than two digits keeps its leading-zero verdict on its first two digits. -/
+private theorem digitsAccepted_take_two {radix : Radix} {a b : Nat} {rest : List Nat}
+    (h : DigitsAccepted radix (a :: b :: rest)) : DigitsAccepted radix [a, b] := by
+  by_cases ha : a = 48
+  · subst ha
+    exact h
+  · simp [DigitsAccepted]
+
+theorem digitRun_split {radix : Radix} {input digits rest : List Nat}
+    (h : DigitRun radix input digits rest) : input = digits ++ rest := by
+  induction h with
+  | stop => rfl
+  | cons _ _ ih => simp [ih]
+
 private theorem identBody_split {input body rest : List Nat} (h : IdentBody input body rest) :
     input = body ++ rest := by
   induction h with
@@ -2289,13 +2415,7 @@ private theorem token_split {input spelling rest : List Nat} {value : TokenValue
     cases h with
     | intro _ hb => exact ⟨congrArg (_ :: ·) (identBody_split hb), by simp⟩
   | integer hrun hacc hbody _ =>
-    have hr : ∀ {radix input digits tail}, DigitRun radix input digits tail →
-        input = digits ++ tail := by
-      intro radix input digits tail h
-      induction h with
-      | stop => rfl
-      | cons _ _ ih => simp [ih]
-    refine ⟨by rw [hr hrun, identBody_split hbody]; simp [List.append_assoc], ?_⟩
+    refine ⟨by rw [digitRun_split hrun, identBody_split hbody]; simp [List.append_assoc], ?_⟩
     rename_i radix digitInput digits suffixInput suffix rest ty
     cases digits <;> simp_all [DigitsAccepted]
   | string hb he =>
@@ -2941,73 +3061,550 @@ def scannerFailure : Refusal → Prop
   | .source (.lexical ..) => True
   | _ => False
 
-private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
-    {input : List Nat} {pos : Position} {e : Refusal}
-    (h : nextToken fileId input pos = .error e) : scannerFailure e := by
+/-! ### Where reading a refused unit stops
+
+`UnitStop` fixes the span of every lexical refusal other than encoding errors and the digit limit:
+the scalars `inner` of the refused unit that are read first, then the scalars `cited` the refusal
+points at. It is stated over the lexical relation's own judgments, one case per kind of unit.
+Each unit has one stop (`UnitStop.unique`). -/
+
+/-- Reading the string body `body` stops after `offset` scalars: at its end, at a raw scalar
+strings forbid, or at a scalar that names no escape. -/
+inductive StringStop : List Nat → Nat → Prop
+  | unterminated : StringStop [] 0
+  | escapeEnd : StringStop [92] 1
+  | forbidden {c : Nat} {rest : List Nat} : c ≠ 34 → c ≠ 92 → ForbiddenRaw c → StringStop (c :: rest) 0
+  | escape {escaped : Nat} {rest : List Nat} : (∀ decoded, ¬ StringEscape escaped decoded) →
+      StringStop (92 :: escaped :: rest) 1
+  | raw {c offset : Nat} {rest : List Nat} : StringRaw c → StringStop rest offset →
+      StringStop (c :: rest) (1 + offset)
+  | escaped {escaped decoded offset : Nat} {rest : List Nat} : StringEscape escaped decoded →
+      StringStop rest offset → StringStop (92 :: escaped :: rest) (2 + offset)
+
+/-- `unit` is the radix prefix of `radix` followed by `input`; a decimal reading is not available
+when the text starts with another radix's prefix. -/
+def SelectsRadix (unit : List Nat) (radix : Radix) (input : List Nat) : Prop :=
+  unit = radix.basePrefix ++ input ∧
+    (radix = .decimal → ∀ other : Radix, other ≠ .decimal → ¬ other.basePrefix <+: unit)
+
+/-- Reading the refused text `unit` gets through `inner` and stops at `cited`. A missing part at
+the end of the file is cited as no scalars. -/
+inductive UnitStop : List Nat → List Nat → List Nat → Prop
+  /-- A scalar no comment admits raw. -/
+  | comment {raw rest : List Nat} {c : Nat} : (∀ d ∈ raw, d ≠ 10 ∧ d ≠ 13 ∧ CommentRaw d) →
+      c ≠ 10 → c ≠ 13 → ¬ CommentRaw c → UnitStop (47 :: 47 :: raw ++ c :: rest) (47 :: 47 :: raw) [c]
+  /-- A radix prefix with no digit of that radix after it: what stands in the digit's place. -/
+  | missingDigits {unit input : List Nat} {radix : Radix} : SelectsRadix unit radix input →
+      radix ≠ .decimal → (∀ c cs, input = c :: cs → ¬ BaseDigit radix c) →
+      UnitStop unit radix.basePrefix (input.take 1)
+  /-- A decimal run of two or more digits starting with zero: its second digit. -/
+  | leadingZero {c : Nat} {rest : List Nat} : BaseDigit .decimal c → UnitStop (48 :: c :: rest) [48] [c]
+  /-- Digits followed by a word that is no integer suffix: that whole word. -/
+  | suffix {unit input digits suffixInput suffix rest : List Nat} {radix : Radix} :
+      SelectsRadix unit radix input → DigitRun radix input digits suffixInput →
+      DigitsAccepted radix digits → IdentBody suffixInput suffix rest →
+      (∀ ty, ¬ SuffixAccepted suffix ty) → UnitStop unit (radix.basePrefix ++ digits) suffix
+  /-- A string whose body stops (`StringStop`): the scalar there. -/
+  | string {body : List Nat} {offset : Nat} : StringStop body offset →
+      UnitStop (34 :: body) (34 :: body.take offset) ((body.drop offset).take 1)
+  /-- A quote at the end of the file. -/
+  | quoteEnd : UnitStop [39] [39] []
+  /-- A quote and a backslash at the end of the file. -/
+  | byteEscapeEnd : UnitStop [39, 92] [39, 92] []
+  /-- A byte escape that is not decided: the scalar naming it. -/
+  | byteEscape {escaped : Nat} {rest : List Nat} : (∀ decoded, ¬ ByteEscape escaped decoded) →
+      UnitStop (39 :: 92 :: escaped :: rest) [39, 92] [escaped]
+  /-- A byte escape without its closing quote: what stands in the quote's place. -/
+  | byteEscapeOpen {escaped decoded : Nat} {rest : List Nat} : ByteEscape escaped decoded →
+      (∀ tail, rest ≠ 39 :: tail) → UnitStop (39 :: 92 :: escaped :: rest) [39, 92, escaped] (rest.take 1)
+  /-- A quoted scalar no byte literal admits raw. -/
+  | byteRaw {c : Nat} {rest : List Nat} : c ≠ 92 → ¬ ByteRaw c → UnitStop (39 :: c :: rest) [39] [c]
+  /-- A quoted scalar without its closing quote: what stands in the quote's place. -/
+  | byteOpen {c : Nat} {rest : List Nat} : ByteRaw c → (∀ tail, rest ≠ 39 :: tail) →
+      UnitStop (39 :: c :: rest) [39, c] (rest.take 1)
+  /-- Text that starts no comment, number, string or quoted form: its first scalar. -/
+  | character {unit : List Nat} : (∀ body, unit ≠ 47 :: 47 :: body) →
+      (∀ c rest, unit = c :: rest → ¬ BaseDigit .decimal c ∧ c ≠ 34 ∧ c ≠ 39) →
+      UnitStop unit [] (unit.take 1)
+
+private theorem stringBody_stop {cs : List Nat} {reason : StringError} {offset : Nat}
+    (h : stringBody cs = .error (reason, offset)) : StringStop cs offset := by
+  have shifted {c width : Nat} {r : Except (StringError × Nat) (List Nat × List Nat)} {reason offset}
+      (h : stringPrepend c width r = .error (reason, offset)) :
+      ∃ before, r = .error (reason, before) ∧ offset = width + before := by
+    cases r with
+    | error e =>
+      cases h
+      exact ⟨_, rfl, rfl⟩
+    | ok => cases h
+  induction cs using stringBody.induct generalizing reason offset with
+  | case1 => cases h; exact .unterminated
+  | case2 => cases h
+  | case3 escaped input decoded found ih =>
+    simp only [stringBody, found] at h
+    obtain ⟨_, before, rfl⟩ := shifted h
+    exact .escaped (decodeEscape_sound found) (ih before)
+  | case4 escaped input absent =>
+    simp only [stringBody, absent] at h
+    cases h
+    refine .escape fun decoded is => ?_
+    rw [decodeEscape_complete is] at absent
+    cases absent
+  | case5 => cases h; exact .escapeEnd
+  | case6 c input notQuote notEscape notEnd raw =>
+    have notSlash : c ≠ 92 := by
+      intro same
+      cases input with
+      | nil => exact notEnd same rfl
+      | cons escaped tail => exact notEscape escaped tail same rfl
+    simp only [stringBody, raw, ↓reduceIte] at h
+    cases h
+    exact .forbidden notQuote notSlash raw
+  | case7 c input notQuote notEscape notEnd raw ih =>
+    have notSlash : c ≠ 92 := by
+      intro same
+      cases input with
+      | nil => exact notEnd same rfl
+      | cons escaped tail => exact notEscape escaped tail same rfl
+    simp only [stringBody, raw, ↓reduceIte] at h
+    obtain ⟨_, before, rfl⟩ := shifted h
+    exact .raw ⟨notQuote, notSlash, raw⟩ (ih before)
+
+private theorem StringStop.stringBody {cs : List Nat} {offset : Nat} (h : StringStop cs offset) :
+    ∃ reason, stringBody cs = .error (reason, offset) := by
+  induction h with
+  | unterminated | escapeEnd => exact ⟨_, rfl⟩
+  | @forbidden c _ notQuote notSlash raw =>
+    exact ⟨.rawForbidden c, by simp [Lex.stringBody, notSlash, raw]⟩
+  | @escape escaped _ undecided =>
+    have absent : decodeEscape escaped = none := by
+      cases found : decodeEscape escaped with
+      | none => rfl
+      | some decoded => exact (undecided _ (decodeEscape_sound found)).elim
+    exact ⟨.invalidEscape escaped, by simp [Lex.stringBody, absent]⟩
+  | raw is _ ih =>
+    obtain ⟨reason, found⟩ := ih
+    exact ⟨reason, by simp [Lex.stringBody, is.1, is.2.1, is.2.2, found, stringPrepend]⟩
+  | escaped is _ ih =>
+    obtain ⟨reason, found⟩ := ih
+    exact ⟨reason, by simp [Lex.stringBody, decodeEscape_complete is, found, stringPrepend]⟩
+
+private theorem splitRadix_selects (input : List Nat) :
+    SelectsRadix input (splitRadix input).1 (splitRadix input).2 := by
+  refine ⟨splitRadix_spec input, fun decimal other notDecimal ⟨rest, same⟩ => ?_⟩
+  subst same
+  cases other with
+  | decimal => exact notDecimal rfl
+  | binary | octal | hexadecimal => cases decimal
+
+private theorem SelectsRadix.splitRadix {unit input : List Nat} {radix : Radix}
+    (h : SelectsRadix unit radix input) : splitRadix unit = (radix, input) := by
+  obtain ⟨rfl, only⟩ := h
+  cases radix with
+  | binary | octal | hexadecimal => rfl
+  | decimal =>
+    have none (other : Radix) (ne : other ≠ .decimal) := only rfl other ne
+    change Lex.splitRadix input = (.decimal, input)
+    unfold Lex.splitRadix
+    split
+    · exact (none .binary nofun ⟨_, rfl⟩).elim
+    · exact (none .octal nofun ⟨_, rfl⟩).elim
+    · exact (none .hexadecimal nofun ⟨_, rfl⟩).elim
+    · rfl
+
+/-- The stop the scanner's own functions compute for a refused unit; `UnitStop.computed` proves
+every stop is this one, which is how stops are unique. -/
+private def stopOf : List Nat → List Nat × List Nat
+  | 47 :: 47 :: body =>
+    let admitted := fun c => decide (c ≠ 10 ∧ c ≠ 13 ∧ CommentRaw c)
+    (47 :: 47 :: body.takeWhile admitted, (body.dropWhile admitted).take 1)
+  | 34 :: body =>
+    match stringBody body with
+    | .error (_, offset) => (34 :: body.take offset, (body.drop offset).take 1)
+    | .ok _ => ([], [])
+  | [39] => ([39], [])
+  | [39, 92] => ([39, 92], [])
+  | 39 :: 92 :: escaped :: rest =>
+    if (decodeByteEscape escaped).isSome then ([39, 92, escaped], rest.take 1) else ([39, 92], [escaped])
+  | 39 :: c :: rest => if ByteRaw c then ([39, c], rest.take 1) else ([39], [c])
+  | unit =>
+    let (radix, input) := splitRadix unit
+    let (digits, suffixInput) := scanDigits radix input
+    if digits = [] then
+      if radix = .decimal then ([], unit.take 1) else (radix.basePrefix, input.take 1)
+    else if DigitsAccepted radix digits then (radix.basePrefix ++ digits, (scanIdentBody suffixInput).1)
+    else ([48], (unit.drop 1).take 1)
+
+/-- A unit whose first scalar is a decimal digit is read as a number. -/
+private theorem stopOf_digit {c : Nat} {rest : List Nat} (digit : BaseDigit .decimal c) :
+    stopOf (c :: rest) =
+      let (radix, input) := splitRadix (c :: rest)
+      let (digits, suffixInput) := scanDigits radix input
+      if digits = [] then
+        if radix = .decimal then ([], [c]) else (radix.basePrefix, input.take 1)
+      else if DigitsAccepted radix digits then (radix.basePrefix ++ digits, (scanIdentBody suffixInput).1)
+      else ([48], rest.take 1) := by
+  have low : 48 ≤ c := digit.1
+  have high : c ≤ 57 := digit.2
+  unfold stopOf
+  split <;> first | rfl | (rename_i same; cases same; omega)
+
+private theorem UnitStop.computed {unit inner cited : List Nat} (h : UnitStop unit inner cited) :
+    stopOf unit = (inner, cited) := by
+  cases h with
+  | @comment raw rest c admitted notLF notCR bad =>
+    have split : ∀ xs : List Nat, (∀ d ∈ xs, d ≠ 10 ∧ d ≠ 13 ∧ CommentRaw d) →
+        (xs ++ c :: rest).takeWhile (fun c => decide (c ≠ 10 ∧ c ≠ 13 ∧ CommentRaw c)) = xs ∧
+        (xs ++ c :: rest).dropWhile (fun c => decide (c ≠ 10 ∧ c ≠ 13 ∧ CommentRaw c)) = c :: rest := by
+      intro xs all
+      induction xs with
+      | nil => simp [bad]
+      | cons x xs ih =>
+        have here := all x List.mem_cons_self
+        have tail := ih fun d member => all d (List.mem_cons_of_mem _ member)
+        simp only [List.cons_append, List.takeWhile_cons, List.dropWhile_cons, here, ne_eq,
+          not_false_eq_true, and_self, decide_true, ↓reduceIte, tail]
+    obtain ⟨taken, left⟩ := split raw admitted
+    simp only [List.cons_append, stopOf, taken, left, List.take_succ_cons, List.take_zero]
+  | @missingDigits _ input radix selects notDecimal noDigit =>
+    have none : scanDigits radix input = ([], input) := scanDigits_complete (.stop _ noDigit)
+    have split := selects.splitRadix
+    obtain ⟨rfl, -⟩ := selects
+    have head : ∃ cs, radix.basePrefix ++ input = 48 :: cs := by
+      cases radix with
+      | decimal => exact (notDecimal rfl).elim
+      | binary | octal | hexadecimal => exact ⟨_, rfl⟩
+    obtain ⟨cs, same⟩ := head
+    rw [same] at split ⊢
+    rw [stopOf_digit (by decide), split]
+    simp only [none, ↓reduceIte, notDecimal]
+  | @leadingZero c rest digit =>
+    have split : splitRadix (48 :: c :: rest) = (.decimal, 48 :: c :: rest) := by
+      have low : 48 ≤ c := digit.1
+      have high : c ≤ 57 := digit.2
+      unfold Lex.splitRadix
+      split <;> first | (rename_i same; cases same; omega) | rfl
+    refine (stopOf_digit (by decide)).trans ?_
+    rw [split]
+    have zero : BaseDigit .decimal 48 := by decide
+    simp only [scanDigits, zero, digit, ↓reduceIte, reduceCtorEq, DigitsAccepted, ne_eq,
+      not_true_eq_false, List.take_succ_cons, List.take_zero]
+  | @suffix _ input digits suffixInput suffix rest radix selects run accepted ident refused =>
+    have split := selects.splitRadix
+    have digitsRead := scanDigits_complete run
+    have identRead := scanIdentBody_complete ident
+    obtain ⟨rfl, -⟩ := selects
+    have some' : digits ≠ [] := by rintro rfl; exact accepted
+    have head : ∃ c cs, radix.basePrefix ++ input = c :: cs ∧ BaseDigit .decimal c := by
+      cases radix with
+      | binary | octal | hexadecimal => exact ⟨48, _, rfl, by decide⟩
+      | decimal =>
+        cases run with
+        | stop => exact (some' rfl).elim
+        | cons digit _ => exact ⟨_, _, rfl, digit⟩
+    obtain ⟨c, cs, same, digit⟩ := head
+    rw [same] at split ⊢
+    rw [stopOf_digit digit, split]
+    simp only [digitsRead, some', ↓reduceIte, accepted, identRead]
+  | string stop =>
+    obtain ⟨reason, found⟩ := stop.stringBody
+    simp only [stopOf, found]
+  | quoteEnd | byteEscapeEnd => rfl
+  | @byteEscape escaped rest undecided =>
+    have absent : decodeByteEscape escaped = none := by
+      cases found : decodeByteEscape escaped with
+      | none => rfl
+      | some decoded => exact (undecided _ (decodeByteEscape_sound found)).elim
+    simp [stopOf, absent]
+  | byteEscapeOpen is _ => simp [stopOf, decodeByteEscape_complete is]
+  | @byteRaw c rest notSlash notRaw =>
+    unfold stopOf
+    split <;> simp_all
+  | @byteOpen c rest raw _ =>
+    have notSlash := raw.2.2.2
+    unfold stopOf
+    split <;> simp_all
+  | character noComment start =>
+    cases unit with
+    | nil => rfl
+    | cons c rest =>
+      obtain ⟨notDigit, notString, notQuote⟩ := start c rest rfl
+      have split : splitRadix (c :: rest) = (.decimal, c :: rest) := by
+        unfold Lex.splitRadix
+        split <;> first
+          | (rename_i same; cases same; exact (notDigit (by decide)).elim)
+          | rfl
+      unfold stopOf
+      split
+      · rename_i same; exact (noComment _ same).elim
+      · rename_i same; exact (notString (List.cons.inj same).1).elim
+      iterate 4 rename_i same; exact (notQuote (List.cons.inj same).1).elim
+      rw [split]
+      simp only [scanDigits, notDigit, ↓reduceIte, List.take_succ_cons, List.take_zero]
+
+/-- **A refused unit has one stop.** -/
+theorem UnitStop.unique {unit inner cited inner' cited' : List Nat} (h : UnitStop unit inner cited)
+    (h' : UnitStop unit inner' cited') : inner = inner' ∧ cited = cited' := by
+  have same := h.computed.symm.trans h'.computed
+  exact ⟨congrArg Prod.fst same, congrArg Prod.snd same⟩
+
+/-- The refusal `e` of the text `input`, which starts at `pos`, is a lexical one; unless it is the
+digit limit, its span is the text's stop (`UnitStop`). -/
+private def InUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+    (e : Refusal) : Prop :=
+  ∃ inner cited issue,
+    e = .source (.lexical issue ((inner.foldl Position.advance pos).span
+      (cited.foldl Position.advance (inner.foldl Position.advance pos)) fileId)) ∧
+    ((∀ limit, issue ≠ .digitLimit limit) → UnitStop input inner cited)
+
+private theorem InUnit.scannerFailure {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {e : Refusal} (h : InUnit fileId pos input e) : scannerFailure e := by
+  obtain ⟨_, _, _, rfl, -⟩ := h
+  trivial
+
+private theorem literalFailure_inUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position)
+    {input : List Nat} {offset width : Nat} {issue : ConcreteSpec.StageInterface.LexIssue}
+    (stop : (∀ limit, issue ≠ .digitLimit limit) →
+      UnitStop input (input.take offset) ((input.drop offset).take width)) :
+    InUnit fileId pos input (literalFailure fileId pos input offset width issue) :=
+  ⟨_, _, issue, by simp only [literalFailure, List.splitAt_eq], stop⟩
+
+/-- A nonempty digit run is refused only in decimal, for a leading zero before another digit. -/
+private theorem digitsRefused_zero {radix : Radix} {digits : List Nat} (some' : digits ≠ [])
+    (refused : ¬ DigitsAccepted radix digits) :
+    radix = .decimal ∧ ∃ c more, digits = 48 :: c :: more := by
+  unfold DigitsAccepted at refused
+  split at refused
+  · exact (some' rfl).elim
+  · exact (refused trivial).elim
+  · rename_i tail notOne
+    cases tail with
+    | nil => exact (notOne rfl).elim
+    | cons c more => exact ⟨Decidable.not_not.mp refused, c, more, rfl⟩
+  · exact (refused trivial).elim
+
+private theorem integerFailure_inUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position)
+    {input digitInput : List Nat} {radix : Radix} {reason : IntegerError}
+    (selects : SelectsRadix input radix digitInput)
+    (failed : finishIntegerDigits radix (scanDigits radix digitInput) = .error reason) :
+    InUnit fileId pos input (integerFailure fileId pos input radix (scanDigits radix digitInput).1 reason) := by
+  have run := scanDigits_sound radix digitInput
+  generalize scanDigits radix digitInput = out at run failed
+  obtain ⟨digits, suffixInput⟩ := out
+  have ident := scanIdentBody_sound suffixInput
+  have same := selects.1
+  unfold finishIntegerDigits at failed
+  dsimp only at failed run
+  split at failed
+  · split at failed
+    · cases failed
+    · rename_i notDecimal
+      cases failed
+      refine literalFailure_inUnit fileId pos fun _ => ?_
+      rw [same, List.take_left, List.drop_left, ← same]
+      cases run with
+      | stop _ noDigit => exact .missingDigits selects notDecimal noDigit
+  · split at failed
+    · rename_i accepted
+      split at failed
+      · cases failed
+      · rename_i unknown
+        cases failed
+        refine literalFailure_inUnit fileId pos fun _ => ?_
+        have parts : input = (radix.basePrefix ++ digits) ++
+            ((scanIdentBody suffixInput).1 ++ (scanIdentBody suffixInput).2) := by
+          rw [same, digitRun_split run, List.append_assoc]
+          congr 2
+          exact identBody_split ident
+        have length : radix.basePrefix.length + digits.length = (radix.basePrefix ++ digits).length :=
+          List.length_append.symm
+        dsimp only
+        rw [length]
+        conv => arg 2; rw [parts, List.take_left]
+        conv => arg 3; rw [parts, List.drop_left, List.take_left]
+        refine .suffix selects run accepted ident fun ty is => ?_
+        rw [decodeSuffix_complete is] at unknown
+        cases unknown
+    · rename_i refused
+      cases failed
+      have decimal := digitsRefused_zero (radix := radix) (digits := digits)
+        (by assumption) refused
+      obtain ⟨rfl, c, more, rfl⟩ := decimal
+      refine literalFailure_inUnit fileId pos fun _ => ?_
+      cases run with
+      | cons _ run =>
+        cases run with
+        | cons digit _ =>
+          rw [same]
+          exact .leadingZero digit
+
+private theorem byteFailure_inUnit (fileId : ConcreteSpec.Core.FileId) (pos : Position)
+    {input : List Nat} {reason : ByteError} (failed : byteLiteral input = .error reason) :
+    InUnit fileId pos input (byteFailure fileId pos input reason) := by
+  have decided {escaped decoded : Nat} (found : decodeByteEscape escaped = some decoded) :=
+    decodeByteEscape_sound found
+  have undecided {escaped : Nat} (absent : decodeByteEscape escaped = none) (decoded : Nat) :
+      ¬ ByteEscape escaped decoded := fun is => by
+    rw [decodeByteEscape_complete is] at absent
+    cases absent
+  unfold byteLiteral at failed
+  split at failed
+  · split at failed <;> cases failed
+    rename_i absent
+    exact literalFailure_inUnit (offset := 2) fileId pos fun _ => .byteEscape (undecided absent)
+  · rename_i escaped rest notClosed
+    split at failed <;> cases failed
+    · rename_i _ found
+      exact literalFailure_inUnit (offset := 3) fileId pos fun _ =>
+        .byteEscapeOpen (decided found) fun tail same => notClosed tail same
+    · rename_i absent
+      exact literalFailure_inUnit (offset := 2) fileId pos fun _ => .byteEscape (undecided absent)
+  · cases failed
+    exact literalFailure_inUnit (offset := 3) fileId pos fun _ => .byteEscapeEnd
+  · rename_i c rest notEscape
+    split at failed <;> cases failed
+    rename_i raw
+    exact literalFailure_inUnit (offset := 1) fileId pos fun _ =>
+      .byteRaw (by rintro rfl; exact notEscape rfl) raw
+  · cases failed
+
+/-- Every refusal of one token other than the digit limit is located at the stop of the text the
+token was to be read from. -/
+private theorem nextToken_inUnit {fileId : ConcreteSpec.Core.FileId}
+    {input : List Nat} {pos : Position} {e : Refusal} (noComment : ∀ body, input ≠ 47 :: 47 :: body)
+    (h : nextToken fileId input pos = .error e) : InUnit fileId pos input e := by
   unfold nextToken at h
   cases hi : identifier input with
   | some result => cases result; simp [hi, Pure.pure, Except.pure] at h
   | none =>
     simp only [hi] at h
+    have selects := splitRadix_selects input
     cases hr : splitRadix input with
     | mk radix digitInput =>
+      rw [hr] at selects
       simp only [hr] at h
       cases hb : boundedDigits radix integerDigitLimit digitInput with
       | none =>
         simp only [hb, throw, throwThe, MonadExceptOf.throw] at h
         cases h
         unfold digitRunFailure
-        split <;> trivial
+        split
+        · rename_i zero
+          obtain ⟨same, -⟩ := selects
+          have run := scanDigits_sound radix digitInput
+          rw [boundedDigits_spec] at hb
+          split at hb
+          · cases hb
+          rename_i long
+          have two : 2 ≤ (scanDigits radix digitInput).1.length := by
+            have := show integerDigitLimit = 1024 from rfl
+            omega
+          generalize scanDigits radix digitInput = out at run two
+          obtain ⟨digits, suffixInput⟩ := out
+          have prefixTwo : digitInput.take 2 = digits.take 2 := by
+            rw [digitRun_split run, List.take_append_of_le_length two]
+          obtain ⟨rfl, c, more, first⟩ := digitsRefused_zero (digits := digits.take 2)
+            (by intro none; rw [List.take_eq_nil_iff] at none; rcases none with none | none
+                · omega
+                · subst none; exact absurd two (by simp)) (prefixTwo ▸ zero.2)
+          refine literalFailure_inUnit fileId pos fun _ => ?_
+          cases run with
+          | stop => exact absurd two (by simp)
+          | cons _ run =>
+            cases run with
+            | stop => exact absurd two (by simp)
+            | cons digit _ =>
+              cases first
+              rw [same]
+              exact .leadingZero digit
+        · exact literalFailure_inUnit fileId pos fun notLimit => (notLimit _ rfl).elim
       | some digits =>
+        obtain rfl := boundedDigits_eq hb
         simp only [hb] at h
-        cases hf : finishIntegerDigits radix digits with
+        cases hf : finishIntegerDigits radix (scanDigits radix digitInput) with
         | error reason =>
           simp only [hf, throw, throwThe, MonadExceptOf.throw] at h
           cases h
-          trivial
+          exact integerFailure_inUnit fileId pos selects hf
         | ok res =>
           cases res with
           | some i => simp [hf, Pure.pure, Except.pure] at h
           | none =>
+            have notDigit : ∀ c rest, input = c :: rest → ¬ BaseDigit .decimal c := by
+              rintro c rest rfl digit
+              have run := scanDigits_sound radix digitInput
+              unfold finishIntegerDigits at hf
+              split at hf
+              · rename_i empty
+                split at hf
+                · rename_i decimal
+                  subst decimal
+                  obtain ⟨same, -⟩ := selects
+                  change _ = digitInput at same
+                  subst same
+                  rw [empty] at run
+                  generalize (scanDigits .decimal (c :: rest)).2 = after at run
+                  cases run with
+                  | stop _ noDigit => exact noDigit _ _ rfl digit
+                · cases hf
+              · split at hf
+                · dsimp only at hf
+                  split at hf <;> cases hf
+                · cases hf
             simp only [hf] at h
             cases hp : punct input with
             | some p => simp [hp, Pure.pure, Except.pure] at h
             | none =>
               simp only [hp] at h
-              have tail : ∀ {xs : List Nat},
-                  ((match byteLiteral xs with
-                  | .error reason => Except.error (byteFailure fileId pos xs reason)
+              have tail : (∀ rest, input ≠ 34 :: rest) →
+                  ((match byteLiteral input with
+                  | .error reason => Except.error (byteFailure fileId pos input reason)
                   | .ok (some (lexeme, decoded, rest)) =>
                     Except.ok (LosslessValue.byteLiteral (UInt8.ofNat decoded), lexeme, rest)
                   | .ok none =>
-                    if let some (lexeme, rest) := label xs then
+                    if let some (lexeme, rest) := label input then
                       Except.ok (LosslessValue.label (scalarText lexeme.tail), lexeme, rest)
-                    else Except.error (unrecognizedToken fileId pos xs)) :
+                    else Except.error (unrecognizedToken fileId pos input)) :
                     Except Refusal (LosslessValue × List Nat × List Nat)) = .error e →
-                  scannerFailure e := by
-                intro xs ht
-                cases hbl : byteLiteral xs with
+                  InUnit fileId pos input e := by
+                intro noString ht
+                cases hbl : byteLiteral input with
                 | error reason =>
                   simp only [hbl] at ht
                   cases ht
-                  trivial
+                  exact byteFailure_inUnit fileId pos hbl
                 | ok res =>
                   cases res with
                   | some triple => simp [hbl] at ht
                   | none =>
-                    cases hlab : label xs with
+                    cases hlab : label input with
                     | some pair => simp [hbl, hlab] at ht
                     | none =>
                       simp only [hbl, hlab] at ht
                       cases ht
+                      obtain ⟨noEscape, open'⟩ := byteLiteral_none_iff.mp hbl
                       unfold unrecognizedToken
                       split
-                      · split <;> trivial
-                      · trivial
-                      · trivial
+                      · rename_i c rest
+                        have notSlash : c ≠ 92 := by rintro rfl; exact noEscape _ rfl
+                        split
+                        · rename_i raw
+                          exact literalFailure_inUnit fileId pos fun _ =>
+                            .byteOpen raw fun tail same => open' c tail (by rw [same])
+                        · rename_i raw
+                          exact literalFailure_inUnit (offset := 1) fileId pos fun _ => .byteRaw notSlash raw
+                      · exact literalFailure_inUnit fileId pos fun _ => .quoteEnd
+                      · rename_i notQuoted notQuote
+                        refine ⟨[], input.take 1, .character, ?_, fun _ => .character noComment fun c rest same =>
+                          ⟨notDigit c rest same, fun is => noString rest (is ▸ same), fun is => ?_⟩⟩
+                        · cases input <;> rfl
+                        · subst is
+                          cases rest with
+                          | nil => exact notQuote same
+                          | cons d rest => exact notQuoted d rest same
               cases input with
               | nil =>
-                exact tail (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
+                exact tail nofun (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
                   throw, throwThe, MonadExceptOf.throw] using h)
               | cons c cs =>
                 by_cases hq : c = 34
@@ -3020,10 +3617,12 @@ private theorem nextToken_failure {fileId : ConcreteSpec.Core.FileId}
                     simp only [hs, Bind.bind, Except.bind,
                       throw, throwThe, MonadExceptOf.throw] at h
                     cases h
-                    trivial
+                    refine literalFailure_inUnit fileId pos fun _ => ?_
+                    rw [Nat.add_comm 1]
+                    exact .string (stringBody_stop hs)
                 · split at h
                   · rename_i _ heq; cases heq; exact (hq rfl).elim
-                  · exact tail (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
+                  · exact tail (fun rest same => hq (List.cons.inj same).1) (by simpa [Bind.bind, Except.bind, Pure.pure, Except.pure,
                       throw, throwThe, MonadExceptOf.throw] using h)
 
 private theorem tokens_failure {fileId : ConcreteSpec.Core.FileId} (fuel : Nat)
@@ -3052,11 +3651,12 @@ private theorem tokens_failure {fileId : ConcreteSpec.Core.FileId} (fuel : Nat)
             cases eqn
             simp only [List.length_cons] at bound
             exact ih _ _ _ _ (by omega) h
-          · cases ht : nextToken fileId (c :: cs) pos with
+          · rename_i noComment
+            cases ht : nextToken fileId (c :: cs) pos with
             | error err =>
               simp [ht, Bind.bind, Except.bind] at h
               subst err
-              exact nextToken_failure ht
+              exact (nextToken_inUnit noComment ht).scannerFailure
             | ok result =>
               obtain ⟨value, spelling, rest⟩ := result
               have ⟨he, hn⟩ := token_split (nextToken_sound ht)
@@ -3158,20 +3758,6 @@ private theorem nextToken_quote {fileId : ConcreteSpec.Core.FileId} {pos : Posit
   refine ⟨fun byte => ?_, fun noByte named => ?_⟩
   · rw [byte]; rfl
   · rw [noByte]; dsimp only; rw [named]; rfl
-
-/-- A digit run longer than two digits keeps its leading-zero verdict on its first two digits. -/
-private theorem digitsAccepted_take_two {radix : Radix} {a b : Nat} {rest : List Nat}
-    (h : DigitsAccepted radix (a :: b :: rest)) : DigitsAccepted radix [a, b] := by
-  by_cases ha : a = 48
-  · subst ha
-    exact h
-  · simp [DigitsAccepted]
-
-theorem digitRun_split {radix : Radix} {input digits rest : List Nat}
-    (h : DigitRun radix input digits rest) : input = digits ++ rest := by
-  induction h with
-  | stop => rfl
-  | cons _ _ ih => simp [ih]
 
 /-- **One-token completeness.** Every declarative token is scanned with its spelling, suffix and
 parser value, unless its digit run exceeds the scanner's limit. -/
@@ -3940,6 +4526,225 @@ theorem digitRunExceeds_length {src : ByteArray} {fileId : ConcreteSpec.Core.Fil
   simp only [List.length_append] at reached
   omega
 
+/-! ## The location of a lexical refusal
+
+`LexicalStop` is the span of the scanner's `Slice0Rules.Lexed@2` refusals, start and end. An
+encoding refusal covers the byte at the first source failure (`SourceFailure`), or the three bytes
+of a byte-order mark there (`MarkAt`). Any other refusal covers the stop (`UnitStop`) of the first
+unit of the source that the lexical relation cannot read: everything before the unit is
+whitespace, comments and tokens (`ReadTo`), and the unit itself is neither (`Unreadable`). A source
+has at most one such span (`LexicalStop.unique`). Whether the decided location is that span or
+starts at the unit's first byte is finding F3 of `ConcreteChecks/IndependentSpec/Compare.lean`,
+which awaits an owner ruling. -/
+
+/-- The scalars `before`, followed by `unit`, read as whitespace, line comments and tokens. Two
+slashes always open a comment, never a token. -/
+inductive ReadTo : List Nat → List Nat → Prop
+  | start {unit : List Nat} : ReadTo [] unit
+  | whitespace {c : Nat} {before unit : List Nat} :
+      Whitespace c → ReadTo before unit → ReadTo (c :: before) unit
+  | comment {body before unit : List Nat} :
+      LineComment (47 :: 47 :: body ++ (before ++ unit)) (before ++ unit) → ReadTo before unit →
+      ReadTo (47 :: 47 :: body ++ before) unit
+  | token {lexeme before unit : List Nat} {value : TokenValue} :
+      (∀ body, lexeme ++ (before ++ unit) ≠ 47 :: 47 :: body) →
+      Tokenizes (lexeme ++ (before ++ unit)) lexeme (before ++ unit) value → ReadTo before unit →
+      ReadTo (lexeme ++ before) unit
+
+/-- The text `unit` starts with a comment the lexical relation refuses, or with text that is no
+whitespace, no comment and no token. -/
+inductive Unreadable : List Nat → Prop
+  | comment {body : List Nat} :
+      (¬ ∃ rest, LineComment (47 :: 47 :: body) rest) → Unreadable (47 :: 47 :: body)
+  | token {c : Nat} {cs : List Nat} : ¬ Whitespace c → (∀ body, c :: cs ≠ 47 :: 47 :: body) →
+      (¬ ∃ lexeme rest value, Tokenizes (c :: cs) lexeme rest value) → Unreadable (c :: cs)
+
+/-- The span of the `width` bytes of `src` at byte `offset`, in file `fileId`. -/
+def byteSpan (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) (offset width : Nat) : Span :=
+  let start := (src.data.toList.take offset).foldl (fun pos byte => pos.advanceByte byte.toNat)
+    ({} : Position)
+  Position.span start (((src.data.toList.drop offset).take width).foldl
+    (fun pos byte => pos.advanceByte byte.toNat) start) fileId
+
+/-- The span of a lexical refusal, other than the digit limit, of the bytes `src` in file
+`fileId`. -/
+inductive LexicalStop (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Span → Prop
+  /-- The byte where no permitted scalar continues; empty at the end of the file. -/
+  | encoding {offset : Nat} : SourceFailure src.data.toList offset → ¬ MarkAt src.data.toList offset →
+      LexicalStop src fileId (byteSpan src fileId offset 1)
+  /-- A byte-order mark: its three bytes. -/
+  | mark {offset : Nat} : SourceFailure src.data.toList offset → MarkAt src.data.toList offset →
+      LexicalStop src fileId (byteSpan src fileId offset 3)
+  /-- The stop of the first unit the lexical relation cannot read. -/
+  | unit {before unit inner cited : List Nat} : Utf8.Decodes src.data.toList (before ++ unit) →
+      (∀ c ∈ before ++ unit, c ≠ 0 ∧ c ≠ 0xFEFF) → ReadTo before unit → Unreadable unit →
+      UnitStop unit inner cited →
+      LexicalStop src fileId
+        (let start := inner.foldl Position.advance (before.foldl Position.advance {})
+         start.span (cited.foldl Position.advance start) fileId)
+
+/-- The refusal `e` of text `input` starting at `pos` is at the stop of its first unreadable unit. -/
+private def Stuck (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+    (e : Refusal) : Prop :=
+  ∃ before unit, input = before ++ unit ∧ ReadTo before unit ∧ Unreadable unit ∧
+    InUnit fileId (before.foldl Position.advance pos) unit e
+
+/-- A comment body the lexical relation refuses: raw scalars, then one it does not admit raw. -/
+private theorem not_commentBody {raw rest : List Nat} {c : Nat}
+    (admitted : ∀ d ∈ raw, d ≠ 10 ∧ d ≠ 13 ∧ CommentRaw d) (notLF : c ≠ 10) (notCR : c ≠ 13)
+    (bad : ¬ CommentRaw c) : ¬ ∃ out, CommentBody (raw ++ c :: rest) out := by
+  induction raw with
+  | nil =>
+    rintro ⟨out, body⟩
+    cases body with
+    | lf => exact notLF rfl
+    | cr => exact notCR rfl
+    | cons _ _ raw _ => exact bad raw
+  | cons d raw ih =>
+    have here := admitted d List.mem_cons_self
+    rintro ⟨out, body⟩
+    cases body with
+    | lf => exact here.1 rfl
+    | cr => exact here.2.1 rfl
+    | cons _ _ _ body => exact ih (fun d m => admitted d (List.mem_cons_of_mem _ m)) ⟨_, body⟩
+
+/-- The token loop's refusals, other than the digit limit, are at the first unreadable unit's stop.
+Inside a comment, either the comment's body is refused, at the first scalar it does not admit raw,
+or the loop gets past it. -/
+private theorem tokens_stuck (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat)
+    (pos : Position) (comment : Bool) (acc : List Piece)
+    {issue : ConcreteSpec.StageInterface.LexIssue} {span : Span} (notLimit : ∀ limit, issue ≠ .digitLimit limit)
+    (h : tokens fileId fuel input pos comment acc = .error (.source (.lexical issue span))) :
+    if comment then
+      (∃ raw c rest, input = raw ++ c :: rest ∧ (∀ d ∈ raw, d ≠ 10 ∧ d ≠ 13 ∧ CommentRaw d) ∧
+        c ≠ 10 ∧ c ≠ 13 ∧ ¬ CommentRaw c ∧
+        span = (raw.foldl Position.advance pos).span ((raw.foldl Position.advance pos).advance c) fileId) ∨
+      ∃ body rest, input = body ++ rest ∧ CommentBody input rest ∧
+        Stuck fileId (body.foldl Position.advance pos) rest (.source (.lexical issue span))
+    else Stuck fileId pos input (.source (.lexical issue span)) := by
+  induction fuel generalizing input pos comment acc with
+  | zero =>
+    cases input with
+    | nil => cases h
+    | cons c cs => cases h
+  | succ fuel ih =>
+    cases input with
+    | nil => cases h
+    | cons c cs =>
+      have space : ∀ {pos : Position}, Whitespace c →
+          Stuck fileId (pos.advance c) cs (.source (.lexical issue span)) →
+          Stuck fileId pos (c :: cs) (.source (.lexical issue span)) := by
+        rintro pos white ⟨before, unit, rfl, read, bad, inside⟩
+        exact ⟨c :: before, unit, rfl, .whitespace white read, bad, inside⟩
+      cases comment
+      · simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        split at h
+        · rename_i hw
+          exact space ((whitespace?_iff c).mp hw) (ih cs (pos.advance c) false _ h)
+        · rename_i hw
+          split at h
+          · rename_i tail heq
+            cases heq
+            rcases ih tail ((pos.advance 47).advance 47) true _ h with
+              ⟨raw, c, rest, rfl, admitted, notLF, notCR, bad, rfl⟩ |
+              ⟨body, rest, split, commentBody, before, unit, rfl, read, bad, inside⟩
+            · exact ⟨[], _, rfl, .start, .comment fun ⟨rest, line⟩ => by
+                cases line with
+                | intro body => exact not_commentBody admitted notLF notCR bad ⟨rest, body⟩,
+                47 :: 47 :: raw, [c], issue, rfl, fun _ => .comment admitted notLF notCR bad⟩
+            · refine ⟨47 :: 47 :: body ++ before, unit, by rw [split]; simp, .comment ?_ read, bad, ?_⟩
+              · rw [split] at commentBody
+                exact .intro commentBody
+              · rw [List.foldl_append]
+                exact inside
+          · rename_i hn
+            cases ht : nextToken fileId (c :: cs) pos with
+            | error e =>
+              simp only [ht, bind, Except.bind] at h
+              cases h
+              refine ⟨[], _, rfl, .start, .token (fun white => hw ((whitespace?_iff c).mpr white)) hn ?_,
+                nextToken_inUnit hn ht⟩
+              rintro ⟨lexeme, rest, value, token⟩
+              rcases nextToken_complete pos token with ⟨_, scanned, -⟩ | ⟨-, limit, _, limited⟩
+              · rw [ht] at scanned
+                cases scanned
+              · rw [ht] at limited
+                cases limited
+                exact notLimit limit rfl
+            | ok triple =>
+              obtain ⟨value, lexeme, tail⟩ := triple
+              simp only [ht, bind, Except.bind] at h
+              obtain ⟨before, unit, rfl, read, bad, inside⟩ := ih tail _ false _ h
+              have token := nextToken_sound ht
+              refine ⟨lexeme ++ before, unit, ?_, .token (value := value.parserValue) ?_ ?_ read, bad, ?_⟩
+              · rw [(token_split token).1, List.append_assoc]
+              · rw [← (token_split token).1]
+                exact hn
+              · rw [(token_split token).1] at token
+                exact token
+              · rw [List.foldl_append]
+                exact inside
+      · simp only [tokens, Bool.true_and, ↓reduceIte] at h ⊢
+        by_cases hc : c ≠ 10 ∧ c ≠ 13
+        · have hcontinue : (c != 10 && c != 13) = true := by simpa using hc
+          simp only [hcontinue, ↓reduceIte] at h
+          split at h
+          · rename_i hraw
+            rcases ih cs (pos.advance c) true _ h with
+              ⟨raw, d, rest, rfl, admitted, notLF, notCR, bad, rfl⟩ | ⟨body, rest, rfl, commentBody, stuck⟩
+            · refine .inl ⟨c :: raw, d, rest, rfl, fun x member => ?_, notLF, notCR, bad, rfl⟩
+              rcases List.mem_cons.mp member with rfl | member
+              · exact ⟨hc.1, hc.2, of_decide_eq_true hraw⟩
+              · exact admitted x member
+            · exact .inr ⟨c :: body, rest, rfl, .cons hc.1 hc.2 (of_decide_eq_true hraw) commentBody, stuck⟩
+          · rename_i hraw
+            simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+            cases h
+            exact .inl ⟨[], c, cs, rfl, nofun, hc.1, hc.2, fun raw => hraw (decide_eq_true raw), rfl⟩
+        · have hstop : c = 10 ∨ c = 13 := by omega
+          have hcontinue : (c != 10 && c != 13) = false := by
+            rcases hstop with rfl | rfl <;> decide
+          have hw : Whitespace c := by rcases hstop with rfl | rfl <;> decide
+          simp only [hcontinue, Bool.false_eq_true, ↓reduceIte, (whitespace?_iff c).mpr hw] at h
+          refine .inr ⟨[], c :: cs, rfl, ?_, space hw (ih cs (pos.advance c) false _ h)⟩
+          rcases hstop with rfl | rfl
+          · exact .lf cs
+          · exact .cr cs
+
+/-- **The location of a lexical refusal.** Every scanner refusal other than the digit limit is at
+the source's `LexicalStop`. -/
+theorem lexLossless_stop {src : ByteArray} {fileId : ConcreteSpec.Core.FileId}
+    {issue : ConcreteSpec.StageInterface.LexIssue} {span : Span}
+    (refused : lexLossless src fileId = .error (.source (.lexical issue span)))
+    (notLimit : ∀ limit, issue ≠ .digitLimit limit) : LexicalStop src fileId span := by
+  unfold lexLossless at refused
+  split at refused
+  · rename_i e failed
+    have first := checkSource_error_first failed
+    have mark := checkSource_error_mark failed
+    cases refused
+    by_cases bom : e.reason = .bom
+    · have width : encodingWidth e.reason = 3 := by rw [bom]; rfl
+      rw [width]
+      exact .mark first (mark.mp bom)
+    · have width : encodingWidth e.reason = 1 := by
+        unfold encodingWidth
+        split
+        · exact (bom ‹_›).elim
+        · rfl
+      rw [width]
+      exact .encoding first fun at' => bom (mark.mpr at')
+  · rename_i cs checked
+    split at refused
+    · rename_i e scanned
+      cases refused
+      obtain ⟨decodes, allowed, -⟩ := checkSource_sound checked
+      obtain ⟨before, _, rfl, read, bad, inner, cited, _, same, stop⟩ :=
+        tokens_stuck fileId cs.length cs {} false [] notLimit scanned
+      cases same
+      exact .unit decodes allowed read bad (stop notLimit)
+    · cases refused
+
 private theorem tokenStream_relabel {fileId : ConcreteSpec.Core.FileId} {pos : Position}
     {input : List Nat} {toks : List Token} (h : TokenStream fileId pos input toks)
     (other : ConcreteSpec.Core.FileId) :
@@ -4035,6 +4840,151 @@ theorem lexes_unique {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {toks
   obtain ⟨cs', decodes', -, stream'⟩ := h'
   cases ConcreteSpec.Surface0.decodes_unique decodes decodes'
   exact tokenStream_unique stream stream'
+
+/-- A token starts with no whitespace. -/
+private theorem tokenizes_start {c : Nat} {cs lexeme rest : List Nat} {value : TokenValue}
+    (token : Tokenizes (c :: cs) lexeme rest value) : ¬ Whitespace c := by
+  generalize same : c :: cs = input at token
+  cases token with
+  | word name =>
+    cases name with
+    | intro start _ =>
+      cases same
+      unfold IdentStart at start
+      unfold Whitespace
+      omega
+  | @integer radix input digits _ _ _ _ run accepted _ _ =>
+    cases radix with
+    | binary | octal | hexadecimal => cases same; decide
+    | decimal =>
+      cases run with
+      | stop => exact accepted.elim
+      | cons digit _ =>
+        cases same
+        have low : 48 ≤ c := digit.1
+        unfold Whitespace
+        omega
+  | string => cases same; decide
+  | byte literal => cases literal <;> cases same <;> decide
+  | label name _ => cases name; cases same; decide
+  | punct longest _ =>
+    cases longest with
+    | some member nonempty split _ =>
+      have heads : ∀ spelling ∈ punctuationScalars, ∀ c ∈ spelling.head?, ¬ Whitespace c := by decide
+      cases lexeme with
+      | nil => exact (nonempty rfl).elim
+      | cons d _ =>
+        cases same.trans split
+        exact heads _ member c rfl
+
+/-- The first unreadable unit of a text is unique. -/
+private theorem readTo_unique {before unit before' unit' : List Nat} (read : ReadTo before unit)
+    (bad : Unreadable unit) (read' : ReadTo before' unit') (bad' : Unreadable unit')
+    (same : before ++ unit = before' ++ unit') : unit = unit' := by
+  have spaced {c : Nat} {cs : List Nat} (bad : Unreadable (c :: cs)) : ¬ Whitespace c := by
+    cases bad with
+    | comment => decide
+    | token notWhite => exact notWhite
+  have commented {text rest : List Nat} (bad : Unreadable text) : ¬ LineComment text rest := by
+    rintro ⟨body⟩
+    cases bad with
+    | comment none => exact none ⟨_, .intro body⟩
+    | token _ noComment _ => exact noComment _ rfl
+  have tokenized {text lexeme rest : List Nat} {value : TokenValue} (bad : Unreadable text)
+      (noComment : ∀ body, text ≠ 47 :: 47 :: body) : ¬ Tokenizes text lexeme rest value := by
+    intro token
+    cases bad with
+    | comment => exact noComment _ rfl
+    | token _ _ none => exact none ⟨_, _, _, token⟩
+  have lined {c : Nat} {cs rest : List Nat} (line : LineComment (c :: cs) rest) :
+      ¬ Whitespace c ∧ ∃ body, c :: cs = 47 :: 47 :: body := by
+    cases line
+    exact ⟨by decide, _, rfl⟩
+  induction read generalizing before' with
+  | start =>
+    cases read' with
+    | start => exact same
+    | whitespace white =>
+      subst same
+      exact (spaced bad white).elim
+    | comment line _ =>
+      rw [List.append_assoc] at same
+      subst same
+      exact (commented bad line).elim
+    | token noComment token _ =>
+      rw [List.append_assoc] at same
+      subst same
+      exact (tokenized bad noComment token).elim
+  | @whitespace c before unit white _ ih =>
+    cases read' with
+    | start =>
+      subst same
+      exact (spaced bad' white).elim
+    | whitespace _ read' => exact ih bad read' (List.cons.inj same).2
+    | comment line _ =>
+      rw [List.append_assoc] at same
+      rw [← same] at line
+      exact ((lined line).1 white).elim
+    | token _ token _ =>
+      rw [List.append_assoc] at same
+      rw [← same] at token
+      exact (tokenizes_start token white).elim
+  | @comment body before unit line _ ih =>
+    rw [List.append_assoc] at same
+    cases read' with
+    | start => exact (commented bad' (show LineComment unit' _ from same ▸ line)).elim
+    | whitespace white =>
+      rw [show 47 :: 47 :: body ++ (before ++ unit) = _ from same] at line
+      exact ((lined line).1 white).elim
+    | comment line' read' =>
+      rw [List.append_assoc] at same
+      rw [same] at line
+      exact ih bad read' (Option.some.inj (Except.ok.inj
+        ((lineComment_complete line).symm.trans (lineComment_complete line'))))
+    | token noComment _ _ =>
+      rw [List.append_assoc] at same
+      exact (noComment _ same.symm).elim
+  | @token lexeme before unit value noComment token _ ih =>
+    rw [List.append_assoc] at same
+    cases read' with
+    | start =>
+      rw [show lexeme ++ (before ++ unit) = unit' from same] at token noComment
+      exact (tokenized bad' noComment token).elim
+    | whitespace white =>
+      rw [same] at token
+      exact (tokenizes_start token white).elim
+    | comment _ _ =>
+      rw [List.append_assoc] at same
+      exact (noComment _ same).elim
+    | token _ token' read' =>
+      rw [List.append_assoc] at same
+      rw [same] at token
+      exact ih bad read' (tokenizes_unique token token').2.1
+
+/-- **A source has at most one lexical stop.** -/
+theorem LexicalStop.unique {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {span span' : Span}
+    (h : LexicalStop src fileId span) (h' : LexicalStop src fileId span') : span = span' := by
+  cases h with
+  | encoding failed notMark =>
+    cases h' with
+    | encoding failed' _ => rw [sourceFailure_unique failed failed']
+    | mark failed' mark => exact (notMark (sourceFailure_unique failed failed' ▸ mark)).elim
+    | unit decodes allowed => exact (sourceFailure_not_sourceOk failed ⟨_, decodes, allowed⟩).elim
+  | mark failed mark =>
+    cases h' with
+    | encoding failed' notMark => exact (notMark (sourceFailure_unique failed failed' ▸ mark)).elim
+    | mark failed' _ => rw [sourceFailure_unique failed failed']
+    | unit decodes allowed => exact (sourceFailure_not_sourceOk failed ⟨_, decodes, allowed⟩).elim
+  | unit decodes allowed read bad stop =>
+    cases h' with
+    | encoding failed | mark failed =>
+      exact (sourceFailure_not_sourceOk failed ⟨_, decodes, allowed⟩).elim
+    | unit decodes' _ read' bad' stop' =>
+      have same := ConcreteSpec.Surface0.decodes_unique decodes decodes'
+      cases readTo_unique read bad read' bad' same
+      cases List.append_cancel_right same
+      obtain ⟨rfl, rfl⟩ := stop.unique stop'
+      rfl
 end Concrete.Lex
 
 namespace Concrete.Lex

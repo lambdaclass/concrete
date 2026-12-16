@@ -12,7 +12,7 @@ variable {slice : Slice} {profile : Profile}
 private def blockAt (site : Occurrence) {graph : EarlySSAGraph slice}
     (blocks : BlockIndex graph.blocks) (id : BlockId) :
     CheckM { block : EarlySSABlock slice // graph.blocks.find? (·.id == id) = some block } := do
-  requireSome ⟨``SegmentRenames, 1⟩ site (← blocks.find site id)
+  requireSome ⟨``SegmentRenames, 1, by decide⟩ site (← blocks.find site id)
 
 private theorem blockId {graph : EarlySSAGraph slice} {id block}
     (found : graph.blocks.find? (·.id == id) = some block) : block.id = id :=
@@ -60,19 +60,19 @@ private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) 
   -- Each guard is proved from its own fetched branch and trap shape.
   -- The seen list separately enforces the producer's one-trap-per-guard allocation,
   -- including two guards with the same lexical origin.
-  let fresh ← requireAbsent ⟨``ResidualGuard, 1⟩ trapSite edge.target seen
+  let fresh ← requireAbsent ⟨``ResidualGuard, 1, by decide⟩ trapSite edge.target seen
   let trap ← blockAt trapSite blocks edge.target
-  let args ← require ⟨``ResidualGuard, 1⟩ trapSite edge.arguments.isEmpty
-  let params ← require ⟨``ResidualGuard, 1⟩ trapSite trap.val.params.isEmpty
-  let body ← require ⟨``ResidualGuard, 1⟩ trapSite trap.val.body.isEmpty
+  let args ← require ⟨``ResidualGuard, 1, by decide⟩ trapSite edge.arguments.isEmpty
+  let params ← require ⟨``ResidualGuard, 1, by decide⟩ trapSite trap.val.params.isEmpty
+  let body ← require ⟨``ResidualGuard, 1, by decide⟩ trapSite trap.val.body.isEmpty
   tick trapSite
   match ending : trap.val.ending with
   | .trap kind actual =>
-    let kindEq ← require ⟨``ResidualGuard, 1⟩ trapSite (kind = .overflow)
-    let originEq ← requireEq ⟨``ResidualGuard, 1⟩ trapSite actual origin
+    let kindEq ← require ⟨``ResidualGuard, 1, by decide⟩ trapSite (kind = .overflow)
+    let originEq ← requireEq ⟨``ResidualGuard, 1, by decide⟩ trapSite actual origin
     return ⟨trap.val, trap.property, List.isEmpty_iff.mp args.down, List.isEmpty_iff.mp params.down,
       List.isEmpty_iff.mp body.down, by rw [ending, kindEq.down, originEq.down], fresh.down⟩
-  | _ => reject ⟨``ResidualGuard, 1⟩ trapSite
+  | _ => reject ⟨``ResidualGuard, 1, by decide⟩ trapSite
 
 private structure Continuation (memory : EarlyMem slice profile) (fn : FnId)
     (origin : Origin) {t : IntTy} (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
@@ -114,9 +114,9 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
     CheckM (Continuation memory site.fn origin dst sum after edge next) := do
   tick site
   match params : next.params with
-  | [] => reject ⟨``ResidualAddContinuation, 1⟩ site
+  | [] => reject ⟨``ResidualAddContinuation, 1, by decide⟩ site
   | ⟨firstTy, first⟩ :: rest =>
-    let ht ← requireEq ⟨``ResidualAddContinuation, 1⟩ site firstTy ((EarlyLowering slice).intTy t)
+    let ht ← requireEq ⟨``ResidualAddContinuation, 1, by decide⟩ site firstTy ((EarlyLowering slice).intTy t)
     have ht := ht.down
     let param : SSAValue EarlyTy ((EarlyLowering slice).intTy t) := ht ▸ first
     tick site
@@ -134,7 +134,7 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
     let fresh := allocated.val.1
     let expected : List (Sigma (SSAValue EarlyTy)) := ⟨_, ⟨param.id⟩⟩ :: fresh
     let arguments ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) carried.val
-    let rule : RuleId := ⟨``ResidualAddContinuation, 1⟩
+    let rule : CheckRule := ⟨``ResidualAddContinuation, 1, by decide⟩
     let args ← requireListEqual rule site (requireEq rule site)
       edge.arguments (⟨_, .value sum⟩ :: arguments.val)
     let ps ← requireListEqual rule site (fun a b => do
@@ -256,11 +256,11 @@ private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
   tick site
   match ending : stored.ending with
   | .branch test yes no =>
-    let same ← requireEq ⟨``ResidualGuard, 1⟩ site test (.value flag)
+    let same ← requireEq ⟨``ResidualGuard, 1, by decide⟩ site test (.value flag)
     let trap ← checkOverflowTrap site graph blocks origin yes seen
     let next ← blockAt site blocks no.target
     let split : PLift (no.target ≠ yes.target) ← match ← meteredEq site no.target yes.target with
-      | .isTrue _ => reject ⟨``ResidualGuard, 1⟩ site
+      | .isTrue _ => reject ⟨``ResidualGuard, 1, by decide⟩ site
       | .isFalse different => pure ⟨different⟩
     let cont ← checkContinuation memory site origin dst classified sum after no next.val
     have nextId := blockId next.property
@@ -270,7 +270,7 @@ private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
       blockMember trap.property.1, trapId, trap.property.2.2.1, trap.property.2.2.2.1,
       trap.property.2.2.2.2.1, blockMember next.property, nextId, by rw [nextId, trapId]; exact split.down,
       cont.edgeTypes, 0, cont.first⟩
-  | _ => reject ⟨``ResidualGuard, 1⟩ site
+  | _ => reject ⟨``ResidualGuard, 1, by decide⟩ site
 
 private structure ResidualCheck (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (source : BlockId) (idx : Nat) (graph : EarlySSAGraph slice)
@@ -323,8 +323,8 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
   let add ← checkAdd site origin t left.value right.value right.remaining
   match sumEq : add.sum, flagEq : add.flag with
   | .reg sum, .reg flag =>
-    let noOrigins ← require ⟨``ResidualGuard, 1⟩ site cursor.origins.isEmpty
-    let empty ← require ⟨``ResidualGuard, 1⟩ site add.tail.isEmpty
+    let noOrigins ← require ⟨``ResidualGuard, 1, by decide⟩ site cursor.origins.isEmpty
+    let empty ← require ⟨``ResidualGuard, 1, by decide⟩ site add.tail.isEmpty
     let combined ← meteredAppend site right.loads left.loads
     let loads := combined.val
     let emitted : SSAOp (EarlyLowering slice) :=
@@ -352,7 +352,7 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     let fresh ← checkFresh site cursor.env cursor.defined ops
     let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) guard.next.params
     eachRow site (fun id => do
-      let _ ← requireAbsent ⟨``ResidualAddContinuation, 1⟩ site id fresh.val) params.val
+      let _ ← requireAbsent ⟨``ResidualAddContinuation, 1, by decide⟩ site id fresh.val) params.val
     let reversed ← reverseRows site guard.cont.leading
     let leadingLength ← meteredLength site guard.cont.leading
     let defined ← meteredAppend site fresh.val params.val
@@ -388,7 +388,7 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
           cases OccurrenceSlot.instruction.inj slot
           rw [stored]
           exact residualLoadInterval_append cursor.prelude loads emitted⟩
-  | _, _ => reject ⟨``ResidualGuard, 1⟩ site
+  | _, _ => reject ⟨``ResidualGuard, 1, by decide⟩ site
 
 private theorem storedOrdinary {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
     {fn locals graph} (functionAt : AList.lookup ssa.functions fn = some (locals, graph))
@@ -468,7 +468,7 @@ private def checkStep (memory : EarlyMem slice profile) (ssa : EarlySSA slice pr
       memory.InstructionAt site ⟨origin, inst⟩ →
         CheckM (CheckedStep memory ssa fn source idx graph cursor ⟨origin, inst⟩) :=
     match inst, view with
-    | _, .malformed _ => fun _ => reject ⟨``InstRenames.ResidualAdd, 1⟩ site
+    | _, .malformed _ => fun _ => reject ⟨``InstRenames.ResidualAdd, 1, by decide⟩ site
     | inst, .other ordinary => fun _ => do
       let checked ← checkOrdinary memory site tables idx cursor.env origin inst ordinary cursor.rest cursor.origins
       let fresh ← checkFresh site cursor.env cursor.defined checked.ops
@@ -533,7 +533,7 @@ private def walk (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile
   match body with
   | [] => do
     let site : Occurrence := ⟨fn, cursor.block.id, .boundary 0⟩
-    let empty ← require ⟨``SegmentRenames, 1⟩ site cursor.origins.isEmpty
+    let empty ← require ⟨``SegmentRenames, 1, by decide⟩ site cursor.origins.isEmpty
     return ⟨cursor, by rw [List.isEmpty_iff.mp empty.down]; exact .done, (fun _ _ h => by cases h)⟩
   | ⟨origin, inst⟩ :: tail => do
     tick ⟨fn, source.id, .instruction idx⟩
@@ -648,7 +648,7 @@ def checkSegmentSupport (memory : EarlyMem slice profile) (site : Occurrence) :
         blocks.val
       return ⟨checked.val, by rw [checked.property, blocks.property]⟩)
     memory.functions
-  let accepted ← require ⟨``Memory.SSAResidualChecksSupported, 1⟩ site (supported.val = true)
+  let accepted ← require ⟨``Memory.SSAResidualChecksSupported, 1, by decide⟩ site (supported.val = true)
   return ⟨by
     rw [supported.property] at accepted
     unfold Memory.SSAResidualChecksSupported
@@ -680,12 +680,12 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
   tick site
   let entry ← witnessIndex.find site source
   match found : entry.val with
-  | none => reject ⟨``SegmentRenames, 1⟩ site
+  | none => reject ⟨``SegmentRenames, 1, by decide⟩ site
   | some (headId, env) =>
     have entryFound := entry.property.symm.trans found
     let head ← blockAt site blocks headId
     let headIdEq := blockId head.property
-    let boundary ← stripPrefix ⟨``SegmentRenames, 1⟩ site
+    let boundary ← stripPrefix ⟨``SegmentRenames, 1, by decide⟩ site
       sourceBlock.boundaryOrigins head.val.boundaryOrigins
     let origins := boundary.val
     let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.val.params

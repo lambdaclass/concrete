@@ -143,3 +143,23 @@ end Concrete.Memory.ReferenceSSA
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.ResidualPlainAddView.residual.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.virtualParamsOf.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.incomingSlots.eq_1
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_7
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_8
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_9
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_10
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_11
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_12
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_13
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_14
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_15
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_16
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_17
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.classifyResidualAdd.eq_18

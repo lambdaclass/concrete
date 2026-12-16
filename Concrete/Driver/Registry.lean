@@ -86,6 +86,16 @@ theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) (stac
     ssaWorkOf ⟨pin, none, stack, clauses⟩ = ssaWorkOf ⟨pin, some productionSSAWork, stack, clauses⟩ :=
   rfl
 
+/-- A function giving the effective SSA work limit of a manifest's settings uses the decided
+default (`Manifest.ssaWorkTicksDefault`) when the key is absent and the key's value otherwise. -/
+def BudgetIsDecided (workOf : ConcreteSpec.Project.Manifest.Settings → Nat) : Prop :=
+  ∀ settings, workOf settings =
+    settings.ssaWorkTicks.getD ConcreteSpec.Project.Manifest.ssaWorkTicksDefault
+
+/-- **The default SSA work budget is the decided one.** The compiler's effective limit is the
+manifest's `budgets.ssa-work-ticks`, or the specification's default when the key is absent. -/
+theorem defaultBudgetIsDecided : BudgetIsDecided ssaWorkOf := fun _ => rfl
+
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
 

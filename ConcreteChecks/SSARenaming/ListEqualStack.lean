@@ -20,7 +20,7 @@ private def fn : ConcreteSpec.Core.FnId :=
 
 private def site : Occurrence := ⟨fn, ⟨0⟩, .trap⟩
 
-private def rule : ConcreteSpec.Core.RuleId := ⟨`ListEqualStack, 1⟩
+private def rule : CheckRule := ⟨`ListEqualStack, 1, by decide⟩
 
 private def long : List Nat := List.replicate 2000000 7
 

@@ -1,4 +1,4 @@
-import Concrete.Driver.Refusals
+import Concrete.Driver.NoOverRefusal
 import ConcreteChecks.StageInterfaces.DriverRefusals
 
 /-!
@@ -8,6 +8,9 @@ Controls for `Concrete.Driver.Refusals`.
   that rule, which the specification forbids under that rule alone (`forbids_unique`), and a
   near-miss it accepts.
 * Programs with two surface violations, refused under the first in source order alone.
+* Primary locations: the rows of the decided freeze table and one program per other rule, each
+  refused at a stated span, which is the only one the specification's verdict is located at
+  (`forbidsAt_unique`), so no other span satisfies `refusal_sound`'s verdict.
 * A struct pattern and a typed name in programs that differ only in the binding form, compared
   by their parser-stage judgments alone.
 * A program the two routes forbid under different rules: at most one rule per route.
@@ -17,7 +20,10 @@ Controls for `Concrete.Driver.Refusals`.
     weakening that keeps only a lower bound admits; and two malformed tokens that no digit-limit verdict covers: a radix prefix with
     no digits, and a zero run one digit past the limit, which the lexer reports as a leading zero;
   * a missing entry file;
-  * a backend resource refusal, in the resource class;
+  * a backend resource refusal, in the resource class, which of `accepted_or_stopped`'s outcomes is
+    the SSA work budget alone, with the work the run's own program needs above it; and for work, frame
+    slots, trap sites and an LCB block count, a measurement at or below the limit, which no
+    `BudgetStop` covers;
   * a stage failure that carries a checker refusal, which the backend classes exclude.
 
 Evidence comes from the driver's own run. The kernel evaluates the chain with the parser run
@@ -72,7 +78,7 @@ private theorem parseForbids_of_sparse {route : Route} {text : String} {rule : R
       change RefusalCause.ofParseRefusal? refusal = some cause at reported
       rw [reported] at h
       exact Option.some.inj h
-    exact ⟨refusal, cause, ran, reported, citation, citation ▸ parseForbidden⟩
+    exact ⟨refusal, cause, ran, reported, citation, citation ▸ parseForbidden.forbids⟩
   · cases h
 
 private theorem refusedUnder_of_sparse {route : Route} {text : String} {rule : RuleId}
@@ -207,7 +213,7 @@ private theorem surfaceRefusedUnder_of_sparse {route : Route} {text : String} {r
       split at prepared
       · rename_i cause refused
         cases prepared
-        exact only (surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused)
+        exact only (surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused).forbids
       · cases prepared
     · cases prepared
 
@@ -229,7 +235,7 @@ private theorem lexicalRefusedUnder {route : Route} {text : String} {issue : Lex
   split at lexed
   · rename_i issue' span refused
     cases lexed
-    exact only (lexical_forbids rfl refused notLimit)
+    exact only (lexical_forbids rfl refused notLimit).forbids
   · cases lexed
 
 /-- `text` is refused under the surface rule `rule` on both routes. -/
@@ -401,7 +407,7 @@ private theorem exactRefusedUnder {route : Route} {text : String} {rule : RuleId
     rw [some] at some'
     cases some'
     rw [← sameRule]
-    exact only forbidden
+    exact only forbidden.forbids
   | digitLimit _ _ =>
     cases some
     exact (notLimit (by rw [← sameRule]; rfl)).elim
@@ -474,6 +480,159 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 200 + 56;
     (⟨``Slice0Rules.AdditionFits, 1⟩ : RuleId) ≠ ⟨``Slice0Rules.LocalsUsed, 1⟩ :=
   ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide),
     by decide⟩
+
+/-! ### Primary locations -/
+
+/-- Bytes `start` to `stop` of a one-line entry file. -/
+private def at' (start stop : Nat) : FileSpan := ⟨⟨0⟩, start, stop, 1, start + 1⟩
+
+/-- The rule and primary span a sparse run of `text` reports, if it fails with a source cause. -/
+private def locatedSparse (route : Route) (text : String) : Option (RuleId × FileSpan) :=
+  match Driver.KernelEval.runSparse (Driver.production profile) route (sourceOf text) with
+  | some (.error failure) => failure.sourceCause.map fun cause => (cause.rule, cause.primary)
+  | _ => none
+
+/-- The production run refuses `text` under `rule` at `location`, and the specification forbids
+`text` under `rule` at `location`. -/
+def LocatedUnder (route : Route) (text : String) (rule : RuleId) (location : FileSpan) : Prop :=
+  (∃ failure cause, Driver.run (Driver.production profile) route (sourceOf text) = .error failure ∧
+    failure.sourceCause = some cause ∧ cause.rule = rule ∧ cause.primary = location) ∧
+  ForbidsAt reportedLocations route (sourceOf text) rule location
+
+/-- `LocatedUnder`, and the specification's verdict is located nowhere else. -/
+def OnlyLocatedUnder (route : Route) (text : String) (rule : RuleId) (location : FileSpan) : Prop :=
+  LocatedUnder route text rule location ∧
+  ∀ other elsewhere, ForbidsAt reportedLocations route (sourceOf text) other elsewhere →
+    other = rule ∧ elsewhere = location
+
+/-- The location `refusal_sound` gives the run's refusal. -/
+private theorem located_of_sparse {route : Route} {text : String} {rule : RuleId} {location : FileSpan}
+    (reported : locatedSparse route text = some (rule, location))
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) : LocatedUnder route text rule location := by
+  unfold locatedSparse at reported
+  split at reported
+  · rename_i failure sparse
+    have ran := Driver.KernelEval.run_of_sparse sparse
+    obtain ⟨cause, some', same⟩ := Option.map_eq_some_iff.mp reported
+    cases same
+    refine ⟨⟨failure, cause, ran, some', rfl, rfl⟩, ?_⟩
+    cases refusal_sound ran with
+    | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
+    | forbidden some'' forbidden =>
+      rw [some'] at some''
+      cases some''
+      exact forbidden
+    | digitLimit _ _ =>
+      cases some'
+      exact (notLimit rfl).elim
+    | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ =>
+      rw [some'] at none
+      cases none
+  · cases reported
+
+private theorem only_located {route : Route} {text : String} {rule : RuleId} {location : FileSpan}
+    (reported : locatedSparse route text = some (rule, location))
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) : OnlyLocatedUnder route text rule location :=
+  have located := located_of_sparse reported notLimit
+  ⟨located, fun _ _ other =>
+    have ⟨sameRule, sameLocation⟩ := forbidsAt_unique located.2 other
+    ⟨sameRule.symm, sameLocation.symm⟩⟩
+
+-- The decided freeze table (docs/decisions.md#decided-2026-11-28-refusal-precedence): each row's
+-- rule at its bytes, on both routes.
+example : ∀ route,
+    OnlyLocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return ; }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 25 26) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return missing }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 33 34) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option {} = 1" ⟨``Slice0Rules.Parsed, 1⟩ (at' 35 35) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return missing; }" ⟨``Slice0Rules.LocalBound, 1⟩ (at' 25 32) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option {} = 1; return 0; }"
+      ⟨``Slice0Rules.AdmittedProduction, 3⟩ (at' 29 30) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let Option: u8 = 1; return Option; }"
+      ⟨``Slice0Rules.UnreservedLocal, 2⟩ (at' 22 28) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
+
+-- A lexical refusal has one location, both ends of it (`Concrete.Lex.LexicalStop.unique`): of the
+-- spans starting at the `@`, the verdict admits only the one character. A longer, empty, reversed or
+-- past-the-end span is not a location of the verdict, and neither is a later start.
+example : ∀ route start stop,
+    ForbidsAt reportedLocations route (sourceOf r"fn main() -> u8 { return ; @ }")
+      ⟨``Slice0Rules.Lexed, 2⟩ (at' start stop) → start = 27 ∧ stop = 28 := by
+  intro route start stop other
+  have only : OnlyLocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩
+      (at' 27 28) := by
+    cases route <;> exact only_located (by decide +kernel) (by decide)
+  have same := (only.2 _ _ other).2
+  exact ⟨congrArg (·.startOffset) same, congrArg (·.endOffset) same⟩
+
+-- What is reported today inside a refused unit (finding F3): a leading zero at the second digit, a
+-- missing digit at what stands in its place, a word that is no suffix whole, a string at the
+-- escape's letter and at the end of the file, a byte literal at the missing quote, and a comment at
+-- the forbidden scalar.
+example : ∀ route,
+    OnlyLocatedUnder route r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 27) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1u99; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 29) ∧
+    OnlyLocatedUnder route r#"fn main() -> u8 { return "a\q"; }"# ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route r#"fn main() -> u8 { return "a"# ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 27) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return '\n; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route (r"fn main() -> u8 { // a" ++ "\x01") ⟨``Slice0Rules.Lexed, 2⟩ (at' 22 23) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
+
+-- The freeze table's `AdditionFits@1`, at the `+` of the checked route.
+example : OnlyLocatedUnder .checked r"fn main() -> u8 { return 255 + 1; }" ⟨``Slice0Rules.AdditionFits, 1⟩
+    (at' 29 30) :=
+  only_located (by decide +kernel) (by decide)
+
+-- The other rules the precedence decision locates: a statement after `return`, and `}`.
+example : ∀ route,
+    OnlyLocatedUnder route r"fn main() -> u8 { return 42; return 7; }" ⟨``Slice0Rules.ReachableBody, 1⟩
+      (at' 29 38) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; }" ⟨``Slice0Rules.Returns, 1⟩ (at' 34 35) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 0x2a; }" ⟨``Slice0Rules.DecimalLiteral, 1⟩
+      (at' 25 29) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
+
+-- What is reported today for the rules whose location no decision fixes (findings in
+-- `Concrete/Driver/Refusals.lean`): the entry name, the second binder, the suffixed literal, the
+-- literal outside `u8`, and for an unused local the `return` (finding F1).
+example : ∀ route,
+    OnlyLocatedUnder route r"fn mian() -> u8 { return 42; }" ⟨``Slice0Rules.EntryName, 1⟩ (at' 3 7) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; let x: u8 = x; return x; }"
+      ⟨``Slice0Rules.FreshLocal, 1⟩ (at' 38 39) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1 + 42u8; }" ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩
+      (at' 29 33) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1 + 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩
+      (at' 29 32) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { let x: u8 = 42; return 42; }" ⟨``Slice0Rules.LocalsUsed, 1⟩
+      (at' 34 44) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
 
 /-! ### Resource and domain classes
 
@@ -716,7 +875,7 @@ example : leadingZeroTag zeroRun = true ∧
   | outsideDomain outside => exact outside ⟨rfl, rfl⟩
   | forbidden reported forbidden =>
     cases reported
-    have same := refused.2.2 _ forbidden
+    have same := refused.2.2 _ forbidden.forbids
     change (⟨``Slice0Rules.WithinLimit, 1⟩ : RuleId) = _ at same
     exact absurd same (by decide)
   | digitLimit _ measured => exact not_measured_zeros (by decide +kernel) limit span measured
@@ -780,24 +939,31 @@ example : (∃ file, Driver.run (Driver.production profile) .checked (missingEnt
 /-- The production profile with no SSA validation budget. -/
 private abbrev noWork : Profile := { profile with maxSSAWork := 0 }
 
-/-- The run at `noWork` stops at a backend stage with a resource refusal. -/
+/-- The refusal of the SSA work budget at `noWork`: it stops at the first unit past the limit 0. -/
+private def noWorkRefusal : ResourceRefusal := ⟨⟨``Profile.maxSSAWork, 1⟩, 1, 0⟩
+
+/-- The run at `noWork` stops at a backend stage with `noWorkRefusal`. -/
 private def resourceSparse (route : Route) (text : String) : Bool :=
   match Driver.KernelEval.runSparse (Driver.production noWork) route (sourceOf text) with
-  | some (.error (.stage (.resource _))) => true
+  | some (.error (.stage (.resource bound))) => decide (bound.rule = noWorkRefusal.rule ∧ bound.measured = 1 ∧ bound.limit = 0)
   | _ => false
 
 /-- A backend resource refusal is classified as a backend resource refusal, so the front end
 accepts the program: of `refusal_sound`'s classes, the source is in the slice-0 domain, a backend
 failure reports no source cause, and a resource refusal is in the resource class. -/
 private theorem backend_of_sparse {route : Route} {text : String} (h : resourceSparse route text = true) :
-    ∃ bound, Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource bound)) ∧
-      (Failure.stage (.resource bound)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) ∧
-      backendClass (.resource bound) = .resource := by
+    Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource noWorkRefusal)) ∧
+      (Failure.stage (.resource noWorkRefusal)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) ∧
+      backendClass (.resource noWorkRefusal) = .resource := by
   unfold resourceSparse at h
   split at h
   · rename_i bound sparse
+    obtain rfl : bound = noWorkRefusal := by
+      obtain ⟨_, _, _⟩ := bound
+      obtain ⟨rfl, rfl, rfl⟩ := of_decide_eq_true h
+      rfl
     have ran := Driver.KernelEval.run_of_sparse sparse
-    refine ⟨bound, ran, rfl, ?_, rfl⟩
+    refine ⟨ran, rfl, ?_, rfl⟩
     cases refusal_sound ran with
     | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
     | forbidden reported _ => cases reported
@@ -809,13 +975,118 @@ private theorem backend_of_sparse {route : Route} {text : String} (h : resourceS
 -- A backend refusal: with no SSA validation budget, the run refuses a program the front end accepts
 -- with a resource limit that reports no source cause (`Verdict.backendResource`). At the production
 -- profile the run accepts the program, so the specification forbids it under no rule.
-example : (∃ bound, Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
-        .error (.stage (.resource bound)) ∧ (Failure.stage (.resource bound)).sourceCause = none ∧
+example : (Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
+        .error (.stage (.resource noWorkRefusal)) ∧ (Failure.stage (.resource noWorkRefusal)).sourceCause = none ∧
         FrontAccepts noWork .checked (sourceOf r"fn main() -> u8 { return 42; }") ∧
-        backendClass (.resource bound) = .resource) ∧
+        backendClass (.resource noWorkRefusal) = .resource) ∧
     Accepted .checked r"fn main() -> u8 { return 42; }" :=
   ⟨backend_of_sparse (by decide +kernel),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+/-- Two resource refusals with different rule names are different. -/
+private theorem otherBudget {a b : ResourceRefusal} {goal : Prop}
+    (same : StageFailure.resource a = .resource b) (other : a.rule.name ≠ b.rule.name) : goal := by
+  cases same; exact (other rfl).elim
+
+-- No over-refusal, at a budget: with no SSA validation budget, `accepted_or_stopped` leaves the run
+-- of a program no rule forbids only its named stops, and this one is the SSA work budget, with the
+-- work the check of the run's own program needs. The premise that no rule forbids the program comes
+-- from its acceptance at the production profile: `Forbids` does not mention the profile.
+example : ∃ memory units out,
+    NoOverRefusal.RunMemory noWork memory .checked (sourceOf r"fn main() -> u8 { return 42; }") ∧
+    NoOverRefusal.RenamingWork memory units out ∧ 0 < units := by
+  obtain ⟨ran, -⟩ := backend_of_sparse (route := .checked)
+    (text := r"fn main() -> u8 { return 42; }") (by decide +kernel)
+  have accepted : Accepted .checked r"fn main() -> u8 { return 42; }" :=
+    accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
+  rcases NoOverRefusal.accepted_or_stopped (profile := noWork) (route := .checked)
+      (input := sourceOf r"fn main() -> u8 { return 42; }") rfl rfl accepted.2 with
+    ⟨_, ok⟩ | ⟨_, _, limited, -⟩ | ⟨failure, refused, memory, computed, stop⟩
+  · rw [ran] at ok; cases ok
+  · rw [ran] at limited; cases limited
+  · rw [ran] at refused
+    cases refused
+    generalize same : StageFailure.resource noWorkRefusal = failure at stop
+    rcases stop with stop | unexcluded
+    · cases stop with
+      | ssaWork needs over => exact ⟨memory, _, _, computed, needs, over⟩
+      | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+      | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+      | lcbJob => cases same
+    · rw [← same] at unexcluded
+      exact unexcluded.notResource.elim
+
+-- A measurement at or below its limit is not a budget stop, for any run. Work: when the check of the
+-- run's program needs no more than the budget, the work refusal is not a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {units : Nat} {out}
+    (needs : NoOverRefusal.RenamingWork memory units out) (within : units ≤ profile.maxSSAWork) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, actual, profile.maxSSAWork⟩) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork needs' over => rw [(needs.unique needs').1] at within; omega
+  | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | lcbJob => cases same
+
+-- Frame slots: when the run's SSA fits the limit, no frame-slot refusal is a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {ssa}
+    (built : (registry (Driver.production profile)).buildSSA.run memory = .ok ssa)
+    (within : ssa.1.frameSlots ≤ profile.maxBIRSlots) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.resource (BIR.Build.frameSlotRefusal actual profile.maxBIRSlots)) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | frameSlots built' over => cases built.symm.trans built'; omega
+  | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | lcbJob => cases same
+
+-- Trap sites: when the run's BIR fits the capacity, no trap-site refusal is a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {bir}
+    (built : NoOverRefusal.RunBIR memory bir) (within : bir.sites.size ≤ LCBInput.trapCapacity) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory (.resource (LCBInput.trapCapacityRefusal actual)) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | trapSites built' over =>
+    obtain ⟨_, first, second⟩ := built
+    obtain ⟨_, first', second'⟩ := built'
+    cases first.symm.trans first'
+    cases second.symm.trans second'
+    omega
+  | lcbJob => cases same
+
+-- LCB: no job-limit refusal whose measured size is within its limit, equality included, is a `BudgetStop`,
+-- whatever the resource.
+private theorem lcbWithin {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile}
+    {resource : String} {measured limit : Nat} (within : measured ≤ limit) :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.invalidLCBJob (.admission (.resourceLimit resource measured limit))) := by
+  generalize same : StageFailure.invalidLCBJob _ = failure
+  intro stop
+  cases stop with
+  | lcbJob _ _ _ over => cases same; omega
+  | ssaWork | frameSlots | trapSites => cases same
+
+-- The measured mutant: a validator that refuses above 12 blocks while reporting the limit 64 is not
+-- covered on the 13 blocks it refuses.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.invalidLCBJob (.admission (.resourceLimit "blocks" 13 64))) :=
+  lcbWithin (by decide)
 
 /-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/
 private def coreSparseOk (text : String) : Bool :=
@@ -845,7 +1116,7 @@ example : FrontAccepts profile .unchecked (sourceOf r"fn main() -> u8 { return 4
   refine ⟨frontAccepts_of_sparse (by decide +kernel), fun cause => ⟨rfl, fun verdict => ?_⟩⟩
   cases verdict with
   | outsideDomain outside => exact outside ⟨rfl, rfl⟩
-  | forbidden _ forbidden => exact accepted.2 _ forbidden
+  | forbidden _ forbidden => exact accepted.2 _ forbidden.forbids
   | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ => cases none
 
 end ConcreteChecks.StageInterfaces.RefusalSpec

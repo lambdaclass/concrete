@@ -40,7 +40,7 @@ private def checkDistinctBlocks {P I T : Type} (site : Occurrence) (blocks : Arr
     CheckM (PLift ((blocks.toList.map Block.id).Nodup)) := do
   let rows ← meteredArrayRows site blocks
   let ids ← mapRows site Block.id rows.val
-  let distinct ← checkDistinctIndexed ⟨``SegmentRenames, 1⟩ site ids.val
+  let distinct ← checkDistinctIndexed ⟨``SegmentRenames, 1, by decide⟩ site ids.val
   return ⟨rows.property ▸ ids.property ▸ distinct.down⟩
 
 private structure FunctionRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
@@ -68,7 +68,7 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
   tick site
   let source ← indexes.source.find site fn
   match sourceFound : source.val with
-  | none => reject ⟨``SegmentRenames, 1⟩ site
+  | none => reject ⟨``SegmentRenames, 1, by decide⟩ site
   | some (locals, graph) =>
     have sourceAt := source.property.symm.trans sourceFound
     let classes ← indexes.storage.find site fn
@@ -76,7 +76,7 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
       ⟨locals, classes.val, congrArg (Option.map Prod.fst) sourceAt, classes.property.symm⟩
     let destination ← indexes.target.find site fn
     match targetFound : destination.val with
-    | none => reject ⟨``SegmentRenames, 1⟩ site
+    | none => reject ⟨``SegmentRenames, 1, by decide⟩ site
     | some (physical, target) =>
       have targetAt := destination.property.symm.trans targetFound
       let sourceUnique ← checkDistinctBlocks site graph.blocks
@@ -139,8 +139,8 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   let site : Occurrence := ⟨memory.entry, ⟨0⟩, .boundary 0⟩
   let supported ← checkSegmentSupport memory site
   let functions ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) memory.functions
-  let sourceIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1⟩ memory.functions
-  let targetIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1⟩ ssa.functions
+  let sourceIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1, by decide⟩ memory.functions
+  let targetIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1, by decide⟩ ssa.functions
   let storageIndex ← KeyIndex.build site memory.storage
   let indexes : ProgramTables memory ssa := ⟨sourceIndex.val, targetIndex.val, storageIndex⟩
   let checked ← checkFunctions memory ssa indexes witness provide supported functions.val
@@ -152,7 +152,7 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   let frames ← requireEach (p := fun row => FrameCompat (language := sliceLanguage slice) memory ssa row.1)
     site (fun (fn, locals, graph) => do
       let frameSite : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
-      let found ← requireSome ⟨``Memory.functions, 1⟩ frameSite (← indexes.source.find frameSite fn)
+      let found ← requireSome ⟨``Memory.functions, 1, by decide⟩ frameSite (← indexes.source.find frameSite fn)
       -- The per-row evidence is indexed by the visible function at this key.
       SSAStaticCheck.checkFrameMetered memory ssa frameSite found.property header.down
         targetIndex.property indexes.target indexes.storage sourceMutable targetMutable) memory.functions
@@ -213,25 +213,31 @@ private def checkPlanRows {graph : EarlyMemGraph slice} (site : Occurrence) (ana
       rfl⟩
 
 /-- The producer's initial allocation is reconstructed from the already metered
-analysis inside the checker. No second analysis runs when obtaining the witness.
+analysis inside the checker. No second analysis runs when obtaining the witness. This is the check
+before it is given a budget, so the work it needs (`CheckM.needs`) depends on `memory` and `ssa` only.
 
 The producer copies the memory carrier's project into its output (`Register.candidate`), so the
 caller passes that identity (`shared`, proved by `rfl` at `ReferenceSSA.buildSSAImage`) and the
 check neither compares nor charges the project's source text (audit 2026-12-11, N4). -/
-def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (shared : ssa.project = memory.project) :
-    Except CheckFailure (CheckedRenaming memory ssa (producerWitness memory) × Nat) :=
-  (checkProgram memory ssa (producerWitness memory) (fun fn graph found analysis => do
+def producerCheck (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (shared : ssa.project = memory.project) : CheckM (CheckedRenaming memory ssa (producerWitness memory)) :=
+  checkProgram memory ssa (producerWitness memory) (fun fn graph found analysis => do
     let site : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
     let blocks ← meteredArrayRows site graph.blocks
     let rows ← checkPlanRows site analysis blocks.val 0
     return ⟨⟨rows.val⟩, by
       rw [rows.property, blocks.property, producerWitness, found]
       simp only [Option.map_some, Option.getD_some, buildWitness, computeBlockPlans_eq]
-      ⟩) (fun _ => pure ⟨shared⟩)).run profile.maxSSAWork
+      ⟩) (fun _ => pure ⟨shared⟩)
+
+/-- `producerCheck` from the profile's work budget. -/
+def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (shared : ssa.project = memory.project) :
+    Except CheckFailure (CheckedRenaming memory ssa (producerWitness memory) × Nat) :=
+  (producerCheck memory ssa shared).run profile.maxSSAWork
 
 def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : StageFailure :=
-  if failure.rule = ⟨``Validation.Checker.tick, 1⟩ then
+  if failure.rule = workRule then
     .resource ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
   else .validationFailed failure.rule .program
 
@@ -239,5 +245,7 @@ end Concrete.Memory.SSARenamingCheck
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
 -- this module realizes the congruence lemma of `checkProducerRenaming` (its `shared` proof
--- argument), once, so every importer shares one realization.
+-- argument) and the equation of `CheckFailure.toStageFailure`, once, so every importer shares one
+-- realization.
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.checkProducerRenaming.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckFailure.toStageFailure.eq_1

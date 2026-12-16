@@ -584,3 +584,13 @@ def Env.AvoidsDefs {slice : Slice} (env : Env slice) (ops : Body slice) : Prop :
     ∀ op ∈ ops, ∀ dst ∈ opDefs op, reg.id ≠ dst.2.id
 
 end Concrete.Memory.ReferenceSSA.Register
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lookupTyped.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.Register.makePlan.eq_1
