@@ -48,7 +48,7 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Build the Slice 0 inventory imports
-        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteSpec.Spec.Rules
+        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteChecks.Exhaustive.Inventory
       - name: Root checks (scripts/checks/run.sh)
         run: LEAN_NUM_THREADS=4 nix develop --command bash scripts/checks/run.sh
 

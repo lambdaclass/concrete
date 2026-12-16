@@ -1,102 +1,335 @@
 {
-  "spec_revision": "66284acab",
+  "spec_revision": "6fd5ff4c35a84ec915ec37c1cd62efd72d3c586d",
+  "pending_rulings": {
+    "duplicate-binder": "Is the location of FreshLocal the second binder, its whole binding or the first binder?",
+    "entry-name": "Is the location of EntryName the function's name or the whole function?",
+    "later-form": "Does slice 0 already report a decided later-slice spelling as not supported in this slice?",
+    "lexical-offset": "Is the location of a refusal inside a lexical unit the byte that stops the unit or the first byte of the unit?",
+    "literal-location": "Is the location of LiteralTyped the literal or the binding whose type it does not fit?",
+    "site-number": "What does `site <id>` in the trap line number (ISS-0151)?",
+    "suffix": "Is the location of ExpectedTypeLiteral the suffixed literal or its suffix?",
+    "unused-local": "Is the location of LocalsUsed the return, where the obligation fails, or the unused binder?"
+  },
   "fixtures": {
-    "after_return.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/ReachableBody", "value": null, "exit": null, "first_trap": null},
-    "answer.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "bindings.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "boundary.con": {"checked": "admit", "unchecked": "admit", "value": 255, "exit": 255, "first_trap": null},
-    "conditional.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "contextual_multiply.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "empty_body.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/Returns", "value": null, "exit": null, "first_trap": null},
-    "fallthrough.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/Returns", "value": null, "exit": null, "first_trap": null},
-    "grouped_answer.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "intrinsic_shadow.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "lcb_value_limit.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "legal_binder_trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 54, "stop": 55, "line": 1, "column": 55, "site": 1}},
-    "local_vec_pop.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "malformed_if.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "multiply.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "mutable.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "overflow.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 0}},
-    "radix_missing_semi.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "removed_builtin_names.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "reserved.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "reserved_binder_trap.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "reserved_move.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "reserved_struct.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/arrow_split.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/ascii_name.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "review/bad_byte_escape.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bad_hex_digit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bad_label.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bad_string_escape.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bad_suffix.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bad_utf8.con": {"checked": "refuse", "unchecked": "refuse", "rule": "encoding/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/bare_cr_comment.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "review/binary_literal.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/DecimalLiteral", "value": null, "exit": null, "first_trap": null},
-    "review/block_comment.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/both_operands_trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 30, "stop": 31, "line": 1, "column": 31, "site": 0}},
-    "review/byte_token.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "review/digit_separator.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/digits_at_limit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LiteralTyped", "value": null, "exit": null, "first_trap": null},
-    "review/digits_over_limit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LiteralTyped", "value": null, "exit": null, "first_trap": null, "scanner": {"outcome": "incomplete", "rule": "lex/WithinLimit"}},
-    "review/duplicate_local.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/FreshLocal", "value": null, "exit": null, "first_trap": null},
-    "review/eligibility_order.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/DecimalLiteral", "value": null, "exit": null, "first_trap": null},
-    "review/embedded_bom.con": {"checked": "refuse", "unchecked": "refuse", "rule": "encoding/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/embedded_nul.con": {"checked": "refuse", "unchecked": "refuse", "rule": "encoding/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/encoding_before_lex.con": {"checked": "refuse", "unchecked": "refuse", "rule": "encoding/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/entry_name.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/EntryName", "value": null, "exit": null, "first_trap": null},
-    "review/entry_parameter.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/entry_result.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "review/exit_134.con": {"checked": "admit", "unchecked": "admit", "value": 134, "exit": 134, "first_trap": null},
-    "review/label_token.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/leading_zero.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/left_associative.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 0}},
-    "review/lex_before_parse.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/literal_max.con": {"checked": "admit", "unchecked": "admit", "value": 255, "exit": 255, "first_trap": null},
-    "review/literal_too_large.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LiteralTyped", "value": null, "exit": null, "first_trap": null},
-    "review/nonascii_name.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/octal_literal.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/DecimalLiteral", "value": null, "exit": null, "first_trap": null},
-    "review/parse_before_scope.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/physical_eof.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/raw_bidi_comment.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/raw_control_comment.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/right_grouped.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 2}},
-    "review/right_operand_traps.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 42, "stop": 43, "line": 1, "column": 43, "site": 1}},
-    "review/self_reference.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/LocalBound", "value": null, "exit": null, "first_trap": null},
-    "review/shadow_main.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "review/shebang.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/string_token.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "review/surface_before_core.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/LocalBound", "value": null, "exit": null, "first_trap": null},
-    "review/trailing_token.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/trap_byte_column.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 45, "stop": 46, "line": 3, "column": 13, "site": 0}},
-    "review/unbalanced_group.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/unicode_line_separator.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/unicode_space.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
-    "review/unused_local.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LocalsUsed", "value": null, "exit": null, "first_trap": null},
-    "review/used_local.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "review/utf8_comment.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
-    "review/wildcard.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
-    "review/wrong_case.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/LocalBound", "value": null, "exit": null, "first_trap": null},
-    "shadow_alignof.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_alloc.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_byte_at.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_checked_add.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_destroy.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_discard.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_get_args.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_read_owned.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_saturating_add.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_sizeof.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_try_convert.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "shadow_wrapping_add.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
-    "suffix.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/ExpectedTypeLiteral", "value": null, "exit": null, "first_trap": null},
-    "syntax_error.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 78, "stop": 79, "line": 4, "column": 14, "site": 2}},
-    "two_site_first_trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 38, "stop": 39, "line": 2, "column": 21, "site": 0}},
-    "two_site_second_trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 58, "stop": 59, "line": 3, "column": 14, "site": 1}},
-    "unannotated.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "unsupported.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/DecimalLiteral", "value": null, "exit": null, "first_trap": null},
-    "zero.con": {"checked": "admit", "unchecked": "admit", "value": 0, "exit": 0, "first_trap": null}
+    "after_return.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "ReachableBody@1", "start": 28, "stop": 37, "line": 1, "column": 29}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "ReachableBody@1", "start": 28, "stop": 37, "line": 1, "column": 29}}},
+    "answer.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "bindings.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "boundary.con": {
+      "checked": {"returns": 255, "exit": 255},
+      "unchecked": {"returns": 255, "exit": 255}},
+    "conditional.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 18, "stop": 20, "line": 1, "column": 19, "required": 3}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 18, "stop": 20, "line": 1, "column": 19, "required": 3}}},
+    "contextual_multiply.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 24, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 24, "line": 1, "column": 23}}},
+    "empty_body.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "Returns@1", "start": 17, "stop": 18, "line": 1, "column": 18}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "Returns@1", "start": 17, "stop": 18, "line": 1, "column": 18}}},
+    "fallthrough.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "Returns@1", "start": 33, "stop": 34, "line": 1, "column": 34}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "Returns@1", "start": 33, "stop": 34, "line": 1, "column": 34}}},
+    "grouped_answer.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "intrinsic_shadow.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 27, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 27, "line": 1, "column": 23}}},
+    "lcb_value_limit.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42},
+      "lcb": {"resource": "values", "measured": 1924, "limit": 488}},
+    "legal_binder_trap.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 54, "stop": 55, "line": 1, "column": 55}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 54, "stop": 55, "line": 1, "column": 55, "site": 1}, "exit": 134},
+      "pending": ["site-number"]},
+    "local_vec_pop.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "malformed_if.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 21, "stop": 22, "line": 1, "column": 22}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 21, "stop": 22, "line": 1, "column": 22}}},
+    "multiply.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 28, "stop": 29, "line": 1, "column": 29, "required": 2}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 28, "stop": 29, "line": 1, "column": 29, "required": 2}}},
+    "mutable.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 22, "stop": 25, "line": 1, "column": 23, "required": 3}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 22, "stop": 25, "line": 1, "column": 23, "required": 3}}},
+    "overflow.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 29, "stop": 30, "line": 1, "column": 30}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 0}, "exit": 134}},
+    "radix_missing_semi.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 30, "stop": 31, "line": 1, "column": 31}}},
+    "removed_builtin_names.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "reserved.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 26, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 26, "line": 1, "column": 23}}},
+    "reserved_binder_trap.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 28, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 28, "line": 1, "column": 23}}},
+    "reserved_move.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 26, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 26, "line": 1, "column": 23}}},
+    "reserved_struct.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 28, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 22, "stop": 28, "line": 1, "column": 23}}},
+    "review/arrow_split.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 12, "stop": 13, "line": 1, "column": 13}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 12, "stop": 13, "line": 1, "column": 13}},
+      "pending": ["later-form"]},
+    "review/ascii_name.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "review/bad_byte_escape.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "pending": ["lexical-offset"]},
+    "review/bad_hex_digit.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 28, "stop": 29, "line": 1, "column": 29}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 28, "stop": 29, "line": 1, "column": 29}},
+      "pending": ["lexical-offset"]},
+    "review/bad_label.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "pending": ["lexical-offset"]},
+    "review/bad_string_escape.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "pending": ["lexical-offset"]},
+    "review/bad_suffix.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 30, "line": 1, "column": 28}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 30, "line": 1, "column": 28}},
+      "pending": ["lexical-offset"]},
+    "review/bad_utf8.con": {
+      "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}}},
+    "review/bare_cr_comment.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "review/binary_literal.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 33, "line": 1, "column": 26, "required": 2}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 33, "line": 1, "column": 26, "required": 2}}},
+    "review/block_comment.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 18, "stop": 19, "line": 1, "column": 19}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 18, "stop": 19, "line": 1, "column": 19}}},
+    "review/both_operands_trap.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 30, "stop": 31, "line": 1, "column": 31, "site": 0}, "exit": 134},
+      "pending": ["site-number"]},
+    "review/byte_token.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}}},
+    "review/digit_separator.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 28, "line": 1, "column": 27}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 28, "line": 1, "column": 27}},
+      "pending": ["later-form", "lexical-offset"]},
+    "review/digits_at_limit.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 1049, "line": 1, "column": 26}},
+      "unchecked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 1049, "line": 1, "column": 26}},
+      "pending": ["literal-location"]},
+    "review/digits_over_limit.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 1050, "line": 1, "column": 26}},
+      "unchecked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 1050, "line": 1, "column": 26}},
+      "pending": ["literal-location"],
+      "scanner": {"rule": "WithinLimit@1", "limit": 1024, "start": 1049, "stop": 1050, "line": 1, "column": 1050}},
+    "review/duplicate_local.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "FreshLocal@1", "start": 38, "stop": 39, "line": 1, "column": 39}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "FreshLocal@1", "start": 38, "stop": 39, "line": 1, "column": 39}},
+      "pending": ["duplicate-binder"]},
+    "review/eligibility_order.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 34, "stop": 38, "line": 2, "column": 17, "required": 3}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 34, "stop": 38, "line": 2, "column": 17, "required": 3}}},
+    "review/embedded_bom.con": {
+      "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}}},
+    "review/embedded_nul.con": {
+      "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}}},
+    "review/encoding_before_lex.con": {
+      "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 31, "stop": 34, "line": 1, "column": 32}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 31, "stop": 34, "line": 1, "column": 32}}},
+    "review/entry_name.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "EntryName@1", "start": 3, "stop": 8, "line": 1, "column": 4}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "EntryName@1", "start": 3, "stop": 8, "line": 1, "column": 4}},
+      "pending": ["entry-name"]},
+    "review/entry_parameter.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 8, "stop": 9, "line": 1, "column": 9}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 8, "stop": 9, "line": 1, "column": 9}},
+      "pending": ["later-form"]},
+    "review/entry_result.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 13, "stop": 16, "line": 1, "column": 14, "required": 5}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 13, "stop": 16, "line": 1, "column": 14, "required": 5}}},
+    "review/exit_134.con": {
+      "checked": {"returns": 134, "exit": 134},
+      "unchecked": {"returns": 134, "exit": 134}},
+    "review/label_token.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 25, "stop": 30, "line": 1, "column": 26}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 25, "stop": 30, "line": 1, "column": 26}}},
+    "review/leading_zero.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 27, "line": 1, "column": 27}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 27, "line": 1, "column": 27}},
+      "pending": ["lexical-offset"]},
+    "review/left_associative.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 29, "stop": 30, "line": 1, "column": 30}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 0}, "exit": 134},
+      "pending": ["site-number"]},
+    "review/lex_before_parse.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}}},
+    "review/literal_max.con": {
+      "checked": {"returns": 255, "exit": 255},
+      "unchecked": {"returns": 255, "exit": 255}},
+    "review/literal_too_large.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 28, "line": 1, "column": 26}},
+      "unchecked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 28, "line": 1, "column": 26}},
+      "pending": ["literal-location"]},
+    "review/nonascii_name.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 22, "stop": 24, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 22, "stop": 24, "line": 1, "column": 23}}},
+    "review/octal_literal.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}}},
+    "review/parse_before_scope.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 33, "stop": 34, "line": 1, "column": 34}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 33, "stop": 34, "line": 1, "column": 34}}},
+    "review/physical_eof.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 38, "stop": 38, "line": 2, "column": 9}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 38, "stop": 38, "line": 2, "column": 9}}},
+    "review/raw_bidi_comment.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "pending": ["lexical-offset"]},
+    "review/raw_control_comment.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "pending": ["lexical-offset"]},
+    "review/right_grouped.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 29, "stop": 30, "line": 1, "column": 30}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 29, "stop": 30, "line": 1, "column": 30, "site": 2}, "exit": 134},
+      "pending": ["site-number"]},
+    "review/right_operand_traps.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 42, "stop": 43, "line": 1, "column": 43}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 42, "stop": 43, "line": 1, "column": 43, "site": 1}, "exit": 134},
+      "pending": ["site-number"]},
+    "review/self_reference.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 30, "stop": 31, "line": 1, "column": 31}}},
+    "review/shadow_main.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 26, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 26, "line": 1, "column": 23}}},
+    "review/shebang.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 0, "stop": 1, "line": 1, "column": 1}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 0, "stop": 1, "line": 1, "column": 1}}},
+    "review/string_token.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 32, "line": 1, "column": 26, "required": 11}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 32, "line": 1, "column": 26, "required": 11}}},
+    "review/surface_before_core.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 42, "stop": 49, "line": 1, "column": 43}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 42, "stop": 49, "line": 1, "column": 43}}},
+    "review/trailing_token.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 30, "stop": 31, "line": 1, "column": 31}}},
+    "review/trap_byte_column.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 45, "stop": 46, "line": 3, "column": 13}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 45, "stop": 46, "line": 3, "column": 13, "site": 0}, "exit": 134}},
+    "review/unbalanced_group.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 28, "stop": 29, "line": 1, "column": 29}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 28, "stop": 29, "line": 1, "column": 29}}},
+    "review/unicode_line_separator.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "pending": ["lexical-offset"]},
+    "review/unicode_space.con": {
+      "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 2, "stop": 4, "line": 1, "column": 3}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 2, "stop": 4, "line": 1, "column": 3}}},
+    "review/unused_local.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "LocalsUsed@1", "start": 34, "stop": 44, "line": 1, "column": 35}},
+      "unchecked": {"refuses": {"stage": "core", "rule": "LocalsUsed@1", "start": 34, "stop": 44, "line": 1, "column": 35}},
+      "pending": ["unused-local"]},
+    "review/used_local.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "review/utf8_comment.con": {
+      "checked": {"returns": 42, "exit": 42},
+      "unchecked": {"returns": 42, "exit": 42}},
+    "review/wildcard.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 22, "stop": 23, "line": 1, "column": 23, "required": 1}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 22, "stop": 23, "line": 1, "column": 23, "required": 1}}},
+    "review/wrong_case.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 41, "stop": 42, "line": 1, "column": 42}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "LocalBound@1", "start": 41, "stop": 42, "line": 1, "column": 42}}},
+    "shadow_alignof.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}}},
+    "shadow_alloc.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 27, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 27, "line": 1, "column": 23}}},
+    "shadow_byte_at.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}}},
+    "shadow_checked_add.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 33, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 33, "line": 1, "column": 23}}},
+    "shadow_destroy.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}}},
+    "shadow_discard.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 29, "line": 1, "column": 23}}},
+    "shadow_get_args.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 30, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 30, "line": 1, "column": 23}}},
+    "shadow_read_owned.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 32, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 32, "line": 1, "column": 23}}},
+    "shadow_saturating_add.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 36, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 36, "line": 1, "column": 23}}},
+    "shadow_sizeof.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 28, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 28, "line": 1, "column": 23}}},
+    "shadow_try_convert.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 33, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 33, "line": 1, "column": 23}}},
+    "shadow_wrapping_add.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 34, "line": 1, "column": 23}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 34, "line": 1, "column": 23}}},
+    "suffix.con": {
+      "checked": {"refuses": {"stage": "surface", "rule": "ExpectedTypeLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26}},
+      "unchecked": {"refuses": {"stage": "surface", "rule": "ExpectedTypeLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26}},
+      "pending": ["suffix"]},
+    "syntax_error.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 28, "stop": 29, "line": 1, "column": 29}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 28, "stop": 29, "line": 1, "column": 29}}},
+    "trap.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 78, "stop": 79, "line": 4, "column": 14}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 78, "stop": 79, "line": 4, "column": 14, "site": 2}, "exit": 134},
+      "pending": ["site-number"]},
+    "two_site_first_trap.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 38, "stop": 39, "line": 2, "column": 21}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 38, "stop": 39, "line": 2, "column": 21, "site": 0}, "exit": 134},
+      "pending": ["site-number"]},
+    "two_site_second_trap.con": {
+      "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 58, "stop": 59, "line": 3, "column": 14}},
+      "unchecked": {"traps": {"kind": "arithmeticOverflow", "start": 58, "stop": 59, "line": 3, "column": 14, "site": 1}, "exit": 134},
+      "pending": ["site-number"]},
+    "unannotated.con": {
+      "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 24, "stop": 25, "line": 1, "column": 25}},
+      "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 24, "stop": 25, "line": 1, "column": 25}}},
+    "unsupported.con": {
+      "checked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}},
+      "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}}},
+    "zero.con": {
+      "checked": {"returns": 0, "exit": 0},
+      "unchecked": {"returns": 0, "exit": 0}}
   }
 }

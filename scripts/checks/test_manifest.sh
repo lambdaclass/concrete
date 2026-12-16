@@ -72,7 +72,7 @@ else
   no "cannot enumerate the test inventory"
 fi
 
-# Root CI builds ConcreteSpec.Spec.Rules once after verifying Lake sources.
+# Root CI builds ConcreteChecks.Exhaustive.Inventory once after verifying Lake sources.
 if out=$(LEAN_PATH="$ROOT_DIR/.lake/build/lib/lean" lean -M 16000 --run "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" "$TEST_PARENT/tests/slice0" "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
   ok "$out"
 else
@@ -128,7 +128,7 @@ review_exit_drift() {
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control duplicate-id "duplicate id 'answer'" duplicate_id manifest.tsv
   control unlisted-source "unlisted test file: tests/slice0/x.con" unlisted_source slice0/x.con
-  control unlisted-review-source "missing source expectations: ['review/x.con']" unlisted_review_source slice0/review/x.con
+  control unlisted-review-source "programs without an expectation: [review/x.con]" unlisted_review_source slice0/review/x.con
   control unlisted-symlink "symlink in tests/ is not allowed: tests/slice0/link.con" unlisted_symlink slice0/link.con
   control dangling-symlink "dangling symlink in tests/: tests/slice0/dangling.con" dangling_symlink slice0/dangling.con
   control missing-source "con: file 'tests/slice0/missing.con' does not exist" missing_source manifest.tsv
@@ -137,7 +137,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control wrong-columns "needs 4 tab-separated columns" wrong_columns manifest.tsv
   control duplicate-bir "duplicate bir program 'answer'" duplicate_bir manifest.tsv
   control refuse-bir "bir: row 'refused_bir' cannot use refuse" refuse_bir manifest.tsv
-  control review-exit-drift "answer.con: source expectation disagrees with test manifest" review_exit_drift manifest.tsv
+  control review-exit-drift "answer.con: the expectation disagrees with the test manifest" review_exit_drift manifest.tsv
 fi
 
 echo "test_manifest: PASS=$PASS FAIL=$FAIL"
