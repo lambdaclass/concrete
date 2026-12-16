@@ -88,23 +88,9 @@ open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_t
 open ConcreteChecks.NativeImage.CheckWitnesses (answerLcbCert trapLcbCert answerLcb_derived trapLcb_derived
   answerLcb_checked trapLcb_checked)
 open Concrete.Backend.Runtime (qbeDiagnostics)
-open Concrete.NativeImage.Receipt (registered_of)
+open Concrete.NativeImage.Receipt (registered_of runtimeInput_of_lines)
 open Concrete.NativeImage.Arm64Check (certificateOf check)
 open Concrete.NativeImage.Elf64 (LEBytes readLEFrom aarch64Linux)
-
-/-- **The registered run's runtime input renders its site lines**: for the carriers of a registered
-LCB run at the production profile whose trap sites resolve to `diagnostics` in the source's project,
-the runtime input is `diagnostics`' rendering (`Slice0EndToEnd.registered_runtimeMatches`). The
-kernel then evaluates the site lines, not the rendered runtime text. -/
-theorem runtimeInput_of_lines {route : Interfaces.Route} {input : ConcreteSpec.StageInterface.Source}
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile}
-    (ran : Driver.carriers (Driver.production lcbProfile) route input = .ok c) {diagnostics : List String}
-    (lines : (c.output : Interfaces.LCBInput lcbProfile).sites.toList.mapM
-      (·.diagnosticLine input.project) = some diagnostics) :
-    (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics diagnostics).toUTF8 := by
-  obtain ⟨d, lines', rendered⟩ := Slice0EndToEnd.registered_runtimeMatches route (registered_of ran)
-  rw [lines, Option.some.injEq] at lines'
-  exact lines' ▸ rendered
 
 /-- The runtime input of the registered checked LCB run of `answerInput` at the production profile
 renders the empty table (the run has no trap site), and its LCB body returns 42 (`bodyWord`). -/

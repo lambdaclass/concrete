@@ -25,8 +25,10 @@ the certificate file `CertificateFile.issue` writes:
 **Refused at the O-IW checks** (`Refused`): the registered run succeeds, `imageChecks` refuses the
 image at `.returnWords`, and `issue` gives no file, whatever the certificate file:
 
-- `otherSource_refused`: the `answer` image for `tests/slice0/zero.con`, which returns 0. The table
-  check accepts it (both tables are empty); only the simulation check refuses it;
+- `otherSource_refused`: the `answer` image for `tests/slice0/zero.con`, which returns 0. Of the two
+  O-IW checks, the table check accepts it (both tables are empty) and the simulation check refuses it.
+  The replay check refuses it too (`otherSource_replayCheck`), and a build that links it has no
+  certificate, so `concrete build` refuses it before the O-IW checks;
 - `wrongTable_refused`: the `trap` image for a source with the same first trap and one addition
   (`sumInput`), on the unchecked route. The replay check and the simulation check accept it; only the
   table check refuses it;
@@ -64,8 +66,10 @@ bytes issued for `answer` (their source digests differ, kernel-evaluated SHA-256
 verify` compares a published receipt with the bytes `issue` gives
 (`Native.Reproduce.checkImageRecords`).
 
-**Evidence.** `kernelLabel_refused`: a receipt that labels the image's check kernel-checked is refused;
-compiled code makes it.
+**Evidence.** `kernelLabel_refused`: a receipt that labels the image's check kernel-checked is refused:
+compiled code makes it when it writes the receipt. The kernel's own check of a published image is
+`Native.Verify.lcbImage`, which `concrete verify` reports and no receipt records; its controls run on
+real builds (the census, `kernelControls`).
 
 **One project.** `single_file_absent`: no selection names a manifest it does not hold.
 `otherProject_refused`: for a build in single-file mode, the build's own certificate with a present
@@ -82,7 +86,7 @@ open Concrete Concrete.ImageTheorem Concrete.Certificate
 open Concrete.NativeImage Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Receipt
 open Concrete.NativeImage.ImageReplay
-  (replayCheck replayCheck_eq claimChecks_eq referenceLaunch)
+  (replayCheck replayCheck_eq replayCheck_sound claimChecks_eq referenceLaunch)
 open Concrete.NativeImage.Arm64Process (Reads)
 open ConcreteChecks.NativeImage.ImageClaims
 open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_trap_lcb)
@@ -90,7 +94,7 @@ open ConcreteChecks.NativeImage.CheckWitnesses (answerObs trapObs answerLcbCert 
 open ConcreteChecks.NativeImage.CertificateFileControls (answer_frontend trap_frontend
   answer_observation trap_observation answerLcbBinding answerLcb_imageDigest)
 open ConcreteChecks.NativeImage.ReturnCheckControls (answerLcb_provisioned trapLcb_provisioned
-  answerRun_input answer_wordsCheck trap_wordsCheck runtimeInput_of_lines answerLcb_table
+  answerRun_input answer_wordsCheck trap_wordsCheck answerLcb_table
   answerLcb_returns trapLcb_table trapLcb_returns trap_answerInput_refused reentry reentry_derived reentry_checked
   reentry_provisioned reentry_refused)
 open Concrete.NativeImage.ReturnCheck (wordsCheck wordsCheck_of_agree simulateCheck
@@ -230,7 +234,7 @@ theorem zero_observes :
 
 /-- **The registered checked LCB run of `zeroInput` succeeds** at the production profile, as
 the kernel evaluates it: its runtime input renders the empty table (the run has no trap site,
-`ReturnCheckControls.runtimeInput_of_lines`), and its LCB body returns 0 (`ReturnCheck.bodyWord`). -/
+`Receipt.runtimeInput_of_lines`), and its LCB body returns 0 (`ReturnCheck.bodyWord`). -/
 theorem zeroRun :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked zeroInput.stageSource = .ok c ∧
       (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics []).toUTF8 ∧
@@ -576,6 +580,12 @@ theorem otherSource_replay_refused (read : Evidence.Digest .evidence → Prop �
   exclusive answer_observes zero_observes answer_reads answer_not_zero
     (answerLcb_claim (anyViews productionProfile rfl) (by decide)) (claim_of_replay rfl zero_source replay)
 
+/-- So the replay check refuses the `answer` image for `zeroInput`. -/
+theorem otherSource_replayCheck : replayCheck productionProfile zeroInput answerLcbFile = false :=
+  Bool.eq_false_iff.mpr fun accepted =>
+    otherSource_replay_refused (fun _ p => p) ⟨⟨(List.replicate 32 0).toArray⟩, rfl⟩
+      (replayCheck_sound accepted fun _ holds => holds)
+
 /-- The `trap` image's claim is not over the `answer` program. -/
 theorem trapImage_replay_refused (read : Evidence.Digest .evidence → Prop → Prop)
     (d : Evidence.Digest .evidence) :
@@ -610,7 +620,8 @@ theorem unregistered_refused (read : Evidence.Digest .evidence → Prop → Prop
 
 /-- **Wrong source: the body does not simulate.** The table check accepts the `answer` image against
 `zeroInput`'s registered output; the simulation check refuses it: the output's body returns 0, where
-every return of the image's body returns 42 (`ReturnCheckControls.answerLcb_returns`). -/
+every return of the image's body returns 42 (`ReturnCheckControls.answerLcb_returns`). The control
+isolates the simulation check within the O-IW checks only (`otherSource_replayCheck`). -/
 theorem otherSource_refused :
     (∃ c, Driver.carriers (Driver.production lcbProfile) .checked zeroInput.stageSource = .ok c ∧
       tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb.length

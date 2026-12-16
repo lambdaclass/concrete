@@ -238,18 +238,6 @@ theorem digested_of {image : LEBytes} {d : ByteArray} {input : Stages.Input} {ba
     Digested other input (inventoryFor image backend) :=
   ⟨hi, by rw [inventoryFor_eq listed]; exact hv, hs⟩
 
-/-- `bindingOf` on digested inputs, by the backend the image's code shows and the one the inventory
-names. -/
-theorem bindingOf_ok_of {image : LEBytes} {route : Interfaces.Route} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
-    {inventory : Bytes} {backend : Interfaces.BackendKind}
-    {i : Evidence.Digest .executable} {v : Evidence.Digest .inventory} {s : Evidence.Digest .source}
-    (hi : imageDigest image = some i) (hv : Evidence.Digest.shaList .inventory inventory = some v)
-    (hs : Evidence.Digest.shaList .source input.source.data.toList = some s)
-    (shown : imageBackend image = some backend) (named : listedBackend image inventory = some backend) :
-    bindingOf image ⟨route, input, project, inventory⟩ = .ok ⟨i, .aarch64Linux, checkedProfiles, backend, v, route, s,
-      input.path.toUTF8.data.toList, project, none⟩ := by
-  delta bindingOf; simp [hi, hv, hs, shown, named]
-
 theorem bound_of {image : LEBytes} {route : Interfaces.Route} {input : Stages.Input} {project : Driver.Project.ManifestIdentity}
     {inventory : Bytes} {backend : Interfaces.BackendKind} (digested : Digested image input inventory)
     (shown : imageBackend image = some backend) (named : listedBackend image inventory = some backend) :

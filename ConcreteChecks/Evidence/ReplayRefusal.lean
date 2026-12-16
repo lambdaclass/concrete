@@ -164,9 +164,8 @@ example : replay { target with manifest := none } targetCertificate = false := b
 /-! ## Record format `2`
 
 Format `2` wrote a positional admission refusal (`Admission.Refusal.atPosition`) as its position
-and reason; format `3` writes its locus between them, as the current format (`Records.format`,
-`8`) does. Two controls separate the
-two boundaries of a format-`2` record, each changing one thing in the producer's certificate: the
+and reason; format `3` writes its locus between them, as the current format (`Records.format`) does.
+Two controls separate the two boundaries of a format-`2` record, each changing one thing in the producer's certificate: the
 shape alone (the current number, the positional refusal in format `2`'s shape, the evidence digest
 recomputed from that shape's encoding) is refused by the decoder, and the number alone (number `2`
 in the new shape) is refused by the format check. -/
@@ -194,17 +193,6 @@ private def formatTwoTree : ConcreteSpec.Admission.Refusal → Wire.Tree
     Wire.Canonical.toTree (α := (Nat × ConcreteSpec.Name) ⊕ (Nat × ConcreteSpec.Name × ConcreteSpec.Name) ⊕
       (Nat × ConcreteSpec.Name) ⊕ (Nat × ConcreteSpec.Admission.Reason)) (.inr (.inr (.inr (p, r))))
   | r => Wire.Canonical.toTree r
-
-mutual
-/-- `t` with every subtree written as `old` replaced by `new`. -/
-private def swap (old new : Wire.Tree) : Wire.Tree → Wire.Tree
-  | .node tag children =>
-    if (Wire.Tree.node tag children).encode == old.encode then new else .node tag (swapAll old new children)
-  | t => if t.encode == old.encode then new else t
-private def swapAll (old new : Wire.Tree) : List Wire.Tree → List Wire.Tree
-  | [] => []
-  | t :: ts => swap old new t :: swapAll old new ts
-end
 
 /-- A tree in format `2`'s shape: the produced certificate's positional refusal's subtree rewritten. -/
 private def formatTwoShape (t : Wire.Tree) : Option Wire.Tree :=

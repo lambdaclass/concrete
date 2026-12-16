@@ -240,6 +240,11 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
     bounded 1800 lake -d "$census_dir" build
   build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
     "$census_dir/.lake/build/bin/native-image-census"
+  # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
+  # kernelControls): two accepted images and seven refusals, about 5 min and 6 GB on x86-64. A host
+  # that builds no aarch64-linux image skips it.
+  build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
+    "$census_dir/.lake/build/bin/native-image-census" --kernel
   # R-0746 ISA-model conformance, local leg: the generator, the vector images, the model side and
   # the comparison, replayed against the committed recording, with its controls. The processor leg
   # is the `isa-conformance` job on an aarch64-linux runner.
