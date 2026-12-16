@@ -20,7 +20,7 @@ below describe an earlier round's reading, those sections say what replaces it. 
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
-[`scripts/checks/compiler/wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean)
+[`ConcreteChecks/WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean)
 (statements elaborated against the current definitions), except
 the image checker's soundness, which is recorded as an obligation for the image-checker stream
 ([below](#obligation-handed-to-the-image-checker-stream-r-0754)).
@@ -666,7 +666,6 @@ Re-run from the repository root inside `nix develop`, after `lake build` and
     lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
     lake env lean --run scripts/checks/compiler/row_coverage.lean
-    lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean
 
 The runner refuses to start under `lake env` (round 7): its processes inherit its environment,
 and `lake env`'s `LEAN_PATH` and `PATH` would put the checkout's build behind each gate's own.
@@ -1002,7 +1001,7 @@ The witnesses are the runner's, not registered rows: this round changes no row.
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Nothing else sees a replay difference. | P4, P5, C2 | C2 shows the comparison is live; with it gone, nothing notices | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). No theorem ties the inventory to the files it names. | P2, P6 | two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
-| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none. | F5, L2, S1, S2, R2, R3 | fixtures; the rows too, when they can run | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`Driver.defaultBudgetIsDecided`, proved since). |
+| 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5), the validators (`checkHandoff_iff`) and, on slice 0, the SSA producer up to its renaming check (`ssaWF_memoryOf`, `buildSSA_refusal_renaming`, `Concrete/Memory/Slice0Form.lean`: the candidate it builds is `SSA.WF`, and the only refusal left is that check's). | F5, L2, S1, S2, R2, R3 | fixtures; the rows too, when they can run | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`Driver.defaultBudgetIsDecided`, proved since). |
 | 7 | Fixtures hide the rows. Through round 9 `tests.sh rows` built the library `Concrete` (with the `Concrete.Certificate` fixtures) first, so when a fixture there failed no registered row ran. Since the merge of #340 (round 10) it builds LCB's command line and the emitter's import closure (`lake setup-file`) instead; whether the rows now run past a fixture failure outside that closure is not re-measured. | F5, L2, S1, S2, R3 | the fixtures | No roadmap row. Building only `Concrete.Stages` and the CLI before the rows would let them run past a fixture failure. That is a change to `tests.sh`, which this round does not make (no new shell). Recorded as a finding. |
 
 E2 is equivalent: `Driver.run_refines` does not mention the literal key, and the CLI's phases
@@ -1013,7 +1012,7 @@ check that a correct build never triggers.
 
 Each mutant stopped only by tests, fixtures or the seal (and the survivor V6) is stopped by one of
 the statements below. R3's has since been proved in a theorem target. All but the image checker's are in
-[`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean), each as a
+[`WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean), each as a
 `def … : Prop` giving the exact statement. The file proves none of them for the compiler. Its
 theorems are `budgetCut_not_decided`, the control of R3's theorem, and
 `noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
@@ -1029,7 +1028,7 @@ an obligation in text, handed to the image-checker stream (round 6).
 
 ## Obligation handed to the image-checker stream (R-0754)
 
-Rounds 4 and 5 stated the image checker's soundness in `wrong_compiler_gaps.lean`
+Rounds 4 and 5 stated the image checker's soundness in `WrongCompilerGaps.lean`
 (`ImageCheckerSound`). The round-5 review rejected it twice over: its producer clause checked only
 `w.program = p`, which one payload relabelled four times satisfies, and nothing in it connected a
 witness's Core and bytes to the registered backend and route; and its readiness came from one

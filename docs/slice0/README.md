@@ -352,17 +352,19 @@ forbids, on either route and at every profile. It is accepted; or it stops at a 
 digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit); or one of two
 validators whose completeness is not proved refuses it (`Driver.NoOverRefusal.Unexcluded`): the
 metered SSA renaming check, other than for its work budget, or the LCB job validator, other than
-for a job limit. So it is not proved that a valid program is never refused. By
+for a job limit. Each budget stop states the measurement of the run's own program (its SSA check's
+work, its SSA's frame slots, its BIR's trap sites, the size of one of its LCB jobs) and that it is
+above the limit (`Driver.NoOverRefusal.BudgetStop`). The two validators leave it
+unproved that a valid program is never refused. By
 `Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as
 internal (exit 4) is a refusal by one of those two validators.
 
 `refusal_sound` also fixes the primary span: the refused source breaks the reported rule at
-exactly that span (`Driver.Refusals.ForbidsAt`), and at no other (`forbidsAt_unique`; `Lexed@2` is
-excepted):
+exactly that span (`Driver.Refusals.ForbidsAt`), and at no other (`forbidsAt_unique`):
 
 | Rule | Primary span |
 |---|---|
-| `Lexed@2` | starts at the first source failure of the bytes, or inside the first text that is no whitespace, comment or token; where exactly awaits a ruling (F3) |
+| `Lexed@2` | the byte at the first source failure, or a byte-order mark's three; otherwise where reading the first text that is no whitespace, comment or token stops; whether it should start at that text's first byte awaits a ruling (F3) |
 | `Parsed@1` | the first unexpected token: the tokens before it have a continuation with a derivation, and those through it have none; or the zero-width end of the file |
 | `AdmittedProduction@3`, `DecimalLiteral@1` | the first out-of-slice event |
 | `LocalBound@1`, `ExpectedTypeLiteral@1` | the operand |
@@ -378,7 +380,8 @@ the decided one. No decision was found that fixes the span of `EntryName@1`, `Fr
 
 Manifest refusals precede the driver entry. `Driver.ManifestRefusals.decodeManifest_refused` states
 that the manifest breaks the cited rule at the cited span; for malformed or too deeply nested text
-that span is where the specification's own recognizer stops. The spans no decision fixes are
+that span is where the specification's own recognizer stops, except that a malformed bare value is
+cited whole (`Manifest.WholeBareValue`). The spans no decision fixes are
 listed in that module's header.
 
 The theorems do not cover the source limits: before the driver entry, `concrete build` lexes

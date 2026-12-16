@@ -12,10 +12,8 @@ the roadmap row it belongs to. The statements are not proved here. The file's th
 `noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
 `ValidatorsComplete`, and `budgetCut_not_decided`, the control of `Driver.defaultBudgetIsDecided`:
 that theorem stops R3 and left this list when it joined the trust report.
-`NoInternalFailure` and `InventoryDigestsRetainedFiles` have no control here. Elaborating the file
-checks the statements against the current definitions:
-
-    lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean
+`NoInternalFailure` and `InventoryDigestsRetainedFiles` have no control here. The default `lake build`
+elaborates this module, which checks the statements against the current definitions.
 
 The image checker's soundness (R-0754), which would stop N2, N4, N5, N7, V1, V2 and V6, is not
 stated here: its contract belongs to the image-checker stream (`wip/image-checker-m1`, which owns
@@ -49,8 +47,8 @@ def NoInternalFailure : Prop :=
 `Driver.NoOverRefusal.Unexcluded` (the metered SSA renaming check, and the LCB job validator)
 refuses what the registered producers compute from a prepared slice-0 program. Not proved. -/
 def ValidatorsComplete : Prop :=
-  ∀ (profile : Interfaces.Profile) (failure : StageFailure),
-    ¬ Driver.NoOverRefusal.Unexcluded profile failure
+  ∀ (profile : Interfaces.Profile) (memory : Memory.ReferenceSSA.EarlyMem ConcreteSpec.StageInterface.slice0 profile)
+    (failure : StageFailure), ¬ Driver.NoOverRefusal.Unexcluded profile memory failure
 
 /-- `ValidatorsComplete` is enough: `Driver.NoOverRefusal.internal_unexcluded` excludes every other
 internal failure. -/
@@ -58,8 +56,8 @@ theorem noInternalFailure_of_validatorsComplete (complete : ValidatorsComplete) 
   fun profile _ input _ ran internal =>
     have wf : Source.WF input.stageSource :=
       (congrArg Option.isSome input.loaded :)
-    have ⟨_, _, refused⟩ := Driver.NoOverRefusal.internal_unexcluded wf rfl ran internal
-    complete profile _ refused
+    have ⟨_, _, memory, _, refused⟩ := Driver.NoOverRefusal.internal_unexcluded wf rfl ran internal
+    complete profile memory _ refused
 
 /-- Control of a theorem that is no longer a gap: `Driver.defaultBudgetIsDecided` states
 `Driver.BudgetIsDecided` of the compiler's `ssaWorkOf`, and the predicate is false for R3's (the

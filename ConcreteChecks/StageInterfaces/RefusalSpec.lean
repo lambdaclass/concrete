@@ -21,7 +21,9 @@ Controls for `Concrete.Driver.Refusals`.
     no digits, and a zero run one digit past the limit, which the lexer reports as a leading zero;
   * a missing entry file;
   * a backend resource refusal, in the resource class, which of `accepted_or_stopped`'s outcomes is
-    the SSA work budget alone;
+    the SSA work budget alone, with the work the run's own program needs above it; and for work, frame
+    slots, trap sites and an LCB block count, a measurement at or below the limit, which no
+    `BudgetStop` covers;
   * a stage failure that carries a checker refusal, which the backend classes exclude.
 
 Evidence comes from the driver's own run. The kernel evaluates the chain with the parser run
@@ -937,24 +939,31 @@ example : (∃ file, Driver.run (Driver.production profile) .checked (missingEnt
 /-- The production profile with no SSA validation budget. -/
 private abbrev noWork : Profile := { profile with maxSSAWork := 0 }
 
-/-- The run at `noWork` stops at a backend stage with a resource refusal. -/
+/-- The refusal of the SSA work budget at `noWork`: it stops at the first unit past the limit 0. -/
+private def noWorkRefusal : ResourceRefusal := ⟨⟨``Profile.maxSSAWork, 1⟩, 1, 0⟩
+
+/-- The run at `noWork` stops at a backend stage with `noWorkRefusal`. -/
 private def resourceSparse (route : Route) (text : String) : Bool :=
   match Driver.KernelEval.runSparse (Driver.production noWork) route (sourceOf text) with
-  | some (.error (.stage (.resource _))) => true
+  | some (.error (.stage (.resource bound))) => decide (bound.rule = noWorkRefusal.rule ∧ bound.measured = 1 ∧ bound.limit = 0)
   | _ => false
 
 /-- A backend resource refusal is classified as a backend resource refusal, so the front end
 accepts the program: of `refusal_sound`'s classes, the source is in the slice-0 domain, a backend
 failure reports no source cause, and a resource refusal is in the resource class. -/
 private theorem backend_of_sparse {route : Route} {text : String} (h : resourceSparse route text = true) :
-    ∃ bound, Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource bound)) ∧
-      (Failure.stage (.resource bound)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) ∧
-      backendClass (.resource bound) = .resource := by
+    Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource noWorkRefusal)) ∧
+      (Failure.stage (.resource noWorkRefusal)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) ∧
+      backendClass (.resource noWorkRefusal) = .resource := by
   unfold resourceSparse at h
   split at h
   · rename_i bound sparse
+    obtain rfl : bound = noWorkRefusal := by
+      obtain ⟨_, _, _⟩ := bound
+      obtain ⟨rfl, rfl, rfl⟩ := of_decide_eq_true h
+      rfl
     have ran := Driver.KernelEval.run_of_sparse sparse
-    refine ⟨bound, ran, rfl, ?_, rfl⟩
+    refine ⟨ran, rfl, ?_, rfl⟩
     cases refusal_sound ran with
     | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
     | forbidden reported _ => cases reported
@@ -966,34 +975,110 @@ private theorem backend_of_sparse {route : Route} {text : String} (h : resourceS
 -- A backend refusal: with no SSA validation budget, the run refuses a program the front end accepts
 -- with a resource limit that reports no source cause (`Verdict.backendResource`). At the production
 -- profile the run accepts the program, so the specification forbids it under no rule.
-example : (∃ bound, Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
-        .error (.stage (.resource bound)) ∧ (Failure.stage (.resource bound)).sourceCause = none ∧
+example : (Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
+        .error (.stage (.resource noWorkRefusal)) ∧ (Failure.stage (.resource noWorkRefusal)).sourceCause = none ∧
         FrontAccepts noWork .checked (sourceOf r"fn main() -> u8 { return 42; }") ∧
-        backendClass (.resource bound) = .resource) ∧
+        backendClass (.resource noWorkRefusal) = .resource) ∧
     Accepted .checked r"fn main() -> u8 { return 42; }" :=
   ⟨backend_of_sparse (by decide +kernel),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
+/-- Two resource refusals with different rule names are different. -/
+private theorem otherBudget {a b : ResourceRefusal} {goal : Prop}
+    (same : StageFailure.resource a = .resource b) (other : a.rule.name ≠ b.rule.name) : goal := by
+  cases same; exact (other rfl).elim
+
 -- No over-refusal, at a budget: with no SSA validation budget, `accepted_or_stopped` leaves the run
--- of a program no rule forbids only its named stops, and this one is the SSA work budget. The
--- premise that no rule forbids the program comes from its acceptance at the production profile:
--- `Forbids` does not mention the profile.
-example : ∃ failure,
-    Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
-      .error (.stage failure) ∧ NoOverRefusal.BudgetStop noWork failure := by
-  obtain ⟨bound, ran, -⟩ := backend_of_sparse (route := .checked)
+-- of a program no rule forbids only its named stops, and this one is the SSA work budget, with the
+-- work the check of the run's own program needs. The premise that no rule forbids the program comes
+-- from its acceptance at the production profile: `Forbids` does not mention the profile.
+example : ∃ memory units out,
+    NoOverRefusal.RunMemory noWork memory .checked (sourceOf r"fn main() -> u8 { return 42; }") ∧
+    NoOverRefusal.RenamingWork memory units out ∧ 0 < units := by
+  obtain ⟨ran, -⟩ := backend_of_sparse (route := .checked)
     (text := r"fn main() -> u8 { return 42; }") (by decide +kernel)
   have accepted : Accepted .checked r"fn main() -> u8 { return 42; }" :=
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
   rcases NoOverRefusal.accepted_or_stopped (profile := noWork) (route := .checked)
       (input := sourceOf r"fn main() -> u8 { return 42; }") rfl rfl accepted.2 with
-    ⟨_, ok⟩ | ⟨_, _, limited, -⟩ | ⟨failure, refused, stop | unexcluded⟩
+    ⟨_, ok⟩ | ⟨_, _, limited, -⟩ | ⟨failure, refused, memory, computed, stop⟩
   · rw [ran] at ok; cases ok
   · rw [ran] at limited; cases limited
-  · exact ⟨failure, refused, stop⟩
   · rw [ran] at refused
     cases refused
-    cases unexcluded
+    generalize same : StageFailure.resource noWorkRefusal = failure at stop
+    rcases stop with stop | unexcluded
+    · cases stop with
+      | ssaWork needs over => exact ⟨memory, _, _, computed, needs, over⟩
+      | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+      | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+      | lcbJob => cases same
+    · rw [← same] at unexcluded
+      exact unexcluded.notResource.elim
+
+-- A measurement at or below its limit is not a budget stop, for any run. Work: when the check of the
+-- run's program needs no more than the budget, the work refusal is not a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {units : Nat} {out}
+    (needs : NoOverRefusal.RenamingWork memory units out) (within : units ≤ profile.maxSSAWork) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, actual, profile.maxSSAWork⟩) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork needs' over => rw [(needs.unique needs').1] at within; omega
+  | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | lcbJob => cases same
+
+-- Frame slots: when the run's SSA fits the limit, no frame-slot refusal is a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {ssa}
+    (built : (registry (Driver.production profile)).buildSSA.run memory = .ok ssa)
+    (within : ssa.1.frameSlots ≤ profile.maxBIRSlots) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.resource (BIR.Build.frameSlotRefusal actual profile.maxBIRSlots)) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | frameSlots built' over => cases built.symm.trans built'; omega
+  | trapSites => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | lcbJob => cases same
+
+-- Trap sites: when the run's BIR fits the capacity, no trap-site refusal is a `BudgetStop`.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} {bir}
+    (built : NoOverRefusal.RunBIR memory bir) (within : bir.sites.size ≤ LCBInput.trapCapacity) (actual : Nat) :
+    ¬ NoOverRefusal.BudgetStop profile memory (.resource (LCBInput.trapCapacityRefusal actual)) := by
+  generalize same : StageFailure.resource _ = failure
+  intro stop
+  cases stop with
+  | ssaWork => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | frameSlots => exact otherBudget same (by
+          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+  | trapSites built' over =>
+    obtain ⟨_, first, second⟩ := built
+    obtain ⟨_, first', second'⟩ := built'
+    cases first.symm.trans first'
+    cases second.symm.trans second'
+    omega
+  | lcbJob => cases same
+
+-- LCB: a job-limit refusal is a `BudgetStop` only above the limit, so a validator that refused 13
+-- blocks while reporting the limit 64 would not be covered. The job is one emitted for the run.
+example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} :
+    ¬ NoOverRefusal.BudgetStop profile memory
+      (.invalidLCBJob (.admission (.resourceLimit "blocks" 13 64))) := by
+  generalize same : StageFailure.invalidLCBJob _ = failure
+  intro stop
+  cases stop with
+  | lcbJob _ _ _ _ over => cases same; omega
+  | ssaWork | frameSlots | trapSites => cases same
 
 /-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/
 private def coreSparseOk (text : String) : Bool :=

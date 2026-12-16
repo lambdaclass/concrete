@@ -57,7 +57,8 @@ theorem EnvOk.set {regs : Regs} {env : Env slice} (ok : EnvOk regs env) (root : 
   · cases found; exact ⟨rfl, here⟩
   · exact ok p ty other found
 
-/-- The additions slice 0 emits, each reading registers in scope and defining fresh ones. -/
+/-- The additions slice 0 emits, each reading registers in scope. The registers they define are added
+to the scope; that they are fresh is `SegOk`'s consecutive numbering, not stated here. -/
 inductive BodyOk : Regs → Body slice → Regs → Prop
   | nil {regs} : BodyOk regs [] regs
   | add {regs rest out o n left right} : ReadOk regs left → ReadOk regs right →
@@ -333,9 +334,6 @@ private theorem readOperand_ok {regs : Regs} {read : SSARead EarlyTy (EarlyLower
   cases read with
   | literal => exact ok
   | value => rfl
-
-/-- The registers one operation defines, with their types. -/
-private abbrev opRegs (op : SSAOp (EarlyLowering slice)) : Regs := op.defs
 
 theorem BodyOk.facts {regs out : Regs} {body : Body slice} (ok : BodyOk regs body out) (k : Nat) :
     (∀ pair ∈ body.zipIdx k,

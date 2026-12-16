@@ -99,7 +99,7 @@ private def tableCost (site : Occurrence) (graph : EarlyMemGraph slice0) (shift 
     Option Nat :=
   let run : CheckM (IncomingAnalysis graph) := do
     for _ in [0:shift] do tick site
-    checkIncomingWith site graph (fun _ _ => reject ⟨`probe, 0⟩ site)
+    checkIncomingWith site graph (fun _ _ => reject ⟨`probe, 0, by decide⟩ site)
   let reaches (units : Nat) : Bool :=
     match run.run units with
     | .error ⟨⟨`probe, 0⟩, _⟩ => true

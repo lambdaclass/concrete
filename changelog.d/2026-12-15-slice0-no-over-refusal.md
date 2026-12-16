@@ -6,13 +6,15 @@ two validators whose completeness is not proved.
 
 * The budgets are the scanner's digit limit, the SSA checker's work, BIR frame slots, trap sites and
   the LCB job limits. Their rule IDs await an owner ruling, so the theorem names each budget and cites
-  no rule as decided.
+  no rule as decided. Each stop states the measurement of the run's own program and that it exceeds the
+  limit (`BudgetStop`): the work its SSA renaming check needs, its SSA's frame slots, its BIR's trap
+  sites, or a size of one of its emitted LCB jobs.
 * The two validators (`Unexcluded`) are the metered SSA renaming check, refusing other than for its
   work budget, and the LCB job validator, refusing other than for a job limit.
 
 So "no over-refusal" is not proved in full. `internal_unexcluded` gives the same for the CLI's exit
 class: a run on a slice-0 source reported as internal (exit 4) is one of those two refusals.
-`NoInternalFailure` stays in `wrong_compiler_gaps.lean`, with a proof that it follows from
+`NoInternalFailure` stays in `ConcreteChecks/WrongCompilerGaps.lean`, with a proof that it follows from
 `ValidatorsComplete`, the statement that neither validator refuses the producers' output.
 
 Supporting proofs:
@@ -23,5 +25,12 @@ Supporting proofs:
 * `BIR.Slice0Supported`: the backend feature scan and the LCB linking check accept every BIR program
   built from such a segment, on both backends.
 
+* `SSARenamingCheck.Meters`: every check in `CheckM` needs a definite amount of work, stops with the work
+  rule on any smaller budget, and from there on gives one result whatever the budget, never a refusal
+  under the work rule. The proof is a field of `CheckM`, so every check has it.
+* `Backend.LCBLimits.validateJob_limit`: a job-limit refusal by the pinned LCB validator states a size
+  of that job's own body, above the limit it reports.
+
 The gaps file did not elaborate on main: its control built a manifest's settings with two of four
-fields. No gate elaborates that file.
+fields. It is now the module `ConcreteChecks/WrongCompilerGaps.lean`, so the default `lake build`
+elaborates it.
