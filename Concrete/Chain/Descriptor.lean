@@ -161,6 +161,7 @@ def SlotSeq.assemble {slice : Slice} {profile : Profile} (r : Registry slice pro
   | _, _, .cons slot rest => pipelineAppend (slot.pipeline r) (rest.assemble r)
 
 -- Realize the equation lemmas here, their owner (`Concrete.Chain.Witness` unfolds them).
+#guard_msgs (drop info) in #print axioms RegistrySlot.pipeline.eq_1
 #guard_msgs (drop info) in #print axioms SlotSeq.assemble.eq_1
 #guard_msgs (drop info) in #print axioms SlotSeq.assemble.eq_2
 #guard_msgs (drop info) in #print axioms SlotSeq.assemble.eq_def
@@ -190,6 +191,9 @@ def routeTo {b : Point} (route : Route) (rest : SlotSeq .bir b) : SlotSeq .sourc
 
 /-- The profile-selected emitter's slot alone. -/
 def emitSlots : SlotSeq .bir .output := .cons .emit .nil
+
+-- `SlotChainProof.realize_bir` unfolds `emitSlots`, so its equation lemma is realized here.
+#guard_msgs (drop info) in #print axioms emitSlots.eq_1
 
 /-- The slots of a route up to the BIR the emitter reads. -/
 def birSlots (route : Route) : SlotSeq .source .bir := routeTo route .nil
