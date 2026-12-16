@@ -2930,7 +2930,8 @@ package whose `Concrete/Probe.lean` holds a theorem that builds (`good`), a `#ch
 name below it and a theorem whose proof fails (`bad`). Lake's own log of its failed build, read
 through `parseBuild` (which runs `declaration_ranges.lean` at `runner:ranges`), credits the
 failure to `theorem bad` alone: the `#check`'s error lies in the command's range, not in `good`'s,
-whatever a line search above it would find. Returns the problem, if any. -/
+whatever a line search above it would find. A second module, `Concrete/Second.lean`, fails in
+`theorem alsoBad`, so the helper reads two files in one run. Returns the problem, if any. -/
 def rangesControl (base : FilePath) : IO (Option String) := do
   let dir ← IO.FS.createTempDir
   try
@@ -2939,14 +2940,16 @@ def rangesControl (base : FilePath) : IO (Option String) := do
     IO.FS.writeFile (pkg / "lakefile.toml") "name = \"probe\"\n\n[[lean_lib]]\nname = \"Concrete\"\n"
     IO.FS.writeFile (pkg / "Concrete/Probe.lean")
       "theorem good : True := trivial\n#check missingName\ntheorem bad : 1 = 2 := by\n  decide\n"
+    IO.FS.writeFile (pkg / "Concrete/Second.lean") "theorem alsoBad : 2 = 3 := by\n  decide\n"
     let x := Exec.real base none
-    let built ← x.run "control" pkg 600 60 "lake build Concrete.Probe" #[]
+    let built ← x.run "control" pkg 600 60 "lake build Concrete.Probe Concrete.Second" #[]
     if built.code == some 0 then return some "the probe built"
     match ← parseBuild x base pkg 600 built.out with
     | .error why => return some why
     | .ok (_, errors) =>
       let found := errors.map fun e => s!"{e.kind} {e.decl}"
-      if theoremKill errors == some ["theorem bad"] && found.contains "command #check missingName" then return none
+      let killed := ((theoremKill errors).getD []).mergeSort
+      if killed == ["theorem alsoBad", "theorem bad"] && found.contains "command #check missingName" then return none
       return some s!"the errors are attributed as {found}"
   finally
     IO.FS.removeDirAll dir
@@ -2985,7 +2988,7 @@ def check (base : FilePath) : IO UInt32 := do
   else
     IO.eprintln "the launch control failed: a program that never ran was read as an observation, or one that ran was not"; bad := bad + 1
   match ← rangesControl base with
-  | none => IO.println "ok   a build error is a theorem's only inside the theorem's own Lean range (not a #check below another)"
+  | none => IO.println "ok   a build error is a theorem's only inside the theorem's own Lean range (not a #check below another), with errors in two files"
   | some why => IO.eprintln s!"the ranges control failed: {why}"; bad := bad + 1
   if ← toolIdentityControl base then
     IO.println "ok   the tool identity changes with the CLI's environment inputs and the policy's contents"
