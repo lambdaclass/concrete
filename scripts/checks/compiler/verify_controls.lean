@@ -291,7 +291,7 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeFile (extra / "extra.txt") "extra\n"
     refusedWith s "an extra file" s!"{extra} is not the published inventory of its receipts' backends" extra
     -- The inventory: no image certificate record, refused before the kernel runs.
-    let (record, other) ← certificateNames lcb "lcb"
+    let (record, otherRecord) ← certificateNames lcb "lcb"
     let bare ← changed lcb (work / "lcb-no-record") record id
     IO.FS.removeFile (bare / record)
     refusedWith s s!"a missing {record}" s!"{bare} is not the published inventory of its receipts' backends" bare
@@ -350,8 +350,8 @@ def main (args : List String) : IO UInt32 := do
         s!"lcb: the published {record} is not the image certificate record the verifier derives"
         (← changed lcb (work / "lcb-record") record appendNewline)
       let renamed ← changed lcb (work / "lcb-record-name") record id
-      IO.FS.rename (renamed / record) (renamed / other)
-      refusedWith s s!"the {record} published as {other}"
+      IO.FS.rename (renamed / record) (renamed / otherRecord)
+      refusedWith s s!"the {record} published as {otherRecord}"
         s!"lcb: the published {record} is not the image certificate record the verifier derives" renamed
       -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
       refused s "both backends' publication with a tampered lcb.exe" "lcb"
