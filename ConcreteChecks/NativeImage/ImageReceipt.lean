@@ -13,9 +13,9 @@ census (`scripts/checks/compiler/native_image_census.lean`, `receiptControls`) r
 the native runner's real builds.
 
 **Accepted** (`Accepted`): the registered run succeeds, the checks of the image against it pass
-(`imageChecks`, kernel-evaluated), and when the traced build, the certificate file, the
-driver-attested record, its digest and the record limits are accepted, `issue` gives the
-image-validated receipt:
+(`imageChecks`, kernel-evaluated), and when the traced build, the driver-attested record, the digest of
+the certificate file and the record limits are accepted, `issue` gives the image-validated receipt for
+the certificate file `CertificateFile.issue` writes:
 
 - `answer_accepted`: `tests/slice0/answer.con` on the checked route, with the committed `answer` LCB
   image;
@@ -45,6 +45,18 @@ image at `.returnWords`, and `issue` gives no file, whatever the certificate fil
 **The binding's replay** (`Certificate.ImageBindingReplays`) fails, under every evidence reader, for
 the `answer` image over `zero`, the `trap` image over `answer`, an image without a stack demand
 (`undemanded_refused`) and a registry without an aarch64-linux reference (`unregistered_refused`).
+
+**Refused at the certificate**, for every traced build of the named image:
+- `widerCertificate_refused`: the `answer` build's certificate file with the bound 42 in place of 41, or
+  the window 80 in place of 64. `CertificateFile.verify` accepts both; `issue` refuses them because
+  they are not the certificate the image's bytes determine (`.undetermined`);
+- `otherRoute_refused`: the build's certificate file naming another compilation route, at its `route`
+  line;
+- `plantedSvc_refused`: the `answer` LCB image with `svc #0` on its executed path. It determines no
+  certificate, so `CertificateFile.issue` writes none for any claim and `issue` gives no file for any
+  text;
+- `alteredRuntime_refused`: the `answer` LCB image with `_exit`'s `udf #0` or `movz x8, #94` changed. It
+  determines the original's certificate, and `check` refuses it at the entry object's words.
 
 **Files.** `otherCertificate_refused`: no certificate that names another image's digest gives a
 receipt of a build of the `answer` image. `staleReceipt_ne`: a receipt issued for `zero` is not the
@@ -83,6 +95,16 @@ open Concrete.NativeImage.ReturnCheck (wordsCheck wordsCheck_of_agree returnChec
   bodyWord reachCheck)
 open Concrete.Backend.Runtime (qbeDiagnostics)
 open ConcreteSpec.StageInterface
+
+/-- The certificate a file's bytes determine, and the checker's verdict on it, are those of the bytes. -/
+theorem certificateOf_bytesOf (bytes : Elf64.LEBytes) :
+    Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray (bytesOf bytes)) = Arm64Check.certificateOf bytes :=
+  ImageReplay.certificateOf_of_agree (bytesOf_agree bytes)
+theorem check_bytesOf (bytes : Elf64.LEBytes) (cert : Arm64Check.Certificate) :
+    Arm64Check.check (Elf64.LEBytes.ofByteArray (bytesOf bytes)) cert = Arm64Check.check bytes cert := by
+  obtain ⟨length, get⟩ := ImageReplay.ofByteArray_of_agree (bytesOf_agree bytes)
+  unfold Arm64Check.check
+  rw [length, get]
 
 /-! ## The producer on a named source, route and image -/
 
@@ -125,8 +147,8 @@ def Accepted (route : Interfaces.Route) (input : Stages.Input) (image : ByteArra
     imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image = .ok () ∧
     ∀ {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
       {s : Driver.Selection} {trace : Native.Trace} {text : List UInt8}, Builds s route input →
-      trace.lcbBuild.image = image → ∀ {c plan cert r d}, traced policy cwd s trace = .ok (c, plan) →
-      CertificateFile.verify (Elf64.LEBytes.ofByteArray image) (claimOf s plan trace) none text = .ok cert →
+      trace.lcbBuild.image = image → ∀ {c plan r d}, traced policy cwd s trace = .ok (c, plan) →
+      CertificateFile.issue (Elf64.LEBytes.ofByteArray image) (claimOf s plan trace) = .ok text →
       Native.Receipt.lcbReceipt env s plan trace = .ok r → Evidence.Digest.shaList .evidence text = some d →
       Evidence.Records.within (Evidence.Records.receiptFile.encode (validated d r)) = true →
       issue env policy cwd s trace text = .ok (Evidence.Records.receiptFile.encode (validated d r))
@@ -136,12 +158,13 @@ theorem accepted_of {route : Interfaces.Route} {input : Stages.Input} {image : B
     (ran : Driver.carriers (Driver.production lcbProfile) route input.stageSource = .ok c)
     (checked : imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image = .ok ()) :
     Accepted route input image := by
-  refine ⟨c, ran, checked, fun {env policy cwd s trace text} builds linked {c' plan cert r d} ht verified
+  refine ⟨c, ran, checked, fun {env policy cwd s trace text} builds linked {c' plan r d} ht written
     recorded digest within => ?_⟩
   have checks := (imageChecks_builds builds ran ht image).trans checked
   subst linked
+  obtain ⟨cert, derived, verified⟩ := CertificateFile.verify_issue written
   delta issue
-  simp only [ht, verified, checks, recorded, digest, within, ↓reduceIte]
+  simp only [ht, verified, derived, ne_eq, not_true_eq_false, checks, recorded, digest, within, ↓reduceIte]
 
 /-- The O-IW checks refuse `image` against the registered run of `input` on `route`, and the producer
 gives no receipt of a build that links it (header). -/
@@ -301,7 +324,7 @@ theorem otherCertificate_refused {env : Evidence.Replay.Environment} {policy : N
     {b : CertificateFile.Binding} {cert : Arm64Check.Certificate} (nodup : (cert.code.map Prod.fst).Nodup)
     (other : b.image ≠ answerLcbBinding.image) (linked : trace.lcbBuild.image = answerLcbFile) :
     issue env policy cwd s trace (CertificateFile.write ⟨b, cert⟩) ≠ .ok file := fun issued => by
-  obtain ⟨_, _, -, ⟨_, verified⟩, -⟩ := issue_ok issued
+  obtain ⟨_, _, -, ⟨_, -, verified⟩, -⟩ := issue_ok issued
   rw [linked, answerLcbFile_eq] at verified
   unfold CertificateFile.verify CertificateFile.verifyWith at verified
   dsimp only at verified
@@ -344,6 +367,96 @@ theorem otherBinding_refused {env : Evidence.Replay.Environment} {policy : Nativ
   delta issue
   simp only [ht, CertificateFileControls.field_refused bound nodup differs]
 
+/-- **Route substitution.** For every traced build, the certificate that differs from the build's own
+only in naming another compilation route is refused at the route. -/
+theorem otherRoute_refused {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy}
+    {cwd : System.FilePath} {s : Driver.Selection} {trace : Native.Trace} {c plan}
+    (ht : traced policy cwd s trace = .ok (c, plan)) {b : CertificateFile.Binding} {cert : Arm64Check.Certificate}
+    (bound : CertificateFile.bindingOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) = .ok b)
+    (nodup : (cert.code.map Prod.fst).Nodup) {route : Interfaces.Route} (other : s.route ≠ route) :
+    issue env policy cwd s trace (CertificateFile.write ⟨{ b with route }, cert⟩) =
+      .error (.certificate (.binding .route)) := by
+  refine otherBinding_refused ht bound nodup ?_
+  have own : b.route = s.route := (CertificateFile.bindingOf_ok bound).1
+  simp [CertificateFile.mismatch, own, other]
+
+/-- **A wider certificate.** For every traced build of `answerInput` linking the committed `answer` LCB
+image, the build's certificate file with the bound 42 (its own is 41), or with the window 80 (its own
+is 64), is one `CertificateFile.verify` accepts, and the producer refuses it: it is not the certificate
+the image's bytes determine. -/
+theorem widerCertificate_refused {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy}
+    {cwd : System.FilePath} {s : Driver.Selection} (source : s.input = answerInput) {trace : Native.Trace} {c plan}
+    (ht : traced policy cwd s trace = .ok (c, plan)) (linked : trace.lcbBuild.image = answerLcbFile)
+    {b : CertificateFile.Binding}
+    (bound : CertificateFile.bindingOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) = .ok b)
+    {cert : Arm64Check.Certificate}
+    (wider : cert = { answerLcbCert with bound := 42 } ∨ cert = { answerLcbCert with window := 80 }) :
+    CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) none
+        (CertificateFile.write ⟨b, cert⟩) = .ok cert ∧
+      issue env policy cwd s trace (CertificateFile.write ⟨b, cert⟩) = .error .undetermined := by
+  have facts : Arm64Check.check aarch64Linux_answer_lcb cert = true ∧ cert ≠ answerLcbCert ∧
+      cert.observation = answerObs ∧ ∀ backend, CertificateFile.endingAgrees backend cert.ending = true := by
+    rcases wider with rfl | rfl
+    · exact ⟨CheckWitnesses.wider_checked.1, fun same => absurd (congrArg (·.bound) same) (by decide), rfl, fun _ => rfl⟩
+    · exact ⟨CheckWitnesses.wider_checked.2, fun same => absurd (congrArg (·.window) same) (by decide), rfl, fun _ => rfl⟩
+  obtain ⟨checked, ne, observation, agrees⟩ := facts
+  have checked' := (check_bytesOf _ cert).trans checked
+  have derived := (certificateOf_bytesOf aarch64Linux_answer_lcb).trans CheckWitnesses.answerLcb_derived
+  rw [← answerLcbFile_eq, ← linked] at checked' derived
+  have input : frontend (claimOf s plan trace).input = some answerProgram :=
+    (congrArg frontend source).trans answer_frontend
+  have reads : ImageReplay.sourceReads (claimOf s plan trace).input answerProgram cert = true :=
+    (congrArg (ImageReplay.sourceReads · answerProgram cert) source).trans
+      (CertificateFileControls.answer_sourceReads observation)
+  have verified : CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) none
+      (CertificateFile.write ⟨b, cert⟩) = .ok cert := by
+    rw [CertificateFile.verify_write bound checked',
+      CertificateFile.certificateChecks_eq (agrees b.backend) checked' input, reads]
+    rfl
+  refine ⟨verified, ?_⟩
+  delta issue
+  simp only [ht, verified, derived, ne_eq, Option.some.injEq, ne.symm, not_false_eq_true, ↓reduceIte]
+
+/-- **A planted system call.** The `answer` LCB image with `svc #0` in place of a `b #4` on its executed
+path determines no certificate, while with `nop` there it does (`CheckWitnesses.lcbNop_derived`): the
+writer gives none for any claim, and the producer gives no receipt of a build that links it. -/
+theorem plantedSvc_refused :
+    (∀ claim, CertificateFile.issue CheckWitnesses.lcbSvcImage claim = .error .uncertified) ∧
+    ∀ {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+      {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8},
+      trace.lcbBuild.image = bytesOf CheckWitnesses.lcbSvcImage → issue env policy cwd s trace text ≠ .ok file := by
+  refine ⟨fun claim => by simp [CertificateFile.issue, CheckWitnesses.lcbSvc_underived], fun linked issued => ?_⟩
+  obtain ⟨_, _, -, ⟨_, derived, -⟩, -⟩ := issue_ok issued
+  rw [linked, certificateOf_bytesOf, CheckWitnesses.lcbSvc_underived] at derived
+  cases derived
+
+/-- What the producer says of an image whose certificate `check` refuses: `CertificateFile.issue` writes
+none, at `check`, for any claim it binds, and no build that links it has a receipt. -/
+def Unchecked (bytes : Elf64.LEBytes) : Prop :=
+  (∀ {claim b}, CertificateFile.bindingOf bytes claim = .ok b → CertificateFile.issue bytes claim = .error .check) ∧
+  ∀ {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8},
+    trace.lcbBuild.image = bytesOf bytes → issue env policy cwd s trace text ≠ .ok file
+
+theorem unchecked_of {bytes : Elf64.LEBytes} (derived : Arm64Check.certificateOf bytes = some answerLcbCert)
+    (refused : Arm64Check.check bytes answerLcbCert = false) : Unchecked bytes := by
+  refine ⟨fun bound => ?_, fun linked issued => ?_⟩
+  · rw [CertificateFile.issue_eq derived bound, CertificateFileControls.certificateChecks_unchecked rfl refused]
+    rfl
+  · obtain ⟨_, _, -, ⟨cert, derived', verified⟩, -⟩ := issue_ok issued
+    obtain ⟨_, -, checks, -⟩ := CertificateFile.verifyWith_sound verified
+    obtain ⟨-, checked, -⟩ := CertificateFile.certificateChecks_sound checks
+    rw [linked, certificateOf_bytesOf, derived] at derived'
+    cases derived'
+    rw [linked, check_bytesOf, refused] at checked
+    cases checked
+
+/-- **Altered runtime bytes.** The `answer` LCB image with `_exit`'s `udf #0` or its `movz x8, #94`
+changed, off the executed path. -/
+theorem alteredRuntime_refused : Unchecked CheckWitnesses.lcbUdfAltered ∧ Unchecked CheckWitnesses.lcbExitAltered :=
+  ⟨unchecked_of CheckWitnesses.lcb_runtime_altered_derived.1 CheckWitnesses.lcb_runtime_altered_refused.1,
+    unchecked_of CheckWitnesses.lcb_runtime_altered_derived.2 CheckWitnesses.lcb_runtime_altered_refused.2⟩
+
 /-- **One project.** No selection holds no manifest and names one: its manifest's identity is that of
 the bytes it holds (`Driver.Selection.identity`). -/
 theorem single_file_absent {s : Driver.Selection} (single : s.manifestBytes = none) : s.manifest = .absent := by
@@ -365,7 +478,7 @@ theorem otherProject_refused {env : Evidence.Replay.Environment} {policy : Nativ
       .error (.certificate (.binding .project)) := by
   refine otherBinding_refused ht bound nodup ?_
   have project : b.project = .absent :=
-    (CertificateFile.bindingOf_project bound).trans (single_file_absent single)
+    (CertificateFile.bindingOf_project bound).1.trans (single_file_absent single)
   simp [CertificateFile.mismatch, project, CertificateFileControls.otherProject_admitted.2.symm]
 
 /-! ## The binding's replay -/
@@ -447,18 +560,17 @@ theorem trapImage_replay_refused (read : Evidence.Digest .evidence → Prop → 
   exclusive trap_observes answer_observes trap_reads trap_not_answer
     (trapLcb_claim (anyViews productionProfile rfl) (by decide)) (claim_of_replay rfl answer_source replay)
 
-/-- The planted-`svc` image (`CheckWitnesses.svcImage`, the `trap` LLVM image with `svc #0` planted on its executed path),
-byte for byte. -/
-def svcFile : ByteArray := bytesOf CheckWitnesses.svcImage
+/-- The planted-`svc` LCB image (`CheckWitnesses.lcbSvcImage`), byte for byte. -/
+def svcFile : ByteArray := bytesOf CheckWitnesses.lcbSvcImage
 
 /-- **An image without a demand.** The planted-`svc` image's bytes determine no stack demand
-(`CheckWitnesses.svc_no_demand`), and the claim needs one. -/
+(`CheckWitnesses.lcbSvc_no_demand`), and the claim needs one. -/
 theorem undemanded_refused (read : Evidence.Digest .evidence → Prop → Prop) (d : Evidence.Digest .evidence) :
     ¬ ImageBindingReplays read nativeReference slice0 answerInput productionProfile svcFile
       (.imageValidated .conditionalStack d) := fun replay => by
   obtain ⟨-, stack, demand, -⟩ := claim_of_replay rfl answer_source replay
   have none : Arm64Check.stackDemand svcFile = none :=
-    (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans CheckWitnesses.svc_no_demand
+    (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans CheckWitnesses.lcbSvc_no_demand
   rw [show (aarch64LinuxReference productionProfile.target rfl).stackDemand svcFile =
     Arm64Check.stackDemand svcFile from rfl, none] at demand
   cases demand

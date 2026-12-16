@@ -49,7 +49,8 @@ certificate and the image-validated receipt, or the note of why there is none), 
 comparison with a publication (`Native.Reproduce.checkImageRecords`). It requires:
 
 - a certificate and an image-validated receipt for `answer`, `zero` and, on the unchecked route,
-  `trap`; and `Native.verifyImage` to accept each certificate with the build's own inventory;
+  `trap`; and `Native.verifyImage` to accept each certificate with the build's own
+  inventory and route, and to refuse it at the route where the other route is claimed;
 - the records of `answer` to be refused with the receipt of `zero` (stale), and with one byte of the
   receipt, or of the certificate, changed;
 - no receipt, with the reason, for a trace whose linker output is replaced. The plan's trace check
@@ -217,14 +218,19 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
     let inventory := b.stage / "lcb.link.sha256"
     IO.FS.writeBinFile certificate ((records.lookup (FilePath.mk "lcb.cert")).getD .empty)
     IO.FS.writeBinFile inventory b.lcb.inventory
-    let verified ← (Native.verifyImage (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate inventory none).run
+    let verify (route : Interfaces.Route) : IO String := do
+      match ← (Native.verifyImage (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate inventory
+        none route).run with
+      | .ok (.ok ()) => return "verified"
+      | .ok (.error refusal) => return refusal.render
+      | .error e => return e.render
+    let otherRoute : Interfaces.Route := if b.selection.route = .checked then .unchecked else .checked
     cases := cases ++ [
       (s!"{name}.con's build ({if b.selection.route = .checked then "checked" else "unchecked"} route)", recordsText records, "lcb.cert; lcb.image-receipt"),
       (s!"{name}.con's published records", published b records, "accepted"),
-      (s!"{name}.con's certificate with the build's inventory", match verified with
-        | .ok (.ok ()) => "verified"
-        | .ok (.error refusal) => refusal.render
-        | .error e => e.render, "verified")]
+      (s!"{name}.con's certificate with the build's inventory and route", ← verify b.selection.route, "verified"),
+      (s!"{name}.con's certificate where the other route is claimed", ← verify otherRoute,
+        NativeImage.CertificateFile.Refusal.render (.binding .route))]
   let stale := ((recordsOf zero).lookup (FilePath.mk "lcb.image-receipt")).getD .empty
   let differs (name : String) := s!"the published {name} is not the image record the verifier derives"
   let relinkedRecords (b : Built) (bytes : ByteArray) : IO String :=

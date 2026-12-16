@@ -288,7 +288,7 @@ def certificateNote (reason : String) : ByteArray := s!"no certificate: {reason}
 
 /-- **The detached certificate of a built image** (R-0754 milestone 3 part C), and whether it was
 issued: on aarch64-linux, the text `NativeImage.CertificateFile.issue` writes for the image
-(`<backend>.exe`) with the loaded source, the project's manifest identity and the bytes of the
+(`<backend>.exe`) with the selection's route, the loaded source, the project's manifest identity and the bytes of the
 build's published inventory (`AcceptedBuild.inventory`), which must name the backend the image's
 code shows (`CertificateFile.bindingOf`); otherwise the
 note of why there is none: the target is not one the checker supports, or the reason `issue`
@@ -300,7 +300,7 @@ def certificateRecord (selection : Selection) (build : AcceptedBuild) : Bool × 
     | none => (false, certificateNote s!"no {build.backend}.exe among the build's files")
     | some image =>
       match NativeImage.CertificateFile.issue (NativeImage.Elf64.LEBytes.ofByteArray image)
-          ⟨selection.input, selection.manifest, build.inventory.data.toList⟩ with
+          ⟨selection.route, selection.input, selection.manifest, build.inventory.data.toList⟩ with
       | .ok text => (true, ⟨text.toArray⟩)
       | .error refusal => (false, certificateNote refusal.render)
 

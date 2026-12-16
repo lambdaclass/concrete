@@ -17,8 +17,10 @@ certificate: for the LCB image, the same record with its binding image-validated
    at its production profile, the native plan of that run's output, and the plan's acceptance of the
    trace (`traced`);
 2. `.certificate`: the certificate file `text` is not one `CertificateFile.verify` accepts for the
-   traced image, with the selection's source and project and the trace's published inventory
-   (`claimOf`);
+   traced image, with the selection's route, source and project and the trace's published inventory
+   (`claimOf`); `.undetermined`: the certificate it holds is not the one the image's bytes determine
+   (`Arm64Check.certificateOf`), for instance one with a larger bound or window, which `verify` alone
+   accepts. So `text` is the file `CertificateFile.issue` writes for the image;
 3. `.returnWords`, `.replay`: the checks of the image against the run (`imageChecks`): the O-IW checks
    (`ReturnCheck.wordsCheck`) and the replay check (`ImageReplay.replayCheck`);
 4. `.record`: the driver-attested producer refuses the build (`Native.Receipt.lcbReceipt`);
@@ -32,17 +34,20 @@ file's digest (`validated`): the conditional-stack claim, the premises that stay
 **What is proved**, for every selection, on either route, with no premise that a check accepted:
 
 - `issue_sound`: the issued file decodes within the record limits to a receipt whose binding is
-  image-validated by the digest of `text`, and which passes the selected receipt checks with the
+  image-validated by the digest of `text`, the file `CertificateFile.issue` writes of the certificate
+  the image's bytes determine, and which passes the selected receipt checks with the
   binding's replay (`Certificate.SelectedValidatedReceiptChecks`) under the verifier's reference
   registry and the image's evidence reader (`imageEvidence`), in every replay context that
   identifies `env` and resolves the pins as the trace does;
+- `issue_agrees`: that receipt and the certificate file name one project, source and route: the
+  selection's;
 - `issue_stackStatus`: the decoded receipt lists the image's stack budget (`P_image_stack`) among its
   open premises;
 - `issue_image`: the image step of the end-to-end claim (`Chain.SourceImage`, the conclusion of
   `Native.lcb_tracedImage`) holds of the traced image, without that theorem's LCB-path premises
   (`Premises.RegistryLCBPremises`);
-- `issue_bytes_image`: the same from the bytes `concrete build` reads, as `Driver.bytes_refines` states
-  them;
+- `issue_bytes_image`: the same from the bytes `concrete build` reads, with the resolution of the
+  manifest's bytes and the run on those bytes, as `Driver.bytes_refines` states them;
 - `issue_returnWords`: per-program O-IW (`Arm64Claim.ImageReturnWords`) holds of the traced image. The
   premise catalog pairs it with `RouteReturnWords`.
 
@@ -63,17 +68,17 @@ open ConcreteSpec.StageInterface
 abbrev lcbProfile (s : Driver.Selection) : Interfaces.Profile :=
   Driver.productionProfile .lcb s.target s.ssaWork
 
-/-- What the traced image's certificate is verified against: the selection's source and project and
-the inventory the build publishes of the trace (`Native.AcceptedBuild.inventory`). -/
+/-- What the traced image's certificate is verified against: the selection's route, source and project
+and the inventory the build publishes of the trace (`Native.AcceptedBuild.inventory`). -/
 def claimOf (s : Driver.Selection) (plan : Native.Plan) (trace : Native.Trace) : CertificateFile.Claim :=
-  ⟨s.input, s.manifest, (trace.inventory plan).toUTF8.data.toList⟩
+  ⟨s.route, s.input, s.manifest, (trace.inventory plan).toUTF8.data.toList⟩
 
 /-- **The image's evidence reader**: evidence `d` for `p` is accepted when `p` holds and `d` is the
-digest of a certificate file `CertificateFile.verify` accepts for the image `file` under `claim`. -/
+digest of the certificate file `CertificateFile.issue` writes for the image `file` under `claim`,
+which `CertificateFile.verify` accepts (`CertificateFile.verify_issue`). -/
 def imageEvidence (file : ByteArray) (claim : CertificateFile.Claim) : Digest .evidence → Prop → Prop :=
-  fun d p => p ∧ ∃ text cert,
-    CertificateFile.verify (Elf64.LEBytes.ofByteArray file) claim none text = .ok cert ∧
-      Digest.shaList .evidence text = some d
+  fun d p => p ∧ ∃ text, CertificateFile.issue (Elf64.LEBytes.ofByteArray file) claim = .ok text ∧
+    Digest.shaList .evidence text = some d
 
 /-- The Slice 0 claim registration over the image's evidence reader. -/
 def imageClaims (file : ByteArray) (claim : CertificateFile.Claim) : ClaimRegistry :=
@@ -166,6 +171,7 @@ inductive Refusal where
   | plan
   | trace (reason : Native.Reason)
   | certificate (reason : CertificateFile.Refusal)
+  | undetermined
   | returnWords
   | replay
   | record (reason : String)
@@ -177,6 +183,7 @@ def Refusal.render : Refusal → String
   | .plan => "the run's output has no native plan"
   | .trace reason => s!"the run's plan refuses the trace: {reason.render}"
   | .certificate reason => s!"the image's certificate is refused: {reason.render}"
+  | .undetermined => "the certificate is not the one the image's bytes determine"
   | .returnWords => "the image is refused against the run's output (the O-IW checks)"
   | .replay => "the image's claim does not replay for the source"
   | .record reason => reason
@@ -243,29 +250,33 @@ def issue (env : Environment) (policy : NativePolicy.Policy) (cwd : System.FileP
     match CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace)
         none text with
     | .error e => .error (.certificate e)
-    | .ok _ =>
-      match imageChecks (Native.Receipt.profile s plan) s.input
-          (c.output : Interfaces.LCBInput (lcbProfile s)) trace.lcbBuild.image with
-      | .error e => .error e
-      | .ok () =>
-        match Native.Receipt.lcbReceipt env s plan trace with
-        | .error e => .error (.record e)
-        | .ok r =>
-          match Digest.shaList .evidence text with
-          | none => .error .digest
-          | some d =>
-            if Evidence.Records.within (Evidence.Records.receiptFile.encode (validated d r)) then
-              .ok (Evidence.Records.receiptFile.encode (validated d r))
-            else .error .limits
+    | .ok cert =>
+      if Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) ≠ some cert then
+        .error .undetermined
+      else
+        match imageChecks (Native.Receipt.profile s plan) s.input
+            (c.output : Interfaces.LCBInput (lcbProfile s)) trace.lcbBuild.image with
+        | .error e => .error e
+        | .ok () =>
+          match Native.Receipt.lcbReceipt env s plan trace with
+          | .error e => .error (.record e)
+          | .ok r =>
+            match Digest.shaList .evidence text with
+            | none => .error .digest
+            | some d =>
+              if Evidence.Records.within (Evidence.Records.receiptFile.encode (validated d r)) then
+                .ok (Evidence.Records.receiptFile.encode (validated d r))
+              else .error .limits
 
-/-- What an issued file went through: the traced build, the accepted certificate file, the image's
-checks and the driver-attested record whose image-validated layer it encodes. -/
+/-- What an issued file went through: the traced build, the accepted certificate file, whose
+certificate is the one the image's bytes determine, the image's checks and the driver-attested record whose image-validated layer it encodes. -/
 theorem issue_ok {env : Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
     {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8}
     (issued : issue env policy cwd s trace text = .ok file) :
     ∃ c plan, traced policy cwd s trace = .ok (c, plan) ∧
-      (∃ cert, CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image)
-        (claimOf s plan trace) none text = .ok cert) ∧
+      (∃ cert, Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert ∧
+        CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image)
+          (claimOf s plan trace) none text = .ok cert) ∧
       imageChecks (Native.Receipt.profile s plan) s.input
         (c.output : Interfaces.LCBInput (lcbProfile s)) trace.lcbBuild.image = .ok () ∧
       ∃ r d, Native.Receipt.lcbReceipt env s plan trace = .ok r ∧ Digest.shaList .evidence text = some d ∧
@@ -279,6 +290,10 @@ theorem issue_ok {env : Environment} {policy : NativePolicy.Policy} {cwd : Syste
   next cert hv =>
   split at issued
   · cases issued
+  next derived =>
+  rw [ne_eq, Decidable.not_not] at derived
+  split at issued
+  · cases issued
   next hi =>
   split at issued
   · cases issued
@@ -289,7 +304,7 @@ theorem issue_ok {env : Environment} {policy : NativePolicy.Policy} {cwd : Syste
   split at issued
   · next within =>
     cases issued
-    exact ⟨c, plan, ht, ⟨cert, hv⟩, hi, r, d, hr, hd, rfl, within⟩
+    exact ⟨c, plan, ht, ⟨cert, derived, hv⟩, hi, r, d, hr, hd, rfl, within⟩
   · cases issued
 
 /-! ## What an issued receipt establishes -/
@@ -308,8 +323,9 @@ theorem registered_of {route : Interfaces.Route} {input : Source}
 
 /-- **The issued receipt is sound.** For every selection, policy, stage directory, trace and
 certificate file for which `issue` gives a file: the registered run of the source on the selection's
-route succeeds, its output's native plan accepts the trace, `CertificateFile.verify` accepts the
-certificate file for the traced image, and the file decodes within the record limits to a receipt
+route succeeds, its output's native plan accepts the trace, the certificate file is the one
+`CertificateFile.issue` writes for the traced image, so `CertificateFile.verify` accepts it with the
+certificate the image's bytes determine, and the file decodes within the record limits to a receipt
 whose binding is the conditional-stack claim image-validated by the certificate file's digest. In
 every replay context that identifies `env` and resolves tool pins as the trace does, that receipt
 passes the selected receipt checks with its binding's replay, under the verifier's reference registry
@@ -319,8 +335,11 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
     (issued : issue env policy cwd s trace text = .ok file) :
     ∃ c, Driver.carriers (Driver.production (lcbProfile s)) s.route s.input.stageSource = .ok c ∧
       ∃ plan, Native.lcbPlan policy cwd c.output = .ok plan ∧ Native.check plan trace = .ok () ∧
-        (∃ cert, CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image)
-          (claimOf s plan trace) none text = .ok cert) ∧
+        CertificateFile.issue (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) =
+          .ok text ∧
+        (∃ cert, Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert ∧
+          CertificateFile.verify (Elf64.LEBytes.ofByteArray trace.lcbBuild.image)
+            (claimOf s plan trace) none text = .ok cert) ∧
         ∃ r d, Evidence.Records.receiptFile.readBounded Evidence.Records.within file = some r ∧
           Digest.shaList .evidence text = some d ∧ r.binding = .imageValidated .conditionalStack d ∧
           ∃ same : r.certificate.profile = Native.Receipt.profile s plan,
@@ -329,7 +348,7 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
                 (imageClaims trace.lcbBuild.image (claimOf s plan trace)) s.route ctx nativeReference
                 trace.tools noNote s.input s.manifestBytes r (same ▸ c.bir) (same ▸ c.output)
                 trace.lcbBuild trace.lcbBuild.image := by
-  obtain ⟨c, plan, ht, ⟨cert, verified⟩, checked, r₀, d, recorded, hd, rfl, within⟩ := issue_ok issued
+  obtain ⟨c, plan, ht, ⟨cert, derived, verified⟩, checked, r₀, d, recorded, hd, rfl, within⟩ := issue_ok issued
   obtain ⟨ran, planned, accepted⟩ := traced_ok ht
   obtain ⟨-, replayed⟩ := imageChecks_ok.mp checked
   have aarch64 := ImageReplay.replayCheck_target replayed
@@ -342,7 +361,8 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
   obtain ⟨c₀, cd, certified, hcd, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
   obtain ⟨w, stack, id, birDigest, inputs, hmanifest, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.lcbCertificate_spec certified
-  refine ⟨c, ran, plan, planned, accepted, ⟨cert, verified⟩, _, d,
+  have written := CertificateFile.issue_of_verify derived verified
+  refine ⟨c, ran, plan, planned, accepted, written, ⟨cert, derived, verified⟩, _, d,
     (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩, hd, rfl, rfl, fun ctx identifies resolves => ?_⟩
   obtain ⟨envelope, -, -, -, project, -, -, lowering, -, -, -, note⟩ :=
     (Evidence.Produce.lcbRecord_checks rfl work hr₀).mpr
@@ -366,7 +386,39 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
       (format := noNote) (validated_envelope.mpr envelope) (validated_graph d empty (congrArg lcbPath aarch64)) identity project
       rfl lowering hbir hinputs (validated_note.mpr note) (validated_admission d empty) ⟨c, ran, rfl, rfl⟩ rfl
       identifies reads ⟨pins, linked, resolves ▸ handoffs⟩ ⟨rfl, rfl⟩
-  · exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, text, cert, verified, hd⟩
+  · exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, text, written, hd⟩
+
+/-- **An issued receipt and its certificate file name one build.** The certificate file is the writer's
+output under the binding `b` the traced image and the selection determine, and `b`'s project, source
+and route are the selection's and the decoded receipt's: the receipt's manifest identity is `b`'s
+project, the identity of the manifest bytes the selection resolved; its source digest is `b`'s; and
+its claim is the registered claim of the LCB key at `b`'s route. -/
+theorem issue_agrees {env : Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8}
+    (issued : issue env policy cwd s trace text = .ok file) :
+    ∃ c plan, traced policy cwd s trace = .ok (c, plan) ∧
+      ∃ b cert, CertificateFile.bindingOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image)
+          (claimOf s plan trace) = .ok b ∧ CertificateFile.write ⟨b, cert⟩ = text ∧
+        ∃ r, Evidence.Records.receiptFile.readBounded Evidence.Records.within file = some r ∧
+          r.certificate.identity.manifest = b.project ∧
+          Driver.Project.ManifestIdentity.of? s.manifestBytes = some b.project ∧
+          r.certificate.identity.source = b.source ∧
+          b.route = s.route ∧ r.certificate.claim = Native.Receipt.claim .lcb b.route := by
+  obtain ⟨c, plan, ht, ⟨cert, -, verified⟩, -, r₀, d, recorded, -, rfl, within⟩ := issue_ok issued
+  obtain ⟨b, bound, -, wrote⟩ := CertificateFile.verifyWith_sound verified
+  obtain ⟨project, source⟩ := CertificateFile.bindingOf_project bound
+  have route : b.route = s.route := (CertificateFile.bindingOf_ok bound).1
+  obtain ⟨_, _, -, -, published⟩ := Native.Receipt.lcbReceipt_spec recorded
+  obtain ⟨_, _, _, _, -, -, -, produced⟩ := Evidence.Produce.lcbPublish_spec published
+  obtain ⟨-, -, -, -, -, hr₀, -⟩ := Evidence.Produce.lcbOn_spec produced
+  obtain ⟨_, _, certified, _, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
+  obtain ⟨_, _, _, _, _, resolved, identity, _, _, rfl⟩ := Evidence.Produce.lcbCertificate_spec certified
+  refine ⟨c, plan, ht, b, cert, bound, wrote, _, (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩,
+    ?_, project ▸ s.identity, Option.some.inj (identity.1.symm.trans source), route, route ▸ rfl⟩
+  change manifestSelection s.manifestBytes = _ at resolved
+  unfold manifestSelection at resolved
+  rw [s.loaded.resolved] at resolved
+  exact (congrArg Prod.fst (Option.some.inj resolved)).symm.trans project.symm
 
 /-- **The stack status an issued receipt records.** Every file `issue` gives decodes to a receipt whose
 claim is the conditional-stack one and whose open premises list the image's stack budget

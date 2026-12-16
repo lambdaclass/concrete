@@ -935,7 +935,7 @@ returns run can still be merged (round 4, item 2).
 `CertificateText.lean`) defines the file, its writer `write`, its reader `parse`, the reader
 against an expected binding `read`, the verifier `verify` and the driver's writer `issue`. The
 format is ASCII lines of space-separated tokens, each line ended by a newline: the version line
-`concrete-image-certificate 1`; the binding (`image`, `target`, `profiles`, `backend`, `inventory`,
+`concrete-image-certificate 2` (version 1, until 2026-12-16, wrote `checked` as every image's route); the binding (`image`, `target`, `profiles`, `backend`, `inventory`,
 `route`, `source`, `source-path`, `project`, `lcb-image`, `lcb-certificate`); the `Certificate` fields
 `observation`, `window`, `bound`, `ending` and `rows`, one per line; then one
 `row <index> <address> <form>` line per row in visit order. A form is written as the vendored
@@ -956,7 +956,7 @@ image twice in the kernel. `source-path` records the bytes of the source's path
 (`Stages.Input.path`), which the build identity also binds. `profiles` records the page sizes of
 `Elf64.arm64Profiles`, the profiles `check` runs under.
 
-**Backend and route (rounds 3 to 5).** Neither comes from the caller or from a label. The verifier
+**Backend (rounds 3 to 5).** It comes neither from the caller nor from a label. The verifier
 derives the backend from the image's code (`ImageBackend.imageBackend`): the one backend whose
 `concrete_rt_write_all`, the instruction tables `check` compares at a `writeAll` ending, with the
 `write` stub its `bl` reaches, is at some address, any address, of the image loaded under one of the
@@ -986,10 +986,14 @@ image, the inventory and the certificate together, consistently with the image's
 And the derived backend is a fact about the code the image holds, not about who wrote it: an image
 assembled by hand with the other backend's `write_all` in place of its own reads as the other.
 
-The route is always `checked`, the only route `verify`
-accepts (an image `check` accepts with the certificate). It is the image checker's verdict, not
-the compilation route (`Interfaces.Route`), which neither the image nor the inventory records:
-the committed `trap` images, compiled by the unchecked route, are certified `route checked`.
+**Route (2026-12-16, format version 2).** The `route` line is the compilation route
+(`Interfaces.Route`) of the registered run the image was built from: the committed `trap` images are
+certified `route unchecked`. Neither the image nor the inventory records the route, so, like the source
+and the project, it is an input of the verifier (`CertificateFile.Claim.route`), and a file that names
+another route is refused (`.binding .route`). `concrete build` writes its selection's route.
+`concrete verify-image` expects `checked`, the one route `concrete build` selects. `verify` alone does
+not show that the image was built on the route: the producer of the image-validated receipt runs the
+selection's route and compares the image with that run's output (`Receipt.issue`).
 
 **Proved.** `parse_iff`: `parse text = .ok f` exactly when `f`'s rows have distinct addresses and
 `write f = text`, so `parse` and `write` are inverse bijections between the texts the reader
@@ -998,7 +1002,7 @@ accepts and the files with distinct addresses (from `parse_write`, `write_parse`
 so `read_write_of_check` gives the round trip for every certificate `check` accepts. `read_sound`;
 `verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
 image, read from exactly `write` of it under the binding the inputs determine, whose route is
-`checked`, whose inventory digest is the given inventory's, and whose backend is the one the image's
+the claim's, whose inventory digest is the given inventory's, and whose backend is the one the image's
 code shows and the one under whose image name that inventory lists the image's SHA-256, and whose
 expected observation reads as (`Arm64Process.Reads`) the observation the source semantics makes
 (`Slice0Source.Execution.observes`) of the program the registered frontend reads from the bound
@@ -1027,7 +1031,7 @@ accepted builds with the equation tying them to the selection's plans (`Native.P
 `concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY [--lcb LCB-IMAGE LCB-CERTIFICATE]`
 (`Native.verifyImage`, in both the development CLI and the packaged one, `nix/PackageCli.lean`),
 where `INVENTORY` is the build's `<backend>.link.sha256`, loads the source as `concrete build`
-does and runs `verify`; it takes no backend and no route.
+does and runs `verify`; it takes no backend and no route, and expects the `checked` route.
 It is compiled code, so its verdict rests on `P_lean_compiler`. It is another command than
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` (the 2026-12-09 bar, item 4), which has the kernel
 replay a publication's receipts and reproduces its other files in compiled code, `<backend>.cert`
@@ -1067,8 +1071,8 @@ input the verifier wrongly accepts:
   build publishes, and `flipped_digest_refused` varies the image digest alone;
 - derive the length bound `inventory_lists` takes as its `listedDigest ... = some d` hypothesis from
   the production route, and prove that `issue` gives a genuine build's image the build's backend;
-- the `route` field is always `checked` and reuses `Interfaces.Route`, the compilation route, for
-  another meaning, the image checker's verdict: give it its own name and type, or drop it.
+- done on 2026-12-16: the `route` field is the compilation route, with route-substitution controls
+  (`CertificateFileControls.unchecked_as_checked_refused`, `ImageReceipt.otherRoute_refused`).
 
 ### Production image claim (2026-12-16)
 
@@ -1082,7 +1086,7 @@ before and after this round:
 | (2) the image theorem discharges the image step of the end-to-end claim through `nativeReference`, `ImageClaim` and `imageValidated` receipts | gap: `concrete build` issued no such receipt, and no theorem composed one with the end-to-end claim | `Receipt.issue`, published by `Native.imageReceiptRecord`; `Receipt.issue_sound`, `Receipt.issue_image`, `Receipt.issue_bytes_image` |
 | (2) remaining premises classified and named | met | `ImagePremiseUse`, `PremiseCatalog`; an issued receipt lists its own (`Receipt.openPremises_eq`) |
 | (2) the stack bound of each image decoded from that image; the receipt states whether `P_image_stack` is discharged | LCB gap with the receipt above; LLVM: the bound only | LCB: `conditionalStack`, `P_image_stack` listed open (`Receipt.issue_stackStatus`). LLVM: `Arm64Check.stackDemand` reads the LLVM image, and an accepted `llvm.cert` records the bound as its window; its receipt lists `P_image_stack` open and no field carries the bound (finding P3) |
-| (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | met except the compilation route, which the certificate does not bind, with controls that did not isolate (ISS-0185, ISS-0186) | the same; the flipped byte is now isolated (`CertificateFileControls.flipped_digest_refused`). The other refusals are in `CertificateFileControls` and `CheckWitnesses.planted_svc_refused`, `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused`. The certificate's `route` line is the checker's verdict, not the compilation route (ISS-0186); the image-validated receipt's claim identity binds the compilation route |
+| (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | gap: the certificate did not bind the compilation route, and the planted-call and altered-runtime controls ran on LLVM images (ISS-0185, ISS-0186) | met: the certificate's `route` line is the compilation route (format version 2), and an issued receipt and its certificate name one project, source and route (`Receipt.issue_agrees`). Substituted image `CertificateFileControls.flipped_digest_refused`; another source, project, route, backend or target `CertificateFileControls.other_*_refused`, `unchecked_as_checked_refused`; on LCB images, a planted system call `ImageReceipt.plantedSvc_refused` and altered runtime bytes `ImageReceipt.alteredRuntime_refused`; `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused` |
 | (4) checked-success and unchecked-trap witnesses, both checked directly | gap: the receipt route traced only checked runs | `ImageReceipt.answer_accepted`, `ImageReceipt.trap_accepted`; the census runs the record functions of `concrete build` on both real builds |
 | (5) LLVM claims say conditional and not independently checked | gap in the report and `concrete facts` | `Premises.imageObligation`, the trust report's gap list |
 

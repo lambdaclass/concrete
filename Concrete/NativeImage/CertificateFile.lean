@@ -11,7 +11,7 @@ A file beside each checked aarch64-linux executable, written by `write` and read
 the ASCII text layer of `CertificateText` (lines of tokens, each line ended by a newline):
 
 ```
-concrete-image-certificate 1
+concrete-image-certificate 2
 image <digest>
 target aarch64-linux
 profiles 4096 16384 65536
@@ -53,10 +53,13 @@ line holds the raw SHA-256 of the image's bytes:
   the inventory is the build's is the publication's (`Native.inventory_lists`), not a check
   `verify` makes. And the backend is read off the code the image holds, not off who wrote it
   (`ImageBackend`);
-- `route`: always `checked`, the only route `verify` accepts: the image is one `check` accepts with
-  the certificate. It is the image checker's verdict, not the compiler's compilation route
-  (`Interfaces.Route`), which neither the image nor the inventory records: the committed `trap`
-  images, compiled by the unchecked route, are certified `route checked`;
+- `route`: the compilation route (`Interfaces.Route`) of the registered run whose output the image
+  links: the committed `trap` images, compiled by the unchecked route, are certified `route
+  unchecked`. Neither the image nor the inventory records it, so, like the source and the project,
+  the verifier is told it (`Claim.route`) and refuses a file that names another. `concrete build`
+  writes its selection's route and `concrete verify-image` expects `checked`, the one route `concrete
+  build` selects; that the image's run was on that route is the image-validated receipt's
+  (`Receipt.issue`, which runs the selection's route);
 - `source`: the digest, in the `source` domain, of the source file's bytes, and `source-path`: the
   bytes of its path (`Stages.Input.path`), the two the build identity binds
   (`Certificate.IdentityMatches`); `project`: the identity of the project's root manifest
@@ -77,7 +80,7 @@ The vendored model has no textual assembly; `formSyntax` is its abstract syntax 
 **The reader.** `parse` reads the text into a `File` and refuses (`Refusal`): text that is not
 lines of tokens, including bytes after the last newline (`.text`); fewer lines than the fields
 (`.missing`); a line that is not its field (`.malformed`, with its line number); a version other than
-1 (`.version`); a number of row lines other than the `rows` count (`.count`, so an extra line); a
+2 (`.version`); a number of row lines other than the `rows` count (`.count`, so an extra line); a
 row whose index is not its position (`.order`, so a moved row is refused); an address met before
 (`.duplicate`); an instruction that is not one of `check`'s forms (`.form`, by
 `Arm64Launch.classify`); and any other text that is not exactly `write` of what it read
@@ -89,8 +92,8 @@ not a field's value (`.malformed`, with the line) nor, in a row, an index, an ad
 `read expected` also refuses a binding other than `expected`, naming the first field that differs.
 
 **The verifier.** `verify` computes the expected binding from the image's bytes and the claim
-(the loaded source, the project's identity and the bytes of the build's inventory; no backend and
-no route), refusing an input outside SHA-256's domain (`.digest`), an image whose code shows no one
+(the route, the loaded source, the project's identity and the bytes of the build's inventory; no
+backend), refusing an input outside SHA-256's domain (`.digest`), an image whose code shows no one
 backend (`.backend`), an inventory that lists the image under no image name or under both
 (`.inventory`) and one that lists it under the other backend's (`.mislabelled`); reads the file
 under it, refusing a `backend` line that is not the derived backend (`.binding .backend`); and runs
@@ -113,7 +116,7 @@ and otherwise gives the reason.
   `read_write_of_check`: the reader gives back every certificate `check` accepts, under its binding;
 - `verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
   image, read from exactly `write` of it under the binding the inputs determine, whose route is
-  `checked`, whose inventory digest is that of the inventory given, and whose backend is the one
+  the claim's, whose inventory digest is that of the inventory given, and whose backend is the one
   the image's code shows (`ImageBackend.imageBackend`), the one backend under whose image name that
   inventory lists the image's SHA-256 (`Lists`, `inventoryLineOf`) and the backend of the
   certificate's ending if that is a `writeAll`, and whose expected observation reads as the observation the source semantics
@@ -122,7 +125,8 @@ and otherwise gives the reason.
   input `verify` accepts, the `backend` label of the file the text gives, the backend the inventory
   names and the ending's backend are all the one the image's code shows; `verify_transfer`: `verify`
   refuses every transfer;
-  `verify_issue`: `verify` accepts what `issue` writes. The format adds no trust: `check_sound`
+  `verify_issue`: `verify` accepts what `issue` writes; `issue_of_verify`: a text `verify` accepts with
+  the certificate the image's bytes determine is what `issue` writes. The format adds no trust: `check_sound`
   applies to the certificate read;
 - `lists_join` and `listedDigest_ofByteArray`: an inventory made of `NativePolicy.inventoryLine`s
   lists each of them, and the SHA-256 the verifier computes for an image read from a file is the
@@ -620,8 +624,9 @@ def kwWriteAll : Bytes := ascii "writeAll"
 def kwRows : Bytes := ascii "rows"
 def kwRow : Bytes := ascii "row"
 
-/-- The format's version. -/
-def version : Nat := 1
+/-- The format's version. Version 2 (2026-12-16): the `route` line is the compilation route; version 1
+wrote `checked` there for every image. -/
+def version : Nat := 2
 
 /-- The line of a row: its index, its address in hexadecimal and its form's syntax. -/
 def rowLine (i a : Nat) (f : Form) : List Bytes := kwRow :: tok i :: hexNat a :: formSyntax f
@@ -913,11 +918,12 @@ def listedBackend (image : LEBytes) (inventory : Bytes) : Option Interfaces.Back
 
 /-! ### The binding -/
 
-/-- What the verifier is told about an image: the loaded source (its bytes, path and project
-table, `Stages.Input`), the project's manifest identity, and the bytes of the publication's
-`sha256sum` inventory of the image's build (`<backend>.link.sha256`). Neither the backend nor the
-route: the verifier derives both (`bindingOf`). -/
+/-- What the verifier is told about an image: the compilation route, the loaded source (its bytes,
+path and project table, `Stages.Input`), the project's manifest identity, and the bytes of the
+publication's `sha256sum` inventory of the image's build (`<backend>.link.sha256`). Not the backend,
+which the verifier derives (`bindingOf`). -/
 structure Claim where
+  route : Interfaces.Route
   input : Stages.Input
   project : Driver.Project.ManifestIdentity
   inventory : Bytes
@@ -928,7 +934,7 @@ def checkedProfiles : List Nat := Elf64.arm64Profiles.map (·.pageSize)
 /-- **The binding the inputs determine**: the image's digest, aarch64-linux, the checked profiles,
 the backend the image's code shows (`imageBackend`; `.backend` if none), which must be the one the
 inventory names for the image (`listedBackend`; `.inventory` if none, `.mislabelled` if another), the
-inventory's digest, the `checked` route (the verifier accepts only images `check` accepts), the
+inventory's digest, the claim's route, the
 digest of the source's bytes, the bytes of its path, the project's identity, and no transfer;
 `.digest` if an input is outside SHA-256's domain. -/
 def bindingOf (image : LEBytes) (c : Claim) : Except Refusal Binding :=
@@ -939,7 +945,7 @@ def bindingOf (image : LEBytes) (c : Claim) : Except Refusal Binding :=
     | some _, none => .error .inventory
     | some backend, some listed =>
       if listed = backend then
-        .ok ⟨d, .aarch64Linux, checkedProfiles, backend, inv, .checked, s,
+        .ok ⟨d, .aarch64Linux, checkedProfiles, backend, inv, c.route, s,
           c.input.path.toUTF8.data.toList, c.project, none⟩
       else .error .mislabelled
   | _, _, _ => .error .digest
@@ -1269,10 +1275,10 @@ theorem listedBackend_sound {image : LEBytes} {inventory : Bytes} {backend : Int
       · exact absurd (decide_eq_true ho) (by simp [hl])
       · rfl
 
-/-- **The binding the inputs determine** has the `checked` route, the inventory's digest and the
+/-- **The binding the inputs determine** has the claim's route, the inventory's digest and the
 backend the image's code shows, which is the one the inventory names for the image. -/
 theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
-    b.route = .checked ∧ Digest.shaList .inventory c.inventory = some b.inventory ∧
+    b.route = c.route ∧ Digest.shaList .inventory c.inventory = some b.inventory ∧
       imageBackend image = some b.backend ∧ listedBackend image c.inventory = some b.backend := by
   unfold bindingOf at h
   split at h
@@ -1288,16 +1294,17 @@ theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf 
       · cases h
   · cases h
 
-/-- The binding's project is the claim's. -/
+/-- The binding's project is the claim's, and its source digest the claimed source's. -/
 theorem bindingOf_project {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
-    b.project = c.project := by
+    b.project = c.project ∧ Digest.shaList .source c.input.source.data.toList = some b.source := by
   unfold bindingOf at h
   split at h
-  · split at h
+  · next hs =>
+    split at h
     · cases h
     · cases h
     · split at h <;> cases h
-      rfl
+      exact ⟨rfl, hs⟩
   · cases h
 
 /-- What `endingAgrees` says of a `writeAll` ending. -/
@@ -1365,7 +1372,7 @@ theorem verifyWith_sound {image : LEBytes} {c : Claim} {text : Bytes} {cert : Ce
 
 /-- **What the verifier accepts.** No transfer; a certificate `check` accepts on the image, read
 from exactly the writer's output of it under the binding the inputs determine (`bindingOf`), whose
-route is `checked` and whose backend is the one the image's code shows (`imageBackend`): the
+route is the claim's and whose backend is the one the image's code shows (`imageBackend`): the
 inventory lists the image's SHA-256 under that backend's image name and under no other (`Lists`,
 `inventoryLineOf`), the binding records the inventory's digest, and a `writeAll` ending is at that
 backend's `write_all`; and the certificate's expected
@@ -1375,7 +1382,7 @@ frontend reads from the source (`SourceProgram`), the reference observation of t
 theorem verify_sound {image : LEBytes} {c : Claim} {lcb : Option (LEBytes × Bytes)} {text : Bytes}
     {cert : Certificate} (h : verify image c lcb text = .ok cert) :
     lcb = none ∧ check image cert = true ∧
-      (∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text ∧ b.route = .checked ∧
+      (∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text ∧ b.route = c.route ∧
         Digest.shaList .inventory c.inventory = some b.inventory ∧ imageBackend image = some b.backend ∧
         (∀ be code, cert.ending = .writeAll be code → kindOf be = b.backend) ∧
         ∃ d, listedDigest image = some d ∧ Lists c.inventory (inventoryLineOf d b.backend) ∧
@@ -1450,6 +1457,15 @@ theorem verify_issue {image : LEBytes} {c : Claim} {text : Bytes} (h : issue ima
         cases h
         obtain ⟨-, ok, -⟩ := certificateChecks_sound hc
         exact ⟨cert, rfl, by rw [verify_write hb ok, hc]; rfl⟩
+
+/-- **A text the verifier accepts with the certificate the image's bytes determine is the writer's**:
+`verify` alone accepts other certificates too, for instance with a larger bound or window. -/
+theorem issue_of_verify {image : LEBytes} {c : Claim} {text : Bytes} {cert : Certificate}
+    (derived : Arm64Check.certificateOf image = some cert) (h : verify image c none text = .ok cert) :
+    issue image c = .ok text := by
+  obtain ⟨b, hb, hc, hw⟩ := verifyWith_sound h
+  rw [issue_eq derived hb, hc, ← hw]
+  rfl
 
 /-- The bytes of an image read from a file are the file's bytes. -/
 theorem bytesOf_ofByteArray (file : ByteArray) : Arm64Claim.bytesOf (LEBytes.ofByteArray file) = file := by
