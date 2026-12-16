@@ -2366,7 +2366,7 @@ What is missing, with estimates (Lean lines unless stated):
    limit): slice 0 does not require it in 7d.4. The compiled reproduction stays: for these two files
    `concrete verify`'s verdict rests on the receipt replay and that reproduction, under
    the Lean-compiler premise. `concrete verify` does not run the final-image checker
-   ([R-0754](../../ROADMAP.md#r-0754)); that checker is a separate Slice 0 closure requirement
+   ([R-0754](../../ROADMAP.md#r-0754)); that checker is, for LCB images, a separate Slice 0 closure requirement
    ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up (ISS-0189).
 8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt

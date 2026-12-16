@@ -998,7 +998,7 @@ The witnesses are the runner's, not registered rows: this round changes no row.
 
 | # | weak spot | mutants | what stops them today | closed by |
 |---|---|---|---|---|
-| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6 (survivor), C1 | rows that happen to use the value (V1, V2); nothing for V6 | [R-0754](../../ROADMAP.md#r-0754): every LLVM image is checked directly or through a whole-image equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). Until then, rows for `trap at slot 2 or later` and `exit 128..254` would stop V6 and C1. |
+| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6 (survivor), C1 | rows that happen to use the value (V1, V2); nothing for V6 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). Until then, rows for `trap at slot 2 or later` and `exit 128..254` would stop V6 and C1. |
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Nothing else sees a replay difference. | P4, P5, C2 | C2 shows the comparison is live; with it gone, nothing notices | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
@@ -1024,7 +1024,7 @@ an obligation in text, handed to the image-checker stream (round 6).
 |---|---|---|
 | F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4) | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | `DefaultBudgetIsDecided`: `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks`, with `decidedSSAWorkTicks = 64000000` written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. It holds today (`defaultBudgetIsDecided`, proved in the gaps file) and is false for R3's function (`budgetCut_not_decided`), but no theorem target states it, so R3 passes the theorem build | [R-0759](../../ROADMAP.md#r-0759) |
-| N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) |
+| N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) (V1, V2 and V6, on LLVM, in slice 1) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |
 
 ## Obligation handed to the image-checker stream (R-0754)
@@ -1037,6 +1037,12 @@ ready environment, where R-0754 requires every modeled operating-system choice. 
 the definition and its controls from this branch. The contract belongs to the image-checker
 branch (`wip/image-checker-m1`), which owns `ImageClaim` and the checker theorem. The
 obligation, for that stream to state and prove in Lean, is:
+
+The owner moved the checking of LLVM images to slice 1 on 2026-12-16
+([record](../decisions.md#decided-2026-12-16-llvm-images-slice1)). In slice 0 the obligation covers
+LCB images, with the two LCB witnesses of clause 3. Its LLVM half, with the other two witnesses and
+the refusal of V1, V2 and V6, is owed in slice 1. Until then the image
+checker does not stop those three.
 
 For each target R-0754 checks, and each image claim (`conditionalStack`, `provedStack`):
 
@@ -1059,7 +1065,7 @@ For each target R-0754 checks, and each image claim (`conditionalStack`, `proved
 3. **No relabelled payloads.** The witnesses are indexed by backend, route and program, with
    exactly one witness per index, and each witness's payload is the one clause 2 derives for its
    own index, so one Core and image relabelled under several backends or routes does not
-   satisfy it. The four producer witnesses of done-when (4) (a
+   satisfy it. The four producer witnesses of R-0754's done-when (a
    checked-success and an unchecked-trap witness on LCB and on LLVM) are each present and accepted.
    A checker that accepts one registered witness does not stand for the others.
 4. **OS coverage.** For each witness image the readiness conditions admit every operating-system
