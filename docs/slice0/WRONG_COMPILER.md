@@ -941,6 +941,17 @@ refuses for a budget the program does not exceed: with LCB's block check lowered
 still reporting the limit 64, `Backend.LCBLimits.validateSource_limit` no longer checks (by hand, in
 a scratch copy of the pinned package).
 
+Four more such changes, made by hand one at a time in a scratch copy of commit `1532dd3c0` on
+`x86_64-linux`. `lake build Concrete.Driver.NoOverRefusal` passes on the unchanged copy and fails under
+each. They are not mutants of the runner, and no row was run under them:
+
+| change | the build fails in |
+|---|---|
+| the renaming check refuses a residual addition when more than two bindings are live (`checkResidual`) | `passes_checkResidual` (`Concrete/Memory/SSARenamingComplete/Segment.lean`) |
+| the matching refuses a function with more than two additions (`matchFunctionAdds`) | `passes_matchFunctionAdds` (`Concrete/Memory/SSARenamingComplete/Adds.lean`) |
+| LCB's body admission refuses a block with more than two phis, other than for a limit (`validateSourceWithWork`) | `LCBComplete.validateSource_body` (`Concrete/Backend/LCBComplete/Admit.lean`), and `LCBLimits.validateSource_limit`, whose proof follows the function's text |
+| the emitter reverses each block's phis (`emitBlock`, `emitBlockFast`) | the older lemma `emitBlock_ok_inv` (`Concrete/Backend/ValidateEmit.lean`), before the completeness proof is reached |
+
 ## Coverage of the accepted language
 
 By `Driver.NoOverRefusal.accepted_or_stopped`, the production run accepts every slice-0 program no rule
