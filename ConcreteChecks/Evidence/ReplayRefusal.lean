@@ -22,7 +22,9 @@ previous record format's two controls take the producer's certificate of a third
 binding, refused by Core at a position) and change either its shape to format `2`'s (the produced
 tree with its positional refusal's subtree rewritten and the evidence digest recomputed from that
 encoding) or its number to `2`. Format `7`'s control is a record in its shape and number that the
-current codec decodes with another meaning: only its number refuses it.
+current codec decodes with another meaning: of the checks of the decoded record
+(`Replay.RefusalChecks`), only the one of its number refuses it. The whole checked term would refuse it
+at the current number too, because the fixture's inputs do not produce that refusal.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayRefusal

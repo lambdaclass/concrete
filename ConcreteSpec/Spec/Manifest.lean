@@ -1011,14 +1011,25 @@ private theorem lastAtom_append {value run : List Char} (ended : lastAtom value 
 private theorem nil_or_snoc (cs : List Char) : cs = [] ∨ ∃ read c, cs = read ++ [c] := by
   simpa using List.eq_nil_or_concat cs
 
+/-- A whole bare value has at least one byte. -/
+theorem WholeBareValue.nonempty {text : List Char} {span : ByteSpan} (whole : WholeBareValue text span) :
+    span.start < span.stop := by
+  obtain ⟨before, value, after, -, rfl, -, ⟨c, first, -⟩, -⟩ := whole
+  cases value with
+  | nil => cases first
+  | cons d rest =>
+    have size := d.utf8Size_pos
+    have split := bytes_append before (d :: rest)
+    rw [bytes_cons] at split
+    change bytes before < bytes (before ++ d :: rest)
+    omega
+
 /-- **Two whole bare values of one text that overlap are the same**, so `WholeBareValue` fixes both
 ends: no proper part of a whole bare value is one. A text can hold several, apart from each other. -/
 theorem WholeBareValue.unique {text : List Char} {a b : ByteSpan} (left : WholeBareValue text a)
     (right : WholeBareValue text b) (before : a.start < b.stop) (after : b.start < a.stop) : a = b := by
   have sizes : ∀ {p q : List Char}, (String.ofList (p ++ q)).utf8ByteSize =
-      (String.ofList p).utf8ByteSize + (String.ofList q).utf8ByteSize := by
-    intro p q
-    simp [String.ofList_append, String.utf8ByteSize_append]
+      (String.ofList p).utf8ByteSize + (String.ofList q).utf8ByteSize := fun {p q} => bytes_append p q
   -- A whole bare value starts at no later character of another.
   have inside : ∀ {p v s q w t : List Char}, p ++ v ++ s = q ++ w ++ t →
       (∀ read c, p = read ++ [c] → continues read (c :: v ++ s) = false) →

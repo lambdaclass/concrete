@@ -5540,6 +5540,8 @@ ConcreteSpec.Project.Manifest.Value.offsetDateTime.sizeOf_spec
 ConcreteSpec.Project.Manifest.Value.string.inj	
 ConcreteSpec.Project.Manifest.Value.string.injEq	propext
 ConcreteSpec.Project.Manifest.Value.string.sizeOf_spec	
+ConcreteSpec.Project.Manifest.WholeBareValue.nonempty	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.WholeBareValue.nonempty._proof_1_1	Quot.sound propext
 ConcreteSpec.Project.Manifest.WholeBareValue.unique	Classical.choice Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.Project.Manifest.WholeBareValue.unique._proof_1_6	Quot.sound propext
 ConcreteSpec.Project.Manifest.WholeBareValue.unique._proof_1_7	Quot.sound propext

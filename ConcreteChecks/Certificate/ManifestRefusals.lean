@@ -77,9 +77,9 @@ example :
 
 open ConcreteSpec.Project.Manifest in
 /-- No other end than the decoder's is a whole bare value that starts at the same byte. -/
-example (stop : Nat) (nonempty : 4 < stop) : WholeBareValue "x = 1__0\n".toList ⟨4, stop⟩ → stop = 8 := fun whole =>
+example (stop : Nat) : WholeBareValue "x = 1__0\n".toList ⟨4, stop⟩ → stop = 8 := fun whole =>
   congrArg ByteSpan.stop (whole.unique (b := ⟨4, 8⟩) (parse_badValue (limit := depthLimit) (by cbv))
-    (show 4 < 8 by decide) nonempty)
+    (show 4 < 8 by decide) whole.nonempty)
 
 open Driver.Project (decodeManifest) in
 open ConcreteSpec.Project.Manifest in

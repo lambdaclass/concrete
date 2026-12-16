@@ -26,7 +26,7 @@ above the frame-slot budget; the feature scan and the linking check accept on bo
 (`BIR.Slice0Supported`).
 
 `internal_unexcluded` gives the same for the CLI's exit class: a run the CLI reports as internal
-(exit 4) is `Unexcluded`. The converse fails: the CLI reports an `Unexcluded` refusal as internal, or,
+(exit 4) is `Unexcluded`. The converse is not claimed: the CLI reports an `Unexcluded` refusal as internal, or,
 where LCB's admission names an unsupported feature, as a backend-profile refusal (exit 2).
 
 ## Findings
