@@ -352,14 +352,10 @@ theorem registered_refines_bir {profile : Profile} (route : Route) {input : Sour
     (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
     ∃ bir, (registry (passes profile)).emit.run bir = .ok output ∧
       bir.WF (language := sliceLanguage slice0) ∧ bir.project = input.project ∧
-      SourceToBIR (passes profile) input bir := by
-  obtain ⟨bir, realized, emitted⟩ := (birSpine route).realize_bir (ready ran) ran
-  obtain ⟨project, wf, refines⟩ := route_refines_bir realized
-  refine ⟨bir, emitted, wf, project, refines ?_⟩
-  have success := ((Backend.ValidateEmit.emit_validated (passes profile) rfl).1 bir output
-    (((passes profile).emitEntry_inputInvariant bir).mpr wf) emitted).2
-  obtain ⟨backend, _, _, _, _⟩ := profile
-  cases backend <;> exact success.1
+      SourceToBIR (passes profile) input bir :=
+  have ⟨bir, _, refines⟩ :=
+    Chain.run_refines_bir (birSpine route) (Backend.ValidateEmit.emit_validated _ rfl) (ready ran) ran
+  ⟨bir, refines⟩
 
 /-- The registered printer contract at the trusted interpretation is the catalog's printer
 premise. -/

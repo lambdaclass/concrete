@@ -379,6 +379,25 @@ theorem route_refines_bir {profile : Profile} {passes : Passes slice0 profile} {
       ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, sourceCore.1,
         behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 (refines supported))⟩⟩
 
+/-- **A run refines up to the BIR its emitter read.** On either route and at every profile, a
+witness for the slots before the emitter, with the emitter's unconditional validation, gives the
+BIR of a successful run: the prefix runs to it, the emitter maps it to the output, it is well
+formed in the input's project, and the source program is refined by it. -/
+theorem run_refines_bir {profile : Profile} {passes : Passes slice0 profile} {route : Route}
+    (before : SlotChainProof passes (birSlots route)) (validated : (registry passes).emit.Validated)
+    {input : Source} {output : BackendOutput profile}
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    ∃ bir, ((birSlots route).assemble (registry passes)).run input = .ok bir ∧
+      (registry passes).emit.run bir = .ok output ∧ bir.WF (language := sliceLanguage slice0) ∧
+      bir.project = input.project ∧ SourceToBIR passes input bir := by
+  obtain ⟨bir, prefixed, emitted⟩ := (run_bir_iff passes route input output).mp ran
+  obtain ⟨project, wf, refines⟩ := route_refines_bir (before.realize_bir ready prefixed)
+  refine ⟨bir, prefixed, emitted, wf, project, refines ?_⟩
+  have success := (validated.1 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted).2
+  obtain ⟨backend, _, _, _, _⟩ := profile
+  cases backend <;> exact success.1
+
 /-- The emitter's realized handoff on an LCB profile: the feature scan accepted the BIR, and the
 output encodes it. -/
 private theorem emitted_lcb {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
@@ -407,10 +426,8 @@ theorem route_refines_lcb {target : Backend.LCB.Target} {maxSlots maxStack maxWo
   exact (refines supported).imp fun _ source => ⟨source.1, behaviorTrans source.2 birLCB⟩
 
 /-- **LLVM route composition**, for every interpretation of the emitted bytes. On either route, a
-witness for the slots before the emitter realizes the BIR the emitter read on a successful run
-(`SlotChainProof.realize_bir`), the source program is refined by that BIR (`route_refines_bir`), and
-the printer contract of the bundle carries the refinement to the module pair. The emitter's
-unconditional validation says that its feature scan accepted the BIR. -/
+successful run's source program is refined by the BIR its emitter read (`run_refines_bir`), and the
+printer contract of the bundle carries the refinement to the module pair. -/
 theorem route_refines_llvm {interpreted : LLVMInterpretation} {target : Backend.LCB.Target}
     {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)} {route : Route}
@@ -420,10 +437,8 @@ theorem route_refines_llvm {interpreted : LLVMInterpretation} {target : Backend.
     (ready : (Registry.pipeline passes route).Ready input)
     (ran : (Registry.pipeline passes route).run input = .ok output) :
     SourceToLLVMUnder interpreted passes input output := by
-  obtain ⟨bir, realized, emitted⟩ := before.realize_bir ready ran
-  obtain ⟨-, wf, refines⟩ := route_refines_bir realized
-  have success := (validated.1 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted).2
-  exact (refines success.1).imp fun _ source => source.llvm (print bir output wf emitted)
+  obtain ⟨bir, -, emitted, wf, -, refines⟩ := run_refines_bir before validated ready ran
+  exact refines.imp fun _ source => source.llvm (print bir output wf emitted)
 
 /-- The emitter's contract on an LLVM bundle gives the registered printer contract at the trusted
 interpretation: `P_print` is the trusted part of the emitter's edge. -/

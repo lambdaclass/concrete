@@ -284,28 +284,34 @@ theorem realizes_bir {slice : Slice} {profile : Profile} {r : Registry slice pro
   obtain ⟨bir, first, last⟩ := corresponds
   exact ⟨bir, (SlotSeq.corresponds_iff r _ _ _).mp first, (SlotSeq.corresponds_iff r _ _ _).mp last⟩
 
+/-- A route runs to an output exactly when its slots before the emitter run to a BIR that the
+emitter maps to that output. -/
+theorem run_bir_iff {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) (output : BackendOutput profile) :
+    (Registry.pipeline passes route).run input = .ok output ↔
+      ∃ bir, ((birSlots route).assemble (registry passes)).run input = .ok bir ∧
+        (registry passes).emit.run bir = .ok output := by
+  change (Registry.pipeline passes route).pipeline.run input = _ ↔ _
+  rw [← assemble_routeSlots, routeSlots_eq, SlotSeq.assemble_append, pipelineAppend_run_ok_iff]
+  refine exists_congr fun bir => and_congr Iff.rfl ?_
+  simp only [emitSlots, SlotSeq.assemble, RegistrySlot.pipeline, pipelineAppend, Pipeline.run]
+  split
+  · rename_i failed
+    exact ⟨nofun, fun emitted => nomatch failed.symm.trans emitted⟩
+  · rename_i emitted
+    exact ⟨fun last => emitted.trans (congrArg _ (Except.ok.inj last)),
+      fun last => congrArg _ (Except.ok.inj (emitted.symm.trans last))⟩
+
 /-- **Realize the chain up to its BIR.** A witness for the route's slots before the emitter
-realizes them on every successful run of the route, whatever the emitter's contract is: the
-emitter ran on the BIR they realize. -/
+realizes their run from a ready input, whatever the emitter's contract is. -/
 theorem SlotChainProof.realize_bir {slice : Slice} {profile : Profile}
     {passes : Passes slice profile} {route : Route}
     (proof : SlotChainProof passes (birSlots route)) {input : Source}
-    {output : BackendOutput profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile}
     (ready : (Registry.pipeline passes route).Ready input)
-    (ran : (Registry.pipeline passes route).run input = .ok output) :
-    ∃ bir, (birSlots route).Realizes (registry passes) input bir ∧
-      (registry passes).emit.run bir = .ok output := by
-  change (Registry.pipeline passes route).pipeline.run input = _ at ran
-  rw [← assemble_routeSlots, routeSlots_eq, SlotSeq.assemble_append,
-    pipelineAppend_run_ok_iff] at ran
-  obtain ⟨bir, first, last⟩ := ran
-  refine ⟨bir, proof.realize_assembled ?_ first, ?_⟩
-  · cases route <;> exact ready
-  · simp only [emitSlots, SlotSeq.assemble, RegistrySlot.pipeline, pipelineAppend, Pipeline.run] at last
-    split at last
-    · cases last
-    · rename_i emitted
-      exact emitted.trans (congrArg _ (Except.ok.inj last))
+    (ran : ((birSlots route).assemble (registry passes)).run input = .ok bir) :
+    (birSlots route).Realizes (registry passes) input bir :=
+  proof.realize_assembled (by cases route <;> exact ready) ran
 
 /-- The route's entry invariant is the source point invariant. -/
 theorem ready_iff {slice : Slice} {profile : Profile} (passes : Passes slice profile)
