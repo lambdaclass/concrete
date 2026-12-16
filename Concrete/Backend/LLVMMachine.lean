@@ -238,3 +238,25 @@ theorem phis_plain {pred : Label} {env : Env} {item : Item} {items : List Item} 
   | _ => rfl
 
 end Concrete.Backend.LLVMMachine
+
+-- Equation lemmas `Concrete.Backend.LLVMDetermines` uses, realized here, their owner.
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.compute.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.compute._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.compute._sparseCasesOn_6.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.phis._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.Env.set.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.arithmetic.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.arithmetic.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.arithmetic.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.phis._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.phis.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.phis.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.phis.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.step.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.value.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.value.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.value.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.width._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.width.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.width.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVMMachine.width.eq_3

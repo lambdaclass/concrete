@@ -13773,10 +13773,18 @@ _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitComponentGrap
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitEntryParamDefaults.match_1.eq_1	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitEntryParamDefaults.match_1.eq_2	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitEntryParamDefaults_no_global	Quot.sound propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_1.eq_1	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_1.eq_2	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_10.eq_1	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_10.eq_2	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_12.eq_1	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_12.eq_2	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_1	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_2	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_3	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_1	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_2	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_3	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_6.eq_1	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_6.eq_2	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitInst.match_8.eq_1	propext
@@ -13796,6 +13804,11 @@ _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_3	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_4	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_5	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_1	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_2	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_3	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_4	propext
+_private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_5	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_5.eq_1	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_5.eq_2	propext
 _private.Concrete.Backend.EmitLLVM.0.Concrete.Backend.EmitLLVM.emitTerm.match_7.eq_1	propext
@@ -14053,26 +14066,16 @@ _private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.re
 _private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.read.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.collectSplitEdges.go.match_1.eq_1	
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.collectSplitEdges.go.match_1.eq_2	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.collectSplitEdges.go.match_6.eq_1	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.collectSplitEdges.go.match_6.eq_2	
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitBIR.match_1.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitBIR.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitBIR.match_3.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitBIR.match_3.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitEntryParamDefaults.match_1.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitEntryParamDefaults.match_1.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_1.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_10.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_10.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_12.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_12.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_18.eq_3	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_20.eq_3	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_6.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_6.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitInst.match_8.eq_1	propext
@@ -14086,11 +14089,6 @@ _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.ma
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_3	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_4	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_1.eq_5	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_3	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_4	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_11.eq_5	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_5.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_5.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.EmitLLVM.emitTerm.match_7.eq_1	propext
@@ -14174,8 +14172,8 @@ _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follo
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_overflow	Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_read	Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result	Quot.sound propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result._proof_1_12	Quot.sound propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result._proof_1_24	Quot.sound propext
+_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result._proof_1_6	Quot.sound propext
+_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result._proof_1_8	Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.halts	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.has_params	Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.insts_plain	Quot.sound propext
@@ -14219,24 +14217,6 @@ _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.start
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.steps_snoc	Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.terminates_or_diverges	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.width_ofCore	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_1	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_2	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_3	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_3	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_4	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_5	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_6	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_7	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.phis.match_1.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.phis.match_1.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.value.match_1.eq_1	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.value.match_1.eq_2	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.value.match_1.eq_3	
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.width.match_1.eq_1	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.width.match_1.eq_2	propext
-_private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMMachine.width.match_1.eq_3	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMDetermines.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_1	propext
@@ -14524,11 +14504,29 @@ _private.Concrete.Backend.LLVMIR.0.Concrete.Backend.LLVM.typed.eq_1	Classical.ch
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.after.match_1.eq_1	propext
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.after.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.after.match_1.eq_3	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_1	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_2	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.arithmetic.match_1.eq_3	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_1	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_2	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_3	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_4	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_5	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_6	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.compute.match_1.eq_7	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.phis.match_1.eq_1	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.phis.match_1.eq_2	propext
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.run.match_1.eq_1	
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.run.match_1.eq_2	
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.run.match_1.eq_3	
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.run.match_3.eq_1	
 _private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.run.match_3.eq_2	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.value.match_1.eq_1	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.value.match_1.eq_2	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.value.match_1.eq_3	
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.width.match_1.eq_1	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.width.match_1.eq_2	propext
+_private.Concrete.Backend.LLVMMachine.0.Concrete.Backend.LLVMMachine.width.match_1.eq_3	propext
 _private.Concrete.Backend.LLVMText.0.Concrete.Backend.LLVM.Opening.char.match_1.eq_1	
 _private.Concrete.Backend.LLVMText.0.Concrete.Backend.LLVM.Opening.char.match_1.eq_2	
 _private.Concrete.Backend.LLVMText.0.Concrete.Backend.LLVM.Piece.render.match_1.eq_1	Classical.choice Quot.sound propext
