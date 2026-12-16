@@ -12,7 +12,7 @@ A case is a program and one of the two registered routes of slice 0: the checked
 check at every addition instead of refusing a possible overflow, so its overflowing programs are
 built and trap. The programs of this module are the union of four families, chosen by hand and
 described by no theorem; the enumeration of the slice-0 grammar, with its theorem, is
-`Exhaustive.Grammar`. Their number is fixed by one bound,
+`Exhaustive.Grammar`. The number of programs in the families is fixed by one bound,
 `atoms`, the total number of expression leaves in a family-A program. Every family is enumerated
 in a fixed order. A case id is the index in the concatenation of every program (A, G, S, T) on the
 checked route, then every program on the unchecked route, so an id names the same case for the

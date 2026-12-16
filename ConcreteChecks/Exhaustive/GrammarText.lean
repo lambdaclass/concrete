@@ -1,4 +1,5 @@
 import ConcreteChecks.Exhaustive.GrammarDerives
+import ConcreteChecks.Exhaustive.Space
 import Concrete.Driver.Refusals
 
 /-!
@@ -11,7 +12,10 @@ whose tokens are within the scanner's digit limit (`Alphabet.Readable`):
 * `text_parses`: the registered lexer (`Concrete.Lex.lexStream`) and the registered slice-0 parser
   accept the text, and the tree they return reads as the same program;
 * `text_injective`: two programs with one text are equal;
-* `enumeration_correct`: the statement about the enumeration, for every bound.
+* `enumeration_correct`: the statement about the enumeration, for every bound, over an alphabet that
+  also repeats no entry (`Alphabet.Distinct`);
+* `grammar_cases`, `grammar_cases_correct`: the cases the harness runs (`Space.cases`) are that
+  enumeration over `slice0Alphabet`, once on each route.
 
 These are theorems about which texts are enumerated. The harness's comparison of the built
 programs with the specification is a test and proves nothing.
@@ -626,7 +630,9 @@ theorem text_injective (h : A.Readable) {p q : Program} (hp : A.ProgramIn p) (hq
 /-! ## The enumeration -/
 
 /-- **The enumeration is the grammar up to the bound, over the alphabet's representatives.** For
-every `bound`:
+every alphabet that repeats no entry name, local name or literal (`Alphabet.Distinct`) and is readable
+(`Alphabet.Readable`: every name is an identifier, no reserved word and no longer than the scanner's
+digit limit, and no literal's spelling, suffix included, is longer than that limit), and every `bound`:
 
 * *sound*: the registered lexer and parser accept the text of every enumerated program as slice-0
   source of at most `bound` tokens, and the tree they return reads as that program;
@@ -680,5 +686,38 @@ theorem enumeration_correct (distinct : A.Distinct) (readable : A.Readable) (bou
 theorem slice0Alphabet_distinct : slice0Alphabet.Distinct := ⟨by decide, by decide, by decide⟩
 
 theorem slice0Alphabet_readable : slice0Alphabet.Readable := ⟨by decide, by decide, by decide⟩
+
+/-! ## The cases the harness runs -/
+
+/-- The harness's case array for the grammar space is the enumeration over `slice0Alphabet`, every
+program on the checked route and then every program on the unchecked one, in the list's order. -/
+theorem grammar_cases (bound : Nat) : (Space.grammar bound).cases.toList =
+    (slice0Alphabet.programs bound).map (fun p => ⟨.checked, p.spelled⟩) ++
+      (slice0Alphabet.programs bound).map (fun p => ⟨.unchecked, p.spelled⟩) := by
+  simp [Space.cases, Space.programs, Function.comp_def]
+
+/-- On each route, the texts of the harness's cases are the texts of the enumeration that
+`enumeration_correct` describes, and none occurs twice. -/
+theorem grammar_cases_correct (bound : Nat) (route : Route) :
+    (((Space.grammar bound).cases.toList.filter (·.route == route)).map (·.program.text)) =
+      (slice0Alphabet.programs bound).map Program.text ∧
+    ((slice0Alphabet.programs bound).map Program.text).Nodup := by
+  refine ⟨?_, (enumeration_correct slice0Alphabet_distinct slice0Alphabet_readable bound).2.2.2⟩
+  have kept (r : Route) : ((slice0Alphabet.programs bound).map fun p => (⟨r, p.spelled⟩ : Case)).filter
+      (·.route == route) = if r == route then (slice0Alphabet.programs bound).map fun p => ⟨r, p.spelled⟩ else [] := by
+    rw [List.filter_map]
+    change (List.filter (fun _ => r == route) _).map _ = _
+    cases r == route
+    · simp
+    · exact congrArg _ (List.filter_eq_self.mpr fun _ _ => rfl)
+  rw [grammar_cases, List.filter_append, kept, kept]
+  have text : (slice0Alphabet.programs bound).map Program.text =
+      (slice0Alphabet.programs bound).map fun p => p.spelled.text := rfl
+  rw [text]
+  cases route
+  · rw [ite_eq_left (by decide), ite_eq_right (by decide)]
+    simp [Function.comp_def]
+  · rw [ite_eq_right (by decide), ite_eq_left (by decide)]
+    simp [Function.comp_def]
 
 end Exhaustive.Grammar

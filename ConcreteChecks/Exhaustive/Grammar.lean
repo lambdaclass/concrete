@@ -6,7 +6,8 @@ import ConcreteSpec.StageInterface
 
 `Alphabet.programs bound` lists the program trees of the slice-0 grammar with at most `bound`
 tokens whose names and literals come from a finite alphabet. `GrammarText.lean` states what the list
-is (`enumeration_correct`, for every bound): the registered lexer and parser read each program's text
+is (`enumeration_correct`, for every bound and every alphabet that repeats no entry, `Distinct`, and
+whose names and literals the lexer reads back, `Readable`): the registered lexer and parser read each program's text
 back as that program, every slice-0 source they accept within the bound and the alphabet is listed,
 and nothing is listed twice. This module defines the trees and the list and proves membership
 (`Alphabet.mem_programs`) and the absence of duplicates (`Alphabet.Distinct.programs`);
@@ -29,9 +30,10 @@ Atom      = INTEGER (decimal, with an optional type suffix)  |  IDENT  |  ( Expr
 This is the reading the comparison record calls "existing" in its finding F2
 (`ConcreteChecks/IndependentSpec/Compare.lean`), which is pending with the owner: the question there
 is which slice's grammar decides between "malformed" and "not supported in this slice". Both
-answers are about sources outside this grammar, so neither changes the list. Where a suffixed
-literal is refused (finding F6, also pending) does not change the list either: the catalog at slice 0
-derives suffixed decimals, so they are in it.
+answers are about sources outside this grammar, so neither changes the list. Finding F6, also
+pending, can change it: the catalog at slice 0 derives suffixed decimals, so the list holds them, and
+the parser accepts them. Under the independent reading a suffixed literal is a slice-2 form that the
+parser refuses; if the owner rules so, `1u8` leaves the alphabet.
 
 **Size.** The size of a program is its number of tokens (`Program.size`, the length of
 `Program.values`); whitespace and the end of the file are not tokens. The smallest program,

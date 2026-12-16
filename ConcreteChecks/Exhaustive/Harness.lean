@@ -41,7 +41,10 @@ summary DIR [--identity KEY]
 The space is the slice-0 grammar's programs of at most N tokens over the representatives of
 `Grammar.slice0Alphabet` (`--tokens N`; its content is the theorem `Grammar.enumeration_correct`) or
 the hand-chosen families at N leaves (`--atoms N`; the default, at 4). `Space` defines both. A run
-and its logs are of one space.
+and its logs are of one space. Every subcommand refuses an option it does not have, one given twice
+and one without a value (`parseOptions`). A bound may be too small for any program (`--tokens 7`):
+`count` then counts 0 cases, and `run` refuses a shard that holds no case, as `summary` refuses such a
+space.
 
 `prepare` writes the unchecked builder's project to `.lake/slice0-exhaustive-unchecked` and
 builds it with `lake`; `--unchecked` defaults to its executable.
@@ -1096,25 +1099,36 @@ def Standing.status (s : Standing) : UInt32 :=
 
 /-! ## Arguments -/
 
-def flag (args : List String) (name : String) : Option String :=
-  match args.dropWhile (· != name) with
-  | _ :: v :: _ => some v
-  | _ => none
+/-- The options of a subcommand that takes the options `names`: pairs `--name value`. Refused: an
+argument that is not one of `names`, a name given twice, and a name whose value is missing (the
+arguments end, or the next one starts with `--`). -/
+def parseOptions (names : List String) : List String → Except String (List (String × String))
+  | [] => return []
+  | name :: rest => do
+    unless names.contains name do throw s!"unexpected argument {name.quote}; the options are {names}"
+    let value :: rest := rest | throw s!"{name} has no value"
+    if value.startsWith "--" then throw s!"{name} has no value before {value}"
+    let more ← parseOptions names rest
+    if (more.lookup name).isSome then throw s!"{name} is given twice"
+    return (name, value) :: more
 
-def natFlag (args : List String) (name : String) (default : Nat) : IO Nat :=
-  match flag args name with
-  | none => pure default
+/-- The natural number `name` gives, in the form Lean prints it, or `default` without that option. -/
+def natOption (opts : List (String × String)) (name : String) (default : Nat) : Except String Nat :=
+  match opts.lookup name with
+  | none => return default
   | some v => match v.toNat? with
-    | some n => pure n
-    | none => throw (IO.userError s!"{name} expects a natural number, got {v}")
+    | some n => if toString n == v then return n else throw s!"{name} expects a natural number, got {v}"
+    | none => throw s!"{name} expects a natural number, got {v}"
 
-/-- The space the arguments name: `--tokens N` (the grammar's programs) or `--atoms N` (the
+def spaceOptions : List String := ["--tokens", "--atoms"]
+
+/-- The space the options name: `--tokens N` (the grammar's programs) or `--atoms N` (the
 hand-chosen families, the default, at 4). -/
-def spaceOf (args : List String) : IO Space := do
-  if (flag args "--tokens").isSome then
-    if (flag args "--atoms").isSome then throw (IO.userError "--tokens excludes --atoms")
-    return .grammar (← natFlag args "--tokens" 0)
-  return .families (← natFlag args "--atoms" 4)
+def spaceOf (opts : List (String × String)) : Except String Space := do
+  if (opts.lookup "--tokens").isSome then
+    if (opts.lookup "--atoms").isSome then throw "--tokens excludes --atoms"
+    return .grammar (← natOption opts "--tokens" 0)
+  return .families (← natOption opts "--atoms" 4)
 
 /-- The generated project of the unchecked builder, relative to the repository root. -/
 def uncheckedProject : FilePath := ".lake" / "slice0-exhaustive-unchecked"
@@ -1123,16 +1137,18 @@ def existingPath (path : FilePath) (hint : String) : IO FilePath := do
   unless ← path.pathExists do throw (IO.userError s!"nothing at {path}; {hint}")
   IO.FS.realPath path
 
-/-- The builders the arguments name: `--builders DIR`, or else `--concrete` and `--unchecked`
+def builderOptions : List String := ["--concrete", "--unchecked"]
+
+/-- The builders the options name: `--builders DIR`, or else `--concrete` and `--unchecked`
 (by default this workspace's builds). -/
-def buildersOf (args : List String) : IO Builders := do
-  if let some dir := flag args "--builders" then
-    if (flag args "--concrete").isSome || (flag args "--unchecked").isSome then
+def buildersOf (opts : List (String × String)) : IO Builders := do
+  if let some dir := opts.lookup "--builders" then
+    if (opts.lookup "--concrete").isSome || (opts.lookup "--unchecked").isSome then
       throw (IO.userError "--builders excludes --concrete and --unchecked")
     return .bundle (← existingPath dir "run the `bundle` subcommand")
-  let concrete ← existingPath ((flag args "--concrete").getD ".lake/build/bin/concrete")
+  let concrete ← existingPath ((opts.lookup "--concrete").getD ".lake/build/bin/concrete")
     "run `lake build concrete`"
-  let unchecked ← existingPath ((flag args "--unchecked").getD
+  let unchecked ← existingPath ((opts.lookup "--unchecked").getD
     (uncheckedProject / ".lake" / "build" / "bin" / "slice0-exhaustive-unchecked").toString)
     "run the `prepare` subcommand"
   return .paths concrete unchecked
@@ -1140,7 +1156,7 @@ def buildersOf (args : List String) : IO Builders := do
 /-! ## Subcommands -/
 
 def count (args : List String) : IO UInt32 := do
-  let bound ← spaceOf args
+  let bound ← IO.ofExcept (do spaceOf (← parseOptions spaceOptions args))
   let cases := bound.cases
   let mut classes : Std.HashMap (String × Char × String) Nat := {}
   let mut failures := 0
@@ -1167,17 +1183,15 @@ def count (args : List String) : IO UInt32 := do
 
 def showCase (args : List String) : IO UInt32 := do
   let some id := (args.head?.bind String.toNat?) | throw (IO.userError "show expects an id")
-  let cases := (← spaceOf args).cases
+  let cases := (← IO.ofExcept (do spaceOf (← parseOptions spaceOptions (args.drop 1)))).cases
   let some c := cases[id]? | throw (IO.userError s!"no case {id} (of {cases.size})")
   IO.print c.program.text
   IO.println s!"-- family {c.program.family}, {c.route.render} route; expected: \
     {match expect c with | .ok e => e.render | .error e => s!"harness error {e}"}"
   return 0
 
-/-- Write the unchecked builder's project and build its executable with `lake`. -/
-def prepare (_args : List String) : IO UInt32 := do
-  let root ← IO.FS.realPath "."
-  let dir := root / uncheckedProject
+/-- Write the unchecked builder's project, which requires the workspace `root`, to `dir`. -/
+def writeProject (root dir : FilePath) : IO Unit := do
   IO.FS.createDirAll dir
   -- Lake reads a dependency's directory from the manifest when there is one, whatever the lakefile says:
   -- in a copied `.lake` it names the checkout the copy was made from, whose compiler would be built.
@@ -1204,6 +1218,13 @@ root = \"Main\"
 def main (args : List String) : IO UInt32 := Exhaustive.Unchecked.cli args
 "
   IO.FS.writeFile (dir / "lean-toolchain") (← IO.FS.readFile (root / "lean-toolchain"))
+
+/-- Write the unchecked builder's project (`writeProject`) and build its executable with `lake`. -/
+def prepare (args : List String) : IO UInt32 := do
+  discard (IO.ofExcept (parseOptions [] args))
+  let root ← IO.FS.realPath "."
+  let dir := root / uncheckedProject
+  writeProject root dir
   let lake ← IO.Process.spawn { cmd := "lake", args := #["-d", dir.toString, "build"] }
   let status ← lake.wait
   IO.println s!"prepare: {dir / ".lake" / "build" / "bin" / "slice0-exhaustive-unchecked"} (lake exit {status})"
@@ -1253,21 +1274,25 @@ structure Outcome where
 
 /-- Stage `builders` (`stage`) and run the cases of shard `index/shards` that have no final line
 under the stage's identity, appending to the shard's log in `logDir`. Lines of other identities are
-not counted, so a changed binary, runtime closure or toolchain runs every case again. `hooks` observe
-and schedule the workers (`Hooks`; `run` passes none). -/
+not counted, so a changed binary, runtime closure or toolchain runs every case again. Refused, before
+anything is staged or written: a shard that holds no case, since running none of them would count as
+every case passing. `hooks` observe and schedule the workers (`Hooks`; `run` passes none). -/
 def runShard (builders : Builders) (bound : Space) (index shards jobs seconds : Nat) (logDir : FilePath)
     (work? : Option FilePath) (hooks : Hooks := {}) : IO Outcome := do
   unless index < shards do throw (IO.userError "--shard I/N needs I < N")
+  let cases := bound.cases
+  let header : Header := ⟨version, bound, cases.size, hex (spaceHash cases), index, shards⟩
+  let ids := (List.range cases.size).filter header.owns |>.toArray
+  if ids.isEmpty then
+    throw (IO.userError s!"shard {index}/{shards} of {bound.render} holds none of its {cases.size} cases; \
+      a run of no case qualifies nothing")
   withStage builders fun staged => do
   let cfg := staged.config
   let identity := staged.identity
-  let cases := bound.cases
-  let header : Header := ⟨version, bound, cases.size, hex (spaceHash cases), index, shards⟩
   IO.FS.createDirAll logDir
   let path := logDir / header.fileName
   let log ← openLog logDir header identity
   let discarded := log.discarded identity.key
-  let ids := (List.range cases.size).filter header.owns |>.toArray
   -- The specification's answer for every id of the shard.
   let mut expected : Std.HashMap Nat (Except String Expected) := {}
   for id in ids do
@@ -1332,15 +1357,17 @@ def runShard (builders : Builders) (bound : Space) (index shards jobs seconds : 
   return ⟨header, identity, ids, discarded, todo.size, min l.next todo.size, elapsedMs, standing, l.infra⟩
 
 def run (args : List String) : IO UInt32 := do
-  let some shard := flag args "--shard" | throw (IO.userError "run needs --shard I/N")
-  let some log := flag args "--log" | throw (IO.userError "run needs --log DIR")
+  let opts ← IO.ofExcept (parseOptions (["--shard", "--log", "--jobs", "--seconds", "--builders", "--work"] ++
+    spaceOptions ++ builderOptions) args)
+  let some shard := opts.lookup "--shard" | throw (IO.userError "run needs --shard I/N")
+  let some log := opts.lookup "--log" | throw (IO.userError "run needs --log DIR")
   let (index, shards) ← match shard.splitOn "/" with
     | [i, n] => match i.toNat?, n.toNat? with
       | some i, some n => pure (i, n)
       | _, _ => throw (IO.userError "--shard I/N")
     | _ => throw (IO.userError "--shard I/N")
-  let o ← runShard (← buildersOf args) (← spaceOf args) index shards
-    (← natFlag args "--jobs" 1) (← natFlag args "--seconds" 0) log (flag args "--work")
+  let o ← runShard (← buildersOf opts) (← IO.ofExcept (spaceOf opts)) index shards
+    (← IO.ofExcept (natOption opts "--jobs" 1)) (← IO.ofExcept (natOption opts "--seconds" 0)) log ((opts.lookup "--work").map FilePath.mk)
   let perSecond := if o.elapsedMs == 0 then 0 else o.ran * 1000000 / o.elapsedMs
   IO.println s!"{o.header.render}: ran {o.ran} of {o.todo} in {o.elapsedMs / 1000}.{(o.elapsedMs % 1000) / 100} s, \
     {perSecond / 1000}.{(perSecond % 1000) / 10} cases/s; the shard now stands at"
@@ -1363,7 +1390,7 @@ structure Report where
 
 /-- Merge shard logs, each with its file name, as `parseLog` read them (which refuses a log of
 another harness version). Refused: no log; a log whose file name is not its shard's; headers that
-differ in anything but the shard index; a case count or space hash other than the current
+differ in anything but the shard index; an enumeration with no case; a case count or space hash other than the current
 enumeration's; two logs of one shard (a directory cannot hold two files of one name, so only a
 caller that passes a list can reach this); a missing shard; no single identity to count (`key?`
 chooses one; without it, the one identity with lines, or with no lines anywhere, the one declared
@@ -1383,6 +1410,7 @@ def summarize (logs : Array (String × Log)) (key? : Option String) : Except Str
     if let some (other, _) := byIndex[h.index]? then throw s!"{name} and {other} both hold shard {h.index}"
     byIndex := byIndex.insert h.index (name, log)
   let cases := f.bound.cases
+  if cases.isEmpty then throw s!"the enumeration at {f.bound.render} has no case; its logs qualify nothing"
   unless f.cases == cases.size do
     throw s!"the logs count {f.cases} cases; the enumeration at {f.bound.render} has {cases.size}"
   unless f.space == hex (spaceHash cases) do
@@ -1431,10 +1459,11 @@ def readLogs (dir : FilePath) : IO (Array (String × Log)) := do
 /-- Stage the builders the arguments name and write them, their runtime closure and the stage's
 manifest to `--out DIR` (which must not exist), then check that `DIR` stages to the same manifest. -/
 def bundle (args : List String) : IO UInt32 := do
-  let some out := flag args "--out" | throw (IO.userError "bundle needs --out DIR")
+  let opts ← IO.ofExcept (parseOptions ("--out" :: "--builders" :: builderOptions) args)
+  let some out := opts.lookup "--out" | throw (IO.userError "bundle needs --out DIR")
   let out : FilePath := out
   if ← out.pathExists then throw (IO.userError s!"{out} exists; bundle writes a fresh directory")
-  let manifest ← withStage (← buildersOf args) fun s => do
+  let manifest ← withStage (← buildersOf opts) fun s => do
     IO.FS.createDirAll out
     for (name, _) in s.files do IO.FS.writeBinFile (out / name) (← IO.FS.readBinFile (s.dir / name))
     IO.FS.writeFile (out / "manifest") s.manifest
@@ -1446,7 +1475,8 @@ def bundle (args : List String) : IO UInt32 := do
 
 def summary (args : List String) : IO UInt32 := do
   let some dir := args.head? | throw (IO.userError "summary expects a log directory")
-  let r ← IO.ofExcept (summarize (← readLogs dir) (flag args "--identity"))
+  let opts ← IO.ofExcept (parseOptions ["--identity"] (args.drop 1))
+  let r ← IO.ofExcept (summarize (← readLogs dir) (opts.lookup "--identity"))
   for s in r.shards do IO.println s
   IO.println r.identity.render
   if r.discarded > 0 then IO.println s!"discarded {r.discarded} lines recorded under other identities"
@@ -1480,7 +1510,9 @@ the trap line and exits 134 or dies by SIGABRT, alone and two at once), a proces
 call's child (with one spawner and with two), `awaitEnding` under a later start time after its first
 read, a builder that renames itself, a refused child that ignores SIGTERM, no child process left
 after the refused calls, and a build that exits 0 without images; the
-enumeration's distinct source texts; through `stage` and `runShard`: resume under an unchanged and
+enumeration's distinct source texts; the arguments that name a space, refused when one is repeated,
+unknown or without a value; a space and a shard with no case, which `count` counts and `run` and
+`summary` refuse; a copied Lake manifest, which `writeProject` removes; through `stage` and `runShard`: resume under an unchanged and
 a changed binary, a builder replaced at its path mid-run, a bundle's round trip, a tampered bundle
 and a forged loader; and through `summarize`, on a fixture with two identities of different
 coverage and conflicting verdicts: identity selection, a changed recorded expectation, and missing,
@@ -1493,8 +1525,8 @@ refuse by judging it again; through `runShard` again: a run stops at its first
 atoms 3 (32,790, one process each) runs under a soft limit of 256 open descriptors without the count
 of open descriptors growing. -/
 def selftest (args : List String) : IO UInt32 := do
-  let .paths concrete unchecked ← buildersOf args
-    | throw (IO.userError "selftest takes --concrete and --unchecked, not --builders")
+  let .paths concrete unchecked ← buildersOf (← IO.ofExcept (parseOptions builderOptions args))
+    | throw (IO.userError "selftest takes --concrete and --unchecked")
   let sources := Builders.paths concrete unchecked
   withStage sources fun staged => do
   let cfg := staged.config
@@ -1769,6 +1801,42 @@ def selftest (args : List String) : IO UInt32 := do
       (some viaTool == Concrete.NativePolicy.hexDigest (← IO.FS.readBinFile policy))
   else check "CONCRETE_NATIVE_POLICY is set" false
   -- The enumeration holds each source text once (`programs`), on each route.
+  for (args, want) in ([(["--tokens", "14"], .ok (.grammar 14)), (["--atoms", "3"], .ok (.families 3)),
+      ([], .ok (.families 4)), (["--tokens", "7"], .ok (.grammar 7)),
+      (["--tokens", "7", "--tokens", "19"], .error "--tokens is given twice"),
+      (["--tokens", "14", "--atoms", "3"], .error "--tokens excludes --atoms"),
+      (["--tokens"], .error "--tokens has no value"), (["--atoms"], .error "--atoms has no value"),
+      (["--tokens", "--atoms", "3"], .error "--tokens has no value before --atoms"),
+      (["--token", "14"], .error "unexpected argument \"--token\""), (["14"], .error "unexpected argument \"14\""),
+      (["--tokens", "014"], .error "--tokens expects a natural number")] : List (List String × Except String Space)) do
+    let got := do spaceOf (← parseOptions spaceOptions args)
+    let shown := match got with | .ok s => s.render | .error e => s!"refused: {e}"
+    check s!"the arguments {args} name a space as stated: {shown}" (match got, want with
+      | .ok s, .ok w => s == w
+      | .error e, .error w => e.startsWith w
+      | _, _ => false)
+  -- A space with no case can be counted, and neither run nor merged.
+  check "count answers for the grammar's 0 programs of at most 7 tokens"
+    ((Space.grammar 7).cases.isEmpty && (← count ["--tokens", "7"]) == 0)
+  let emptyLogs := work / "empty"
+  for (label, args) in [("a space with no case", ["--tokens", "7", "--shard", "0/1"]),
+      ("a shard with no case", ["--tokens", "14", "--shard", "724/725"])] do
+    let ran ← try pure s!"exit {← run (args ++ ["--log", emptyLogs.toString, "--concrete", concrete.toString,
+        "--unchecked", unchecked.toString])}"
+      catch e => pure (toString e)
+    check s!"run refuses {label} and writes no log: {ran}"
+      ((ran.splitOn "a run of no case qualifies nothing").length == 2 && !(← emptyLogs.pathExists))
+  let emptyHeader : Header := ⟨version, .grammar 7, 0, hex (spaceHash #[]), 0, 1⟩
+  let emptySummary := summarize #[(emptyHeader.fileName, ⟨emptyHeader, #[staged.identity], {}⟩)] none
+  check "summary refuses the log of a space with no case"
+    (match emptySummary with | .error e => (e.splitOn "its logs qualify nothing").length == 2 | .ok _ => false)
+  -- The unchecked builder's project, over the manifest of another checkout's copy.
+  let project := work / "project"
+  IO.FS.createDirAll project
+  IO.FS.writeFile (project / "lake-manifest.json") "{}"
+  writeProject (← IO.FS.realPath ".") project
+  check "the unchecked builder's project keeps no Lake manifest of an earlier checkout"
+    (!(← (project / "lake-manifest.json").pathExists) && (← (project / "lakefile.toml").pathExists))
   let space := (Space.families 3).cases
   let texts := space.foldl (fun (s : Std.HashSet (String × String)) c =>
     s.insert (c.route.render, c.program.text)) {}
