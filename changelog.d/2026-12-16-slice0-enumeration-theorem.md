@@ -62,4 +62,4 @@ executable belongs to. The harness runs a private copy of the executable, which 
 beside it, so every accepted program on the checked route ended in `TOOL-FAILURE` and was reported as
 a mismatch; the harness's own `selftest` failed three checks at `ee25a67e`. The stage now links the
 workspace's library beside the copy (`linkLibrary`). Structural cause: no check of a pull request runs
-this harness (ISS-XXXX). At `--tokens 14` all 724 cases pass on x86_64 Linux.
+this harness (ISS-0192). At `--tokens 14` all 724 cases pass on x86_64 Linux.
