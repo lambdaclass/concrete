@@ -280,9 +280,9 @@ open ConcreteSpec.Core.Exec in
 
 #eval IO.FS.withTempDir fun dir => do
   let path := dir / "Concrete.toml"
-  expect "missing directory entry permits standalone" ((← Project.checkInvocation path).isOk)
+  expect "missing directory entry permits standalone" ((← Project.checkInvocation (fun _ => pure ()) path).isOk)
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n"
-  match ← Project.checkInvocation path with
+  match ← Project.checkInvocation (fun _ => pure ()) path with
   | .ok r =>
     expect "a pinned manifest selects the supported version"
       (r.version == ConcreteSpec.Project.supportedLanguage)
@@ -293,20 +293,20 @@ open ConcreteSpec.Core.Exec in
         | none => false)
   | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"
-  match ← Project.checkInvocation path with
+  match ← Project.checkInvocation (fun _ => pure ()) path with
   | .error (.schema (.unknown (.table ["assumptions"]) _)) => pure ()
   | _ => expect "the assumptions table is unknown in slice 0" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
-  match ← Project.checkInvocation path with
+  match ← Project.checkInvocation (fun _ => pure ()) path with
   | .error (.languagePin .missing _) => pure ()
   | _ => expect "an unpinned manifest is refused for its pin before its tables" false
   IO.FS.writeFile path "[policy\n"
-  match ← Project.checkInvocation path with
+  match ← Project.checkInvocation (fun _ => pure ()) path with
   | .error (.invalid (.malformed _)) => pure ()
   | _ => expect "malformed project never falls back" false
   IO.FS.removeFile path
   IO.FS.createDir path
-  match ← Project.checkInvocation path with
+  match ← Project.checkInvocation (fun _ => pure ()) path with
   | .error (.read _) => pure ()
   | _ => expect "non-file project entry refused" false
 
@@ -324,6 +324,8 @@ open ConcreteSpec.Core.Exec in
     match resolved text with
     | .ok _ => none
     | .error e => some e
+  let renderAt (text : String) (e : Concrete.ManifestRefusal) :=
+    (Concrete.Refusal.manifest e).renderIn { manifest := some text.toUTF8 }
   let render (e : Concrete.ManifestRefusal) := (Concrete.Refusal.manifest e).render
   let key := pin ++ "[budgets]\nssa-work-ticks = "
   -- Both endpoints are accepted.
@@ -387,15 +389,16 @@ open ConcreteSpec.Core.Exec in
     match refusal text with
     | some e@(.languagePin .missing ⟨0, 0⟩) =>
       expect s!"{repr text} names the missing pin"
-        (render e == "MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' \
-          (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]")
+        (renderAt text e == "MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' \
+          (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:1, bytes 0..0]")
     | _ => expect s!"{repr text} refuses for the missing pin" false
   -- A well-formed unsupported pin is cited at its whole value, delimiters included.
-  match refusal ("language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 200000000\n") with
+  let unsupported := "language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 200000000\n"
+  match refusal unsupported with
   | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
     expect "an unsupported pin names both versions"
-      (render e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
-        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]")
+      (renderAt unsupported e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
+        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]")
   | _ => expect "an unsupported pin is refused at its value" false
   -- The pin gate reads the pin before any table or key: a pin this compiler does not declare is
   -- refused for its pin beside tables a later version could define and values this version refuses.

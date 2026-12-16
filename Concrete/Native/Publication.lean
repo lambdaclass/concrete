@@ -48,7 +48,7 @@ theorem validate_safe {expected : Inventory} {actual : List Entry}
   exact ⟨valid.1.1.1, valid.1.1.2⟩
 
 -- Empty, `.`, `..`, `/`, NUL, uppercase and non-ASCII names are not safe. (Every name the
--- compiler publishes is, for every selection: `Native.selectionPlans_names_safe`.)
+-- compiler publishes is, for every selection: `Native.prepared_names_safe`.)
 example : ["", ".", "..", "../outside", "./lcb.trace", "a/b", "/abs", "a\x00b", "LCB.exe",
     "lcb.exé", ".hidden"].all (fun n => !SafeName n) := by decide
 -- A repeated name is refused even when the listing matches.

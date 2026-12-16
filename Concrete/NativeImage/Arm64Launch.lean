@@ -217,6 +217,34 @@ theorem classify_sound {i : Instr} {f : Form} (h : classify i = some f) : f.toIn
     · cases h
   · cases h
 
+/-- `classify` gives every form back from its instruction. -/
+theorem classify_toInstr : ∀ f : Form, classify f.toInstr = some f := by
+  intro f
+  have : formOf f.toInstr = some f := by
+    match f with
+    | .adr p rd off => cases rd <;> rfl
+    | .addSubImm w op rd rn imm sh => cases w <;> cases op <;> cases rd <;> cases rn <;> rfl
+    | .spAdd imm sh => rfl
+    | .spSub imm sh => rfl
+    | .logicalImm w op rd rn mask => cases rd <;> cases rn <;> rfl
+    | .moveWide w op rd imm hw => cases rd <;> rfl
+    | .logicalShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .addSubShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .addSubExt w op rd rn rm e a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .condSelect w op rd rn rm c => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .b off => rfl
+    | .bl off => rfl
+    | .bCond c off => rfl
+    | .nop => rfl
+    | .cbz w nz rt off => cases rt <;> rfl
+    | .tbz w nz rt bit off => cases rt <;> rfl
+    | .ret rn => cases rn <;> rfl
+    | .ldr w sz sg rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
+    | .str sz rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
+    | .svc => rfl
+  unfold classify
+  simp [this]
+
 /-- The forms that touch neither the stack pointer nor memory. -/
 def Form.pure : Form → Bool
   | .spAdd .. | .spSub .. | .ldr .. | .str .. | .svc => false

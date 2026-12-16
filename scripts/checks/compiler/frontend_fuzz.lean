@@ -80,7 +80,7 @@ bound, a finding recorded each run (`runKnownSSA`).
    route's, except for the refusals `concrete build` adds to the registered chain (`cliRefusal`:
    the source limits before the source phase, the interim stack policy after an acceptance). On a
    refused input `PATH build main.con -o out` exits with the refusal's exit code, writes exactly
-   its diagnostic rendered against the loaded source (`Refusal.renderIn`, as the CLI renders it;
+   its diagnostic rendered against the files read (`Refusal.renderIn`, as the CLI renders it;
    without a source when loading refused) on stderr and nothing on stdout, and writes no output; on an
    accepted input it exits 0 and both images (`out/lcb.exe`, `out/llvm.exe`) end with the
    specification's observation: the exit status, or the trap status and the exact trap line. A
@@ -727,7 +727,8 @@ def runBuild (runner : Runner) (concrete : String) (dir : System.FilePath) (sour
 /-! ## The linked executable's feedback -/
 
 /-- What the linked executable reports of a refusal, read from its own output (the first line of
-its stderr, `Refusal.render`'s form `CODE: message [rule NAME@REV, SITE, bytes A..B]`): its exit
+its stderr, `Refusal.renderIn`'s form `CODE: message [rule NAME@REV, SITE, bytes A..B]`, SITE being
+`PATH:LINE:COL` in a file): its exit
 status, the diagnostic's code, the rule it cites and where it points. A source-file location is
 classified by the kind of the token of the file that starts at the byte it names (`kindAtOffset`
 over the checked route's stream; `-` when none). A corpus feature (`runCase`). -/
@@ -742,8 +743,9 @@ def nativeRefusalFeature (view : Option ParserView) (status : Nat) (stderr : Str
     | [_, range] => ((range.splitOn "..").headD "").toNat?
     | _ => none)
   let site := match cite[1]?, start, view with
-    | some s, some b, some v => if s.startsWith "file " then s!"file {kindAtOffset v b}" else s
-    | some s, _, _ => s
+    | some s, some b, some v =>
+      if s.startsWith "main.con:" then s!"file {kindAtOffset v b}" else (s.splitOn ":").headD s
+    | some s, _, _ => (s.splitOn ":").headD s
     | none, _, _ => "-"
   s!"native exit {status} {code} {rule} at {site}"
 
@@ -755,16 +757,16 @@ def nativeImageFeature (backend : String) (run : Exhaustive.Harness.Run) : Strin
   s!"native {backend} {run.ending.render} {word}"
 
 /-- The linked executable on a refusal: its exit code, exact stderr (the refusal rendered against
-`read`, the source the CLI loaded), empty stdout, no output; with its feature
+the manifest and `source?`, the source the CLI loaded), empty stdout, no output; with its feature
 (`nativeRefusalFeature`) when it ended. -/
 def nativeRefused (runner : Runner) (concrete : String) (c : Case) (source : String)
-    (refusal : Refusal) (read : Option Source) (view : Option ParserView) (deadline : Nat) :
+    (refusal : Refusal) (source? : Option Source) (view : Option ParserView) (deadline : Nat) :
     IO (Option String × Option String) :=
   IO.FS.withTempDir fun dir => do
     if source == "main.con" then IO.FS.writeBinFile (dir / "main.con") ⟨c.source⟩
     if let some m := c.manifest then IO.FS.writeBinFile (dir / "Concrete.toml") ⟨m⟩
     let run ← runBuild runner concrete dir source deadline
-    let expected := (refusal.renderIn read).push '\n'
+    let expected := (refusal.renderIn { source := source?, manifest := c.manifest.map (⟨·⟩) }).push '\n'
     let feature := match run.ending with
       | .exited n => some (nativeRefusalFeature view n (Exhaustive.text run.stderr))
       | _ => none

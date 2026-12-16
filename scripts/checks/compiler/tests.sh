@@ -944,7 +944,7 @@ fi
 
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
-  echo "ok   CLI refusal causes, revisions and byte spans"
+  echo "ok   CLI refusal causes, revisions, positions and byte spans"
   project_dir="$work/project-control"
   mkdir -p "$project_dir"
   printf 'fn main() -> u8 { return 42; }\n' >"$project_dir/answer.con"
@@ -963,7 +963,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       'syntax:1979-05-27T07:32:60Z' 'syntax:2016-12-31T23:59:60+01:00' 'syntax:2023-02-29' \
       pin_gate_float pin_gate_datetime pin_gate_leap pin_gate_array pin_gate_array_table pin_float array_table \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
-      depth 'depth:"' 'depth:""' 'depth:"""' size encoding bom directory symlink; do
+      depth 'depth:"' 'depth:""' 'depth:"""' size encoding bom crlf two_byte directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
       policy)
@@ -1096,6 +1096,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         # it (scripts/checks/compiler/refusal_cli.py, bom.con: bytes 0..3).
         printf '\357\273\277'"$pin" >"$project_file"
         expected='Concrete.toml is malformed' ;;
+      crlf)
+        # A CRLF is one line ending.
+        printf 'language-rules-version = "0.1"\r\n[nope]\r\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[nope]'" ;;
+      two_byte)
+        # The column counts bytes: the two-byte character before the cited value moves it by two.
+        printf "$pin"'x = ["\303\251", 01]\n' >"$project_file"
+        expected='Concrete.toml is malformed' ;;
       directory)
         mkdir "$project_file"
         expected='cannot read Concrete.toml (expected a regular file)' ;;
@@ -1109,53 +1117,55 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     namespace=ConcreteSpec.Project.Manifest
     case "$manifest_case" in
       # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
-      # with its delimiters.
-      policy) span=41..52; rule=SchemaItemKnown; revision=4 ;;
-      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=4 ;;
-      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=4 ;;
+      # with its delimiters. `at` is the line and column of the first byte.
+      policy) at=3:2; span=41..52; rule=SchemaItemKnown; revision=4 ;;
+      reserved_inline) at=2:1; span=31..43; rule=SchemaItemKnown; revision=4 ;;
+      reserved_dotted) at=2:1; span=31..40; rule=SchemaItemKnown; revision=4 ;;
       pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table)
-        span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
-      pin_float) span=25..28; rule=LanguageRulesVersionValueAccepted ;;
-      array_table) span=33..40; rule=SchemaItemKnown; revision=4 ;;
+        at=1:26; span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_float) at=1:26; span=25..28; rule=LanguageRulesVersionValueAccepted ;;
+      array_table) at=2:3; span=33..40; rule=SchemaItemKnown; revision=4 ;;
       budget_type:*) value=${manifest_case#budget_type:}; value=${value%:*}
-        span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
-      syntax:*) value=${manifest_case#syntax:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
-      pin_gate_leap) span=47..67; rule=SyntaxAccepted; revision=3 ;;
-      pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
-      package) span=32..39; rule=SchemaItemKnown; revision=4 ;;
-      tool) span=32..36; rule=SchemaItemKnown; revision=4 ;;
-      pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
-      pin_unsupported) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
-      pin_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
-      pin_type) span=25..26; rule=LanguageRulesVersionValueAccepted ;;
-      pin_duplicate) span=31..53; rule=SyntaxAccepted; revision=3 ;;
-      budget_value) span=58..59; rule=SSAWorkTicksAccepted ;;
-      budget_string) span=58..68; rule=SSAWorkTicksAccepted ;;
-      integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
-      budget_key) span=41..54; rule=SchemaItemKnown; revision=4 ;;
-      budget_table) span=32..38; rule=SchemaItemKnown; revision=4 ;;
-      budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=3 ;;
-      malformed) span=9..10; rule=SyntaxAccepted; revision=3 ;;
-      comment) span=37..38; rule=SyntaxAccepted; revision=3 ;;
-      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted; revision=3 ;;
-      quote_value) span=9..9; rule=SyntaxAccepted; revision=3 ;;
-      array_eof) span=7..7; rule=SyntaxAccepted; revision=3 ;;
-      array_comment) span=23..24; rule=SyntaxAccepted; revision=3 ;;
-      array_depth) span=17..18; rule=DepthAccepted; revision=3 ;;
-      depth|depth:*) span=34..35; rule=DepthAccepted; revision=3 ;;
-      size) span=65536..65537; rule=SizeAccepted ;;
-      encoding) span=2..3; rule=EncodingAccepted ;;
-      bom) span=0..3; rule=SyntaxAccepted; revision=3 ;;
+        at=3:18; span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
+      syntax:*) value=${manifest_case#syntax:}; at=3:18; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      pin_gate_leap) at=3:8; span=47..67; rule=SyntaxAccepted; revision=3 ;;
+      pin_gate_value) at=1:26; span=25..31; rule=LanguageRulesVersionValueAccepted ;;
+      package) at=2:2; span=32..39; rule=SchemaItemKnown; revision=4 ;;
+      tool) at=2:2; span=32..36; rule=SchemaItemKnown; revision=4 ;;
+      pin_missing) at=1:1; span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_unsupported) at=1:26; span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_value) at=1:26; span=25..31; rule=LanguageRulesVersionValueAccepted ;;
+      pin_type) at=1:26; span=25..26; rule=LanguageRulesVersionValueAccepted ;;
+      pin_duplicate) at=2:1; span=31..53; rule=SyntaxAccepted; revision=3 ;;
+      budget_value) at=3:18; span=58..59; rule=SSAWorkTicksAccepted ;;
+      budget_string) at=3:18; span=58..68; rule=SSAWorkTicksAccepted ;;
+      integer:*) value=${manifest_case#integer:}; at=3:18; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      budget_key) at=3:1; span=41..54; rule=SchemaItemKnown; revision=4 ;;
+      budget_table) at=2:2; span=32..38; rule=SchemaItemKnown; revision=4 ;;
+      budget_duplicate) at=4:1; span=60..74; rule=SyntaxAccepted; revision=3 ;;
+      malformed) at=1:10; span=9..10; rule=SyntaxAccepted; revision=3 ;;
+      comment) at=2:4; span=37..38; rule=SyntaxAccepted; revision=3 ;;
+      quote_after_key|triple_key) at=1:3; span=2..3; rule=SyntaxAccepted; revision=3 ;;
+      quote_value) at=1:10; span=9..9; rule=SyntaxAccepted; revision=3 ;;
+      array_eof) at=1:8; span=7..7; rule=SyntaxAccepted; revision=3 ;;
+      array_comment) at=1:24; span=23..24; rule=SyntaxAccepted; revision=3 ;;
+      array_depth) at=1:18; span=17..18; rule=DepthAccepted; revision=3 ;;
+      depth|depth:*) at=2:1; span=34..35; rule=DepthAccepted; revision=3 ;;
+      size) at=1:65537; span=65536..65537; rule=SizeAccepted ;;
+      encoding) at=1:3; span=2..3; rule=EncodingAccepted ;;
+      bom) at=1:1; span=0..3; rule=SyntaxAccepted; revision=3 ;;
+      crlf) at=2:2; span=33..37; rule=SchemaItemKnown; revision=4 ;;
+      two_byte) at=2:12; span=42..44; rule=SyntaxAccepted; revision=3 ;;
     esac
-    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
+    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml:$at, bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap|bom)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap|bom|two_byte)
         code=SYNTAX ;;
       pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
       pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;
-      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted|array_table) code=KEY ;;
+      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted|array_table|crlf) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -1284,7 +1294,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     head -c "$1" /dev/zero | tr '\0' ')'
     printf '; }\n'
   }
-  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]\n' \
+  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, nested.con:1:281, bytes 280..281]\n' \
     >"$project_dir/expected-nesting"
   for parens in 255 256 899999; do
     nested_source "$parens" >"$project_dir/nested.con"
@@ -1352,6 +1362,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     status=${token_case#*:}
     bytes=${status#*:}
     status=${status%%:*}
+    # The line and column of a RESOURCE refusal's first byte.
+    case "$name" in
+      plus) at=1:16394 ;;
+      return) at=1:27306 ;;
+      struct) at=1:24577 ;;
+      elseif) at=1:27848 ;;
+      over) at=1:16397 ;;
+    esac
     token_source "$name" >"$project_dir/tokens.con"
     rm -f -- "$project_dir/Concrete.toml"
     case "$name" in plus-at|lets-at) printf "$pin$max_ticks" >"$project_dir/Concrete.toml" ;; esac
@@ -1360,15 +1378,15 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       [ "$status" = llvm0-lcb2 ] && { expect=0; [ "$backend" = lcb ] && expect=2; }
       case "$bytes" in
         core)
-          printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..16393 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, file 0, bytes 28..16393]\n' ;;
+          printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..16393 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, tokens.con:1:29, bytes 28..16393]\n' ;;
         slice)
-          printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 18..20]\n' ;;
+          printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, tokens.con:1:19, bytes 18..20]\n' ;;
         values)
           [ "$backend" = lcb ] && printf 'BACKEND-LIMIT: incomplete (LCB backend: values: 16360 exceeds limit 488)\n' ;;
         built) ;;
         *)
-          printf 'RESOURCE: token count at byte %s exceeds limit 8,192 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes %s]\n' \
-            "${bytes%%..*}" "$bytes" ;;
+          printf 'RESOURCE: token count at byte %s exceeds limit 8,192 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, tokens.con:%s, bytes %s]\n' \
+            "${bytes%%..*}" "$at" "$bytes" ;;
       esac >"$project_dir/expected-tokens"
       rc=0
       bounded_tool -c cli_class -l "$project_dir/stderr" tests:token-limit \
@@ -1440,13 +1458,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$name" in
       name) : ;;
       string)
-        printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 25..1000027]\n' ;;
+        printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, long.con:1:26, bytes 25..1000027]\n' ;;
       unterminated)
-        printf 'SYNTAX: syntax error: unterminated string at byte 1000001 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 1000001..1000001]\n' ;;
+        printf 'SYNTAX: syntax error: unterminated string at byte 1000001 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, long.con:1:1000002, bytes 1000001..1000001]\n' ;;
       label)
-        printf 'SYNTAX: syntax error: unexpected token at byte 0 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 0..1000001]\n' ;;
+        printf 'SYNTAX: syntax error: unexpected token at byte 0 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, long.con:1:1, bytes 0..1000001]\n' ;;
       suffix)
-        printf "SYNTAX: syntax error: invalid integer suffix '%s' at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 26..1000026]\n" \
+        printf "SYNTAX: syntax error: invalid integer suffix '%s' at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, long.con:1:27, bytes 26..1000026]\n" \
           "$(repeat 1000000 a)" ;;
       path)
         printf 'SYNTAX: syntax error: expected a canonical project-relative source path [rule ConcreteSpec.Core.SourcePath.NoSingleDot@1, path, bytes 0..1]\n' ;;
@@ -1555,22 +1573,22 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         case "$refused" in
           missing)
             printf '[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]" ;;
+            expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:1, bytes 0..0]" ;;
           unsupported)
             printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           future)
             printf 'language-rules-version = "0.2"\n[policy]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           future_values)
             printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\nwhen = 1979-05-27T07:32:00Z\n[[workspace.members]]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml:1:26, bytes 25..30]" ;;
           malformed)
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
+            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml:1:26, bytes 25..32]" ;;
           unknown)
             printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[assumptions]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-KEY: Concrete.toml has unknown table '[assumptions]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml, bytes 69..80]" ;;
+            expected="MANIFEST-KEY: Concrete.toml has unknown table '[assumptions]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:4:2, bytes 69..80]" ;;
         esac
         rc=0
         bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-manifest-refusal \

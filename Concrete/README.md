@@ -20,7 +20,9 @@ publication. Each backend retains an ordered job trace and a SHA-256 inventory o
 objects and image, and its evidence receipt (`<backend>.receipt`) and pre-link certificate
 (`<backend>.certificate`): the record of the run that the checked replay terms re-run, bound to
 the exact source, root manifest, route, backend, target and tool pins
-([Native/Receipt.lean](Native/Receipt.lean)). The build receipt
+([Native/Receipt.lean](Native/Receipt.lean)). Each image also has its detached certificate
+(`<backend>.cert`) or a note of why it has none (`<backend>.cert-refused`)
+([Native/Build.lean](Native/Build.lean)). The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, stack provisioning,
 launch admission, OS liveness, stderr and exit progress, agreement with the target ISA, and the
 fidelity of the process model to the operating system.
