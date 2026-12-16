@@ -611,10 +611,12 @@ claims about LLVM images are conditional on their named premises.
   the two certificates. The proof must cover the whole image (entry, runtime, stubs), not the body
   alone, per the R-0754 row.
 - **Detached certificate format (done-when (3)).** A file per image beside the executable: a
-  version line; the binding fields: the SHA-256 of the image bytes, the target and profiles, the
+  version line; the binding fields: the digest of the image bytes, the target and profiles, the
   backend, the route (checked or unchecked), and the digests of the source and of the project the
-  image was built from; for an LLVM image reached by equivalence, also the SHA-256 of the exact LCB
-  image and of the LCB certificate it rests on; then the `Certificate` fields one per line
+  image was built from; for an LLVM image reached by equivalence, also the digests of the exact LCB
+  image and of the LCB certificate it rests on (each digest an evidence digest, SHA-256 of a
+  domain-separated preimage of the bytes, as the receipts record; 2026-12-14 ruling, below); then
+  the `Certificate` fields one per line
   (observation, window, bound, ending, then `address form` rows in visit order, forms in the
   vendored assembly syntax). A Lean reader parses it into `Certificate` and refuses on any mismatch
   (any binding digest, unknown form, duplicate address); `check` runs on the parsed value, so the
@@ -921,3 +923,147 @@ accepted input:
 
 Landed this round: step 6. Part A of milestone 3 is complete. Optionally, the reach run and the
 returns run can still be merged (round 4, item 2).
+
+### Milestone 3, part C (2026-12-14): the detached certificate
+
+**What exists.** `Concrete/NativeImage/CertificateFile.lean` (with the text layer
+`CertificateText.lean`) defines the file, its writer `write`, its reader `parse`, the reader
+against an expected binding `read`, the verifier `verify` and the driver's writer `issue`. The
+format is ASCII lines of space-separated tokens, each line ended by a newline: the version line
+`concrete-image-certificate 1`; the binding (`image`, `target`, `profiles`, `backend`, `inventory`,
+`route`, `source`, `source-path`, `project`, `lcb-image`, `lcb-certificate`); the `Certificate` fields
+`observation`, `window`, `bound`, `ending` and `rows`, one per line; then one
+`row <index> <address> <form>` line per row in visit order. A form is written as the vendored
+instruction it stands for (`Form.toInstr`): the `Arm64.Instr` constructor's name and its fields in
+order. The vendored model has no textual assembly, so this is its abstract syntax written out;
+`parseInstr_formSyntax` proves the text names exactly that instruction, and the reader recovers
+the form by `classify`.
+
+The digests are evidence digests (`Digest.sha`, SHA-256 of a domain-separated preimage), not raw
+SHA-256 of the bytes (ruling of 2026-12-14: they stay domain-separated, consistent with the
+receipts): the image in the `executable` domain (equal, for an image read from a file, to the
+receipt's executable digest, `imageDigest_ofByteArray`), the source in the `source` domain (the
+build identity's), the project as its manifest identity (`absent` in single-file mode), and, for a
+transfer, the LCB image (`executable`) and the bytes of its certificate file (`evidence`). So
+`sha256sum` does not reproduce the `image` line. A further line with the raw SHA-256 of the image
+was not added: it would bind nothing the `image` digest does not, and every control would hash the
+image twice in the kernel. `source-path` records the bytes of the source's path
+(`Stages.Input.path`), which the build identity also binds. `profiles` records the page sizes of
+`Elf64.arm64Profiles`, the profiles `check` runs under.
+
+**Backend and route (rounds 3 to 5).** Neither comes from the caller or from a label. The verifier
+derives the backend from the image's code (`ImageBackend.imageBackend`): the one backend whose
+`concrete_rt_write_all`, the instruction tables `check` compares at a `writeAll` ending, with the
+`write` stub its `bl` reaches, is at some address, any address, of the image loaded under one of the
+arm64 profiles `check` runs under (`imageBackend_iff`, over `Holds`). The search is over the
+word-aligned addresses of the executable segments' mapped pages below where the file ends
+(`codeAddresses`, exactly that interval by `mem_codeAddresses`), not over the segments' own file
+ranges: the loader maps whole pages, so file bytes on either side of `[p_vaddr, p_vaddr + p_filesz)`
+run too (the round 4 review's counterexample). `decodedAt_mem` proves that every address where an
+instruction decodes is searched. The four committed images all hold
+it, `answer` too, whose run never calls it (the controls' `*_backend`); that every image a backend
+builds holds it is not proved, and an image holding neither code, or both, is refused
+(`.backend`). Three labels are compared with the derived backend: the inventory's, the
+`backend` line's and the ending's. The verifier is given the bytes of the build's published
+`sha256sum` inventory (`<backend>.link.sha256`, `Native.Trace.inventory`), whose digest the binding
+records (`inventory`, in an `inventory` evidence domain). The one backend whose image name
+(`llvm.exe`, `lcb.exe`) it lists with the raw SHA-256 of the image's bytes
+(`CertificateFile.listedBackend`; neither name or both: `.inventory`) must be the derived one
+(`.mislabelled`). So must the certificate's `backend` line (`.binding .backend`) and the backend of
+a `writeAll` ending (`.ending`). `CertificateFile.verify_backend` proves, for all inputs, that
+`verify` accepts only when all three are the derived backend. The publication and the verifier
+render an inventory line with one function (`NativePolicy.inventoryLine`), and
+`Native.inventory_lists` proves that the inventory `concrete build` publishes lists every built file
+named as a backend's image and within SHA-256's length bound (`listedDigest` gives a digest).
+
+Two limits remain. The inventory is not authenticated: nothing is signed, so whoever rewrites the
+image, the inventory and the certificate together, consistently with the image's code, is accepted.
+And the derived backend is a fact about the code the image holds, not about who wrote it: an image
+assembled by hand with the other backend's `write_all` in place of its own reads as the other.
+
+The route is always `checked`, the only route `verify`
+accepts (an image `check` accepts with the certificate). It is the image checker's verdict, not
+the compilation route (`Interfaces.Route`), which neither the image nor the inventory records:
+the committed `trap` images, compiled by the unchecked route, are certified `route checked`.
+
+**Proved.** `parse_iff`: `parse text = .ok f` exactly when `f`'s rows have distinct addresses and
+`write f = text`, so `parse` and `write` are inverse bijections between the texts the reader
+accepts and the files with distinct addresses (from `parse_write`, `write_parse` and
+`parse_nodup`). `Arm64Check.check_nodup`: every certificate `check` accepts has distinct addresses,
+so `read_write_of_check` gives the round trip for every certificate `check` accepts. `read_sound`;
+`verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
+image, read from exactly `write` of it under the binding the inputs determine, whose route is
+`checked`, whose inventory digest is the given inventory's, and whose backend is the one the image's
+code shows and the one under whose image name that inventory lists the image's SHA-256, and whose
+expected observation reads as (`Arm64Process.Reads`) the observation the source semantics makes
+(`Slice0Source.Execution.observes`) of the program the registered frontend reads from the bound
+source (`Certificate.SourceProgram`); `verify_transfer`: `verify` refuses every transfer;
+`verify_issue`: `verify` accepts what `issue` writes. The reader refuses text that is not lines of
+tokens or has bytes after the last newline (`.text`), missing fields, a wrong version, a number of
+row lines other than the `rows` count, a row out of order, a repeated address, an instruction
+that is not a form, any other text that is not the writer's output of what it read (leading
+zeros: `.noncanonical`; doubled spaces, upper-case hexadecimal digits and carriage returns are
+refused earlier, at their line, as `.malformed`, or `.form` among a row's instruction tokens), and every binding field other than the
+expected one. The reader splits text in tail position (`CertificateText.pieces`, by `splitOnGo`,
+equal to the `splitOn` form by `pieces_eq`), with no compiler substitution. Its repeated-address check is a list search, quadratic in the number
+of rows; a set would need its own membership lemmas in the round trip and is not used.
+
+**Driver and verify path.** `Native.certificateRecords` writes, beside each image
+(`<backend>.exe`), either `<backend>.cert`, the text `issue` writes for an aarch64-linux image
+with the loaded source, the project's manifest identity and the build's published inventory, or
+`<backend>.cert-refused`, a note `no certificate: <reason>`: on another target, `target not
+supported by the checker`; on aarch64-linux, the reason `issue` refuses (no certificate the
+image's bytes determine, `check` refuses it, or its observation is not the source's). The note is
+in the output directory, not on standard output or standard error, whose contents the CLI tests
+pin. `Native.prepared_names_safe`: the inventory `prepare` hands to publication (`Native.prepared`:
+the plans' outputs, the runtime premise receipt and each image's certificate or note) is of safe,
+pairwise distinct names, whatever each certificate's outcome; `buildSelection` returns the
+accepted builds with the equation tying them to the selection's plans (`Native.PlannedBuilds`).
+`concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY [--lcb LCB-IMAGE LCB-CERTIFICATE]`
+(`Native.verifyImage`, in both the development CLI and the packaged one, `nix/PackageCli.lean`),
+where `INVENTORY` is the build's `<backend>.link.sha256`, loads the source as `concrete build`
+does and runs `verify`; it takes no backend and no route.
+It is compiled code, so its verdict rests on `P_lean_compiler`. It is another command than
+`concrete verify OUTPUT-DIRECTORY SOURCE.con` (the 2026-12-09 bar, item 4), which has the kernel
+replay a publication's receipts and reproduces its other files in compiled code, `<backend>.cert`
+or `<backend>.cert-refused` among them (`Native.Reproduce.checkImageCertificate`).
+
+**Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, the real writer and
+verifier on the committed images): the four images' texts written by `issue` and accepted, each
+with its source's observation; refused, each for its own reason: the `answer` LCB image claimed as
+the `trap` source's, by `issue` and by `verify` (`.observation`); ELF padding byte 9 changed, which
+`check` still accepts, at the digest (`.binding .image`), and the original image with the flipped
+image's inventory, which does not list it (`.inventory`); two rows swapped (`.order 0`) and the
+swapped certificate rewritten (`.check`); a row deleted (`.count`) and the certificate without it
+rewritten (`.check`); the `trap` source's bytes at the `answer` path (`.binding .source`); the
+`trap` source's bytes at another path (`.binding .path`); a project whose manifest the resolver
+admits (`.binding .project`); another route, backend, target and profile set (`.binding` at that
+field); the round 3 review's counterexamples, the `answer` and the `trap` LCB image each with an
+inventory naming it `llvm.exe` and a certificate relabelled to agree with it, by `issue` and by
+`verify` (`.mislabelled`; every other check passes, `answer_only_label` and `trap_only_label`); the
+faithful `answer` LCB certificate with that inventory (`.mislabelled`); the round 2 review's probe,
+the `answer` LCB certificate relabelled `backend llvm` and `route unchecked`
+(`.binding .backend`); the `trap` LCB certificate with its ending at LLVM's `write_all` (`.ending`);
+the `answer` LCB image with one byte of its unreached `write_all` changed, which `check` still
+accepts (`.backend`); the round 4 review's counterexample, the `answer` LCB image with LLVM's
+`write_all` written into its executable segment's page, all but the first byte past the segment's
+file range, by `issue` and by `verify` (`.backend`; every other check passes,
+`both_bodies_only_backend`); the `answer` LCB certificate with an inventory listing the image under both
+names (`.inventory`) and with one more line in its inventory (`.binding .inventory`); a transfer naming the `answer` LCB image with those files, and one naming the `trap` LCB
+image with the `trap` files (`.transfer`); the first verified without the LCB files
+(`.binding .lcbImage`); and the reader's refusals listed above.
+
+**Not done here.** Part B fills `Transfer` from an equivalence proof and verifies it; until then
+`verify` refuses every transfer (`.transfer`), and no producer writes one.
+
+**Tracked follow-up (ISS-0186).** From the round 3 and 4 reviews, none of them an
+input the verifier wrongly accepts:
+- the controls' inventories are one line each, rendered by the publication's own line function
+  (`inventoryFor`), not the inventory of a real build: run a build, then `verify-image` on its
+  files, in an integration test;
+- `flipped_byte_refused` changes the inventory's digest with the image's, so it does not isolate the
+  image digest: keep the inventory binding fixed and vary the image digest alone;
+- derive the length bound `inventory_lists` takes as its `listedDigest ... = some d` hypothesis from
+  the production route, and prove that `issue` gives a genuine build's image the build's backend;
+- the `route` field is always `checked` and reuses `Interfaces.Route`, the compilation route, for
+  another meaning, the image checker's verdict: give it its own name and type, or drop it.

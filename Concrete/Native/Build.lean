@@ -1,6 +1,7 @@
 import Concrete.Native.Runner
 import Concrete.Native.Receipt
 import Concrete.Native.Publication
+import Concrete.NativeImage.CertificateFile
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -12,7 +13,14 @@ run of the same plans in a private replay directory must write the same bytes at
 The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`), trace
 (`<backend>.trace`), evidence receipt (`<backend>.receipt`) and pre-link certificate
 (`<backend>.certificate`, `Concrete.Native.Receipt`), and the runtime premise receipt, alongside
-the roots and job outputs.
+the roots and job outputs, and, for each image, its detached certificate (`<backend>.cert`, another
+file than the pre-link certificate) or the note of why it has none
+(`<backend>.cert-refused`: the target is not aarch64-linux, or the reason the certificate's writer
+refuses; `certificateRecords`). The certificate's writer is given the build's published
+`sha256sum` inventory, which must name for the image the backend the image's code shows;
+`inventory_lists`: for every file of the run named as a backend's image whose SHA-256 the
+certificate's verifier computes (`CertificateFile.listedDigest` gives some digest: the file is
+within SHA-256's length bound), that inventory lists the file under that name with that digest. `prepared_names_safe`: every name publication expects is safe and distinct.
 
 Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
@@ -116,42 +124,15 @@ private theorem lcbPlanSelected_names {p : Policy} {cwd : FilePath} {profile : I
     subst planned
     rfl
 
-/-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
-and output: the names `prepare` hands to publication (`artifactNames` of the selection's plans)
-are `Publication.SafeName`s, pairwise distinct, so publication's validation (`Publication.validate`)
-never refuses the compiler's own inventory. -/
-theorem selectionPlans_names_safe {selection : Selection} {p : Policy} {stage : FilePath}
-    {plans : List (String × Plan)} (planned : selectionPlans selection p stage = .ok plans) :
-    (artifactNames plans).toList.all Publication.SafeName = true ∧
-      (artifactNames plans).toList.Nodup := by
-  unfold selectionPlans at planned
-  rcases hl : selection.llvm with _ | output <;> rcases hc : selection.lcb with _ | ⟨output', body⟩ <;>
-    simp only [hl, hc, bind, Except.bind, pure, Except.pure] at planned
-  · cases planned; decide
-  · split at planned
-    · cases planned
-    · rename_i plan lcb
-      cases planned
-      simp only [artifactNames, List.nil_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-        lcbPlanSelected_names lcb]
-      decide
-  · split at planned
-    · cases planned
-    · rename_i plan llvm
-      cases planned
-      simp only [artifactNames, List.append_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-        llvmPlan_names llvm]
-      decide
-  · split at planned
-    · cases planned
-    · rename_i plan llvm
-      split at planned
-      · cases planned
-      · rename_i plan' lcb
-        cases planned
-        simp only [artifactNames, List.flatMap_cons, List.flatMap_nil, List.cons_append,
-          List.nil_append, List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
-        decide
+/-- A selection's plans in `stage`, with the equation that gives them. -/
+def selectionPlansOf (selection : Selection) (p : Policy) (stage : FilePath) :
+    Except Refusal {plans : List (String × Plan) // selectionPlans selection p stage = .ok plans} :=
+  go (selectionPlans selection p stage) rfl
+where
+  go : (planned : Except Refusal (List (String × Plan))) → selectionPlans selection p stage = planned →
+      Except Refusal {plans : List (String × Plan) // selectionPlans selection p stage = .ok plans}
+    | .ok plans, h => .ok ⟨plans, h⟩
+    | .error e, _ => .error e
 
 /-- The planned and recorded build handed to publication and receipt generation. -/
 structure AcceptedBuild where
@@ -160,18 +141,42 @@ structure AcceptedBuild where
   trace : Trace
   accepted : check plan trace = .ok ()
 
+/-- The backend and plan of each accepted build. -/
+def AcceptedBuild.planned (build : AcceptedBuild) : String × Plan := (build.backend, build.plan)
+
+/-- The bytes of a build's published `sha256sum` inventory (`<backend>.link.sha256`). -/
+def AcceptedBuild.inventory (build : AcceptedBuild) : ByteArray := (build.trace.inventory build.plan).toUTF8
+
+/-- Run a plan in `stage` and accept its trace. -/
+def runOne (policy : Policy) (stage : FilePath) (backend : String) (plan : Plan) :
+    ExceptT Refusal IO {build : AcceptedBuild // build.planned = (backend, plan)} := do
+  let trace ← toolIO s!"run the {backend} native build" (run policy stage plan)
+  match accepted : check plan trace with
+  | .ok () => pure ⟨⟨backend, plan, trace, accepted⟩, rfl⟩
+  | .error reason =>
+    let detail := match trace.records.getLast? with
+      | some r => if r.exitCode != 0 then s!": {r.stderr.trimAscii}" else ""
+      | none => ""
+    throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
+
+/-- Run each plan in `stage`, in order, and accept its trace: the accepted builds of exactly
+these plans. -/
+def runPlanned (policy : Policy) (stage : FilePath) : (plans : List (String × Plan)) →
+    ExceptT Refusal IO {built : List AcceptedBuild // built.map AcceptedBuild.planned = plans}
+  | [] => pure ⟨[], rfl⟩
+  | (backend, plan) :: rest => do
+    let ⟨build, planned⟩ ← runOne policy stage backend plan
+    let ⟨built, plannedRest⟩ ← runPlanned policy stage rest
+    pure ⟨build :: built, by simp [planned, plannedRest]⟩
+
 /-- Run each plan in `stage` and accept its trace. -/
 def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Plan)) :
     ExceptT Refusal IO (List AcceptedBuild) :=
-  plans.mapM fun (backend, plan) => do
-    let trace ← toolIO s!"run the {backend} native build" (run policy stage plan)
-    match accepted : check plan trace with
-    | .ok () => pure ⟨backend, plan, trace, accepted⟩
-    | .error reason =>
-      let detail := match trace.records.getLast? with
-        | some r => if r.exitCode != 0 then s!": {r.stderr.trimAscii}" else ""
-        | none => ""
-      throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
+  Subtype.val <$> runPlanned policy stage plans
+
+/-- The accepted builds of the plans a selection has in `stage`. -/
+abbrev PlannedBuilds (selection : Selection) (p : Policy) (stage : FilePath) :=
+  {built : List AcceptedBuild // selectionPlans selection p stage = .ok (built.map AcceptedBuild.planned)}
 
 private def childPath (parent : FilePath) (name : String) : FilePath :=
   if parent == FilePath.mk "/" then FilePath.mk ("/" ++ name) else parent / name
@@ -222,8 +227,9 @@ def reportCleanup (stage : FilePath) (cleanup : Refusal) :
 the same bytes at every output. The catalog's output-directory exclusivity premise keeps other
 processes from editing `stage` meanwhile. -/
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
-    ExceptT Refusal IO (List AcceptedBuild) := do
-  let built ← runAccepted p stage (← liftExcept (selectionPlans selection p stage))
+    ExceptT Refusal IO (PlannedBuilds selection p stage) := do
+  let ⟨plans, planned⟩ ← liftExcept (selectionPlansOf selection p stage)
+  let ⟨built, ran⟩ ← runPlanned p stage plans
   let replay ← toolIO "create the replay directory" (freshSibling (stage / "replay") "replay")
   let result ← liftM <| (do
     let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))
@@ -242,7 +248,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     reportCleanup replay error
     throw primary
   verifyRetained stage built
-  return built
+  return ⟨built, ran ▸ planned⟩
 
 /-- The replay environment of an executable without a verifier library (the installed package):
 `Receipt.environment` of its bytes as both the executable and the library. The development CLI
@@ -262,9 +268,126 @@ def receiptRecords (env : Evidence.Replay.Environment) (selection : Selection) (
 
 def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
-    [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
+    [(FilePath.mk s!"{build.backend}.link.sha256", build.inventory),
      (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
+
+/-- The name of a built image's certificate file, `<backend>.cert`, or, when it has none, of the
+note that says why, `<backend>.cert-refused`. -/
+def certificateName (backend : String) (issued : Bool) : String :=
+  if issued then s!"{backend}.cert" else s!"{backend}.cert-refused"
+
+/-- The text of a note: `no certificate: ` and the reason. -/
+def certificateNote (reason : String) : ByteArray := s!"no certificate: {reason}\n".toUTF8
+
+/-- **The detached certificate of a built image** (R-0754 milestone 3 part C), and whether it was
+issued: on aarch64-linux, the text `NativeImage.CertificateFile.issue` writes for the image
+(`<backend>.exe`) with the loaded source, the project's manifest identity and the bytes of the
+build's published inventory (`AcceptedBuild.inventory`), which must name the backend the image's
+code shows (`CertificateFile.bindingOf`); otherwise the
+note of why there is none: the target is not one the checker supports, or the reason `issue`
+refuses. -/
+def certificateRecord (selection : Selection) (build : AcceptedBuild) : Bool × ByteArray :=
+  if selection.target ≠ .aarch64Linux then (false, certificateNote "target not supported by the checker")
+  else
+    match lookupPath (FilePath.mk s!"{build.backend}.exe") (build.trace.files build.plan) with
+    | none => (false, certificateNote s!"no {build.backend}.exe among the build's files")
+    | some image =>
+      match NativeImage.CertificateFile.issue (NativeImage.Elf64.LEBytes.ofByteArray image)
+          ⟨selection.input, selection.manifest, build.inventory.data.toList⟩ with
+      | .ok text => (true, ⟨text.toArray⟩)
+      | .error refusal => (false, certificateNote refusal.render)
+
+/-- **The published inventory lists a backend's image under its name**: for a file of the build's
+run named as a backend's image (`CertificateFile.imageName`) whose SHA-256 is `d`
+(`CertificateFile.listedDigest`, the digest the verifier computes; `none` for a file outside
+SHA-256's length bound, of which this says nothing), the inventory's bytes list the line of `d`
+under that name, the line `CertificateFile.listedBackend` looks for. -/
+theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : ByteArray}
+    {backend : Interfaces.BackendKind} (mem : (path, bytes) ∈ build.trace.files build.plan)
+    (named : path.toString = NativeImage.CertificateFile.imageName backend)
+    (hd : NativeImage.CertificateFile.listedDigest (NativeImage.Elf64.LEBytes.ofByteArray bytes) = some d) :
+    NativeImage.CertificateFile.Lists build.inventory.data.toList
+      (NativeImage.CertificateFile.inventoryLineOf d backend) := by
+  obtain ⟨ls, eq, lines, has⟩ := Trace.inventory_lines build.plan build.trace
+  rw [NativeImage.CertificateFile.listedDigest_ofByteArray] at hd
+  have mem := has path bytes d mem hd
+  rw [named] at mem
+  have listed := NativeImage.CertificateFile.lists_join lines mem
+  rw [← eq] at listed
+  exact listed
+
+/-- The certificate file, or the note, of each built image. -/
+def certificateRecords (selection : Selection) (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
+  built.map fun build =>
+    let (issued, bytes) := certificateRecord selection build
+    (FilePath.mk (certificateName build.backend issued), bytes)
+
+/-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
+receipt, and each image's certificate file or note) and the records still to write, except the
+evidence receipts and pre-link certificates (`receiptRecords`), which `publicationIO` adds. -/
+def prepared (selection : Selection) (built : List AcceptedBuild) : Publication.Prepared :=
+  let certificates := certificateRecords selection built
+  ⟨(artifactNames (built.map AcceptedBuild.planned)).toList ++ certificates.map (·.1.toString),
+    buildRecords built ++ certificates⟩
+
+/-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
+and accepted build of its plans, whatever each certificate's outcome: the inventory `prepare` hands
+to publication (`prepared`) is of `Publication.SafeName`s, pairwise distinct: the two conjuncts
+of publication's validation (`Publication.validate`) on the expected names hold. Its conjuncts on
+the stage's listing (regular files, named exactly the expected names) are not covered. -/
+theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePath}
+    (built : PlannedBuilds selection p stage) :
+    (prepared selection built.val).inventory.all Publication.SafeName = true ∧
+      (prepared selection built.val).inventory.Nodup := by
+  obtain ⟨built, planned⟩ := built
+  -- The inventory is a function of each build's plan and certificate outcome.
+  have names : (certificateRecords selection built).map (·.1.toString) =
+      (built.map fun b => (b.planned, (certificateRecord selection b).1)).map
+        fun q => certificateName q.1.1 q.2 := by
+    simp [certificateRecords, AcceptedBuild.planned]
+  have plans : built.map AcceptedBuild.planned =
+      (built.map fun b => (b.planned, (certificateRecord selection b).1)).map Prod.fst := by simp
+  simp only [prepared, names]
+  rw [plans] at planned ⊢
+  generalize built.map (fun b => (b.planned, (certificateRecord selection b).1)) = qs at planned ⊢
+  unfold selectionPlans at planned
+  rcases hl : selection.llvm with _ | output <;> rcases hc : selection.lcb with _ | ⟨output', body⟩ <;>
+    simp only [hl, hc, bind, Except.bind, pure, Except.pure] at planned
+  · injection planned with planned
+    rcases qs with _ | ⟨⟨k, x⟩, rest⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
+      cases planned
+    decide
+  · split at planned
+    · cases planned
+    · rename_i plan lcb
+      injection planned with planned
+      rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
+        cases planned
+      simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil, lcbPlanSelected_names lcb]
+      cases x <;> decide
+  · split at planned
+    · cases planned
+    · rename_i plan llvm
+      injection planned with planned
+      rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
+        cases planned
+      simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil, llvmPlan_names llvm]
+      cases x <;> decide
+  · split at planned
+    · cases planned
+    · rename_i plan llvm
+      split at planned
+      · cases planned
+      · rename_i plan' lcb
+        injection planned with planned
+        rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨⟨k', y⟩, _ | ⟨q, rest⟩⟩⟩ <;>
+          simp only [List.map_cons, List.map_nil] at planned <;> cases planned
+        simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
+        cases x <;> cases y <;> decide
 
 def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with
@@ -324,9 +447,9 @@ def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.En
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    let receipts ← liftExcept (receiptRecords env selection built)
-    let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built ++ receipts⟩
+    let receipts ← liftExcept (receiptRecords env selection built.val)
+    let publication := prepared selection built.val
+    return { publication with records := publication.records ++ receipts }
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do

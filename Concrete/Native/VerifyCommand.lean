@@ -13,7 +13,8 @@ for the backends whose receipts the directory holds, forms their plans under the
 policy (`selectionPlans`), and then:
 
 1. **Reads the publication once** (`readSnapshot`): its entries must be exactly the plans'
-   published inventory (`artifactNames`), each a regular file no longer than its bound
+   published inventory (`artifactNames`, and for each image its certificate `<backend>.cert` or the
+   note `<backend>.cert-refused`, `expectedNames`), each a regular file no longer than its bound
    (`recordBound` for receipts and certificates, refused beyond it, as the kernel term refuses a
    longer receipt; `textBound` for the files the kernel or the comparison reads as bytes and
    `nativeBound` for objects and executables, incomplete beyond them). Every later check reads
@@ -29,16 +30,22 @@ policy (`selectionPlans`), and then:
    that copy (`Library.root` and its imports), within `kernelBudget`. When the kernel refuses,
    the compiled evaluation of `Verify.Refusal`, which follows the term's checks, names one the read
    fails; the name explains the refusal, the verdict is the kernel's.
-4. **Reproduces the publication, for each backend** (`Reproduce.run`, `Reproduce.check`): the
+4. **Reproduces the publication, for each backend** (`Reproduce.run`, `Reproduce.check`,
+   `Reproduce.checkImageCertificate`): the
    build's runner over the snapshot, without starting a process, and every file it derives (the
    body, the runtime input, the runtime lowering, the inventory, the trace, the runtime premise
-   receipt, the receipt and its tool pins, the certificate) compared with the published bytes.
+   receipt, the receipt and its tool pins, the certificate, the image's detached certificate or
+   note) compared with the published bytes.
 
 Backends are checked in plan order, kernel then reproduction, and the first refusal ends the run.
 It accepts only when every backend passes both, and then prints, per backend, the declaration the
 kernel checked and its measured cost (elapsed time and heartbeats). What acceptance establishes is
 `Verify.lcb_check`, `Verify.lcb_reads` and `Verify.lcb_carriers` (and the LLVM counterparts) for the
-read, and `Reproduce.check_sound` for the snapshot; their headers list the premises.
+read, and `Reproduce.check_sound` and `Reproduce.checkImageCertificate_sound` for the snapshot; their
+headers list the premises.
+
+The image certificate here is compared, not verified against an image of unknown origin: that is
+`concrete verify-image` (`Concrete.Native.VerifyImage`), which needs no receipt and no library.
 
 Outcomes: accepted (exit 0); refused, a publication the verifier read and a check refuses, written
 `verify refused: …` (exit 1); incomplete, a file it could not read or that exceeds its bound, an
@@ -53,9 +60,10 @@ digest (`Replay.EnvelopeChecks`); the certificate file's bytes, which it compare
 with the record-file encoding of that certificate (`Verify.LCBRead.published`,
 `Verify.LLVMRead.published`), hashing neither file; the executable's and the library's identity;
 and the native objects, the link inputs and the executable as the verifier's digests
-(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`) and
-`runtime-premises.txt` are not given to the kernel: the reproduction compares them byte for byte
-with the files it derives (`Reproduce.check`), as it compares `lcb_rt.s` and, on Linux,
+(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`),
+`runtime-premises.txt` and the image's certificate or note are not given to the kernel: the
+reproduction compares them byte for byte with the files it derives (`Reproduce.check`,
+`Reproduce.checkImageCertificate`), as it compares `lcb_rt.s` and, on Linux,
 `lcb_body.s`, in compiled code under `P_lean_compiler`. The command's verdict is the conjunction of
 both layers.
 -/
@@ -84,8 +92,8 @@ def kernelRecDepth : Nat := 100000
 The kernel term refuses every longer receipt (`Records.within`, `Tree.within_of_long`). -/
 def recordBound : Nat := Evidence.Codecs.magic.length + Evidence.Codecs.recordLimits.bytes
 
-/-- The longest assembly, module, runtime input, inventory, trace or premise receipt the verifier
-reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
+/-- The longest assembly, module, runtime input, inventory, trace, premise receipt, image certificate
+or note the verifier reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
 handed to it could not be decided within `kernelBudget`. -/
 def textBound : Nat := 2 ^ 20
 
@@ -297,7 +305,11 @@ def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
   match ← toolIO s!"reproduce the {backend} build" (Reproduce.run policy snapshot dir plan).run with
   | .error refused => return .error s!"{backend}: {refused}"
   | .ok trace =>
-    return (Reproduce.check snapshot env selection backend plan trace).mapError (s!"{backend}: " ++ ·)
+    let checked : Except String Unit := match passed : Reproduce.check snapshot env selection backend plan trace with
+      | .error reason => .error reason
+      | .ok () => Reproduce.checkImageCertificate snapshot selection
+          ⟨backend, plan, trace, (Reproduce.check_sound passed).2.1⟩
+    return checked.mapError (s!"{backend}: " ++ ·)
 
 /-- The checks of `verify` after the publication is read, with the executable's bytes `exe` and the
 copy `library` of its library. -/
@@ -324,12 +336,19 @@ def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans 
     writeOutput "stdout" IO.getStdout line
   return none
 
+/-- The files a publication of `plans` holds, given its `entries`: the plans' inventory and, for each
+image, its certificate if the directory has one, else the note. The reproduction, not this
+choice, decides which of the two the build writes (`Reproduce.checkImageCertificate`). -/
+def expectedNames (plans : List (String × Plan)) (entries : List String) : List String :=
+  (artifactNames plans).toList ++ plans.map fun (backend, _) =>
+    certificateName backend (entries.contains (certificateName backend true))
 
 /-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
-verdict lines only when every backend is accepted. `onLoad` is told the loaded input, as
-`Driver.selectBuild` states. -/
+verdict lines only when every backend is accepted. `onManifest` is told the manifest's bytes and
+`onLoad` the loaded input, as `Driver.selectBuild` states, so the CLI renders a refusal against them. -/
 def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy)
-    (onLoad : Stages.Input → IO Unit) : ExceptT Refusal IO (Option String) := do
+    (onManifest : ByteArray → IO Unit) (onLoad : Stages.Input → IO Unit) :
+    ExceptT Refusal IO (Option String) := do
   let entries ← toolIO s!"list {dir}" do
     return (← dir.readDir).toList.map (·.fileName)
   let backends := ["llvm", "lcb"].filter fun backend => entries.contains s!"{backend}.receipt"
@@ -339,9 +358,9 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
     | _ => none
   if backends.isEmpty then
     return some s!"{dir} holds no receipt"
-  let selection ← selectBuild source kind (pure target) onLoad
+  let selection ← selectBuild source kind (pure target) onManifest onLoad
   let plans ← liftExcept (selectionPlans selection policy dir)
-  let expected := (artifactNames plans).toList
+  let expected := expectedNames plans entries
   unless expected.mergeSort == entries.mergeSort do
     return some s!"{dir} is not the published inventory of its receipts' backends"
   let snapshot ← match ← readSnapshot dir expected with

@@ -19,6 +19,7 @@ import Concrete.Backend.StackBound.Slice0
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
+import Concrete.Native.VerifyImage
 import Concrete.Native.Receipt
 import Concrete.Native.Verify
 import Concrete.Native.VerifyCommand
@@ -119,6 +120,9 @@ import Concrete.NativeImage.ImageReplay
 import Concrete.NativeImage.RuntimeTable
 import Concrete.NativeImage.ReturnCheck
 import Concrete.NativeImage.Receipt
+import Concrete.NativeImage.ImageBackend
+import Concrete.NativeImage.CertificateText
+import Concrete.NativeImage.CertificateFile
 import Concrete.Evidence.Wire
 import Concrete.Evidence.Tree
 import Concrete.Evidence.Schema

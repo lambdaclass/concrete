@@ -53,13 +53,44 @@ theorem ready_of_provisioned {file : ByteArray} {bytes : LEBytes} (agree : ∀ i
 
 /-! ## The replay check -/
 
+/-- **The certificate's observation is the source's**: the source semantics observes something of
+the input's program (`sourceObservation`) and the certificate's expected observation reads as it
+(`Arm64Process.Reads`). The detached certificate's verifier (`CertificateFile.verify`) decides it
+too. -/
+def sourceReads (input : Stages.Input) (program : ConcreteSpec.Surface0.Program) (cert : Certificate) :
+    Bool :=
+  match sourceObservation input.project program with
+  | some o => decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o)
+  | none => false
+
+/-- What `sourceReads` accepts: the source semantics observes `o` of the program, and the
+certificate's expected observation reads as `o`. -/
+theorem sourceReads_sound {input : Stages.Input} {program : ConcreteSpec.Surface0.Program}
+    {cert : Certificate} (h : sourceReads input program cert = true) :
+    ∃ o, sourceObservation input.project program = some o ∧
+      ConcreteSpec.Slice0Source.Execution.observes (input.project, program) o ∧
+      Arm64Process.Reads cert.observation.status cert.observation.stderr o := by
+  unfold sourceReads at h
+  split at h
+  · next o hobs =>
+    have obs : ConcreteSpec.Slice0Source.Execution.observes (input.project, program) o := by
+      have := observes_of (project := input.project) (program := program) (by rw [hobs]; rfl)
+      simpa [hobs] using this
+    exact ⟨o, hobs, obs, of_decide_eq_true h⟩
+  · cases h
+
+/-- `sourceReads` where the source semantics observes `o`: whether the certificate's expected
+observation reads as `o`. -/
+theorem sourceReads_eq {input : Stages.Input} {program : ConcreteSpec.Surface0.Program} {cert : Certificate}
+    {o : ConcreteSpec.Transition.Observation} (h : sourceObservation input.project program = some o) :
+    sourceReads input program cert =
+      decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o) := by
+  simp [sourceReads, h]
+
 /-- The checks of the image with bytes `bytes`, its certificate `cert` and the input's program. -/
 def claimChecks (budget : Nat) (input : Stages.Input) (bytes : LEBytes) (cert : Certificate)
     (program : ConcreteSpec.Surface0.Program) : Bool :=
-  check bytes cert && decide (cert.window ≤ budget) &&
-    (match sourceObservation input.project program with
-     | some o => decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o)
-     | none => false) &&
+  check bytes cert && decide (cert.window ≤ budget) && sourceReads input program cert &&
     provisioned aarch64Linux bytes cert referenceLaunch
 
 /-- The claim checks of an image `check` accepts with its certificate, whose window is within the
@@ -72,7 +103,7 @@ theorem claimChecks_eq {budget : Nat} {input : Stages.Input} {bytes : LEBytes} {
     (launch : provisioned aarch64Linux bytes cert referenceLaunch = true) :
     claimChecks budget input bytes cert program =
       decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o) := by
-  simp [claimChecks, ok, window, observed, launch]
+  simp [claimChecks, sourceReads, ok, window, observed, launch]
 
 /-- **Decide the conditional-stack replay** of the image `file` for `input`'s program on
 `profile`: an aarch64-linux profile, the certificate the bytes determine, the program the
@@ -150,26 +181,20 @@ theorem replayCheck_sound {profile : ImageTheorem.Profile} {input : Stages.Input
     unfold claimChecks at accepted
     simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
     obtain ⟨⟨⟨ok, window⟩, observed⟩, ready⟩ := accepted
-    split at observed
-    · next o hobs =>
-      simp only [decide_eq_true_eq] at observed
-      have source := sourceProgram_of_frontend read
-      have obs : ConcreteSpec.Slice0Source.Execution.observes (input.project, program) o := by
-        have := observes_of (project := input.project) (program := program) (by rw [hobs]; rfl)
-        simpa [hobs] using this
-      have claim : ∀ views : Models profile aarch64,
-          ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) input.project
-            program file := fun views =>
-        imageClaim derived ok agree views window obs observed
-          ⟨_, ready_of_provisioned agree (List.mem_cons_self ..) ready views⟩
-      refine ⟨rfl, program, source, ?_⟩
-      have replays : ImageClaim.conditionalStack.Replays nativeReference profile input.project program
-          file := by
-        obtain ⟨target, slots, stack, work, tools⟩ := profile
-        cases aarch64
-        exact ⟨_, rfl, claim⟩
-      exact ⟨replays, reader _ replays⟩
-    · cases observed
+    obtain ⟨o, -, obs, observed⟩ := sourceReads_sound observed
+    have source := sourceProgram_of_frontend read
+    have claim : ∀ views : Models profile aarch64,
+        ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) input.project
+          program file := fun views =>
+      imageClaim derived ok agree views window obs observed
+        ⟨_, ready_of_provisioned agree (List.mem_cons_self ..) ready views⟩
+    refine ⟨rfl, program, source, ?_⟩
+    have replays : ImageClaim.conditionalStack.Replays nativeReference profile input.project program
+        file := by
+      obtain ⟨target, slots, stack, work, tools⟩ := profile
+      cases aarch64
+      exact ⟨_, rfl, claim⟩
+    exact ⟨replays, reader _ replays⟩
   · cases accepted
 
 end Concrete.NativeImage.ImageReplay
