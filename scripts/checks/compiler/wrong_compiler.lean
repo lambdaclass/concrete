@@ -331,8 +331,8 @@ touched, whatever the paths. (Round 2 planted this in `readOutput` for any stage
 `replay`, which a checkout path could match; an in-process runtime-lowering plant is refused
 earlier, by trace acceptance.) -/
 def replayDiffers : Patch :=
-  ⟨nativeBuild, "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))\n",
-    "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))\n" ++
+  ⟨nativeBuild, "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay)) ops\n",
+    "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay)) ops\n" ++
     "    let replayed ← replayed.mapM fun build => do\n" ++
     "      let records ← build.trace.records.mapM fun r => do\n" ++
     "        let outputs ← (r.step.outputs.zip r.outputs).mapM fun (path, bytes) => do\n" ++
@@ -1027,7 +1027,8 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile rowsEntry ["manifest-control-validator", "native-build", "backend-limit-build",
     "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "lake:emitter-full-imports",
     "lake:emitter-full", "lake:emitter-full-run", "help", "cli-output-failure",
-    "lake:emitter-planted-imports", "lake:emitter-planted", "lake:emitter-planted-run", "nested-control", "lake:dual-route-harness"] ++
+    "lake:emitter-planted-imports", "lake:emitter-planted", "lake:emitter-planted-run", "lake:replay-control-exe", "replay-control",
+    "nested-control", "lake:dual-route-harness"] ++
   at_ "tests" testsFile workspaceEntry ["lake:import-fidelity", "lake:stage-interface-controls",
     "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
     "lake:stage-plant-glob"] ++

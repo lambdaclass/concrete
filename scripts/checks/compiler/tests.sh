@@ -24,7 +24,7 @@
 #
 # Shards (the CI Tests matrix, one job per shard and platform it runs on): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
-# split builds); `tests.sh rows` runs the manifest controls, every manifest row, the
+# split builds); `tests.sh rows` runs the manifest controls, every manifest row, the replay controls, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
 # `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
 # aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
@@ -2171,6 +2171,29 @@ for unavailable in runner-failed launch-failed interrupted; do
     echo "ok   judge rejects $unavailable even when the expected status matches"
   fi
 done
+
+# The controls of the native build's replay comparison and retained-file check (R-0757,
+# replay_control.lean): the production build with a linker that does not reproduce its output, and
+# with one that overwrites an object, is refused by exactly that check. Compiled in its own
+# workspace: interpreted, hashing the pinned tools takes minutes.
+if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
+  replay_dir="$work/replay-control"
+  mkdir -p "$replay_dir"
+  ln -s -- "$PWD" "$replay_dir/workspace"
+  cp -- scripts/checks/compiler/replay_control.lean "$replay_dir/Main.lean"
+  cp -- scripts/checks/compiler/replay_control.toml "$replay_dir/lakefile.toml"
+  cp -- lean-toolchain "$replay_dir/lean-toolchain"
+  build tests:replay-control-exe -c lake_class replay-control-exe "$work/replay-control-exe.log" \
+    bounded 1800 lake -d "$replay_dir" build
+  replay_rc=0
+  bounded_tool -c bounded_answer_class tests:replay-control bounded 300 \
+    "$replay_dir/.lake/build/bin/replay-control" "$work/replay-stages" tests/slice0/answer.con || replay_rc=$?
+  case "$replay_rc" in
+    0) ;;
+    1) echo "FAIL replay control"; check_failed "replay control" ;;
+    *) exit "$replay_rc" ;;
+  esac
+fi
 
 # The dual-route native process-run harness (checked and unchecked routes, LLVM and LCB, bound
 # builds, pinned replay, runtime receipts and their controls) runs on every native leg against the
