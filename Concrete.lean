@@ -59,6 +59,8 @@ import Concrete.Memory.SSARenamingPlacement
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator
 import Concrete.Memory.SSARenamingCheck.Program
+import Concrete.Memory.SSARenamingComplete.Work
+import Concrete.Memory.SSARenamingComplete.Keys
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
