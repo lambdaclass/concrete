@@ -58,8 +58,8 @@ def define(table, kind, i):
 
 # What each record kind holds (format 3.1.0): REF a reference (a name, level or expression index),
 # [X] a list of X, (X, X) a list of exactly two, a dict an object with exactly those keys,
-# ANY a value not checked here.
-REF, ANY = "reference", "any"
+# HINTS a definition's reducibility hints, ANY a value not checked here.
+REF, HINTS, ANY = "reference", "hints", "any"
 CONST = {"name": REF, "levelParams": [REF], "type": REF}
 BINDER = {"name": REF, "type": REF, "body": REF, "binderInfo": ANY}
 KINDS = {
@@ -70,9 +70,10 @@ KINDS = {
            "lam": BINDER, "forallE": BINDER,
            "letE": {"name": REF, "type": REF, "value": REF, "body": REF, "nondep": ANY},
            "proj": {"typeName": REF, "idx": ANY, "struct": REF}, "mdata": {"data": ANY, "expr": REF}},
-    None: {"meta": ANY,
+    None: {"meta": {"exporter": {"name": ANY, "version": ANY}, "lean": {"version": ANY, "githash": ANY},
+                    "format": {"version": ANY}},
            "axiom": CONST | {"isUnsafe": ANY},
-           "def": CONST | {"value": REF, "hints": ANY, "safety": ANY, "all": [REF]},
+           "def": CONST | {"value": REF, "hints": HINTS, "safety": ANY, "all": [REF]},
            "thm": CONST | {"value": REF, "all": [REF]},
            "opaque": CONST | {"value": REF, "all": [REF], "isUnsafe": ANY},
            "quot": CONST | {"kind": ANY},
@@ -96,6 +97,12 @@ def check(kind, form, v):
     if form is REF:
         if type(v) is not int or v < 0:
             refuse(f"{kind} record: the reference {v!r} is not a natural number")
+    elif form is HINTS:
+        if type(v) is str:
+            if v not in ("opaque", "abbrev"):
+                refuse(f"{kind} record: {v!r} is not a reducibility hint")
+        else:
+            check(kind, {"regular": ANY}, v)
     elif type(form) in (list, tuple):
         if type(v) is not list or type(form) is tuple and len(v) != len(form):
             refuse(f"{kind} record: {v!r} is not a list of its form")
@@ -198,7 +205,6 @@ def decls(path, emit):
         elif "max" in r: out = f"(max {level(r['max'][0])} {level(r['max'][1])})"
         elif "imax" in r: out = f"(imax {level(r['imax'][0])} {level(r['imax'][1])})"
         elif "param" in r: out = f"(p {names[r['param']]})"
-        else: refuse(f"unknown level record {r}")
         lv[i] = out
         return out
 
@@ -248,7 +254,6 @@ def decls(path, emit):
             elif "proj" in r:
                 k = r["proj"]
                 num[i] = node(f"(j {names[k['typeName']]} {k['idx']} {c[0]})")
-            else: refuse(f"unknown expression record {r}")
         return num[root]
 
     def nms(xs):

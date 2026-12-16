@@ -72,7 +72,7 @@ and owner. Record legacy defects against `legacy-compiler-final` under the
 - Run impact-selected checks in `nix develop` and run the full tier in CI.
   Use a bounded Linux host for the root checks and record validation against
   the exact revision tested.
-- At most two heavy runs per machine. Honor explicit CPU limits.
+- At most two heavy runs per machine, four on the development server. Honor explicit CPU limits.
 - Use [`bounded_run`](scripts/checks/lib/bounded.sh) for portable command time
   limits. An incomplete result blocks validation.
 - Read the obligation and make checks assert properties that distinguish a
