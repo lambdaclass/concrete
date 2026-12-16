@@ -71,7 +71,8 @@ theorem passes_checkHead (site : Occurrence) (graph : EarlySSAGraph slice) (bloc
     Passes (checkHead site graph blocks entryWitness index ⟨0⟩ ⟨⟨0⟩, []⟩ [] env) (·.block = head) := by
   obtain ⟨id, ps, body, ending, boundary⟩ := head
   obtain rfl : ps = [] := params
-  refine (passes_blockFind site blocks ⟨0⟩).seq fun hit => (passes_requireSome site hit headAt).bind fun ⟨_, _⟩ same => ?_
+  refine (passes_blockFind site blocks ⟨0⟩).seq fun hit => (passes_requireSome site hit headAt).bind
+      fun ⟨_, _⟩ same => ?_
   subst same
   refine (passes_indexFind site index ⟨0⟩).seq fun hit =>
     (passes_requireSome site hit (a := (⟨0⟩, CheckEnv.ofSlots [] [])) rfl).bind fun ⟨_, _⟩ same => ?_
@@ -86,7 +87,8 @@ theorem passes_checkHead (site : Occurrence) (graph : EarlySSAGraph slice) (bloc
 
 section Whole
 
-variable {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn : FnId} (tables : FunctionTables memory fn)
+variable {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn : FnId}
+    (tables : FunctionTables memory fn)
   {all : List Row} {ret : Slice0.Atom} {last : Origin}
   (sourceAt : AList.lookup memory.functions fn = some (rowLocals all, memGraph all ret last))
   {physical : LocalTypes EarlyTy} {target : EarlySSAGraph slice}
@@ -105,7 +107,8 @@ theorem passes_checkEntry (analysis : IncomingAnalysis (memGraph (slice := slice
   refine (passes_blockFind _ sourceBlocks _).seq fun hit =>
     (passes_requireSome _ hit (a := memBlock all ret last) rfl).bind fun ⟨_, _⟩ same => ?_
   subst same
-  refine (passes_blockFind _ targetBlocks _).seq fun hit => (passes_requireSome _ hit prologueAt).bind fun ⟨_, _⟩ same => ?_
+  refine (passes_blockFind _ targetBlocks _).seq fun hit => (passes_requireSome _ hit prologueAt).bind
+      fun ⟨_, _⟩ same => ?_
   subst same
   refine (passes_checkPlaces ⟨fn, target.entry, .boundary 0⟩ tables fun _ m => by cases m).seq fun _ =>
     (passes_mapRows _ _ _).seq fun ⟨_, rfl⟩ => (passes_checkDistinctIndexed _ .nil).seq fun _ =>
@@ -124,7 +127,8 @@ theorem passes_checkEntry (analysis : IncomingAnalysis (memGraph (slice := slice
 
 /-! ## The block -/
 
-variable (unique : (target.blocks.toList.map Block.id).Nodup) (supported : PLift (memory.SSAResidualChecksSupported = true))
+variable (unique : (target.blocks.toList.map Block.id).Nodup)
+    (supported : PLift (memory.SSAResidualChecksSupported = true))
 
 theorem passes_checkStoredSegment (bound : Bound memory fn all)
     (stored : AList.lookup memory.storage fn = some (classes all)) {nr nb : Nat} {seg : LoweredSegment slice}
@@ -167,9 +171,11 @@ theorem passes_checkFunction (indexes : ProgramTables memory ssa) (bound : Bound
     Passes (checkFunction memory ssa indexes witness provide supported fn) := by
   refine (passes_tick _).seq fun _ => (passes_indexFind _ indexes.source fn).seq fun ⟨_, hit⟩ => ?_
   obtain rfl := hit.trans sourceAt
-  refine (passes_indexFind _ indexes.storage fn).seq fun _ => (passes_indexFind _ indexes.target fn).seq fun ⟨_, hit⟩ => ?_
+  refine (passes_indexFind _ indexes.storage fn).seq fun _ => (passes_indexFind _ indexes.target fn).seq
+      fun ⟨_, hit⟩ => ?_
   obtain rfl := hit.trans targetAt
-  refine (passes_checkDistinctBlocks _ (blocks := (memGraph all ret last).blocks) (List.nodup_cons.mpr ⟨List.not_mem_nil, .nil⟩)).seq fun _ => (passes_checkDistinctBlocks _ unique).seq fun _ =>
+  refine (passes_checkDistinctBlocks _ (blocks := (memGraph all ret last).blocks)
+      (List.nodup_cons.mpr ⟨List.not_mem_nil, .nil⟩)).seq fun _ => (passes_checkDistinctBlocks _ unique).seq fun _ =>
     (passes_checkIncoming _ _).seq fun analysis => (provides _ _ _).seq fun ⟨_, same⟩ => ?_
   obtain rfl := same.trans known
   exact (passes_blockIndex _ _).seq fun sourceBlocks => (passes_blockIndex _ _).seq fun targetBlocks =>

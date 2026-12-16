@@ -110,7 +110,8 @@ section Instances
 open ChargesOnly (passes)
 
 instance [EqualityWork α] [ChargesOnly α] : ChargesOnly (List α) where
-  passes site _ := (passes_forIn fun row _ => (passes_tick site).seq fun _ => (passes site row).seq fun _ => .pure rfl).seq
+  passes site _ := (passes_forIn fun row _ => (passes_tick site).seq fun _ => (passes site row).seq
+      fun _ => .pure rfl).seq
     fun _ => .pure trivial
 
 instance [EqualityWork α] [ChargesOnly α] : ChargesOnly (Option α) where
@@ -183,6 +184,8 @@ instance : ChargesOnly CFGSite where
     | .jumpArg fn source target index | .branchYesArg fn source target index
     | .branchNoArg fn source target index => passes site (fn, source, target, index)
     | .instOperand fn source inst operand => passes site (fn, source, inst, operand)
+
+instance : ChargesOnly ConcreteSpec.STy := ⟨fun _ _ => .pure trivial⟩
 
 instance : ChargesOnly EarlyTy where
   passes site
@@ -541,12 +544,6 @@ theorem Runs.pure (a : α) : (Pure.pure a : WorkPlan α).Runs := Passes.pure tri
 theorem Runs.bind {first : WorkPlan α} {next : α → WorkPlan β} (head : first.Runs) (tail : ∀ a, (next a).Runs) :
     (first >>= next).Runs :=
   Passes.seq head fun a => Passes.seq (tail a.val) fun _ => .pure trivial
-
-theorem Runs.map {first : WorkPlan α} (f : α → β) (head : first.Runs) : (f <$> first).Runs :=
-  Runs.bind head fun _ => Runs.pure _
-
-theorem runs_observe {expected : Option α} {plan : WorkPlan { result : Option α // result = expected }}
-    (head : plan.Runs) : (observe plan).run.Runs := Runs.map _ head
 
 theorem runs_reserve {cost : CheckM Unit} (charges : Passes cost) : (reserve cost).Runs :=
   charges.seq fun _ => .pure trivial

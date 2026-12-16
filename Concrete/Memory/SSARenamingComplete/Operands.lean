@@ -119,11 +119,13 @@ theorem passes_checkArgs {operandSite : Nat → CFGSite} {l r : Slice0.Atom} {le
     Passes (checkArgs memory site tables operandSite (.cons (memRead l) (.cons (memRead r) .nil)) 0 env body) fun out =>
       ∃ consumed static renamed,
         out = ⟨.cons left (.cons right .nil), env, [], body, consumed, static, renamed⟩ := by
-  refine (passes_tick site).seq fun _ => (passes_checkRead site tables bound _ readsL _).bind fun _ ⟨_, _, _, same⟩ => ?_
+  refine (passes_tick site).seq fun _ => (passes_checkRead site tables bound _ readsL _).bind
+      fun _ ⟨_, _, _, same⟩ => ?_
   subst same
   refine Passes.bind (mid := fun out => ∃ consumed static renamed,
     out = ⟨.cons right .nil, env, [], body, consumed, static, renamed⟩) ?_ fun _ ⟨_, _, _, same⟩ => ?_
-  · refine (passes_tick site).seq fun _ => (passes_checkRead site tables bound _ readsR _).bind fun _ ⟨_, _, _, same⟩ => ?_
+  · refine (passes_tick site).seq fun _ => (passes_checkRead site tables bound _ readsR _).bind
+      fun _ ⟨_, _, _, same⟩ => ?_
     subst same
     refine Passes.bind (mid := fun out => ∃ consumed static renamed,
       out = ⟨.nil, env, [], body, consumed, static, renamed⟩) (.pure ⟨_, _, _, rfl⟩) fun _ ⟨_, _, _, same⟩ => ?_

@@ -63,7 +63,8 @@ theorem passes_starts (nodes : List BlockId) (edges : List (BlockId × BlockId))
   split
   · exact .pure trivial
   · refine (passes_meteredMap site fun id _ => (passes_setContains site reached id).seq fun _ => ?_).seq fun paths =>
-      (passes_meteredFilter site fun id _ => (ChargesOnly.passes site (id, entry)).seq fun _ => ?_).seq fun _ => .pure trivial
+      (passes_meteredFilter site fun id _ => (ChargesOnly.passes site (id, entry)).seq fun _ => ?_).seq
+          fun _ => .pure trivial
     · split
       · exact .pure trivial
       · exact (passes_reachUsing site nodes edges id table domain).seq fun _ => .pure trivial

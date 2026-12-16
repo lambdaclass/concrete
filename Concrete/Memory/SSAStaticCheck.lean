@@ -149,7 +149,7 @@ def instructionRows (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) :
     graph.blocks.toList.flatMap fun block =>
       block.body.zipIdx.map fun (op, idx) => ⟨fn, locals, graph, block, idx, op⟩
 
-private theorem mem_instructionRows {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
+theorem mem_instructionRows {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
     {row : InstructionRow P I T} :
     row ∈ instructionRows functions ↔
       (row.fn, row.locals, row.graph) ∈ functions ∧ row.block ∈ row.graph.blocks.toList ∧

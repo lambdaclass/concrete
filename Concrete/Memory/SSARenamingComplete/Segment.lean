@@ -98,7 +98,8 @@ theorem passes_checkContinuation {classes : AList PlaceId StorageClass} {o : Ori
     (passes_meteredSucc site _).seq fun ⟨_, rfl⟩ => (passes_meteredParams site _ _).seq fun ⟨_, fresh⟩ =>
     (passes_meteredMap site fun _ _ => .pure trivial).seq fun ⟨_, rfl⟩ =>
     (passes_requireListEqual site args fun _ _ => passes_requireEq site rfl).seq fun _ =>
-    (passes_requireListEqual site (congrArg (List.cons _) (congrArg Prod.fst (fresh.trans (allocatedParams_eq ..)).symm)) fun _ _ =>
+    (passes_requireListEqual site (congrArg (List.cons _)
+        (congrArg Prod.fst (fresh.trans (allocatedParams_eq ..)).symm)) fun _ _ =>
       (passes_requireEq site rfl).seq fun _ => .pure trivial).seq fun _ =>
     (passes_meteredMap site fun _ _ => .pure trivial).seq fun ⟨_, rfl⟩ =>
     (passes_checkDistinctIndexed site unique).seq fun _ =>
@@ -115,7 +116,8 @@ theorem passes_blockAt {graph : EarlySSAGraph slice} (blocks : BlockIndex graph.
 
 abbrev trapBlock (o : Origin) (nb : Nat) : EarlySSABlock slice := ⟨⟨nb⟩, [], [], .trap .overflow o, []⟩
 
-theorem passes_checkOverflowTrap {graph : EarlySSAGraph slice} (blocks : BlockIndex graph.blocks) (o : Origin) {nb : Nat}
+theorem passes_checkOverflowTrap {graph : EarlySSAGraph slice} (blocks : BlockIndex graph.blocks) (o : Origin)
+    {nb : Nat}
     {seen : List BlockId} (found : graph.blocks.find? (·.id == ⟨nb⟩) = some (trapBlock o nb)) (fresh : ⟨nb⟩ ∉ seen) :
     Passes (checkOverflowTrap site graph blocks o ⟨⟨nb⟩, []⟩ seen) := by
   refine (passes_requireAbsent _ fresh).seq fun _ => (passes_blockAt _ blocks found).bind fun ⟨_, _⟩ same => ?_
@@ -158,7 +160,8 @@ variable {ssa : EarlySSA slice profile} {fn : FnId} {graph : EarlySSAGraph slice
 
 /-- The cursor is where the producer is: in `env`, about to emit the body and boundary origins of
 `seg`, with `nr` and `nb` unused. -/
-structure Follows (cursor : Cursor ssa fn graph) (env : Env slice) (nr nb : Nat) (seg : LoweredSegment slice) : Prop where
+structure Follows (cursor : Cursor ssa fn graph) (env : Env slice) (nr nb : Nat) (seg : LoweredSegment slice)
+    : Prop where
   env : cursor.env.rho = env
   rest : cursor.rest = seg.body
   origins : cursor.origins = seg.boundaryOrigins
@@ -425,6 +428,7 @@ theorem passes_walk {all : List Row} (bound : Bound memory fn all)
     refine (passes_tick _).seq fun _ => (passes_residualStep tables block.id (idx + 1) functionAt blocks unique supported
       bound stored _ named readsL readsR follows (placed _ (.head _)) (placed _ (.tail _ (.head _))) _).bind
       fun stepped follows => ?_
-    exact (ih (idx + 2) stepped.next follows (fun b m => placed b (.tail _ (.tail _ m))) _).bind fun _ post => .pure post
+    exact (ih (idx + 2) stepped.next follows (fun b m => placed b (.tail _ (.tail _ m))) _).bind
+        fun _ post => .pure post
 
 end Concrete.Memory.SSARenamingCheck
