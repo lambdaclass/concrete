@@ -34,7 +34,9 @@ where more than one thing changes, or another check would refuse the input too, 
 - `flipped_byte_refused`: the `answer` LCB image with ELF identification padding byte 9 changed,
   which `check` still accepts with the certificate (`flipped_checked`), and the inventory, which
   lists the changed image, with the text unchanged: both its digests differ from the text's, and it
-  is refused at the image's (`.binding .image`); `unlisted_refused`: the original image and text
+  is refused at the image's (`.binding .image`); `flipped_digest_refused`: that image and inventory with
+  the text the writer gives for them, which `verify` accepts, and that text with only its image digest
+  changed to the unflipped image's (`.binding .image`); `unlisted_refused`: the original image and text
   with that inventory, which does not list the image (`.inventory`; its digest differs too);
 - `reordered_row_refused`: rows 0 and 1 swapped (`.order 0`); `reordered_renumbered_refused`: the
   certificate with those rows swapped, written by the writer, passes the reader and `check` refuses
@@ -527,18 +529,41 @@ theorem flipped_backend : imageBackend flipped = some .lcb := by decide +kernel
 theorem flipped_digest : (imageDigest flipped).isSome = true ∧ imageDigest flipped ≠ some answerLcbBinding.image := by
   decide +kernel
 
-theorem flipped_byte_refused :
-    verify flipped (answerClaim flipped .lcb) none answerLcbText = .error (.binding .image) := by
+/-- The binding the flipped image and its build's inventory determine: its image digest is not the
+`answer` LCB image's. -/
+theorem flipped_binding :
+    ∃ b, bindingOf flipped (answerClaim flipped .lcb) = .ok b ∧ b.backend = .lcb ∧
+      b.image ≠ answerLcbBinding.image := by
   obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp flipped_digest.1
-  have other : i ≠ answerLcbBinding.image := fun e => flipped_digest.2 (e ▸ hi)
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
     (show (Evidence.Digest.shaList .inventory (inventoryFor flipped .lcb)).isSome = true by
       rw [inventoryFor_eq flipped_listed]; decide +kernel)
   have named : listedBackend flipped (inventoryFor flipped .lcb) = some .lcb := by
     rw [listedBackend_eq flipped_listed, inventoryFor_eq flipped_listed]; decide +kernel
+  exact ⟨_, bindingOf_ok_of hi hv answer_source flipped_backend named, rfl, fun e => flipped_digest.2 (e ▸ hi)⟩
+
+theorem flipped_byte_refused :
+    verify flipped (answerClaim flipped .lcb) none answerLcbText = .error (.binding .image) := by
+  obtain ⟨b, bound, -, other⟩ := flipped_binding
   rw [answerLcbText, writeFor_eq answerLcb_binding]
-  exact field_refused (bindingOf_ok_of hi hv answer_source flipped_backend named) answerLcb_nodup
-    (mismatch_image other)
+  exact field_refused bound answerLcb_nodup (mismatch_image other)
+
+/-- **Only the image digest**: `verify` accepts the flipped image with the `answer` LCB certificate
+written for it, and refuses the same text with the image digest of the image before the flip. -/
+theorem flipped_digest_refused :
+    verify flipped (answerClaim flipped .lcb) none
+        (writeFor flipped (answerClaim flipped .lcb) answerLcbCert) = .ok answerLcbCert ∧
+      verify flipped (answerClaim flipped .lcb) none
+        (writeFor flipped (answerClaim flipped .lcb) answerLcbCert
+          fun b => { b with image := answerLcbBinding.image }) = .error (.binding .image) := by
+  obtain ⟨b, bound, backend, other⟩ := flipped_binding
+  refine ⟨?_, ?_⟩
+  · have checks : certificateChecks flipped .lcb (answerClaim flipped .lcb).input answerLcbCert = .ok () :=
+      (certificateChecks_eq rfl flipped_checked answer_frontend).trans (by rw [answer_sourceReads rfl]; rfl)
+    rw [verify_writeFor bound answerLcb_nodup, backend, checks]
+    rfl
+  · rw [writeFor_eq bound]
+    exact field_refused bound answerLcb_nodup (mismatch_image other)
 
 /-- The original image with the inventory of the flipped image's build, which does not list it. -/
 theorem unlisted_refused :

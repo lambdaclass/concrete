@@ -27,12 +27,20 @@ image at `.returnWords`, and `issue` gives no file, whatever the certificate fil
 
 - `otherSource_refused`: the `answer` image for `tests/slice0/zero.con`, which returns 0. The O-IW
   check accepts it (both tables are empty); only the simulation check refuses it;
+- `wrongTable_refused`: the `trap` image for a source with the same first trap and one addition
+  (`sumInput`), on the unchecked route. The replay check, the reach check and the simulation check
+  accept it; only the table check refuses it;
+- `unconfinedImages_refused`, `unfreshImage_refused`: images that the replay check, the table check and
+  the reach check accept for `answer`; only the simulation check refuses them, the first three through
+  its confinement check and the last through its freshness check (`ReturnCheckControls`);
+- `unreturnedImage_refused`: an image whose body never returns to `main`. The replay check accepts it and
+  the reach check refuses it; the table check and the simulation check refuse it too (not stated here);
 - `trapImage_refused`: the `trap` image for `answer`. The table check refuses it, the reach check
   accepts it; the simulation check refuses it too (`ReturnCheckControls.trap_answerBody_refused`);
 - `reentryImage_refused`, `unnamedImage_refused`: images whose replay check accepts the `answer`
   source, so without the O-IW checks they would be accepted. `reentry` is refused by the simulation
   check, and the table check refuses it too (not stated here); `unnamed` has no call site, which the
-  table check and the simulation check both need (ISS-0185).
+  table check and the simulation check both need.
 
 **The binding's replay** (`Certificate.ImageBindingReplays`) fails, under every evidence reader, for
 the `answer` image over `zero`, the `trap` image over `answer`, an image without a stack demand
@@ -64,10 +72,11 @@ open ConcreteChecks.NativeImage.CertificateFileControls (answer_frontend trap_fr
   answer_observation trap_observation answerLcbBinding answerLcb_imageDigest)
 open ConcreteChecks.NativeImage.ReturnCheckControls (answerLcb_provisioned trapLcb_provisioned
   answerRun_input answer_wordsCheck trap_wordsCheck runtimeInput_of_lines answerLcb_table answerLcb_reached
-  answerLcb_returns trap_answerInput_refused reentry reentry_derived reentry_checked
+  answerLcb_returns trapLcb_table trapLcb_reached trapLcb_returns trap_answerInput_refused reentry reentry_derived reentry_checked
   reentry_provisioned reentry_refused)
 open Concrete.NativeImage.ReturnCheck (wordsCheck wordsCheck_of_agree returnCheck simulateCheck
-  tableCheck_of tableCheck_sound simulateCheck_refused simulateCheck_of_none bodyWord reachCheck)
+  tableCheckWith tableCheck_of tableCheck_sound simulateCheck_of simulateCheck_refused simulateCheck_of_none
+  bodyWord reachCheck)
 open Concrete.Backend.Runtime (qbeDiagnostics)
 open ConcreteSpec.StageInterface
 
@@ -437,6 +446,72 @@ theorem trapImage_refused : Refused .checked answerInput trapLcbFile := by
   obtain ⟨c, ran, table, -⟩ := trap_answerInput_refused
   exact refused_of ran (by simp only [wordsCheck, table, Bool.false_and])
 
+/-- `tests/slice0/trap.con` with `return a + b;`, at its path: the same first trap, without the two
+additions after it. -/
+def sumText : String :=
+  "fn main() -> u8 {\n    let a: u8 = 100 + 50;\n    let b: u8 = 106;\n    return a + b;\n}\n"
+
+@[irreducible] def sumInput : Stages.Input :=
+  (Stages.Input.load "tests/slice0/trap.con" sumText.toUTF8).toOption.get (by decide +kernel)
+
+@[irreducible] def sumProgram : ConcreteSpec.Surface0.Program :=
+  (Certificate.frontend sumInput).get (by decide +kernel)
+
+@[irreducible] def sumObservation : ConcreteSpec.Transition.Observation :=
+  (Certificate.sourceObservation sumInput.project sumProgram).get (by decide +kernel)
+
+theorem sum_read : Certificate.frontend sumInput = some sumProgram := by
+  unfold sumProgram; exact (Option.some_get _).symm
+
+theorem sum_observation : sourceObservation sumInput.project sumProgram = some sumObservation := by
+  unfold sumObservation; exact (Option.some_get _).symm
+
+/-- The `trap` certificate's expected observation reads as the `sum` source's: the first trap, at the
+same place. -/
+theorem trap_reads_sum : Reads trapObs.status trapObs.stderr sumObservation := by decide +kernel
+
+/-- **The registered unchecked LCB run of `sumInput`**: its runtime input renders two lines, the first
+and second of the `trap` source's, and its LCB body returns 257, as the `trap` source's does. -/
+theorem sumRun :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked sumInput.stageSource = .ok c ∧
+      (c.output : Interfaces.LCBInput lcbProfile).runtimeInput =
+        (qbeDiagnostics (trapDiagnostics.take 2)).toUTF8 ∧
+      bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 257 :=
+  have evaluated : Driver.KernelEval.carriersTest (Driver.production ⟨.lcb, .aarch64Linux,
+      Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork⟩)
+      .unchecked sumInput.stageSource
+      (fun c => decide ((c.output : Interfaces.LCBInput lcbProfile).sites.toList.mapM
+        (·.diagnosticLine sumInput.stageSource.project) = some (trapDiagnostics.take 2) ∧
+        bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 257)) = true := by
+    unfold sumInput; decide +kernel
+  have ⟨c, ran, test⟩ := Driver.KernelEval.carriers_of_test evaluated
+  have ⟨lines, word⟩ := of_decide_eq_true test
+  ⟨c, ran, runtimeInput_of_lines ran lines, word⟩
+
+/-- **Only the wrong table.** The unchecked-route `sum` build linking the `trap` image is refused at the
+table, whose four lines are not the two the output renders. The replay check, the reach check and
+the simulation check accept it. -/
+theorem wrongTable_refused :
+    replayCheck productionProfile sumInput trapLcbFile = true ∧
+    (∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked sumInput.stageSource = .ok c ∧
+      tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb.length
+        aarch64Linux_trap_lcb.get = false ∧
+      reachCheck aarch64Linux_trap_lcb = true ∧
+      simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body aarch64Linux_trap_lcb = true) ∧
+    Refused .unchecked sumInput trapLcbFile := by
+  obtain ⟨c, ran, input, word⟩ := sumRun
+  have table : tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
+      aarch64Linux_trap_lcb.length aarch64Linux_trap_lcb.get = false :=
+    Bool.eq_false_iff.mpr fun accepted => by
+      have linked := (tableCheck_sound accepted).2 _ input
+      rw [trapLcb_table, Option.some.injEq] at linked
+      exact absurd (congrArg List.length linked) (by decide +kernel)
+  refine ⟨?_, ⟨c, ran, table, trapLcb_reached, simulateCheck_of trapLcb_returns word⟩,
+    refused_of ran (by simp only [wordsCheck, returnCheck, table, Bool.false_and])⟩
+  rw [trapLcbFile_eq, replayCheck_eq (bytesOf_agree _) rfl CheckWitnesses.trapLcb_derived sum_read,
+    claimChecks_eq CheckWitnesses.trapLcb_checked (by decide) sum_observation trapLcb_provisioned]
+  exact decide_eq_true trap_reads_sum
+
 /-! ### Images the replay accepts
 
 The replay check accepts each image below for the `answer` source: the final-image checker accepts
@@ -461,6 +536,54 @@ theorem reentryImage_refused :
   obtain ⟨c, ran⟩ := answerRun
   exact ⟨reentry_replayCheck, refused_of ran (by
     simp only [wordsCheck, simulateCheck_of_none reentry_refused.2.2, Bool.and_false])⟩
+
+/-- What the route says of an image only the returns check refuses: the replay check, the table check
+and the reach check accept it for `answerInput`'s registered checked run, and the producer gives no
+receipt of a build that links it. -/
+def OnlySimulation (bytes : Elf64.LEBytes) : Prop :=
+  replayCheck productionProfile answerInput (bytesOf bytes) = true ∧
+  (∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+    returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput bytes = true ∧
+    simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body bytes = false) ∧
+  Refused .checked answerInput (bytesOf bytes)
+
+theorem onlySimulation_of {bytes : Elf64.LEBytes} {cert : Arm64Check.Certificate}
+    (only : ReturnCheckControls.OnlyReturns bytes cert) (observation : cert.observation = answerObs)
+    (window : cert.window ≤ productionProfile.maxImageStackBytes) : OnlySimulation bytes := by
+  obtain ⟨c, ran, input, -⟩ := answerRun_input
+  have simulated := simulateCheck_of_none (body := (c.output : Interfaces.LCBInput lcbProfile).body) only.refused
+  refine ⟨?_, ⟨c, ran, ?_, simulated⟩, refused_of ran (by simp only [wordsCheck, simulated, Bool.and_false])⟩
+  · rw [replayCheck_eq (bytesOf_agree _) rfl only.derived answer_frontend,
+      claimChecks_eq only.checked window answer_observation only.provisioned, observation]
+    exact decide_eq_true answer_reads
+  · simp only [returnCheck, tableCheck_of only.table rfl input, only.reached, Bool.and_self]
+
+/-- **Only the simulation check, through its confinement check**: at a branch into the body, at a
+store through a register other than the stack pointer and at a `ret` of unknown target. -/
+theorem unconfinedImages_refused :
+    OnlySimulation ReturnCheckControls.reenterable ∧ OnlySimulation ReturnCheckControls.strayStore ∧
+      OnlySimulation ReturnCheckControls.blindRet :=
+  ⟨onlySimulation_of ReturnCheckControls.reenterable_refused rfl (by decide),
+    onlySimulation_of ReturnCheckControls.strayStore_refused rfl (by decide),
+    onlySimulation_of ReturnCheckControls.blindRet_refused rfl (by decide)⟩
+
+/-- **Only the simulation check, through its freshness check.** -/
+theorem unfreshImage_refused : OnlySimulation ReturnCheckControls.dataLoad :=
+  onlySimulation_of ReturnCheckControls.dataLoad_refused rfl (by decide)
+
+/-- **A body that never returns.** The replay check accepts `unreturned` for `answerInput`, and the
+reach check refuses it (`ReturnCheckControls.unreturned_refused`). The table check and the simulation
+check refuse it too (not stated here). -/
+theorem unreturnedImage_refused :
+    replayCheck productionProfile answerInput (bytesOf ReturnCheckControls.unreturned) = true ∧
+      Refused .checked answerInput (bytesOf ReturnCheckControls.unreturned) := by
+  obtain ⟨c, ran⟩ := answerRun
+  refine ⟨?_, refused_of ran (by
+    simp only [wordsCheck, returnCheck, ReturnCheckControls.unreturned_refused, Bool.and_false, Bool.false_and])⟩
+  rw [replayCheck_eq (bytesOf_agree _) rfl ReturnCheckControls.unreturned_derived answer_frontend,
+    claimChecks_eq ReturnCheckControls.unreturned_checked (by decide) answer_observation
+      ReturnCheckControls.unreturned_provisioned]
+  exact decide_eq_true answer_reads
 
 /-- The word `unnamed` replaces: the name offset of the `answer` image's `concrete_body` symbol
 (`.symtab` at `0x380`, 24-byte entries, `concrete_body` entry 21 at `0x578`). -/

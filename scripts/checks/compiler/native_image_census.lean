@@ -235,11 +235,13 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
     "; the claim of lcb.receipt stays conditional on its open premises"
   let returnWords := "lcb.cert; lcb.image-receipt-refused: no image-validated receipt: " ++
     NativeImage.Receipt.Refusal.returnWords.render ++ "; the claim of lcb.receipt stays conditional on its open premises"
-  -- `ConcreteChecks.NativeImage.ImageReceipt.unnamed` and `ReturnCheckControls.reentry`, on the bytes
-  -- this build linked.
+  -- `ConcreteChecks.NativeImage.ImageReceipt.unnamed` and `ReturnCheckControls`' `reentry`,
+  -- `reenterable` and `dataLoad`, on the bytes this build linked.
   let unnamed ← patchWord (image answer) 0x578 0x1fe 0x1ff
   let reentry ← patchWord (← patchWord (← patchWord (image answer) 0x2a4 0xb94003e9 0xb94013e9)
     0x2d8 0xb94003e9 0x528000e0) 0x2dc 0x5280200a 0x17ffffb3
+  let reenterable ← patchWord (image answer) 0x2ec 0xd503201f 0x35fff5e9
+  let dataLoad ← patchWord (← patchWord (image answer) 0x16c 0xb90003e9 0x100844ea) 0x170 0xb94003e9 0x39400149
   cases := cases ++ [
     ("answer.con's records with zero.con's receipt (stale)",
       published answer (replace (recordsOf answer) "lcb.image-receipt" fun _ => stale), differs "lcb.image-receipt"),
@@ -250,7 +252,11 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
     ("zero.con's build linking the answer image", ← relinkedRecords zero (image answer), noCertificate),
     ("answer.con's build linking the trap LCB image", ← relinkedRecords answer (image trap), noCertificate),
     ("answer.con's build linking its image without a concrete_body symbol", ← relinkedRecords answer unnamed, returnWords),
-    ("answer.con's build linking its image with a branch into the body", ← relinkedRecords answer reentry, returnWords)]
+    ("answer.con's build linking its image with a branch into the body", ← relinkedRecords answer reentry, returnWords),
+    ("answer.con's build linking its image with a branch into the body that only the confinement check refuses",
+      ← relinkedRecords answer reenterable, returnWords),
+    ("answer.con's build linking its image with a load only the freshness check refuses",
+      ← relinkedRecords answer dataLoad, returnWords)]
   for (label, verdict, expected) in cases do
     if verdict == expected then IO.println s!"ok   receipt: {label}: {verdict}"
     else

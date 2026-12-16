@@ -56,7 +56,18 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   check sees only the patched load, `mov` and branch into the body. The second return, with 7, of a
   launch whose slot holds 256 or more is the reason for the control, not a theorem here. The table
   check refuses `reentry` too (not stated here), so on the route the control does not isolate the
-  simulation check (ISS-0185).
+  simulation check; the next four do;
+- `reenterable_refused`, `strayStore_refused`, `blindRet_refused`: the `answer` image with one or two
+  words of `main`'s trap block changed, which the reference run does not visit. The final-image checker
+  accepts the `answer` certificate, the table is the `answer` image's and the reach check accepts; the
+  returns run returns 42, and only the confinement check refuses (`onlyUnconfined`), at a branch into
+  the body, a store through a register other than the stack pointer and a `ret` of unknown target;
+- `dataLoad_refused`: the `answer` image whose body loads its word from a writable page through another
+  register. The checker, the table and the reach check accept it, and only the freshness check
+  (`Arm64AnyLaunch.freshOk`) refuses it: without it the returns run returns 42 and the confinement check
+  accepts (`dataLoad_unfresh`);
+- `unreturned_refused`: the reach check refuses the `answer` image whose body leaves for `_start`'s exit
+  instead of returning, which the final-image checker accepts.
 
 The body run (plan step 5, `ReturnCheck.bodyWord`), kernel-evaluated on each registered run's LCB
 body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 257):
@@ -396,31 +407,220 @@ theorem reentry_reached : reachCheck reentry = true := by
   rw [reachCheck_eq reentry_derived reentry_checked reentry_provisioned]
   decide +kernel
 
-/-- **Of the returns check's parts, only the confinement check refuses `reentry`**: its return site
-lies outside its body, and under every arm64 profile the returns run reaches a return from the body
-into the site that returns 42, and the confinement check (`Arm64Confine.confineCheck`) refuses the
-state that return reaches. -/
-theorem reentry_unconfined :
-    (match callSiteWith reentry.length reentry.get with
-      | some (body, ret) =>
-        retOutside body ret && Elf64.arm64Profiles.all fun p =>
-          match Elf64.parseWith p reentry.length (Elf64.readLEFrom reentry.get) with
-          | .ok h =>
-            match returnsIn p h reentry.get reentryCert.window body ret with
-            | some q =>
-              returnWord q == 42 && !Arm64Confine.confineCheck
-                (Arm64AnyLaunch.lazyState p h reentry.get (p.userLimit - reentryCert.window)
-                  p.userLimit).mem (p.userLimit - reentryCert.window) p.userLimit body q
-            | none => false
-          | .error _ => false
-      | none => false) = true := by
-  decide +kernel
+/-- Of the returns check's parts, only the confinement check refuses the bytes at the certificate's
+window: the return site lies outside the body, and under every arm64 profile the returns run reaches
+a return from the body into the site that returns 42, and the confinement check
+(`Arm64Confine.confineCheck`) refuses the state that return reaches. -/
+def onlyUnconfined (bytes : LEBytes) (window : Nat) : Bool :=
+  match callSiteWith bytes.length bytes.get with
+  | some (body, ret) =>
+    retOutside body ret && Elf64.arm64Profiles.all fun p =>
+      match Elf64.parseWith p bytes.length (Elf64.readLEFrom bytes.get) with
+      | .ok h =>
+        match returnsIn p h bytes.get window body ret with
+        | some q =>
+          returnWord q == 42 && !Arm64Confine.confineCheck
+            (Arm64AnyLaunch.lazyState p h bytes.get (p.userLimit - window) p.userLimit).mem
+            (p.userLimit - window) p.userLimit body q
+        | none => false
+      | .error _ => false
+  | none => false
+
+/-- **Of the returns check's parts, only the confinement check refuses `reentry`.** -/
+theorem reentry_unconfined : onlyUnconfined reentry reentryCert.window = true := by decide +kernel
 
 /-- **The returns check refuses `reentry`**; the final-image checker and the reach check accept it. -/
 theorem reentry_refused :
     check reentry reentryCert = true ∧ reachCheck reentry = true ∧ returnsCheck reentry = none := by
   refine ⟨reentry_checked, reentry_reached, ?_⟩
   rw [returnsCheck_eq reentry_derived reentry_checked]
+  decide +kernel
+
+/-- An image only the confinement check refuses has no word from the returns check. -/
+theorem returns_of_unconfined {bytes : LEBytes} {cert : Arm64Check.Certificate}
+    (derived : certificateOf bytes = some cert) (checked : check bytes cert = true)
+    (unconfined : onlyUnconfined bytes cert.window = true) : returnsCheck bytes = none := by
+  rw [returnsCheck_eq derived checked]
+  unfold onlyUnconfined at unconfined
+  split at unconfined
+  · next body ret site =>
+    rw [site]
+    simp only [Bool.and_eq_true, List.all_eq_true] at unconfined
+    have first := unconfined.2 aarch64Linux List.mem_cons_self
+    have none : returnsWordIn bytes cert.window body ret aarch64Linux = none := by
+      unfold returnsWordIn
+      split at first
+      · next h parsed =>
+        rw [parsed]
+        split at first
+        · next q run =>
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at first
+          simp only [run, first.2, Bool.false_eq_true, ↓reduceIte]
+        · cases first
+      · cases first
+    simp only [unconfined.1, ↓reduceIte, Elf64.arm64Profiles, List.map_cons, none]
+  · cases unconfined
+
+/-! ### Refused by one part of the returns check
+
+Each image below changes one or two words of the `answer` LCB image. The first three change only
+`main`'s trap block, which the reference run does not visit: their certificate is the `answer`
+image's, and only the confinement check refuses them, each at another of its refusals. The fourth
+changes the body's store and load: only the freshness check refuses it. -/
+
+/-- What the final-image checker, the table and the reach check say of an image with the certificate
+`cert` and the `answer` image's table, and the returns check's refusal. -/
+structure OnlyReturns (bytes : LEBytes) (cert : Arm64Check.Certificate) : Prop where
+  derived : certificateOf bytes = some cert
+  checked : check bytes cert = true
+  provisioned : LaunchWitness.provisioned aarch64Linux bytes cert referenceLaunch = true
+  reached : reachCheck bytes = true
+  table : linkedTableWith bytes.length bytes.get = some []
+  refused : returnsCheck bytes = none
+
+/-- The words the four images replace: `main`'s trap block from `str w9, [sp, #0x10]` (file offset
+`0x2e4`; nothing reads that slot) to the `nop` after its branch, and the body's first store and load. -/
+theorem isolating_fields :
+    readLEFrom aarch64Linux_answer_lcb.get 0x2e4 4 = 0xb90013e9 ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x2e8 4 = 0x14000001 ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x2ec 4 = 0xd503201f ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x16c 4 = 0xb90003e9 ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x170 4 = 0xb94003e9 := by
+  decide +kernel
+
+/-- The `answer` LCB image with the trap block's `nop` replaced by `cbnz w9, 0x2101a8`
+(`0x35fff5e9`), a branch to the body's `ret`. `w9` is the returned word less 256, so the arm the table
+check runs, for the word 256, does not take it. -/
+def reenterable : LEBytes := ElfControls.patch aarch64Linux_answer_lcb 0x2ec 4 0x35fff5e9
+
+theorem reenterable_unconfined : onlyUnconfined reenterable answerLcbCert.window = true := by decide +kernel
+
+/-- The `answer` LCB image whose trap block skips, for the word 256 (`cbz w9, #8`, `0x34000049`), a
+store through `x9` (`str w9, [x9]`, `0xb9000129`). -/
+def strayStore : LEBytes :=
+  ElfControls.patch (ElfControls.patch aarch64Linux_answer_lcb 0x2e4 4 0x34000049) 0x2e8 4 0xb9000129
+
+theorem strayStore_unconfined : onlyUnconfined strayStore answerLcbCert.window = true := by decide +kernel
+
+/-- The `answer` LCB image whose trap block skips, for the word 256, a `ret x9` (`0xd65f0120`). -/
+def blindRet : LEBytes :=
+  ElfControls.patch (ElfControls.patch aarch64Linux_answer_lcb 0x2e4 4 0x34000049) 0x2e8 4 0xd65f0120
+
+theorem blindRet_unconfined : onlyUnconfined blindRet answerLcbCert.window = true := by decide +kernel
+
+/-- **Refused only by the confinement check, at a branch into the body.** -/
+theorem reenterable_refused : OnlyReturns reenterable answerLcbCert :=
+  have derived : certificateOf reenterable = some answerLcbCert := by decide +kernel
+  have checked : check reenterable answerLcbCert = true := by decide +kernel
+  have provisioned : LaunchWitness.provisioned aarch64Linux reenterable answerLcbCert referenceLaunch = true := by
+    decide +kernel
+  { derived, checked, provisioned
+    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
+    table := by decide +kernel
+    refused := returns_of_unconfined derived checked reenterable_unconfined }
+
+/-- **Refused only by the confinement check, at a store through a register other than the stack
+pointer.** -/
+theorem strayStore_refused : OnlyReturns strayStore answerLcbCert :=
+  have derived : certificateOf strayStore = some answerLcbCert := by decide +kernel
+  have checked : check strayStore answerLcbCert = true := by decide +kernel
+  have provisioned : LaunchWitness.provisioned aarch64Linux strayStore answerLcbCert referenceLaunch = true := by
+    decide +kernel
+  { derived, checked, provisioned
+    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
+    table := by decide +kernel
+    refused := returns_of_unconfined derived checked strayStore_unconfined }
+
+/-- **Refused only by the confinement check, at a `ret` whose target it does not know.** -/
+theorem blindRet_refused : OnlyReturns blindRet answerLcbCert :=
+  have derived : certificateOf blindRet = some answerLcbCert := by decide +kernel
+  have checked : check blindRet answerLcbCert = true := by decide +kernel
+  have provisioned : LaunchWitness.provisioned aarch64Linux blindRet answerLcbCert referenceLaunch = true := by
+    decide +kernel
+  { derived, checked, provisioned
+    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
+    table := by decide +kernel
+    refused := returns_of_unconfined derived checked blindRet_unconfined }
+
+/-- The `answer` LCB image whose body takes its word from a writable page instead of its stack slot:
+`adr x10, 0x220a08` (`0x100844ea`) and `ldrb w9, [x10]` (`0x39400149`) in place of the first store and
+load. File offset `0xa08` holds 42, and the loader maps the whole file page with the data segment. -/
+def dataLoad : LEBytes :=
+  ElfControls.patch (ElfControls.patch aarch64Linux_answer_lcb 0x16c 4 0x100844ea) 0x170 4 0x39400149
+
+/-- The certificate `dataLoad`'s bytes determine: the `answer` image's, with those two rows. -/
+def dataLoadCert : Arm64Check.Certificate :=
+  { answerLcbCert with
+    code := CheckWitnesses.answerLcbCode.map fun r =>
+      if r.1 = 2163052 then (2163052, .adr false (.gpr 10#5) 0x1089c#64)
+      else if r.1 = 2163056 then (2163056, .ldr .W32 .B8 false (.gpr 9#5) (.reg (.gpr 10#5)) 0#64)
+      else r }
+
+/-- Of the returns check's parts, only the freshness check refuses the bytes at the certificate's
+window: the return site lies outside the body, and under every arm64 profile the returns run with the
+launch's step check (`Arm64Launch.stepOk`) in place of `Arm64AnyLaunch.looseOk`, which is that check
+with `freshOk`, reaches a return from the body into the site that returns 42, and the confinement
+check accepts the state that return reaches. -/
+def onlyUnfresh (bytes : LEBytes) (window : Nat) : Bool :=
+  match callSiteWith bytes.length bytes.get with
+  | some (body, ret) =>
+    retOutside body ret && Elf64.arm64Profiles.all fun p =>
+      match Elf64.parseWith p bytes.length (Elf64.readLEFrom bytes.get) with
+      | .ok h =>
+        let start := Arm64AnyLaunch.lazyState p h bytes.get (p.userLimit - window) p.userLimit
+        match Arm64Check.follow p.pageSize
+            (fun _ s =>
+              if Arm64Launch.stepOk (Arm64Launch.imgAt p h) (p.userLimit - window) p.userLimit s then
+                (bodyReturnAt p.pageSize body ret s).map some
+              else some none)
+            Arm64Check.demandFuel start [] p.userLimit 0 with
+        | some (.stopped (some q), _) =>
+          returnWord q == 42 &&
+            Arm64Confine.confineCheck start.mem (p.userLimit - window) p.userLimit body q
+        | _ => false
+      | .error _ => false
+  | none => false
+
+theorem dataLoad_unfresh : onlyUnfresh dataLoad dataLoadCert.window = true := by decide +kernel
+
+/-- **Refused only by the freshness check** (`dataLoad_unfresh`), at a load of a modifiable byte
+through a register other than the stack pointer. -/
+theorem dataLoad_refused : OnlyReturns dataLoad dataLoadCert :=
+  have derived : certificateOf dataLoad = some dataLoadCert := by decide +kernel
+  have checked : check dataLoad dataLoadCert = true := by decide +kernel
+  have provisioned : LaunchWitness.provisioned aarch64Linux dataLoad dataLoadCert referenceLaunch = true := by
+    decide +kernel
+  { derived, checked, provisioned
+    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
+    table := by decide +kernel
+    refused := by rw [returnsCheck_eq derived checked]; decide +kernel }
+
+/-! ### Refused by the reach check -/
+
+/-- The word `unreturned` replaces: the body's `ret`. -/
+theorem unreturned_field : readLEFrom aarch64Linux_answer_lcb.get 0x1a8 4 = 0xd65f03c0 := by decide +kernel
+
+/-- The `answer` LCB image with the body's `ret` (file offset `0x1a8`) replaced by a branch to
+`_start`'s exit (`b 0x210314`, `0x1400005b`): the process exits with the body's word, as the `answer`
+image's does, and the body never returns to `main`. -/
+def unreturned : LEBytes := ElfControls.patch aarch64Linux_answer_lcb 0x1a8 4 0x1400005b
+
+/-- The certificate `unreturned`'s bytes determine: the `answer` image's rows up to the body's end,
+the branch, and `_start`'s exit. -/
+def unreturnedCert : Arm64Check.Certificate :=
+  { answerLcbCert with
+    bound := 27
+    code := CheckWitnesses.answerLcbCode.take 24 ++ (2163112, .b 0x16c#64) :: CheckWitnesses.answerLcbCode.drop 39 }
+
+theorem unreturned_derived : certificateOf unreturned = some unreturnedCert := by decide +kernel
+theorem unreturned_checked : check unreturned unreturnedCert = true := by decide +kernel
+theorem unreturned_provisioned :
+    LaunchWitness.provisioned aarch64Linux unreturned unreturnedCert referenceLaunch = true := by
+  decide +kernel
+
+/-- **The reach check refuses `unreturned`**, which the final-image checker accepts. -/
+theorem unreturned_refused : reachCheck unreturned = false := by
+  rw [reachCheck_eq unreturned_derived unreturned_checked unreturned_provisioned]
   decide +kernel
 
 /-! ## The body run (plan step 5) -/
