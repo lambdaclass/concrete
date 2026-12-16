@@ -9,19 +9,19 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
+abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
 
-private abbrev Slots := List (PlaceId × EarlyTy)
-private abbrev Destinations := List (Sigma (Place EarlyTy))
+abbrev Slots := List (PlaceId × EarlyTy)
+abbrev Destinations := List (Sigma (Place EarlyTy))
 
-private structure CheckedParams (env : CheckEnv slice) (params : List (Sigma (MemoryPlace EarlyTy)))
+structure CheckedParams (env : CheckEnv slice) (params : List (Sigma (MemoryPlace EarlyTy)))
     (args : List (TypedRead slice)) where
   after : CheckEnv slice
   dests : Destinations
   values : List (TypedRead slice)
   renamed : ParamsRename env.rho params args after.rho dests values
 
-private def checkParams (site : Occurrence) (env : CheckEnv slice) :
+def checkParams (site : Occurrence) (env : CheckEnv slice) :
     (params : List (Sigma (MemoryPlace EarlyTy))) → (args : List (TypedRead slice)) →
     CheckM (CheckedParams env params args)
   | [], [] => pure ⟨env, [], [], .nil⟩
@@ -51,7 +51,7 @@ private def checkParams (site : Occurrence) (env : CheckEnv slice) :
         exact .materialized tail.renamed⟩
   | _, _ => reject ⟨``ParamsRename, 1, by decide⟩ site
 
-private def checkTransfer (site : Occurrence) (edgeSite : CFGSite) (dests : Destinations)
+def checkTransfer (site : Occurrence) (edgeSite : CFGSite) (dests : Destinations)
     (values : List (TypedRead slice)) (body : Body slice) :
     CheckM (PLift (body = transferOps edgeSite dests values)) := do
   tick site
@@ -64,7 +64,7 @@ private def checkTransfer (site : Occurrence) (edgeSite : CFGSite) (dests : Dest
     return ⟨by rw [hb, location.down, ← reads.down, ← places.down, hd]; rfl⟩
   | _, _ => reject ⟨``transferOps, 1, by decide⟩ site
 
-private def checkSlots (site : Occurrence) (env : CheckEnv slice) :
+def checkSlots (site : Occurrence) (env : CheckEnv slice) :
     (slots : Slots) → (args : List (TypedRead slice)) → CheckM (PLift (SlotsRead env.rho slots args))
   | [], [] => pure ⟨.nil⟩
   | (root, ty) :: slots, arg :: args => do
@@ -96,7 +96,7 @@ private def captureSlots (site : Occurrence) (env : CheckEnv slice) (roots : Lis
       have eq : (root, value.1) = slot := by simpa [binding] using found
       exact eq ▸ inRoots⟩
 
-private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitness slice)
+structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitness slice)
     (source : BlockId) (edge : CFGEdge (TypedRead slice)) (slots : Slots) (env : CheckEnv slice) where
   block : EarlySSABlock slice
   found : graph.blocks.find? (·.id == edge.target) = some block
@@ -105,7 +105,7 @@ private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitn
   supplied : SlotsRead env.rho slots edge.arguments
   entry : witness.toRenamingWitness.entryRho source = envFromSlots slots block.params
 
-private def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
+def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
     (blocks : BlockIndex graph.blocks) (witness : CheckWitness slice)
     (witnessIndex : KeyIndex witness.entries) (source : BlockId) (edge : CFGEdge (TypedRead slice))
     (slots : Slots) (env : CheckEnv slice) : CheckM (CheckedHead graph witness source edge slots env) := do
@@ -188,14 +188,14 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence)
         simp only [headSlots.property, live.property, incomingSlots, targetId]⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1, by decide⟩ site
 
-private def checkTermFresh (site : Occurrence) (env : CheckEnv slice) :
+def checkTermFresh (site : Occurrence) (env : CheckEnv slice) :
     (suffix : Body slice) → CheckM (PLift (Env.AvoidsDefs env.rho suffix))
   | [] => pure ⟨by intro _ _ _ _ _ impossible; cases impossible⟩
   | op :: rest => do
     let checked ← checkFresh site env [] (op :: rest)
     return ⟨checked.property.2⟩
 
-private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence)
+def checkEnding (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : CheckWitness slice) (env : CheckEnv slice)
     {sourceGraph : EarlyMemGraph slice} (sourceAt : memory.graphAt site.fn = some sourceGraph)

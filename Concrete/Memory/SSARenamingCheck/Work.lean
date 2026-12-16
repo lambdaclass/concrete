@@ -431,7 +431,7 @@ def meteredErase {κ : Type} [DecidableEq κ] [EqualityWork κ] (site : Occurren
     | .isTrue h => return ⟨tail.val, by simp [AList.erase, h, tail.property]⟩
     | .isFalse h => return ⟨(candidate, value) :: tail.val, by simp [AList.erase, h, tail.property]⟩
 
-private def findArrayFrom (site : Occurrence) (accepts : α → Bool)
+def findArrayFrom (site : Occurrence) (accepts : α → Bool)
     (test : (a : α) → CheckM { ok // ok = accepts a }) (rows : Array α) (index : Nat) :
     CheckM { result : Option α // result = (rows.toList.drop index).find? accepts } := do
   if h : index < rows.size then
@@ -539,6 +539,49 @@ def requireListEqual (rule : CheckRule) (site : Occurrence)
     CheckM (PLift (left = right)) :=
   ⟨listEqualLoop rule site compare left right id,
     listEqualLoop_metered rule site compare left right id⟩
+
+private theorem listEqualLoop_same (rule : CheckRule) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) {left right left' right' : List α} :
+    ∀ (as bs : List α) (same : as = bs → left = right) (same' : as = bs → left' = right')
+      (imp : left' = right' → left = right) (budget : Nat),
+      listEqualLoop rule site compare as bs same budget =
+        (listEqualLoop rule site compare as bs same' budget).map fun out => (⟨imp out.1.down⟩, out.2)
+  | [], [], _, _, _, _ => by simp [listEqualLoop, Except.map]
+  | [], _ :: _, _, _, _, _ | _ :: _, [], _, _, _, _ => by simp [listEqualLoop, Except.map]
+  | a :: as, b :: bs, same, same', imp, budget => by
+    rw [listEqualLoop, listEqualLoop]
+    cases (tick site).step budget with
+    | error => rfl
+    | ok ticked =>
+      dsimp only
+      cases (compare a b).step ticked.2 with
+      | error => rfl
+      | ok head => exact listEqualLoop_same rule site compare as bs _ _ imp _
+
+/-- `requireListEqual` as the structural recursion it runs. -/
+theorem requireListEqual_cons (rule : CheckRule) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) (a b : α) (as bs : List α) :
+    requireListEqual rule site compare (a :: as) (b :: bs) = (do
+      tick site
+      let head ← compare a b
+      let tail ← requireListEqual rule site compare as bs
+      return ⟨by rw [head.down, tail.down]⟩) := by
+  refine CheckM.ext fun budget => ?_
+  change listEqualLoop rule site compare (a :: as) (b :: bs) id budget = _
+  rw [listEqualLoop]
+  simp only [CheckM.run_bind]
+  simp only [CheckM.run]
+  cases (tick site).step budget with
+  | error => rfl
+  | ok ticked =>
+    dsimp only
+    cases (compare a b).step ticked.2 with
+    | error => rfl
+    | ok head =>
+      dsimp only
+      rw [listEqualLoop_same rule site compare as bs _ id (fun tail => by rw [head.1.down, tail])]
+      simp only [requireListEqual]
+      cases listEqualLoop rule site compare as bs id head.2 <;> rfl
 
 /-- Check the two columns of a transfer one element at a time. -/
 def requireColumnsEqual {α : Type} [DecidableEq α] [EqualityWork α] (elementRule lengthRule : CheckRule) (site : Occurrence) :
@@ -671,7 +714,7 @@ def argsRows {Ty : Type} {F : Ty → Type} :
   | _, .nil => []
   | _, .cons head tail => ⟨_, head⟩ :: argsRows tail
 
-private def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
+def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
     (eligible : B → Bool) (compare : (row : B) → M { result : Bool // result = eligible row }) :
     (rows : List B) → M (Option { hit : B × List B //
       eligible hit.1 = true ∧ rows.Perm (hit.1 :: hit.2) })
@@ -685,7 +728,7 @@ private def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
       return tail.map fun ⟨(chosen, remaining), valid, perm⟩ =>
         ⟨(chosen, row :: remaining), valid, (perm.cons row).trans (.swap _ _ _)⟩
 
-private abbrev Matching {A B : Type} (eligible : A → B → Bool)
+abbrev Matching {A B : Type} (eligible : A → B → Bool)
     (sources : List A) (targets : List B) :=
   { pairs : List (A × B) // pairs.map Prod.fst = sources ∧
     targets.Perm (pairs.map Prod.snd) ∧ ∀ pair ∈ pairs, eligible pair.1 pair.2 = true }
@@ -855,7 +898,7 @@ def requireAbsent [DecidableEq α] [EqualityWork α] (rule : CheckRule) (site : 
   return ⟨fun member => Bool.noConfusion (absent.down.symm.trans
     (present.property.trans (List.contains_iff_mem.mpr member)))⟩
 
-private def meteredDedupLoop [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α] (site : Occurrence) :
+def meteredDedupLoop [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α] (site : Occurrence) :
     (rows seen : List α) → CheckM { result : List α //
       result = List.eraseDupsBy.loop (· == ·) rows seen }
   | [], seen => do
@@ -1231,5 +1274,11 @@ theorem spends_meteredFoldl (site : Occurrence) (f : β → α → β)
     exact spends_bind (spends_tick site) (spends_bind (each a List.mem_cons_self init)
       (spends_bind (ih _ fun b member => each b (List.mem_cons_of_mem _ member)) (spends_pure_eq site _ _) rfl)
       rfl) (by simp only [List.map_cons, List.sum_cons]; omega)
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.findArrayFrom.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredContains.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckRule.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredBEq.congr_simp
 
 end Concrete.Memory.SSARenamingCheck
