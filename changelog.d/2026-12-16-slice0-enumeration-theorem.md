@@ -7,7 +7,11 @@ grammar with at most `N` tokens whose names and literals are the representatives
 they hold token sequences outside the grammar, and no theorem describes them.
 
 `Exhaustive.Grammar.enumeration_correct` (`ConcreteChecks/Exhaustive/GrammarText.lean`) holds for
-every bound and every alphabet of identifiers and literals within the scanner's digit limit:
+every bound and every alphabet that meets two conditions: no entry name, local name or literal is
+repeated (`Alphabet.Distinct`); and it is readable (`Alphabet.Readable`): every name is an identifier,
+no reserved word and no longer than the scanner's digit limit, and no literal's spelling, suffix
+included, is longer than that limit. `slice0Alphabet` meets both (`slice0Alphabet_distinct`,
+`slice0Alphabet_readable`). Then the enumeration is:
 
 * sound: the registered lexer and slice-0 parser accept every enumerated text, within the bound, and
   the tree they return reads as the enumerated program;
@@ -16,7 +20,11 @@ every bound and every alphabet of identifiers and literals within the scanner's 
   literals are in the alphabet;
 * no program and no text occurs twice.
 
-`text_injective` and `text_parses` state that the canonical printing is injective and parses back to
+`grammar_cases` and `grammar_cases_correct` state that the case array the harness runs
+(`Space.cases`) is that list over `slice0Alphabet`, once on each route. A `#guard` beside `Space.cases`
+checks its size at 14 tokens, 724.
+
+Over a readable alphabet, `text_injective` and `text_parses` state that the canonical printing is injective and parses back to
 the same program. The theorem is about which texts are enumerated; the comparison of the built
 programs with the specification stays a test.
 
@@ -37,7 +45,9 @@ finding F2 is pending.
 | 20 | 1,200,944 | 2,401,888 | 17,373 |
 
 The numbers come from `count` (the specification's predictions); an empty cell was not computed. The
-bound of the full run is the owner's to fix.
+bound of the full run is the largest whose full run fits in one night
+([owner, 2026-12-16](../docs/decisions.md#decided-2026-12-16-exhaustive-bound)); it is fixed by a
+measured run, which has not been made.
 
 Estimated time of a full run, from costs measured on a shared 30-core x86_64 Linux machine with 6
 builds at once (0.05 s for a refusal, 10.8 s for a checked build and 4.5 s for an unchecked one,
@@ -52,7 +62,8 @@ aarch64 column multiplies by 1.96, the ratio of the bound-4 runs of the workflow
 | 19 | 3.2 h | 6.3 h |
 | 20 | 5.1 h | 10.0 h |
 
-In a night of 8 hours the largest bound that fits on both runners is 19. At 21 tokens (5,735,378
+In a night of 8 hours (an assumption; the owner has not said how long a night is) the largest bound
+estimated to fit on both runners is 19. At 21 tokens (5,735,378
 programs) the refusals alone take more than 13 hours on x86-64.
 
 ### The exhaustive harness builds accepted programs again
@@ -61,5 +72,5 @@ Since `concrete build` writes receipts (#357), it reads the `.olean` library of 
 executable belongs to. The harness runs a private copy of the executable, which had no library
 beside it, so every accepted program on the checked route ended in `TOOL-FAILURE` and was reported as
 a mismatch; the harness's own `selftest` failed three checks at `ee25a67e`. The stage now links the
-workspace's library beside the copy (`linkLibrary`). Structural cause: no check of a pull request runs
-this harness (ISS-0192). At `--tokens 14` all 724 cases pass on x86_64 Linux.
+workspace's library beside the copy (`linkLibrary`). Structural cause: no check of a pull request ran
+this harness (ISS-0192); one does now. At `--tokens 14` all 724 cases pass on x86_64 Linux.

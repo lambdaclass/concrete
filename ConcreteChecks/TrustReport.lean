@@ -387,7 +387,8 @@ def tests : List Test := [
     fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at `b25c56ad3` " ++
     "and not re-measured since (round 9 changed how a theorem-build kill is attributed, so they are not current " ++
     "verdicts): 21 stopped by the theorem build; 1 survivor, V6 (the LLVM trap word saturates at slot 1: a " ++
-    "miscompile every check passes); 6 not stopped with no witness change; the rest stopped by the seal, " ++
+    "miscompile every check of the catalogue passes; the R-0756 enumeration catches it at 17 tokens or more, " ++
+    "a test and not a proof); 6 not stopped with no witness change; the rest stopped by the seal, " ++
     "fixtures or rows",
     .onDemand "scripts/checks/compiler/wrong_compiler.lean",
     [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants"⟩,

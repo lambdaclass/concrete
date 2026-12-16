@@ -14,8 +14,9 @@
 # Spaces. `tokens`: the programs of the slice-0 grammar with at most `bound` tokens over a fixed set of
 # names and literals (`Grammar.enumeration_correct` states which). `atoms`: four hand-chosen families.
 # The nightly run is `tokens` at 19, one run for each architecture. 19 is the largest bound whose
-# estimated run fits 8 hours on both runners (changelog.d/2026-12-16-slice0-enumeration-theorem.md);
-# the owner fixes the bound once a full run has been measured.
+# estimated run fits 8 hours on both runners (changelog.d/2026-12-16-slice0-enumeration-theorem.md).
+# The owner's rule is the largest size whose full run fits in one night
+# (docs/decisions.md#decided-2026-12-16-exhaustive-bound); 19 stays an estimate until a full run is measured.
 #
 # Planted bugs. On x86-64 the `planted` job checks that a bug planted in each backend and one in the
 # specification's evaluator are each caught by a named program of the enumeration.
@@ -207,5 +208,5 @@ jobs:
       - name: Build the compiler and the harness
         run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
 
-      - name: Each planted bug is caught by its named program, and by the planted part alone
+      - name: Each planted bug is caught by its named program, with exactly the stated wrong result
         run: nix develop --command lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration

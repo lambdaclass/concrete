@@ -101,8 +101,9 @@ The rules are checked by controls when this file elaborates (`Controls`).
 instead of the catalogue: a miscompilation in each backend, taken from the catalogue, and a bug in
 the specification's evaluator. For each, it runs one named program of the enumeration through the
 exhaustive harness's own `run` subcommand, before and after the patch, in a scratch worktree. The bug
-is caught when the case passes before, is a `MISMATCH` after, and differs only in the part the bug is
-planted in (`Plant.verdict`). It checks that the comparison sees these three bugs, and nothing about
+is caught only when the harness exits 0 with the stated passing line before and exits 1 with the
+stated `MISMATCH` line after, which differs from it in exactly the wrong result the plant names
+(`Plant.verdict`); a missing image, or any other change, is not a catch. It checks that the comparison sees these three bugs, and nothing about
 other bugs.
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
@@ -1935,7 +1936,7 @@ enumerated program with the specification's answer. Each plant is one bug and on
 enumeration that shows it, run by the harness's `run` subcommand on the shard that holds that case
 alone. -/
 
-/-- Where a bug is planted, so what of the case's log line it may change. -/
+/-- Where a bug is planted: the one part of the case's log line that it changes. -/
 inductive PlantSide where
   /-- The observation of the LLVM image, and nothing else. -/
   | llvm
@@ -1948,7 +1949,7 @@ inductive PlantSide where
 /-- A planted bug and the program of the enumeration that shows it: case `case` of the `cases` cases
 of the space `--tokens tokens`, on `route`, whose text is `program`. The text is compared with the
 text the harness ran (`Plant.verdict`), so a renumbered enumeration fails here instead of running
-another program. -/
+another program. An image's observation is written as `CaseLine` holds it. -/
 structure Plant where
   mutant : Mutant
   side : PlantSide
@@ -1957,6 +1958,12 @@ structure Plant where
   case : Nat
   route : String
   program : String
+  /-- The specification's answer without the bug. -/
+  answer : String
+  /-- What both images do without the bug. -/
+  image : String
+  /-- What the planted part reads with the bug: the image's observation, or the answer. -/
+  wrong : String
 
 /-- The evaluator's addition traps on `127 + 1`, as if the sum crossed a signed bound. The second patch
 keeps the proof of `add_ok` (a successful addition is the sum), which stays true, so the evaluator's
@@ -1977,59 +1984,97 @@ def evaluatorBug : Mutant :=
 def catalogued (id : String) : Mutant :=
   (mutants.find? (·.id == id)).getD { id, stage := "", intent := "", patches := [], expected := "" }
 
-/-- One bug in each backend and one in the specification's evaluator. V6 is the catalogue's survivor:
+/-- The SHA-256 of no bytes: the digest of an output an image did not write. -/
+def noOutput : String := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+/-- The specification's answer for an overflow trap at `site`, whose `+` is at `column` of line 2. -/
+def overflowAt (column site : Nat) : String :=
+  s!"trap 134 {s!"concrete: trap: overflow at main.con:2:{column} (site {site})\n".quote}"
+
+/-- One bug in each backend and one in the specification's evaluator. With V6 the LLVM image prints the
+trap line of site 1 (`…:2:18 (site 1)`) instead of site 2's (`…:2:22 (site 2)`); with N7 the LCB image
+prints `concrete: runtime: invalid result word` and aborts instead of exiting 255; with the evaluator's
+bug the specification answers an overflow instead of exit 128. This runner has no SHA-256, so those
+three stderr lines are given by their digests (of the line with its newline). V6 is the catalogue's survivor:
 no theorem, fixture or registered row stops it. Its shortest witness traps at slot 2, so it has three
 additions. -/
 def plants : List Plant := [
   { mutant := catalogued "V6-llvm-trap-word-saturates", side := .llvm
     tokens := 17, cases := 60556, case := 37700, route := "unchecked"
-    program := "fn main ( ) -> u8 {\n    return 0 + 0 + 1 + 255 ;\n}\n" },
+    program := "fn main ( ) -> u8 {\n    return 0 + 0 + 1 + 255 ;\n}\n"
+    answer := overflowAt 22 2
+    image := s!"exited:134:{noOutput}:27a1c7e82cc792d8a64817bed159c2fb6c070f070846eac54bb10c185e72dfce"
+    wrong := s!"exited:134:{noOutput}:dc040a3a9d40c48b28b4f6c72f74a47343f600c2e1b2262589d588c9bf64d8de" },
   { mutant := catalogued "N7-runtime-exit-threshold-255", side := .lcb
     tokens := 14, cases := 724, case := 6, route := "checked"
-    program := "fn main ( ) -> u8 {\n    return 255 ;\n}\n" },
+    program := "fn main ( ) -> u8 {\n    return 255 ;\n}\n"
+    answer := "exit 255"
+    image := s!"exited:255:{noOutput}:{noOutput}"
+    wrong := s!"signaled:6:{noOutput}:44e474d280b8cb4bc0795e2cd1a0143cd6b7ee4a2b5401af17bdb391da7c5cbe" },
   { mutant := evaluatorBug, side := .specification
     tokens := 14, cases := 724, case := 48, route := "checked"
-    program := "fn main ( ) -> u8 {\n    return 127 + 1 ;\n}\n" }]
+    program := "fn main ( ) -> u8 {\n    return 127 + 1 ;\n}\n"
+    answer := "exit 128"
+    image := s!"exited:128:{noOutput}:{noOutput}"
+    wrong := overflowAt 16 0 }]
 
-/-- The one case line of a shard log. -/
+/-- One run of the harness on a shard of one case: its exit status and the case line of its log. -/
 structure CaseLine where
+  exit : Nat
   verdict : String
   /-- The specification's answer. -/
   answer : String
-  /-- The observations of the two images (`-` when the case ran none). -/
+  /-- The build's observation. -/
+  build : String
+  /-- The two images' observations, `CLASS:VALUE:STDOUT:STDERR` (the harness's `RunTrace` without its
+  raw wait status, which says besides only whether a signal dumped core, the host's choice); `-` when
+  the case ran none. -/
   llvm : String
   lcb : String
   /-- The program, as the harness quotes it; a `pass` line has none. -/
   program : Option String
-  deriving BEq
+  deriving BEq, Repr
 
-/-- Read the log of a shard that holds the case of `p` alone. -/
-def Plant.read (p : Plant) (log : String) : Except String CaseLine := do
+/-- Read the log of a shard that holds the case of `p` alone, from a run that exited `exit`. -/
+def Plant.read (p : Plant) (exit : Nat) (log : String) : Except String CaseLine := do
   let [line] := (lines log).filter fun l => !l.isEmpty && !l.startsWith "#"
     | throw "the shard's log does not hold exactly one case line"
   let id :: _ :: route :: verdict :: _ :: answer :: trace :: rest := line.splitOn "\t"
     | throw s!"malformed case line {clip 200 line}"
   unless id == toString p.case && route == p.route do
     throw s!"the line is of case {id} on the {route} route, not {p.case} on the {p.route} route"
+  let parts := trace.splitOn " "
   let image (backend : String) : String :=
-    (((trace.splitOn " ").find? (·.startsWith s!"{backend}=")).getD "-")
-  return { verdict, answer, llvm := image "llvm", lcb := image "lcb", program := rest[1]? }
+    match (parts.filter (·.startsWith s!"{backend}=")).map fun t => (t.drop (backend.length + 1)).toString.splitOn ":" with
+    | [[cls, value, _, out, err]] => s!"{cls}:{value}:{out}:{err}"
+    | _ => "-"
+  let build := parts.filter fun t => !(t.startsWith "llvm=" || t.startsWith "lcb=")
+  return { exit, verdict, answer, build := " ".intercalate build, llvm := image "llvm", lcb := image "lcb", program := rest[1]? }
 
-/-- The verdict of a plant, from its case's line before and after the patch: `CAUGHT` only when the
-unpatched case passes and the patched one is a mismatch, on the named program, that differs from it in
-exactly the part the bug is planted in. A case that did not finish says nothing (`INCOMPLETE`). -/
+/-- The run of the plant's case without the bug, whose build is observed as `build`. -/
+def Plant.passing (p : Plant) (build : String) : CaseLine :=
+  { exit := 0, verdict := "pass", answer := p.answer, build, llvm := p.image, lcb := p.image, program := none }
+
+/-- The run of the plant's case with the bug: `passing` with the planted part wrong as the plant states,
+so a mismatch of the named program. -/
+def Plant.failing (p : Plant) (build : String) : CaseLine :=
+  let l := { p.passing build with exit := 1, verdict := "MISMATCH", program := some p.program.quote }
+  match p.side with
+  | .llvm => { l with llvm := p.wrong }
+  | .lcb => { l with lcb := p.wrong }
+  | .specification => { l with answer := p.wrong }
+
+/-- The verdict of a plant, from the harness's runs of its case before and after the patch: `CAUGHT` only
+when they are exactly the stated passing run and, with the same observation of the build, the stated
+failing one. A case that did not finish says nothing (`INCOMPLETE`). -/
 def Plant.verdict (p : Plant) (before after : CaseLine) : String :=
   let unfinished (l : CaseLine) : Bool := l.verdict == "TIMEOUT" || l.verdict == "INFRA"
-  let changed := (if before.llvm != after.llvm then [PlantSide.llvm] else []) ++
-    (if before.lcb != after.lcb then [PlantSide.lcb] else []) ++
-    (if before.answer != after.answer then [PlantSide.specification] else [])
   if unfinished before || unfinished after then
     s!"INCOMPLETE: the case is {before.verdict} before the patch and {after.verdict} after it"
-  else if before.verdict != "pass" then s!"NOT CAUGHT: the case is {before.verdict} before the patch"
-  else if after.verdict != "MISMATCH" then s!"NOT CAUGHT: the case is {after.verdict} after the patch"
-  else if after.program != some p.program.quote then
-    s!"NOT CAUGHT: the case is another program, {after.program.getD "-"}"
-  else if changed != [p.side] then "NOT CAUGHT: the mismatch is not in the planted part alone"
+  else if before != p.passing before.build then
+    s!"NOT CAUGHT: the run before the patch is not the stated pass: {repr before}"
+  else if after != p.failing before.build then
+    s!"NOT CAUGHT: the run after the patch is not the stated mismatch: {repr after}"
   else "CAUGHT"
 
 /-- Build what the harness runs: the harness, and for a compiler bug both builders; a bug in the
@@ -2055,10 +2100,13 @@ def runPlant (x : Exec) (base slot out : FilePath) (p : Plant) : IO String := do
       (s!"lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run --tokens {p.tokens} " ++
         s!"--shard {p.case}/{p.cases} --jobs 1 --log \"$WC_LOG\"") #[("WC_LOG", some log.toString)]
     IO.FS.writeFile (dir / s!"{phase}-run.log") ran.out
-    if let some why := class_.unfinished then return .error s!"the case {phase} the patch: {why}"
+    let exit ← match class_ with
+      | .ok => pure 0
+      | .answer n => pure n
+      | c => return .error s!"the case {phase} the patch: {c.unfinished.getD "no status"}"
     let file := log / s!"shard-{p.case}-of-{p.cases}.tsv"
     unless ← file.pathExists do return .error s!"the case {phase} the patch: no shard log"
-    return p.read (← IO.FS.readFile file)
+    return p.read exit (← IO.FS.readFile file)
   let (_, reset) ← resetSlot x base slot
   if let some why := reset.unfinished then return s!"INCOMPLETE: the reset of the worktree: {why}"
   let builders := { p with side := .llvm }.build
@@ -2259,6 +2307,9 @@ structure Script where
   witnessAnswer : Option String := some "exit 0\n"
   emitterRun : Run := ⟨.exited 0, ""⟩
   emitterAnswers : Bool := true
+  /-- The exhaustive harness's first run and its later ones: exit status, log file name and log. -/
+  caseBefore : UInt32 × String × String := (0, "", "")
+  caseAfter : UInt32 × String × String := (0, "", "")
 
 /-- A Lean error at a source position (`lakeClass` reads it as the sources' own failure). -/
 def sourceError : Run := ⟨.exited 1, "error: Concrete/Probe.lean:1:1: unknown identifier 'probe'\nerror: build failed"⟩
@@ -2335,14 +2386,12 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     answer script.witnessAnswer
     pure ⟨.exited 0, ""⟩
   | "runner:enumeration-case" =>
-    -- The first case of a plant passes; the next differs in the LLVM image alone.
     let some log := envOf env "WC_LOG" | throw (IO.userError "fake: no log directory")
     let first := ((← calls.get).filter (· == site)).length == 1
-    let line (verdict llvm rest : String) := s!"# header\n0\tE\tchecked\t{verdict}\tkey\texit 0\tbuild=b lcb=0 llvm={llvm}{rest}\n"
+    let (exit, name, text) := if first then script.caseBefore else script.caseAfter
     IO.FS.createDirAll log
-    IO.FS.writeFile ((log : FilePath) / "shard-0-of-1.tsv")
-      (if first then line "pass" "0" "" else line "MISMATCH" "1" s!"\tdetail\t{"p".quote}")
-    pure ⟨.exited (if first then 0 else 1), ""⟩
+    IO.FS.writeFile ((log : FilePath) / name) text
+    pure ⟨.exited exit, ""⟩
   | "runner:ranges" =>
     -- Lean's ranges of each file named after the helper: a command per non-empty line, and a
     -- theorem declaration over each line `theorem NAME …`.
@@ -2407,44 +2456,78 @@ def faultControls : IO Unit := do
 
 #eval faultControls
 
-/-- The plant of the enumeration's controls: the fake's case, with no patch. -/
-def probePlant : Plant :=
-  { mutant := { pristine with id := "probe-plant" }, side := .llvm, tokens := 0, cases := 1, case := 0,
-    route := "checked", program := "p" }
+/-- The log the harness writes for the run `l` of the plant `p`'s case, with the exit status and the file
+name: each image's trace with a raw wait status, which `Plant.read` drops, and the detail (here `-`)
+and the program on a line that does not pass. -/
+def caseRun (p : Plant) (l : CaseLine) : UInt32 × String × String :=
+  let image (backend trace : String) : String := match trace.splitOn ":" with
+    | [cls, value, out, err] => s!" {backend}={cls}:{value}:7:{out}:{err}"
+    | _ => ""
+  (l.exit.toUInt32, s!"shard-{p.case}-of-{p.cases}.tsv",
+    s!"# header\n{p.case}\tE\t{p.route}\t{l.verdict}\tkey\t{l.answer}\t{l.build}{image "lcb" l.lcb}{image "llvm" l.llvm}" ++
+      (match l.program with | some q => s!"\t-\t{q}\n" | none => "\n"))
 
-/-- `runPlant` through the fake processes: caught without a fault, and `INCOMPLETE` with a failure
-injected at each of its sites. Then `Plant.verdict` and `Plant.read` on a caught plant's lines with one
-thing changed each. -/
+/-- The verdict of `runPlant` on the plant `p`, without its patches, when the harness's two runs are
+`before` and `after` and `fault` is injected. -/
+def plantRun (p : Plant) (before after : CaseLine) (fault : Option (String × FaultKind) := none) : IO String := do
+  let dir ← IO.FS.createTempDir
+  try
+    IO.FS.createDirAll (dir / "slot")
+    let script : Script := { caseBefore := caseRun p before, caseAfter := caseRun p after }
+    let x : Exec := { run := fake script (← IO.mkRef []), fault, lakeFault := (lakeFaultMark ++ ·) }
+    runPlant x dir (dir / "slot") (dir / "out") { p with mutant := { p.mutant with patches := [] } }
+  finally IO.FS.removeDirAll dir
+
+/-- Every plant of `plants` through the fake processes: caught on its stated runs; `INCOMPLETE` with a
+failure injected at each of its sites, or with a case that did not finish; and not caught when one thing
+else changed, above all when the planted image is missing. -/
 def plantControls : IO Unit := do
-  let run (fault : Option (String × FaultKind)) : IO String := do
-    let dir ← IO.FS.createTempDir
-    try
-      IO.FS.createDirAll (dir / "slot")
-      let x : Exec := { run := fake {} (← IO.mkRef []), fault, lakeFault := (lakeFaultMark ++ ·) }
-      runPlant x dir (dir / "slot") (dir / "out") probePlant
-    finally IO.FS.removeDirAll dir
-  let baseline ← run none
-  unless baseline == "CAUGHT" do throw (IO.userError s!"plant control: the baseline is `{baseline}`")
-  for t in toolSites.filter fun t => t.site == "runner:reset" || t.site.startsWith "runner:enumeration" do
-    let v ← run (some (t.site, t.fault))
-    unless v.startsWith "INCOMPLETE: " do throw (IO.userError s!"plant control {t.site}: an injected failure gives `{v}`")
+  let build := "build=exited:0:0:b:b err= out"
+  for p in plants do
+    let (pass, fail) := (p.passing build, p.failing build)
+    let expect (label wanted : String) (before after : CaseLine) (fault : Option (String × FaultKind) := none) : IO Unit := do
+      let v ← plantRun p before after fault
+      unless v.startsWith wanted do throw (IO.userError s!"plant control {p.mutant.id}, {label}: `{v}`, not {wanted}")
+    expect "the stated runs" "CAUGHT" pass fail
+    for t in toolSites.filter fun t => t.site == "runner:reset" || t.site.startsWith "runner:enumeration" do
+      expect s!"a failure at {t.site}" "INCOMPLETE: " pass fail (some (t.site, t.fault))
+    expect "the harness exits 3" "INCOMPLETE: " pass { fail with exit := 3 }
+    expect "a timeout" "INCOMPLETE: " pass { fail with verdict := "TIMEOUT" }
+    expect "an INFRA line" "INCOMPLETE: " { pass with exit := 1, verdict := "INFRA" } fail
+    -- The planted part changed to something other than the stated wrong result.
+    let planted (value : String) : CaseLine := match p.side with
+      | .llvm => { fail with llvm := value }
+      | .lcb => { fail with lcb := value }
+      | .specification => { fail with answer := value }
+    let others := if p.side == .specification then ["exit 127", "exit 134", overflowAt 16 1, overflowAt 12 0]
+      else [s!"missing:-:{noOutput}:{noOutput}", "-", s!"timeout:-:{noOutput}:{noOutput}", s!"exited:1:{noOutput}:{noOutput}",
+        s!"signaled:11:{noOutput}:{noOutput}", p.wrong.replace noOutput "0", p.wrong ++ "0"]
+    for value in others do expect s!"the planted part is {value}" "NOT CAUGHT" pass (planted value)
+    let missing := s!"missing:-:{noOutput}:{noOutput}"
+    for (label, before, after) in [
+        ("nothing changed", pass, pass),
+        ("a failure before the patch", fail, fail),
+        ("another answer before the patch", { pass with answer := "exit 1" }, fail),
+        ("another image before the patch", { pass with lcb := missing }, fail),
+        ("exit 1 on the passing line", { pass with exit := 1 }, fail),
+        ("exit 0 on the mismatch", pass, { fail with exit := 0 }),
+        ("the verdict `pass` after the patch", pass, { fail with verdict := "pass" }),
+        ("the verdict `GAP` after the patch", pass, { fail with verdict := "GAP" }),
+        ("another program", pass, { fail with program := some "q".quote }),
+        ("another build observation", pass, { fail with build := build ++ "x" }),
+        ("both images missing", pass, { fail with llvm := missing, lcb := missing })] do
+      expect label "NOT CAUGHT" before after
+    -- A second part changed beside the planted one.
+    if p.side != .llvm then expect "the LLVM image changed too" "NOT CAUGHT" pass { fail with llvm := missing }
+    if p.side != .lcb then expect "the LCB image changed too" "NOT CAUGHT" pass { fail with lcb := missing }
+    if p.side != .specification then expect "the answer changed too" "NOT CAUGHT" pass { fail with answer := "exit 1" }
+    -- The log itself: another case, and no case line.
+    let (_, _, text) := caseRun p pass
+    unless (p.read 0 text).toOption == some pass && ({ p with case := p.case + 1 }.read 0 text).toOption.isNone &&
+        (p.read 0 "# header\n").toOption.isNone do
+      throw (IO.userError s!"plant control {p.mutant.id}: a log is misread")
 
 #eval plantControls
-
-def passed : CaseLine := ⟨"pass", "exit 0", "llvm=0", "lcb=0", none⟩
-def caught : CaseLine := ⟨"MISMATCH", "exit 0", "llvm=1", "lcb=0", some "p".quote⟩
-
-#guard probePlant.verdict passed caught == "CAUGHT"
-#guard (probePlant.verdict { passed with verdict := "MISMATCH" } caught).startsWith "NOT CAUGHT"
-#guard (probePlant.verdict passed { caught with verdict := "pass" }).startsWith "NOT CAUGHT"
-#guard (probePlant.verdict passed { caught with program := some "q".quote }).startsWith "NOT CAUGHT"
-#guard (probePlant.verdict passed { caught with lcb := "lcb=1" }).startsWith "NOT CAUGHT"
-#guard (probePlant.verdict passed { caught with answer := "exit 1" }).startsWith "NOT CAUGHT"
-#guard ({ probePlant with side := .lcb }.verdict passed caught).startsWith "NOT CAUGHT"
-#guard (probePlant.verdict passed { caught with verdict := "TIMEOUT" }).startsWith "INCOMPLETE"
-#guard (probePlant.read "# h\n0\tE\tchecked\tpass\tk\texit 0\tlcb=0 llvm=0\n").toOption == some passed
-#guard (probePlant.read "# h\n1\tE\tchecked\tpass\tk\texit 0\tlcb=0 llvm=0\n").toOption.isNone
-#guard (probePlant.read "# h\n").toOption.isNone
 
 /-- The emitter's answer, through the dispatch (the fixtures fail, so the narrow emitter runs the
 witness rows): its exit 1 is an observation that differs only when the emitter reported it
