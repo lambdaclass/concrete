@@ -6,7 +6,8 @@ inventory (`<backend>.link.sha256`) must list exactly the plan's files in order 
 each job's outputs), each root's digest must be the digest of the bytes the selection of the given
 source produces (so another program's directory is refused), each listed file on disk must be a
 regular file whose SHA-256 is its inventory digest, and each trace record must match its plan step
-and the inventory.
+and the inventory. On x86-64 each function of the two published LCB assembly files must reserve its
+whole stack frame and keep the stack pointer aligned (`checkFrames`).
 
 Scope: the roots are bound to the given source; the job outputs (the linked executables and other
 tool outputs) are bound only to the inventory and the trace, which must agree with each other. A
@@ -109,6 +110,74 @@ private def checkInventory (plan : Plan) (inventory : String) :
       s!"{path} is not the file the given source produces"
   return files
 
+/-- The lines of each function of an assembly file LCB printed for x86-64 Linux, between its label
+and its `.size` directive, with its name. -/
+private def functions (assembly : String) : Except String (List (String × List String)) := do
+  let lines := assembly.splitOn "\n"
+  let names := lines.filterMap fun l =>
+    if l.startsWith ".type " && l.endsWith ", @function" then
+      some ((l.drop 6).dropEnd ", @function".length).toString else none
+  require (!names.isEmpty) "no function"
+  names.mapM fun name => do
+    let body := (lines.dropWhile (· != s!"{name}:")).drop 1
+    let inside := body.takeWhile (!·.startsWith ".size ")
+    require (body.length > inside.length) s!"{name}: no label or no end"
+    return (name, inside)
+
+/-- The frame a function reserves and its deepest slot, in bytes below the frame pointer. After
+the prologue (`pushq %rbp`, `movq %rsp, %rbp`, and one `subq $FRAME, %rsp` unless the frame is empty)
+nothing but `leave` may move the stack pointer, and the frame pointer is named only in an operand
+`-OFFSET(%rbp)`: LCB's code for slice 0 has no other form, and another one is refused. -/
+private def frameOf (body : List String) : Except String (Nat × Nat) := do
+  let "\tpushq %rbp" :: "\tmovq %rsp, %rbp" :: rest := body | throw "not the expected prologue"
+  let (frame, rest) ← match rest with
+    | [] => throw "an empty function"
+    | first :: more =>
+      if first.startsWith "\tsubq $" && first.endsWith ", %rsp" then
+        match ((first.drop 7).dropEnd ", %rsp".length).toString.toNat? with
+        | some n => pure (n, more)
+        | none => throw s!"a frame that is not a number: {first}"
+      else pure (0, rest)
+  let mut deepest := 0
+  for line in rest do
+    require (["%rsp", "%esp", "push", "pop"].all fun w => (line.splitOn w).length == 1)
+      s!"the stack pointer moves after the prologue: {line}"
+    let operands := (line.splitOn "(%rbp)").dropLast
+    require ((line.splitOn "%rbp").length == operands.length + 1) s!"the frame pointer outside a slot: {line}"
+    for before in operands do
+      let digits := (before.takeEndWhile Char.isDigit).toString
+      let some offset := digits.toNat? | throw s!"a slot without an offset: {line}"
+      require ((before.dropEnd digits.length).toString.endsWith "-") s!"a slot above the frame pointer: {line}"
+      deepest := max deepest offset
+  return (frame, deepest)
+
+/-- **The x86-64 frames LCB printed**: in each function the frame is a multiple of 16 bytes, so the
+stack pointer is aligned at every call as the System V ABI requires (it is 8 past a multiple of 16
+at entry, and the prologue pushes 8 bytes), and it covers the deepest slot, so a call's return
+address never lands on one. No theorem states either on this target: the AMD64 printer is under
+`P_lcb_compatibility` and `P_lcb_runtime_lowering`, and an image that breaks them can still run
+correctly until a callee uses aligned vector moves or a slot lives across a call. The final-image
+checker reads aarch64-linux images only. Controls: every function whose frame is not empty is judged
+again with a frame 8 bytes short, refused for its alignment, and, when it has a slot, with the largest
+multiple of 16 that stops short of its deepest slot, refused for its coverage. -/
+private def checkFrames (file assembly : String) : Except String Unit := do
+  let judge (name : String) (frame deepest : Nat) : Except String Unit := do
+    require (frame % 16 == 0) s!"{file}: {name}: the frame of {frame} bytes misaligns the stack pointer"
+    require (deepest ≤ frame) s!"{file}: {name}: a slot at {deepest} bytes is outside the frame of {frame}"
+  let refuses (name : String) (body : List String) (frame short : Nat) (reason : String) : Except String Unit := do
+    let altered := body.map fun l =>
+      if l == s!"\tsubq ${frame}, %rsp" then s!"\tsubq ${short}, %rsp" else l
+    let (frame', deepest') ← frameOf altered
+    match judge name frame' deepest' with
+    | .ok () => throw s!"{file}: {name}: the control accepts a frame of {short} bytes"
+    | .error why => require ((why.splitOn reason).length == 2) s!"{file}: {name}: the control refuses with {why}"
+  for (name, body) in ← functions assembly do
+    let (frame, deepest) ← (frameOf body).mapError (s!"{file}: {name}: {·}")
+    judge name frame deepest
+    unless frame == 0 do
+      refuses name body frame (frame - 8) "misaligns"
+      unless deepest == 0 do refuses name body frame ((deepest - 1) / 16 * 16) "outside the frame"
+
 /-- The published trace of `backend` against its inventory and the files on disk: a published file
 that is absent or not a regular file, a digest that differs, or a trace that does not match, is the
 check's verdict; a file that exists but cannot be read is a tool's failure
@@ -154,3 +223,6 @@ def main (args : List String) : IO UInt32 := do
   Concrete.CheckAnswer.check do
     for (backend, plan) in plans do
       checkTrace stage backend plan
+    if target == .x86Linux then
+      for file in ["lcb_body.s", "lcb_rt.s"] do
+        MonadExcept.ofExcept (checkFrames file (← IO.FS.readFile (FilePath.mk stage / file)))
