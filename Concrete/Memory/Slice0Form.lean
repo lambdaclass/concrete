@@ -152,7 +152,7 @@ theorem lowerRead_ok {regs : Regs} {env : Env slice} {scope : List PlaceId} {a :
     simp only [memRead, lowerRead, place, List.isEmpty_nil, ite_true]
     rw [typed]
 
-private theorem allocFresh_ids (types : List EarlyTy) (next : Nat) :
+theorem allocFresh_ids (types : List EarlyTy) (next : Nat) :
     (allocFreshParams types next).1.map (·.2.id) = List.range' next types.length ∧
       (allocFreshParams types next).2 = next + types.length := by
   induction types generalizing next with
@@ -162,7 +162,7 @@ private theorem allocFresh_ids (types : List EarlyTy) (next : Nat) :
     simp only [allocFreshParams, List.map_cons, List.length_cons, List.range'_succ, ids, last, true_and]
     omega
 
-private theorem envFromSlots_ok {slots : List (PlaceId × EarlyTy)}
+theorem envFromSlots_ok {slots : List (PlaceId × EarlyTy)}
     {params : List (Sigma (SSAValue EarlyTy))} (all : ∀ p ∈ params, p.1 = byteTy) :
     EnvOk (paramRegs params) (envFromSlots (slice := slice) slots params) := by
   induction slots generalizing params with
@@ -723,7 +723,7 @@ private theorem mem_bodyOrigins {body : Body slice} {o : Origin} {inst}
   List.mem_filterMap.mpr ⟨_, m, rfl⟩
 
 /-- Every origin of the register function is one of the Memory body's. -/
-private theorem ssaBlocks_origins {origins : List Origin} {last : Origin} {seg : LoweredSegment slice}
+theorem ssaBlocks_origins {origins : List Origin} {last : Origin} {seg : LoweredSegment slice}
     (ok : SegOk [] 0 1 origins seg) {b : EarlySSABlock slice} (m : b ∈ ssaBlocks seg last)
     {o : Origin} (h : o ∈ blockOrigins b) : o ∈ last :: origins := by
   have all := ok.origins o
@@ -881,8 +881,8 @@ theorem rows_valid {profile : Profile} {project : SourcePathSpan.Project} {rows 
       atom_valid (operands _ (.tail _ (.tail _ (.head _))))⟩
 
 /-- What the registered producer computes on a slice-0 program: one well-formed candidate, of one
-segment. -/
-private theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLanguage slice)}
+segment, lowered from the rows as `Lowers` states. -/
+theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLanguage slice)}
     {p : EarlyProgram} {ds : Discharges (sliceLanguage slice)}
     {mir : MIR (sliceLoweringLanguage slice) profile} {memory : EarlyMem slice profile}
     (decoded : core.decode = .ok (.zero p))
@@ -891,14 +891,14 @@ private theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLa
     (memoryRan : Validate.lowerMemory mir = .ok memory)
     (memoryWF : memory.HandoffWF (language := sliceLanguage slice)) :
     ∃ rows last seg, memory = memoryOf core.project rows p.ret last ∧
-      SegOk [] 0 1 (rows.map (·.origin)) seg ∧
+      Lowers rows p.ret rows Env.empty 0 1 seg ∧ SegOk [] 0 1 (rows.map (·.origin)) seg ∧
       lowerFunctions memory.storage memory.functions = .ok (ssaFunctions seg last) ∧
       (candidate memory (ssaFunctions seg last)).WF (language := sliceLanguage slice) := by
   obtain ⟨rows, last, same, rfl⟩ := lowerWith_zero decoded coreRan
   have scoped' : Scoped [] (rows.map (·.stmt)) p.ret := same ▸ wellScoped
   obtain rfl : memoryOf core.project rows p.ret last = memory :=
     Except.ok.inj ((lowerMemory_mirOf core.project last scoped').symm.trans memoryRan)
-  obtain ⟨seg, lowered, functions⟩ := lowerFunctions_memoryOf (profile := profile) core.project last
+  obtain ⟨seg, lowered, trace, functions⟩ := lowerFunctions_memoryOf (profile := profile) core.project last
     scoped' (memoryWF.promotion.2.2.1 _ (.head _))
   obtain ⟨valid, retValid⟩ := rows_valid memoryWF.promotion.1
   obtain ⟨seg', lowered', ok⟩ := lowerInsts_segOk (all := rows) (rows := rows) (bound := [])
@@ -906,7 +906,7 @@ private theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLa
     valid retValid (memGraph rows p.ret last) [⟨⟨0⟩, [], [], Env.empty, []⟩] earlyEntry ⟨0⟩
     (fun _ _ _ found => nomatch found) nofun 0 0 1
   obtain rfl : seg' = seg := Except.ok.inj (lowered'.symm.trans lowered)
-  exact ⟨rows, last, seg', rfl, ok, functions, ssaWF_memoryOf core.project last memoryWF ok⟩
+  exact ⟨rows, last, seg', rfl, trace, ok, functions, ssaWF_memoryOf core.project last memoryWF ok⟩
 
 /-- **The registered SSA producer refuses a slice-0 program only when its metered renaming check
 fails**, on a candidate that is `SSA.WF`. -/
@@ -925,7 +925,7 @@ theorem buildSSA_refusal_renaming {profile : Profile} {core : CoreInput (sliceLa
       ssa.WF (language := sliceLanguage slice) ∧
       ∃ reason, SSARenamingCheck.checkProducerRenaming memory ssa rfl = .error reason ∧
         failure = reason.toStageFailure profile := by
-  obtain ⟨rows, last, seg, rfl, -, functions, wf⟩ :=
+  obtain ⟨rows, last, seg, rfl, -, -, functions, wf⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
   refine ⟨_, functions, wf, ?_⟩
   have copies := (checkVirtualRootsCopy_iff _).mpr memoryWF.promotion.2.2.2.2
@@ -946,11 +946,11 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
     (memoryRan : Validate.lowerMemory mir = .ok memory)
     (memoryWF : memory.HandoffWF (language := sliceLanguage slice))
     (built : buildSSAWithWork memory = .ok ssa) :
-    ∃ origins last seg, SegOk [] 0 1 origins seg ∧ ssa.1.functions = ssaFunctions seg last ∧
-      ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
-  obtain ⟨rows, last, seg, rfl, ok, functions, -⟩ :=
+    ∃ rows last seg, Lowers rows p.ret rows Env.empty 0 1 seg ∧ SegOk [] 0 1 (rows.map (·.origin)) seg ∧
+      ssa.1.functions = ssaFunctions seg last ∧ ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
+  obtain ⟨rows, last, seg, rfl, trace, ok, functions, -⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
-  refine ⟨_, last, seg, ok, ?_⟩
+  refine ⟨rows, last, seg, trace, ok, ?_⟩
   unfold buildSSAWithWork at built
   split at built
   case isFalse => cases built
@@ -960,5 +960,8 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
   repeat' split at built
   all_goals first | cases built | skip
   all_goals exact ⟨rfl, rfl⟩
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.ssaBlocks.eq_1
 
 end Concrete.Memory.Slice0Shape

@@ -57,7 +57,8 @@
 #      statement stays the same: S reports exactly that definition;
 #   N  names whose dotted spellings collide, and a non-ASCII one, are encoded apart and alike by both
 #      renderers (every comparison is by that injective encoding); a name holding a control
-#      character, and a record repeating a key, fail the run.
+#      character, and a record repeating a key, with a malformed index or not of exactly its kind's
+#      shape, fail the run.
 #
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
@@ -603,6 +604,26 @@ malformed fractional-index encode 'name index 1.5 is not a natural number' \
   '{"in":1.5,"str":{"pre":0,"str":"ConcreteSpecControl"}}'
 malformed level-twice decls 'level index 1 is defined twice' '{"il":1,"succ":0}' '{"il":1,"succ":0}'
 malformed expression-twice decls 'expression index 0 is defined twice' '{"ie":0,"sort":0}' '{"ie":0,"sort":0}'
+# And each record not of its kind's shape, accepted by a reader that looks only for the keys it needs:
+# a reference that is a boolean or a float (Python's dict identifies true and 1.0 with 1), a record
+# of two kinds, of none, or with a key its kind's value does not have or without one it has, a level
+# `max` of three levels, a list that is an empty object, and a value that is not an object.
+CONTROL_NAME='{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"}}'
+malformed boolean-reference decls "axiom record: the reference True is not a natural number" "$CONTROL_NAME" \
+  '{"ie":0,"sort":0}' '{"axiom":{"name":true,"levelParams":[],"type":0,"isUnsafe":false}}'
+malformed float-reference decls "axiom record: the reference 1.0 is not a natural number" "$CONTROL_NAME" \
+  '{"ie":0,"sort":0}' '{"axiom":{"name":1.0,"levelParams":[],"type":0,"isUnsafe":false}}'
+malformed two-kinds encode "str record: holds the keys ['in', 'num', 'str'], not ['in', 'str']" \
+  '{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"},"num":{"pre":0,"i":1}}'
+malformed no-kind encode "a record of no known kind holds the keys ['other']" "$CONTROL_NAME" '{"other":1}'
+malformed extra-key encode "str record: holds the keys ['i', 'pre', 'str'], not ['pre', 'str']" \
+  '{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl","i":1}}'
+malformed missing-key names "axiom record: holds the keys ['levelParams', 'name', 'type'], not ['isUnsafe', 'levelParams', 'name', 'type']" \
+  "$CONTROL_NAME" '{"ie":0,"sort":0}' '{"axiom":{"name":1,"levelParams":[],"type":0}}'
+malformed three-levels decls 'max record: [0, 0, 0] is not a list of its form' '{"il":1,"max":[0,0,0]}'
+malformed object-for-list names 'axiom record: {} is not a list of its form' "$CONTROL_NAME" \
+  '{"ie":0,"sort":0}' '{"axiom":{"name":1,"levelParams":{},"type":0,"isUnsafe":false}}'
+malformed not-an-object decls 'app record: [0, 0] is not an object' '{"ie":0,"sort":0}' '{"ie":1,"app":[0,0]}'
 malformed version-line-break meta 'a metadata version is not one printable word' \
   '{"meta":{"lean":{"version":"x\nx"},"exporter":{"version":"3.1.0"},"format":{"version":"3.1.0"}}}'
 finish

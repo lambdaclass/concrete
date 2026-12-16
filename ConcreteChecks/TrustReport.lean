@@ -455,11 +455,12 @@ def notCovered : List Gap := [
     "printer contract over an opaque interpretation of the modules' bytes", "R-0755"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
-  ⟨"valid programs never refused, some primary spans", "that a valid program is refused only for a resource " ++
-    "limit (the SSA renaming check, on both backends, or LCB's admission of the function body may refuse " ++
-    "one for another reason), and where a refusal under `LocalsUsed@1`, `Lexed@2`, " ++
-    "`EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
-    "theorems state the reported span, and no decision fixes it", "ISS-0193, R-0759"⟩,
+  ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
+    "`Driver.run`, which `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting " ++
+    "limits before it, nor the target, assembly, native tool and stack-policy steps around and after it", "R-0759"⟩,
+  ⟨"some primary spans", "where a refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, " ++
+    "`FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
+    "theorems state the reported span, and no decision fixes it", "R-0759"⟩,
   ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
     "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
     "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++

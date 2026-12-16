@@ -191,7 +191,7 @@ private theorem siteExtends_push (sites : TrapTable) (entry : TrapEntry) :
   rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
   exact hi
 
-private def restoreTerm {Arg Cond : Type} (sites : TrapTable) :
+def restoreTerm {Arg Cond : Type} (sites : TrapTable) :
     BIRTerm Arg Cond → Terminator Arg Cond
   | .jump edge => .jump edge
   | .branch test yes no => .branch test yes no
@@ -201,11 +201,11 @@ private def restoreTerm {Arg Cond : Type} (sites : TrapTable) :
     | some entry => .trap entry.kind entry.origin
     | none => .invalid
 
-private def restoreBlock {Param Op Arg Cond : Type} (sites : TrapTable)
+def restoreBlock {Param Op Arg Cond : Type} (sites : TrapTable)
     (block : Block Param Op (BIRTerm Arg Cond)) : Block Param Op (Terminator Arg Cond) :=
   ⟨block.id, block.params, block.body, restoreTerm sites block.ending, block.boundaryOrigins⟩
 
-private def restoreGraph {Param Op Arg Cond : Type} (sites : TrapTable)
+def restoreGraph {Param Op Arg Cond : Type} (sites : TrapTable)
     (graph : CFG Param Op (BIRTerm Arg Cond)) : CFG Param Op (Terminator Arg Cond) :=
   ⟨graph.entry, graph.blocks.map (restoreBlock sites)⟩
 
@@ -277,7 +277,7 @@ private theorem lowerBlockArray_restores {Param Op Arg Cond : Type}
         rw [restores]
       rw [accEq, lowerEq]
 
-private def restoreEntry {Locals Param Op Arg Cond : Type} (sites : TrapTable)
+def restoreEntry {Locals Param Op Arg Cond : Type} (sites : TrapTable)
     (entry : FnId × Locals × CFG Param Op (BIRTerm Arg Cond)) :
     FnId × Locals × CFG Param Op (Terminator Arg Cond) :=
   (entry.1, entry.2.1, restoreGraph sites entry.2.2)
@@ -347,7 +347,7 @@ private theorem lowerFunctionTable_restores {Locals Param Op Arg Cond : Type}
 
 /-- A successful final-carrier build copies the graph exactly when its trap slots
 are interpreted through the allocated table. Every allocated slot in the graph resolves. -/
-private theorem build_restores {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem build_restores {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
     List.map (restoreEntry bir.sites) bir.functions = ssa.functions ∧
       ∀ entry ∈ bir.functions, ∀ block ∈ entry.2.2.blocks.toList,

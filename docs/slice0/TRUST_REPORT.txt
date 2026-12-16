@@ -49,8 +49,8 @@ TESTED ONLY (tests, never proofs; appendix E)
 
 NEITHER PROVED NOR TESTED (appendix F)
 the files `concrete build` writes (ISS-0159, R-0754); what the emitted LLVM modules mean (R-0755);
-run-time resource exhaustion (R-0754); valid programs never refused, some primary spans (ISS-0193,
-R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
+run-time resource exhaustion (R-0754); refusals outside the production run (R-0759); some primary
+spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B2 confirmed; B3, B4, B6, B8 confirmed within a documented scope.

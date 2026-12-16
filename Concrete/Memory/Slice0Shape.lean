@@ -418,5 +418,7 @@ end Concrete.Memory.Slice0Shape
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.Row.memInst.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memBody.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memoryOf.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_2

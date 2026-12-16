@@ -1007,16 +1007,13 @@ example : ∃ memory units out,
   · rw [ran] at refused
     cases refused
     generalize same : StageFailure.resource noWorkRefusal = failure at stop
-    rcases stop with stop | unexcluded
-    · cases stop with
-      | ssaWork needs over => exact ⟨memory, _, _, computed, needs, over⟩
-      | frameSlots => exact otherBudget same (by
-          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
-      | trapSites => exact otherBudget same (by
-          dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
-      | lcbJob => cases same
-    · rw [← same] at unexcluded
-      exact unexcluded.notResource.elim
+    cases stop with
+    | ssaWork needs over => exact ⟨memory, _, _, computed, needs, over⟩
+    | frameSlots => exact otherBudget same (by
+        dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+    | trapSites => exact otherBudget same (by
+        dsimp only [noWorkRefusal, BIR.Build.frameSlotRefusal, LCBInput.trapCapacityRefusal]; decide)
+    | lcbJob => cases same
 
 -- A measurement at or below its limit is not a budget stop, for any run. Work: when the check of the
 -- run's program needs no more than the budget, the work refusal is not a `BudgetStop`.
