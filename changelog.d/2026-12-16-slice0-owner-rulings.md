@@ -1,4 +1,4 @@
-### Two slice 0 rulings of 2026-12-16 recorded
+### Three slice 0 rulings of 2026-12-16 recorded
 
 Records only: no code, proof or gate changes.
 
@@ -11,3 +11,5 @@ Records only: no code, proof or gate changes.
 - R-0756's bound is the largest size whose full run, with both backends on both routes,
   [fits in one night](docs/decisions.md#decided-2026-12-16-exhaustive-bound). The number is fixed by
   measurement, which has not been made yet.
+- Outside experts review slice 0 (R-0763)
+  [after it closes and before release](docs/decisions.md#decided-2026-12-16-outside-review-last).

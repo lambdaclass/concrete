@@ -67,6 +67,26 @@ Findings on point 3, for the coordinator (not rulings):
   not mention it, so it stands. R-0754's own LLVM witnesses moved, so the LLVM half of that item
   needs either its own evidence or a ruling.
 
+<a id="decided-2026-12-16-outside-review-last"></a>
+## Decided 2026-12-16 — Outside experts review slice 0 when the project's own work on it is done
+
+Status: decided; answers when the review in the [bar decision](#decided-2026-12-09-top-bar)
+(item 10) happens
+Source: owner
+
+Context (coordinator, 2026-12-16): "Can the outside review happen after slice 0 closes?", with the
+recommendation that it happen after slice 0 closes and before the public release.
+
+Owner, 2026-12-16, verbatim: "can't we do it us alone and at the end of phase 0 have people review
+it".
+
+What changes: the project finishes and closes slice 0 itself; the outside review of the finished
+result ([R-0763](../ROADMAP.md#r-0763)) follows, and slice 0's closure does not wait for it. The
+review is still required before the public release.
+
+What does not change: what the reviewers read, the recording of their findings and dispositions, and
+every other closure requirement. Who the reviewers are is still open.
+
 <a id="decided-2026-12-16-exhaustive-bound"></a>
 ## Decided 2026-12-16 — The exhaustive test's bound is the largest that runs in one night
 
@@ -647,10 +667,8 @@ Open, not decided:
   [open target question](#decided-2026-12-09-final-image-checker)), the x86 run waits until an
   x86-64 Lean model exists, which the x86_64-linux target would bring. It awaits the owner with
   the target question.
-- Who the outside reviewers of item 10 are, and whether "before release" means before slice 0
-  closes or before the first release that publishes slice 0's claims. The roadmap places the
-  review before slice 0 closes, since the owner added it to closure; that placement is the
-  coordinator's reading.
+- Who the outside reviewers of item 10 are. When they review was answered on 2026-12-16
+  ([record](#decided-2026-12-16-outside-review-last)): after slice 0 closes, before release.
 - Answered on 2026-12-16 ([record](#decided-2026-12-16-exhaustive-bound)): R-0756's size bound is
   the largest whose full run fits in one night, fixed by measurement. The question as it stood: the
   coordinator proposed the largest bound whose full run fits the nightly budget on the CI servers,
@@ -2732,7 +2750,7 @@ Links only; each item's text lives where it is linked.
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
 8. Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): the final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up (R-0754).
-9. [Who the outside reviewers are and when they review, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
+9. [Who the outside reviewers are, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
