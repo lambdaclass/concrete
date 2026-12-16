@@ -1040,7 +1040,7 @@ private theorem parsedTo_iff {stream : TokenStream} {program : ConcreteSpec.Surf
     exact ⟨tree, ⟨steps, derives⟩, decoded⟩
 
 /-- A stream the registered lexer produces comes from an existing entry file. -/
-private theorem lexed_wf {input : Source} {stream : TokenStream}
+theorem lexed_wf {input : Source} {stream : TokenStream}
     (lexed : Concrete.Lex.lexStream input = .ok stream) : Source.WF input := by
   show (input.project.fileAt input.entryFile).isSome = true
   cases file : input.project.fileAt input.entryFile with

@@ -1,4 +1,5 @@
 import Concrete.Driver.Refusals
+import Concrete.Driver.SourceLimits
 import Concrete.BIR.Slice0Supported
 import Concrete.Backend.LCBLimits
 
@@ -33,9 +34,9 @@ where LCB's admission names an unsupported feature, as a backend-profile refusal
 
 * The rule IDs of the budget refusals await an owner ruling, so `BudgetStop` names each budget and
   cites no rule as decided. The failures carry the identifiers the compiler reports today.
-* The decided records fix the SSA work budget (2026-12-06). The BIR frame-slot bound `2 ^ 32` awaits
-  an owner decision (ISS-0155), and no decision was found that fixes the LCB job limits, which come
-  from the pinned LCB package.
+* The decided records fix the SSA work budget (2026-12-06). No decision was found that fixes the BIR
+  frame-slot bound `2 ^ 32`, which no source within the source limits reaches
+  (`frameSlots_unreached`, ISS-0155), or the LCB job limits, which come from the pinned LCB package.
 -/
 
 namespace Concrete.Driver.NoOverRefusal
@@ -44,15 +45,27 @@ open Concrete.Interfaces Concrete.Driver.Refusals
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
+/-- The MIR program the production run computes from `input` on `route`. -/
+def RunMIR (profile : Profile) (mir : MIR (sliceLoweringLanguage slice0) profile) : Route → Source → Prop
+  | .checked, input => ∃ admitted, front (production profile) input = .ok admitted ∧
+      (registry (production profile)).lowerCore.run admitted = .ok mir
+  | .unchecked, input => ∃ core, uncheckedCore (production profile) input = .ok core ∧
+      (registry (production profile)).lowerUnchecked.run core = .ok mir
+
 /-- The Memory program the production run computes from `input` on `route`. Slice 0 registers no MIR
 or Memory pass, so it is also the input of SSA construction. -/
-def RunMemory (profile : Profile) (memory : EarlyMem slice0 profile) : Route → Source → Prop
-  | .checked, input => ∃ admitted mir, front (production profile) input = .ok admitted ∧
-      (registry (production profile)).lowerCore.run admitted = .ok mir ∧
-      (registry (production profile)).lowerMemory.run mir = .ok memory
-  | .unchecked, input => ∃ core mir, uncheckedCore (production profile) input = .ok core ∧
-      (registry (production profile)).lowerUnchecked.run core = .ok mir ∧
-      (registry (production profile)).lowerMemory.run mir = .ok memory
+def RunMemory (profile : Profile) (memory : EarlyMem slice0 profile) (route : Route) (input : Source) :
+    Prop :=
+  ∃ mir, RunMIR profile mir route input ∧ (registry (production profile)).lowerMemory.run mir = .ok memory
+
+theorem RunMIR.unique {profile : Profile} {route : Route} {input : Source}
+    {mir mir' : MIR (sliceLoweringLanguage slice0) profile} (first : RunMIR profile mir route input)
+    (second : RunMIR profile mir' route input) : mir = mir' := by
+  cases route <;>
+  · obtain ⟨_, front, lowered⟩ := first
+    obtain ⟨_, front', lowered'⟩ := second
+    cases front.symm.trans front'
+    exact Except.ok.inj (lowered.symm.trans lowered')
 
 /-- The SSA renaming check of the candidate that register lowering computes from `memory` needs `units`
 of work and then gives `out`, at any budget (`SSARenamingCheck.Meters`). Both are functions of `memory`
@@ -208,6 +221,19 @@ private theorem emit_failure {profile : Profile} {memory : EarlyMem slice0 profi
         exact .inl (.lcbJob built emitted size over)
       · exact .inr (.lcbJob source built wf emitted body fun r m l same => limit ⟨r, m, l, same⟩)
 
+/-- The production chain after Core. -/
+private def afterMIR {profile : Profile} (mir : MIR (sliceLoweringLanguage slice0) profile) :
+    Except Failure (BackendOutput profile) := do
+  let r := registry (production profile)
+  let mir ← (r.mirPasses.run mir).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory).mapError .stage
+  let ssa ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa).mapError .stage
+  let bir ← (r.birPasses.run bir).mapError .pass
+  (r.emit.run bir).mapError .stage
+
 /-- The chain after Core, on a prepared slice-0 program. -/
 private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguage slice0)}
     {p : EarlyProgram} {program : ConcreteSpec.Surface0.Program} {ds : Discharges (sliceLanguage slice0)}
@@ -216,16 +242,7 @@ private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguag
     (prepared : SurfacePreparation.prepareSurface0 program .admission = .ok p)
     (lowered : Core.LowerMIR.lowerWith core ds = .ok mir)
     (mirWF : MIR.HandoffWF (language := sliceLanguage slice0) mir)
-    (h : (do
-      let r := registry (production profile)
-      let mir ← (r.mirPasses.run mir).mapError .pass
-      let memory ← (r.lowerMemory.run mir).mapError .stage
-      let memory ← (r.memoryPasses.run memory).mapError .pass
-      let ssa ← (r.buildSSA.run memory).mapError .stage
-      let ssa ← (r.ssaPasses.run ssa).mapError .pass
-      let bir ← (r.buildBIR.run ssa).mapError .stage
-      let bir ← (r.birPasses.run bir).mapError .pass
-      (r.emit.run bir).mapError .stage : Except Failure (BackendOutput profile)) = .error f) :
+    (h : afterMIR mir = .error f) :
     ∃ memory, (registry (production profile)).lowerMemory.run mir = .ok memory ∧
       ∃ failure, f = .stage failure ∧
         (BudgetStop profile memory failure ∨ Unexcluded profile memory failure) := by
@@ -246,7 +263,7 @@ private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguag
       decoded wellScoped lowered memoryRan memoryWF failed
     exact ⟨_, memoryRan, _, rfl, renaming_failure source registers wf rejected⟩
   have ssaWF := ((Memory.ReferenceSSA.buildSSA_validated (production profile) rfl).1 _ ssa memoryWF built).1
-  obtain ⟨_, _, _, segment, functions, signatures⟩ :=
+  obtain ⟨_, _, _, segment, functions, signatures, -⟩ :=
     Memory.Slice0Shape.buildSSA_segment decoded wellScoped lowered memoryRan memoryWF built
   rcases step h with ⟨_, impossible, -⟩ | ⟨ssa', passed, h⟩
   · nomatch impossible
@@ -280,15 +297,32 @@ def Stopped (profile : Profile) (route : Route) (input : Source) (failure : Stag
   ∃ memory, RunMemory profile memory route input ∧
     (BudgetStop profile memory failure ∨ Unexcluded profile memory failure)
 
-/-- A backend failure of a program the front end accepts is a budget stop or `Unexcluded`. -/
-theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f : Failure}
-    (slice : input.slice = slice0) (accepted : FrontAccepts profile route input)
-    (ran : run (production profile) route input = .error f) :
-    ∃ failure, f = .stage failure ∧ Stopped profile route input failure := by
+/-- What the front end's acceptance of a slice-0 source gives: the source's tokens and the program they
+parse to, its preparation, and the MIR both routes lower it to. -/
+structure Accepted (profile : Profile) (route : Route) (input : Source)
+    (mir : MIR (sliceLoweringLanguage slice0) profile) where
+  stream : TokenStream
+  lexed : Concrete.Lex.lexStream input = .ok stream
+  tree : SyntaxTree
+  program : ConcreteSpec.Surface0.Program
+  parsed : ParsedTo stream tree program
+  body : EarlyProgram
+  prepared : SurfacePreparation.prepareSurface0 program .admission = .ok body
+  core : CoreInput (sliceLanguage slice0)
+  decoded : core.decode = .ok (.zero body)
+  discharges : Discharges (sliceLanguage slice0)
+  lowered : Core.LowerMIR.lowerWith core discharges = .ok mir
+  wf : MIR.HandoffWF (language := sliceLanguage slice0) mir
+  ran : RunMIR profile mir route input
+
+/-- An accepted front end lowers to MIR, and the run is the chain after it. -/
+private theorem front_lowers {profile : Profile} {route : Route} {input : Source}
+    (slice : input.slice = slice0) (accepted : FrontAccepts profile route input) :
+    ∃ mir, Nonempty (Accepted profile route input mir) ∧
+      run (production profile) route input = afterMIR mir := by
   cases route with
   | checked =>
     obtain ⟨admitted, front⟩ := accepted
-    rw [run_checked, front] at ran
     obtain ⟨stream, lexed, h⟩ := first front
     obtain ⟨ast, parsed, h⟩ := first h
     obtain ⟨tree, program, rfl, parsedTo⟩ := parsed_program slice
@@ -311,14 +345,17 @@ theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f 
     | ok p =>
       rw [prepared] at prep
       cases prep
-      have decoded : admitted.core.decode = .ok (.zero p) := same ▸ CoreInput.ofPrepared_decode _ _ _
       have lowerCore := IntegratedCore.lowerCore_validated (production profile) rfl
-      rcases step (ran : afterAdmission (production profile) admitted = .error f) with
-        ⟨e, failed, -⟩ | ⟨mir, lowered, rest⟩
-      · exact (lowerCore.2 _ e valid failed : False).elim
-      · obtain ⟨memory, ran, failure, same, stop⟩ :=
-          backend_stop decoded prepared lowered (lowerCore.1 _ mir valid lowered).1 rest
-        exact ⟨failure, same, memory, ⟨_, mir, front, lowered, ran⟩, stop⟩
+      cases lowered : (registry (production profile)).lowerCore.run admitted with
+      | error e => exact (lowerCore.2 _ e valid lowered : False).elim
+      | ok mir =>
+        refine ⟨mir, ⟨⟨stream, lexed, tree, program, parsedTo, p, prepared, admitted.core,
+          same ▸ CoreInput.ofPrepared_decode _ _ _, _, lowered, (lowerCore.1 _ mir valid lowered).1,
+          admitted, front, lowered⟩⟩, ?_⟩
+        rw [run_checked, front]
+        change (((registry (production profile)).lowerCore.run admitted).mapError Failure.stage).bind _ = _
+        rw [lowered]
+        rfl
   | unchecked =>
     obtain ⟨core, front⟩ := accepted
     obtain ⟨stream, lexed, h⟩ := first front
@@ -326,9 +363,8 @@ theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f 
     obtain ⟨tree, program, rfl, parsedTo⟩ := parsed_program slice
       (Concrete.Lex.Bridge.lexStream_lexes lexed) ((parserEntry_run_eq_ok_iff _ (sliceParser_nonExhausted slice0) stream _).mp parsed)
     obtain ⟨pending, elaborated, h⟩ := first h
-    have elaborated' := elaborated
-    rw [elaborate_program slice parsedTo.2] at elaborated'
-    cases elaborated'
+    rw [elaborate_program slice parsedTo.2] at elaborated
+    cases elaborated
     obtain ⟨eligible, eligRan, h⟩ := first h
     have typed : (registry (production profile)).typing.run eligible = .ok core := by
       revert h
@@ -347,30 +383,105 @@ theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f 
     | ok p =>
       rw [prepared] at prep
       cases prep
-      have decoded := CoreInput.ofPrepared_decode (language := sliceLanguage slice0) input.project
-        (.zero p) rfl
-      rcases step ran with ⟨_, failed, -⟩ | ⟨stream', lexed', ran⟩
-      · exact nomatch lexed.symm.trans failed
-      cases lexed.symm.trans lexed'
-      rcases step ran with ⟨_, failed, -⟩ | ⟨ast', parsed', ran⟩
-      · exact nomatch parsed.symm.trans failed
-      cases parsed.symm.trans parsed'
-      simp only [afterParse] at ran
-      rcases step ran with ⟨_, failed, -⟩ | ⟨pending', elaborated', ran⟩
-      · exact nomatch elaborated.symm.trans failed
-      cases elaborated.symm.trans elaborated'
-      rcases step ran with ⟨_, failed, -⟩ | ⟨eligible', eligRan', ran⟩
-      · exact nomatch eligRan.symm.trans failed
-      cases eligRan.symm.trans eligRan'
-      rcases step ran with ⟨_, failed, -⟩ | ⟨core', typed', ran⟩
-      · exact nomatch typed.symm.trans failed
-      cases typed.symm.trans typed'
       have lowerUnchecked := IntegratedCore.lowerUnchecked_validated (production profile) rfl
-      rcases step ran with ⟨e, failed, -⟩ | ⟨mir, lowered, rest⟩
-      · exact (lowerUnchecked.2 _ e coreWF failed : False).elim
-      · obtain ⟨memory, ran, failure, same, stop⟩ :=
-          backend_stop decoded prepared lowered (lowerUnchecked.1 _ mir coreWF lowered).1 rest
-        exact ⟨failure, same, memory, ⟨_, mir, front, lowered, ran⟩, stop⟩
+      cases lowered : (registry (production profile)).lowerUnchecked.run _ with
+      | error e => exact (lowerUnchecked.2 _ e coreWF lowered : False).elim
+      | ok mir =>
+        refine ⟨mir, ⟨⟨stream, lexed, tree, program, parsedTo, p, prepared, _,
+          CoreInput.ofPrepared_decode (language := sliceLanguage slice0) input.project (.zero p) rfl, _,
+          lowered, (lowerUnchecked.1 _ mir coreWF lowered).1, _, front, lowered⟩⟩, ?_⟩
+        rw [run_unchecked, front]
+        change (((registry (production profile)).lowerUnchecked.run _).mapError Failure.stage).bind _ = _
+        rw [lowered]
+        rfl
+
+/-- A backend failure of a program the front end accepts is a budget stop or `Unexcluded`. -/
+theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f : Failure}
+    (slice : input.slice = slice0) (accepted : FrontAccepts profile route input)
+    (ran : run (production profile) route input = .error f) :
+    ∃ failure, f = .stage failure ∧ Stopped profile route input failure := by
+  obtain ⟨mir, ⟨a⟩, chain⟩ := front_lowers slice accepted
+  obtain ⟨memory, lowered, failure, same, stop⟩ :=
+    backend_stop a.decoded a.prepared a.lowered a.wf (chain.symm.trans ran)
+  exact ⟨failure, same, memory, ⟨mir, a.ran, lowered⟩, stop⟩
+
+/-! ## The BIR frame-slot budget is not reached
+
+`Driver.productionBIRSlots` is `2 ^ 32`. A slice-0 source of `n` tokens prepares to at most `n`
+bindings (`prepareSurface0_bindings_le_tokens`), and `n` bindings lower to at most `n * (n + 3)` frame
+slots (`Memory.Slice0Shape.buildSSA_segment`). The token limit (`tokenLimit`, 8,192) therefore
+keeps every slice-0 source `concrete build` runs below 67,133,441 slots, and the frame-slot refusal
+is never reported for one (ISS-0155). -/
+
+/-- **The frame slots of a slice-0 program are at most `n * (n + 3)` for its `n` tokens**, on either
+route and at every profile. -/
+theorem frameSlots_le {profile : Profile} {route : Route} {input : Source} {stream : TokenStream}
+    {memory : EarlyMem slice0 profile} {ssa : EarlySSA slice0 profile × Nat}
+    (slice : input.slice = slice0) (lexed : Concrete.Lex.lexStream input = .ok stream)
+    (ran : RunMemory profile memory route input)
+    (built : (registry (production profile)).buildSSA.run memory = .ok ssa) :
+    ssa.1.frameSlots ≤ stream.tokens.size * (stream.tokens.size + 3) := by
+  obtain ⟨mir, mirRan, memoryRan⟩ := ran
+  have accepted : FrontAccepts profile route input := by
+    cases route <;> exact mirRan.imp fun _ h => h.1
+  obtain ⟨mir', ⟨a⟩, -⟩ := front_lowers slice accepted
+  obtain rfl := a.ran.unique mirRan
+  obtain rfl : stream = a.stream := Except.ok.inj (lexed.symm.trans a.lexed)
+  have memoryWF := ((Memory.Validate.lowerMemory_validated (production profile) rfl).1 _ memory a.wf
+    memoryRan).1
+  obtain ⟨_, _, _, segment, functions, -, few⟩ := Memory.Slice0Shape.buildSSA_segment a.decoded
+    (Frontend.CoreRefusals.scoped_of_prepared a.prepared) a.lowered memoryRan memoryWF built
+  have derived := (earlyGrammar_slice0_equiv a.stream.parserView.tokens.toList a.program).mp
+    ⟨a.tree, a.parsed.1.choose, a.parsed.1.choose_spec, a.parsed.2⟩
+  have written := SurfacePreparation.prepareSurface0_bindings_le_tokens derived .admission a.prepared
+  simp only [TokenStream.parserView, List.length_map, Array.length_toList] at written
+  rw [segment.frameSlots functions]
+  exact Nat.le_trans few (Nat.mul_le_mul written (Nat.add_le_add_right written 3))
+
+/-- **No slice-0 source within the source limits reaches the production frame-slot budget**
+(`Driver.productionBIRSlots`): on either route, backend, target and SSA work budget, the production run
+of a source `sourceLimitRefusal` does not refuse never ends in the BIR frame-slot refusal. -/
+theorem frameSlots_unreached {backend : BackendKind} {target : Backend.LCB.Target} {ssaWork : Nat}
+    {route : Route} {input : Source} (slice : input.slice = slice0)
+    (within : sourceLimitRefusal input = none) (measured limit : Nat) :
+    run (production (productionProfile backend target ssaWork)) route input ≠
+      .error (.stage (.resource (BIR.Build.frameSlotRefusal measured limit))) := by
+  intro ran
+  have accepted : FrontAccepts (productionProfile backend target ssaWork) route input := by
+    cases refusal_sound ran with
+    | outsideDomain outside =>
+      cases lexed : (registry (production (productionProfile backend target ssaWork))).lexer.run input with
+      | error refusal =>
+        unfold run at ran
+        rw [lexed] at ran
+        cases ran
+      | ok stream => exact (outside ⟨lexed_wf lexed, slice⟩).elim
+    | forbidden cause => cases cause
+    | backendResource h | backendPolicy h | backendValidator h => exact h
+  obtain ⟨_, same, memory, memoryRan, stop⟩ := backend_stopped slice accepted ran
+  cases same
+  rcases stop with stop | unexcluded
+  · generalize same : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = failure at stop
+    have other {bound : ResourceRefusal}
+        (equal : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = .resource bound)
+        (differs : ``BIR.frameSlots ≠ bound.rule.name) : False := by
+      cases equal
+      exact differs rfl
+    cases stop with
+    | ssaWork => exact other same (by dsimp only; decide)
+    | trapSites => exact other same (by dsimp only [LCBInput.trapCapacityRefusal]; decide)
+    | lcbJob => cases same
+    | frameSlots built over =>
+      obtain ⟨stream, lexed⟩ : ∃ stream, Concrete.Lex.lexStream input = .ok stream := by
+        obtain ⟨_, ⟨a⟩, -⟩ := front_lowers slice accepted
+        exact ⟨_, a.lexed⟩
+      have tokens : stream.tokens.size ≤ tokenLimit :=
+        ((sourceLimitRefusal_spec input).1.mp within stream lexed).2
+      have slots := frameSlots_le slice lexed memoryRan built
+      have most := Nat.mul_le_mul tokens (Nat.add_le_add_right tokens 3)
+      have room : tokenLimit * (tokenLimit + 3) < productionBIRSlots := by decide
+      exact absurd over (Nat.not_lt.mpr (Nat.le_trans slots (Nat.le_trans most (Nat.le_of_lt room))))
+  · exact Unexcluded.notResource unexcluded
 
 /-- **A slice-0 program no rule forbids is accepted, stops at a named budget, or is refused by one
 of the two validators in `Unexcluded`, not for a resource limit**, on either route and at every

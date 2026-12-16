@@ -223,7 +223,22 @@ private theorem range'_glue {a b c : Nat} (ab : a ≤ b) (bc : b ≤ c) :
   rw [show a + (b - a) = b by omega, show b - a + (c - b) = c - a by omega] at split
   exact split
 
-/-- **Every segment lowered from scoped rows with valid literals is `SegOk`.** -/
+/-- A continuation's parameters number at most one register per local after its result's. -/
+private theorem continuation_nextReg_le (rows : List Row) (env : Env slice) (x : Var)
+    (wrapped : SSAValue EarlyTy byteTy) (first : Nat) :
+    (continuationPlan (classes rows) env (place x) wrapped first).nextReg ≤ first + 1 + rows.length := by
+  have next (types : List EarlyTy) (n : Nat) : (allocFreshParams types n).2 = n + types.length := by
+    induction types generalizing n with
+    | nil => rfl
+    | cons _ rest ih => exact (ih (n + 1)).trans (by simp only [List.length_cons]; omega)
+  change (allocFreshParams _ (first + 1)).2 ≤ _
+  rw [next, List.length_map, List.length_map]
+  refine Nat.add_le_add_left (Nat.le_trans (List.length_filterMap_le ..) ?_) _
+  simp [classes]
+
+/-- **Every segment lowered from scoped rows with valid literals is `SegOk`**, and defines at most
+`all.length + 3` registers per row: an addition's two results, and its continuation's parameters, the
+result and the other locals. -/
 theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List PlaceId}
     {ret : Slice0.Atom} (wellScoped : Scoped bound (rows.map (·.stmt)) ret)
     (known : ∀ x ∈ bound, (⟨x.id⟩ : PlaceId) ∈ scope)
@@ -234,13 +249,14 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
     (index nr nb : Nat) :
     ∃ seg, lowerInsts (classes all) graph plans fn source index env (memBody rows)
         (.ret (some ⟨byteTy, memRead ret⟩)) nr nb = .ok seg ∧
-      SegOk regs nr nb (rows.map (·.origin)) seg := by
+      SegOk regs nr nb (rows.map (·.origin)) seg ∧
+      seg.nextReg ≤ nr + rows.length * (all.length + 3) := by
   induction rows generalizing bound scope env regs index nr nb with
   | nil =>
     obtain ⟨read, done, here⟩ := lowerRead_ok ok covers (reads_of_bound known wellScoped) retValid
       (.returnVal fn source) nr
     refine ⟨⟨[], .ret (some ⟨byteTy, read⟩), [], [], nr, nb⟩, ?_, ⟨⟨regs, .nil, .ret here⟩, nofun,
-      Nat.le_refl _, by simp [bodyIds], Nat.le_refl _, by simp, by simp [bodyOrigins, Terminator.origins]⟩⟩
+      Nat.le_refl _, by simp [bodyIds], Nat.le_refl _, by simp, by simp [bodyOrigins, Terminator.origins]⟩, Nat.le_add_right _ _⟩
     change lowerTerm graph plans fn source env _ nr nb = _
     simp only [lowerTerm, done, bind, Except.bind, pure, Except.pure]
   | cons row rest ih =>
@@ -255,13 +271,15 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
     have read (a : Slice0.Atom) (h : Reads scope a) (v : AtomValid slice a) (site : CFGSite) :=
       lowerRead_ok ok covers h v site nr
     have validHere : ExprValid slice e := valid _ (.head _)
+    have step : (⟨o, ⟨x, e⟩, d⟩ :: rest : List Row).length * (all.length + 3) =
+        rest.length * (all.length + 3) + (all.length + 3) := Nat.succ_mul ..
     cases e with
     | atom a =>
       obtain ⟨value, done, good⟩ := read a (reads_of_bound known reads) validHere _
-      obtain ⟨seg, lowered, seg'⟩ := next (ok.set ⟨x.id⟩ good)
+      obtain ⟨seg, lowered, seg', few⟩ := next (ok.set ⟨x.id⟩ good)
         (Covers.set (fun p m _ => covers p m) _) (index + 2) nr nb
       refine ⟨_, lowerInsts_atom here done lowered, ⟨seg'.code, seg'.blocks, seg'.regsUp, seg'.defs,
-        seg'.blocksUp, seg'.ids, ?_⟩⟩
+        seg'.blocksUp, seg'.ids, ?_⟩, show seg.nextReg ≤ _ by omega⟩
       intro o' m
       have rest' := seg'.origins o'
       simp only [List.mem_append, List.mem_cons, List.map_cons] at m rest' ⊢
@@ -271,7 +289,7 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
       obtain ⟨right, doneR, goodR⟩ := read r (reads_of_bound known reads.2) validHere.2 _
       cases d with
       | discharged =>
-        obtain ⟨seg, lowered, seg'⟩ := next (regs := regs ++ [(nr, byteTy)])
+        obtain ⟨seg, lowered, seg', few⟩ := next (regs := regs ++ [(nr, byteTy)])
           ((ok.mono fun _ m => List.mem_append_left _ m).set ⟨x.id⟩ (read := .value ⟨nr⟩)
             (List.mem_append_right _ (.head _)))
           (Covers.set (fun p m _ => covers p m) _) (index + 2) (nr + 1) nb
@@ -279,7 +297,7 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
         have up := seg'.regsUp
         refine ⟨_, lowerInsts_discharged here doneL doneR lowered,
           ⟨⟨out, .add goodL goodR body, ending⟩, seg'.blocks, Nat.le_of_succ_le up, ?_,
-            seg'.blocksUp, seg'.ids, ?_⟩⟩
+            seg'.blocksUp, seg'.ids, ?_⟩, show seg.nextReg ≤ _ by omega⟩
         · change nr :: (bodyIds seg.body ++ seg.extraBlocks.flatMap blockIds) = _
           rw [seg'.defs, show seg.nextReg - nr = seg.nextReg - (nr + 1) + 1 by omega,
             List.range'_succ]
@@ -293,7 +311,8 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
           continuation_ok (x := x) (wrapped := nr) (first := nr + 2)
             (ok.mono (more := regs ++ [(nr, byteTy), (nr + 1, boolTy)]) fun _ m =>
               List.mem_append_left _ m) covers within (List.mem_append_right _ (.head _))
-        obtain ⟨seg, lowered, seg'⟩ := next contEnv contCovers (index + 2)
+        have params := continuation_nextReg_le all env x ⟨nr⟩ (nr + 2)
+        obtain ⟨seg, lowered, seg', few⟩ := next contEnv contCovers (index + 2)
           (continuationPlan (classes all) env (place x) ⟨nr⟩ (nr + 2)).nextReg (nb + 2)
         have up := seg'.regsUp
         have bup := seg'.blocksUp
@@ -304,7 +323,8 @@ theorem lowerInsts_segOk {all rows : List Row} {bound : List Var} {scope : List 
         refine ⟨_, lowerInsts_residual here doneL doneR lowered,
           ⟨⟨_, .overflow goodL goodR .nil, .branch (List.mem_append_right _ (.tail _ (.head _)))
             (.head _) (argTypes ▸ .tail _ (.head _)) argsOk⟩, ?_,
-            show nr ≤ seg.nextReg by omega, ?_, show nb ≤ seg.nextBlock by omega, ?_, ?_⟩⟩
+            show nr ≤ seg.nextReg by omega, ?_, show nb ≤ seg.nextBlock by omega, ?_, ?_⟩,
+            show seg.nextReg ≤ _ by omega⟩
         · intro b m
           rcases List.mem_cons.mp m with rfl | m
           · exact ⟨nofun, _, .nil, .trap⟩
@@ -892,6 +912,7 @@ private theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLa
     (memoryWF : memory.HandoffWF (language := sliceLanguage slice)) :
     ∃ rows last seg, memory = memoryOf core.project rows p.ret last ∧
       SegOk [] 0 1 (rows.map (·.origin)) seg ∧
+      seg.nextReg ≤ p.bindings.length * (p.bindings.length + 3) ∧
       lowerFunctions memory.storage memory.functions = .ok (ssaFunctions seg last) ∧
       (candidate memory (ssaFunctions seg last)).WF (language := sliceLanguage slice) := by
   obtain ⟨rows, last, same, rfl⟩ := lowerWith_zero decoded coreRan
@@ -901,12 +922,14 @@ private theorem segment_of_memory {profile : Profile} {core : CoreInput (sliceLa
   obtain ⟨seg, lowered, functions⟩ := lowerFunctions_memoryOf (profile := profile) core.project last
     scoped' (memoryWF.promotion.2.2.1 _ (.head _))
   obtain ⟨valid, retValid⟩ := rows_valid memoryWF.promotion.1
-  obtain ⟨seg', lowered', ok⟩ := lowerInsts_segOk (all := rows) (rows := rows) (bound := [])
+  obtain ⟨seg', lowered', ok, few⟩ := lowerInsts_segOk (all := rows) (rows := rows) (bound := [])
     (scope := []) (env := Env.empty) (regs := []) scoped' nofun nofun (fun _ m => m)
     valid retValid (memGraph rows p.ret last) [⟨⟨0⟩, [], [], Env.empty, []⟩] earlyEntry ⟨0⟩
     (fun _ _ _ found => nomatch found) nofun 0 0 1
   obtain rfl : seg' = seg := Except.ok.inj (lowered'.symm.trans lowered)
-  exact ⟨rows, last, seg', rfl, ok, functions, ssaWF_memoryOf core.project last memoryWF ok⟩
+  have count : rows.length = p.bindings.length := by simpa using congrArg List.length same
+  rw [Nat.zero_add, count] at few
+  exact ⟨rows, last, seg', rfl, ok, few, functions, ssaWF_memoryOf core.project last memoryWF ok⟩
 
 /-- **The registered SSA producer refuses a slice-0 program only when its metered renaming check
 fails**, on a candidate that is `SSA.WF`. -/
@@ -925,7 +948,7 @@ theorem buildSSA_refusal_renaming {profile : Profile} {core : CoreInput (sliceLa
       ssa.WF (language := sliceLanguage slice) ∧
       ∃ reason, SSARenamingCheck.checkProducerRenaming memory ssa rfl = .error reason ∧
         failure = reason.toStageFailure profile := by
-  obtain ⟨rows, last, seg, rfl, -, functions, wf⟩ :=
+  obtain ⟨rows, last, seg, rfl, -, -, functions, wf⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
   refine ⟨_, functions, wf, ?_⟩
   have copies := (checkVirtualRootsCopy_iff _).mpr memoryWF.promotion.2.2.2.2
@@ -935,7 +958,42 @@ theorem buildSSA_refusal_renaming {profile : Profile} {core : CoreInput (sliceLa
     (lifetimes_memoryOf core.project rows p.ret last) functions refused).resolve_left
       fun bad => bad.1 wf
 
-/-- An accepted slice-0 program's SSA is the one segment's. -/
+/-- A body's frame slots are the registers it defines. -/
+private theorem BodyOk.slots {regs out : Regs} {body : Body slice} (ok : BodyOk regs body out) (n : Nat) :
+    body.foldl (fun count op => count + op.slotCount) n = n + (bodyIds body).length := by
+  induction ok generalizing n with
+  | nil => rfl
+  | add _ _ _ ih => exact (ih (n + 1)).trans (Nat.add_right_comm n 1 _)
+  | overflow _ _ _ ih => exact (ih (n + 2)).trans (by simp only [bodyIds, List.flatMap_cons, List.length_append]; exact Nat.add_assoc n 2 _)
+
+private theorem blocks_slots {sigs : List Sig} {blocks : List (EarlySSABlock slice)}
+    (ok : ∀ b ∈ blocks, BlockOk sigs b) (n : Nat) :
+    blocks.foldl (fun slots b => b.body.foldl (fun count op => count + op.slotCount)
+      (slots + b.params.length)) n = n + (blocks.flatMap blockIds).length := by
+  induction blocks generalizing n with
+  | nil => rfl
+  | cons b rest ih =>
+    obtain ⟨-, out, body, -⟩ := ok b (.head _)
+    rw [List.foldl_cons, body.slots, ih fun b m => ok b (.tail _ m)]
+    simp only [List.flatMap_cons, List.length_append, blockIds, List.length_map]
+    omega
+
+/-- **The frame slots of a slice-0 program are the registers its segment numbers.** -/
+theorem SegOk.frameSlots {profile : Profile} {origins : List Origin} {seg : LoweredSegment slice}
+    {last : Origin} (ok : SegOk [] 0 1 origins seg) {ssa : EarlySSA slice profile}
+    (functions : ssa.functions = ssaFunctions seg last) : ssa.frameSlots = seg.nextReg := by
+  obtain ⟨out, body, -⟩ := ok.code
+  have defs := congrArg List.length ok.defs
+  rw [List.length_append, List.length_range', Nat.sub_zero] at defs
+  have total := blocks_slots ok.blocks (seg.body.foldl (fun count op => count + op.slotCount) 0)
+  change ssa.functions.foldl _ 0 = _
+  rw [functions]
+  change max 0 (Array.foldl _ 0 (List.toArray _)) = _
+  rw [Nat.zero_max, List.foldl_toArray]
+  exact total.trans (by rw [body.slots, Nat.zero_add, defs])
+
+/-- An accepted slice-0 program's SSA is the one segment's, which numbers at most `n * (n + 3)`
+registers for `n` bindings. -/
 theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage slice)}
     {p : EarlyProgram} {ds : Discharges (sliceLanguage slice)}
     {mir : MIR (sliceLoweringLanguage slice) profile} {memory : EarlyMem slice profile}
@@ -947,8 +1005,9 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
     (memoryWF : memory.HandoffWF (language := sliceLanguage slice))
     (built : buildSSAWithWork memory = .ok ssa) :
     ∃ origins last seg, SegOk [] 0 1 origins seg ∧ ssa.1.functions = ssaFunctions seg last ∧
-      ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
-  obtain ⟨rows, last, seg, rfl, ok, functions, -⟩ :=
+      ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] ∧
+      seg.nextReg ≤ p.bindings.length * (p.bindings.length + 3) := by
+  obtain ⟨rows, last, seg, rfl, ok, few, functions, -⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
   refine ⟨_, last, seg, ok, ?_⟩
   unfold buildSSAWithWork at built
@@ -959,6 +1018,6 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
   simp only [bind, Except.bind, pure, Except.pure, Except.mapError] at built
   repeat' split at built
   all_goals first | cases built | skip
-  all_goals exact ⟨rfl, rfl⟩
+  all_goals exact ⟨rfl, rfl, few⟩
 
 end Concrete.Memory.Slice0Shape

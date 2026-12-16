@@ -819,6 +819,87 @@ private theorem prepare_packed (ast : Surface0.Program) (purpose : Purpose)
   · exact body_packed [] {} ast.closeBrace ast.body prepared ⟨rfl, trivial⟩
   · cases prepared
 
+/-! The bindings a program prepares to are at most its tokens: an addition makes at most two bindings
+beyond its operands', and has an operator token and a token of each operand. -/
+
+mutual
+  private theorem expr_tokens : ∀ {tokens : List Surface0.Token} {e : Surface0.Expr},
+      Surface0.ExprDerives tokens e → Slice0Source.operandSlots e + 1 ≤ tokens.length
+    | _, _, .expr first more => by
+      rw [List.length_append]
+      exact tail_tokens more (expr_tokens_atom first)
+
+  private theorem tail_tokens : ∀ {lhs : Surface0.Expr} {tokens : List Surface0.Token} {e : Surface0.Expr},
+      Surface0.TailDerives lhs tokens e → ∀ {before : Nat}, Slice0Source.operandSlots lhs + 1 ≤ before →
+        Slice0Source.operandSlots e + 1 ≤ before + tokens.length
+    | _, _, _, .nil _, _, h => h
+    | lhs, _, _, .more (rhs := rhs) (op := op) (head := head) (tail := tail) first more, before, h => by
+      have right := expr_tokens_atom first
+      have sum : Slice0Source.operandSlots (.add lhs rhs op) + 1 ≤ before + 1 + head.length := by
+        rw [Slice0Source.operandSlots]
+        split <;> omega
+      have rest := tail_tokens more sum
+      simp only [List.length_cons, List.length_append]
+      omega
+
+  private theorem expr_tokens_atom : ∀ {tokens : List Surface0.Token} {e : Surface0.Expr},
+      Surface0.AtomDerives tokens e → Slice0Source.operandSlots e + 1 ≤ tokens.length
+    | _, _, .integer .. => Nat.le_refl _
+    | _, _, .local .. => Nat.le_refl _
+    | _, _, .group _ _ inner => by
+      have := expr_tokens inner
+      simp only [List.length_cons, List.length_append]
+      omega
+end
+
+private theorem body_tokens (scope : Scope) (s : State) (close : Surface0.Span)
+    {tokens : List Surface0.Token} {body : List Surface0.Statement}
+    (derived : Surface0.BodyDerives tokens body) {p : EarlyProgram}
+    (lowered : lowerBody scope s close body = .ok p) (packed : StatePacked s) :
+    p.bindings.length ≤ allocated s + tokens.length := by
+  induction derived generalizing scope s with
+  | nil => cases lowered
+  | @bind head tail rhs rest name _ _ _ _ _ _ expr _ ih =>
+    obtain ⟨_, r, t, he, after⟩ := lower_bind_success lowered
+    obtain ⟨-, slots, keeps⟩ := lowerExpr_slots scope rhs s he
+    have within := ih _ _ after (emit_packed r t _ _ (keeps packed))
+    have written := expr_tokens expr
+    rw [emit_next] at within
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    omega
+  | @ret head tail e rest _ _ expr _ _ =>
+    rw [lower_ret] at lowered
+    cases he : lowerExpr scope s e with
+    | error => simp [he, Bind.bind, Except.bind] at lowered
+    | ok result =>
+      obtain ⟨r, t⟩ := result
+      simp only [he, Bind.bind, Except.bind] at lowered
+      cases rest with
+      | cons => cases lowered
+      | nil =>
+        simp only [Pure.pure, Except.pure, Except.ok.injEq] at lowered
+        subst p
+        obtain ⟨-, slots, keeps⟩ := lowerExpr_slots scope e s he
+        have written := expr_tokens expr
+        have count := (atomize_packed r t (keeps packed)).1
+        rw [atomize_slots] at count
+        change (emitted (atomize r t).2).reverse.length ≤ _
+        simp only [List.length_reverse, List.length_cons, List.length_append]
+        omega
+
+/-- **A program prepares to at most as many bindings as it has tokens.** -/
+theorem prepareSurface0_bindings_le_tokens {tokens : List Surface0.Token} {ast : Surface0.Program}
+    (derived : Surface0.Derives tokens ast) (purpose : Purpose) {p : EarlyProgram}
+    (prepared : prepareSurface0 ast purpose = .ok p) : p.bindings.length ≤ tokens.length := by
+  rw [prepareSurface0_purpose_indep ast purpose .admission, bodyWorker.2 ast] at prepared
+  split at prepared
+  · obtain ⟨_, _, _, _, _, _, _, _, body⟩ := derived
+    have within := body_tokens [] {} _ body prepared ⟨rfl, trivial⟩
+    have start : allocated {} = 0 := rfl
+    simp only [List.length_append]
+    omega
+  · cases prepared
+
 /-- Successful preparation preserves source execution, including the span of
 the first trapping operation. The theorem applies to either preparation mode,
 before the separate static or runtime-arithmetic admission check. -/

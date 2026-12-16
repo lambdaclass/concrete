@@ -99,10 +99,8 @@ theorem defaultBudgetIsDecided : BudgetIsDecided ssaWorkOf := fun _ => rfl
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
 
-/-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
-any Slice 0 fixture, but no reachable-slot bound proves that it refuses no program the
-pre-cutover CLI accepted (unverified, ISS-0155); production values await an owner
-decision. -/
+/-- The BIR frame-slot bound. No slice-0 source within the source limits reaches it
+(`NoOverRefusal.frameSlots_unreached`): its 8,192 tokens give at most 8,192 * 8,195 slots. -/
 def productionBIRSlots : Nat := 2 ^ 32
 
 /-- Decided 2026-12-06 (stack-budget amendment): the default whole-program image stack budget
@@ -856,6 +854,27 @@ theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice p
     (input : Source) :
     run passes .checked input = (front passes input).bind (afterAdmission passes) := by
   simp only [run, afterParse, front, bind_eq, bind_assoc']
+  rfl
+
+/-- The unchecked route of the registered chain after its Core check. -/
+def afterCore {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (core : CoreInput (sliceLanguage slice)) : Except Failure (BackendOutput profile) := do
+  let r := registry passes
+  let mir ← (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run mir).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory).mapError .stage
+  let ssa ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa).mapError .stage
+  let bir ← (r.birPasses.run bir).mapError .pass
+  (r.emit.run bir).mapError .stage
+
+/-- The unchecked route is its front end followed by the chain after it. -/
+theorem run_unchecked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) :
+    run passes .unchecked input = (uncheckedCore passes input).bind (afterCore passes) := by
+  simp only [run, afterParse, uncheckedCore, bind_eq, bind_assoc']
   rfl
 
 /-- The production front end is the same function at every profile. -/
