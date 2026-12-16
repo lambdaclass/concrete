@@ -1,4 +1,4 @@
-sha256	d869d9ec4e7979b4bd6fc9a44b9c829a8ab3d559c5fbecc09ed11d3232af68b5	13546
+sha256	a058e5af8437c42d162b5c4f6ed6931e5c5296f01ef054e0eef8d4e372f582aa	13550
 Complement	inductive	bad2d558bad1b9f6
 Complement.complement	def	67430be04aa6432d
 Complement.mk	ctor	883cb45d89c6fd85
@@ -9361,9 +9361,9 @@ Concrete.Driver.BuildBytes	inductive	16f0b47c8f9a5414
 Concrete.Driver.BuildBytes.stageSource	def	5e204c389ba73f9b
 Concrete.Driver.BuildBytes.mk	ctor	82c98ccb6c4cd40a
 Concrete.Driver.BuildBytes.run	def	22f8d4b4df8f9e26
-Concrete.Driver.BuildBytes.load	def	5b7051b2a676c01e
+Concrete.Driver.BuildBytes.load	def	d3dede0a2e4c2cf8
 Concrete.Driver.BuildBytes.load.match_1	def	05ddc28472d94329
-Concrete.Driver.BuildBytes.load.match_3	def	00c7bb8daa068a7a
+Concrete.Driver.BuildBytes.load.match_3	def	616e6fd624d17470
 Concrete.Driver.BuildBytes.load.match_5	def	f22a470af98c4e45
 Concrete.Driver.BuildBytes.path	def	4fc814cc26f65383
 Concrete.Driver.BuildBytes.source	def	4c9751967a304263
@@ -9375,6 +9375,7 @@ Concrete.Driver.notConFile	def	81001a9d889521cb
 Concrete.Driver.production	def	6b1adb89d6a42a18
 Concrete.Driver.resourceName	def	5a0cedc1df4502c7
 Concrete.Driver.admitArgument	def	199d0cc078332cde
+Concrete.Driver.resolveManifest	def	e66fe8b43557ff53
 Concrete.Driver.productionProfile	def	c0d8166e13daa49d
 Concrete.Driver.productionSSAWork	def	9d9ee89ad8d26f99
 Concrete.Driver.productionBIRSlots	def	f56f2b7e64b67c60
@@ -9382,8 +9383,8 @@ Concrete.Driver.productionImageStackBytes	def	633e43fe83d52f1a
 Concrete.Driver.run	def	0eece502eab27c32
 Concrete.Driver.Loaded	inductive	f0e62960f493055d
 Concrete.Driver.Loaded.resolution	def	2c7e0c5cc8714b73
-Concrete.Driver.Loaded.mk	ctor	d98a87893944d9a2
-Concrete.Driver.Loaded.input	def	4724e019c3f24d8a
+Concrete.Driver.Loaded.mk	ctor	b2c021eae33447d7
+Concrete.Driver.Loaded.input	def	77400e1bb7bd359b
 Concrete.Driver.Failure	inductive	bea4ce4787ef1feb
 Concrete.Driver.Failure.lex	ctor	5d587157773d23a5
 Concrete.Driver.Failure.rec	recursor	9585c30218237ca3
@@ -9416,6 +9417,9 @@ Concrete.Driver.Project.resolve.match_1	def	c83179332e4d643d
 Concrete.Driver.Project.resolve.match_3	def	e1f82a0fe521bb02
 Concrete.Driver.conFile	def	42b72ffb960d26ce
 Concrete.Driver.ssaWorkOf	def	4923fe8ae4b680ce
+Concrete.Driver.withProof	def	2a83fc1eced4181e
+Concrete.Driver.withProof.match_1	def	bdac52332e2bed8f
+Concrete.Driver.withProof._proof_1	theorem	fa10bfb28d6b5e99
 Concrete.Memory.lowerGraph	def	511b222f762fa524
 Concrete.Memory.SSARenaming.ArgsRename	inductive	c236423c3019d95b
 Concrete.Memory.SSARenaming.ArgsRename.nil	ctor	1d85d9919d0eb9f7
