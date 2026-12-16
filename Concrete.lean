@@ -11,6 +11,7 @@ import Concrete.Backend.Runtime
 import Concrete.Backend.LLVM
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCB
+import Concrete.Backend.LCBComplete.Admit
 import Concrete.Backend.LCBLimits
 import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
