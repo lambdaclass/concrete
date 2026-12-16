@@ -448,7 +448,7 @@ def mutants : List Mutant := [
   { id := "N4-lcb-frame-8-short", stage := "native (LCB dependency)", intent := "the AMD64 prologue reserves 8 bytes less than the frame"
     patches := [⟨amd64, "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame}, %rsp\"]", "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame - 8}, %rsp\"]"⟩]
     witnesses := [chain, lets]
-    expected := "nothing proved (P_lcb_compatibility); native rows if a slot is clobbered" },
+    expected := "nothing proved (P_lcb_compatibility); the frame check of the published x86-64 assembly (native_trace_check.lean, in the dual-route harness)" },
   { id := "N5-runtime-trap-write-dropped", stage := "runtime", intent := "the LCB runtime exits 134 without writing the trap line"
     patches := [⟨runtime, "    s!\"@t{i}\\n    call $concrete_rt_write_all(l $site{i}, l {message.utf8ByteSize})\\n\" ++", "    s!\"@t{i}\\n    # {message.utf8ByteSize}\\n\" ++"⟩]
     witnesses := [residualTrap]
@@ -488,7 +488,7 @@ def mutants : List Mutant := [
   { id := "P4-replay-comparison-dropped", stage := "publication", intent := "the native build is no longer compared with its pinned replay"
     patches := [replayComparisonDropped]
     witnesses := [chain]
-    expected := "nothing proved; a replay control if one exists" },
+    expected := "nothing proved; the replay control (replay_control.lean)" },
   -- Evidence path
   { id := "E1-link-inputs-premise-dropped", stage := "evidence", intent := "P_link_inputs is dropped from the LCB-path premises"
     patches := [⟨"Concrete/Chain/Native.lean", "  Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]\n    build.linkInputs ∧\n", "  True ∧\n"⟩]
@@ -525,7 +525,7 @@ def mutants : List Mutant := [
     patches := [⟨emitLLVM, "      let noIdx := match splits.find? (·.predIndex == j) with\n        | some sp => sp.splitIndex\n        | none => rawNoIdx\n",
       "      let noIdx := (splits.find? (·.predIndex == j)).elim rawNoIdx fun _ => rawNoIdx\n"⟩]
     witnesses := [chain, residualTrap, trapSlot2]
-    expected := "nothing proved (P_print); no slice 0 source has the shape (the overflow guard's arms differ)" },
+    expected := "nothing: no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks)" },
   { id := "V5-llvm-literal-left-refused", stage := "LLVM", intent := "the LLVM component refuses an arithmetic operation whose left operand is a literal"
     patches := [⟨emitLLVM, "                | .nil => do\n                  let lhs' ← emitRead language lhs\n",
       "                | .nil => do\n                  if let .literal _ := lhs then throw (.invalidInput invalidInputRule)\n                  let lhs' ← emitRead language lhs\n"⟩]
@@ -539,11 +539,11 @@ def mutants : List Mutant := [
   { id := "P5-replay-dropped-and-differs", stage := "publication", intent := "P4 and the planted replay difference together"
     patches := [replayComparisonDropped, replayDiffers]
     witnesses := [chain]
-    expected := "nothing: the replay's bytes are discarded; shows that only the comparison sees a replay difference" },
+    expected := "the replay control (replay_control.lean); the published bytes are right, the replay's are discarded" },
   { id := "P6-retained-check-dropped", stage := "publication", intent := "both verifyRetained calls (the replay's and the build's) are removed"
     patches := [⟨nativeBuild, "    verifyRetained replay replayed\n", ""⟩, ⟨nativeBuild, "  verifyRetained stage built\n", ""⟩]
     witnesses := [chain]
-    expected := "nothing: equivalent while no retained file changes during the build" },
+    expected := "the replay control (replay_control.lean), whose linker changes a retained file; on the pinned tools, which change none, the builds are the same" },
   -- Refusing valid programs: the theorems are about accepted runs only.
   -- Round 3: the production scanner itself (round 2 patched `identContinue?`, which only the
   -- lemma `identContinue?_iff` and an example read). `scanIdentBody` also scans every keyword and

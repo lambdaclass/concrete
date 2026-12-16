@@ -856,7 +856,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [f18f9624fdfe], assumed
+- `P_build_orchestration` (implementation) [97a95f25e42c], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -875,7 +875,8 @@ of those declarations and of the structure fields their definitions read.
     directory.
   `Concrete.Native.buildSelection`: Run the selection's plans in `stage`, replay them in a private
     subdirectory, and require the same bytes at every output. The catalog's output-directory
-    exclusivity premise keeps other processes from editing `stage` meanwhile.
+    exclusivity premise keeps other processes from editing `stage` meanwhile. Both runs use the
+    process effects `ops` (`runOne`), which every build leaves at the runner's own.
   `Concrete.Native.Publication.publishNew`: The checked path still resolves to its absent
     destination when the runtime executes the rename, under the catalog's output-directory
     exclusivity premise.
@@ -1011,7 +1012,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [fb04553b2780], assumed
+- `P_lean_runtime` (environment) [8691c6343be4], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1038,7 +1039,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [c3f96cb144ef], assumed
+- `P_output_directory_exclusive` (environment) [8d9eb7d52a7c], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1073,7 +1074,8 @@ of those declarations and of the structure fields their definitions read.
     Lean runtime and output-directory exclusivity premises.
   `Concrete.Native.buildSelection`: Run the selection's plans in `stage`, replay them in a private
     subdirectory, and require the same bytes at every output. The catalog's output-directory
-    exclusivity premise keeps other processes from editing `stage` meanwhile.
+    exclusivity premise keeps other processes from editing `stage` meanwhile. Both runs use the
+    process effects `ops` (`runOne`), which every build leaves at the runner's own.
   `Concrete.Native.publicationIO`: The concrete operations interpreted by `LeanRuntimePublication`,
     under the catalog's output-directory exclusivity premise.
   `Concrete.Native.LeanRuntimePublication`: The publication clause of the catalog's Lean runtime
