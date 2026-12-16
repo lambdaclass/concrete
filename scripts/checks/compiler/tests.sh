@@ -176,6 +176,34 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
     *) exit "$verify_rc" ;;
   esac
+  # The bound of the stack fact `concrete build` publishes, against a run on aarch64-linux hardware (the
+  # one target with a final-image checker): the stack pointer, stepped from the process's first
+  # instruction to its exit (lib/stack_step.py), must go below its first value, and by at most the bound.
+  # `deep.con` has a larger frame on LCB than the answer program.
+  if [ "$CONCRETE_NATIVE_TARGET" = aarch64-linux ]; then
+    { printf 'fn main() -> u8 {\n  let a0: u8 = 0;\n'
+      for i in $(seq 1 40); do printf '  let a%s: u8 = a%s + 1;\n' "$i" "$((i - 1))"; done
+      printf '  return a40;\n}\n'; } >"$verify_project/deep.con"
+    for stack_case in answer:42 deep:40; do
+      IFS=: read -r name expect <<<"$stack_case"
+      out="$verify_project/stack-$name"
+      bounded_tool -c cli_class -l "$out.log" tests:stack-policy \
+        bounded "$native_secs" bash -c 'cd "$1" && exec "$2" build "$3" -o "$4"' _ \
+        "$verify_project" "$root/.lake/build/bin/concrete" "$name.con" "stack-$name" >"$out.log" 2>&1
+      for backend in llvm lcb; do
+        bound=$(awk '$1 == "bound:" {print $2}' "$out/$backend.stack-fact")
+        run=$(bounded 300 python3 -I scripts/checks/lib/stack_step.py "$out/$backend.exe" "$expect" | cap_out) || true
+        measured=$(awk '$1 == "measured" {print $2}' <<<"$run")
+        count=$((${count:-0} + 1))
+        if [ -n "$bound" ] && [ -n "$measured" ] && [ "$measured" -gt 0 ] && [ "$measured" -le "$bound" ]; then
+          echo "ok   stack bound on this processor: $name [$backend]: measured $measured, bound $bound"
+        else
+          echo "FAIL stack bound on this processor: $name [$backend]: bound ${bound:-none}, run: $run"
+          check_failed "stack bound on this processor: $name [$backend]"
+        fi
+      done
+    done
+  fi
 fi
 if [[ $shard == verify ]]; then
   echo "tests: verify shard"
@@ -1180,38 +1208,94 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
   echo "ok   malformed, over-limit, non-file, unknown-table, pin and budget inputs refuse before output"
-  # [policy] max-stack-bytes, in each TOML form, is refused as a stack policy whose bound is not
-  # established (docs/decisions.md#interim-2026-12-11-stack-budget), on each backend, after the
-  # source phase and before output; on 1ccd0d32 these built and published.
-  for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
-    form=${stack_case%%:*}
-    limit=${stack_case#*:}
-    case "$form" in
-      header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit" ;;
-      dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit" ;;
-      inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit" ;;
-    esac >"$project_dir/Concrete.toml"
-    for backend in llvm lcb; do
-      display=LLVM
-      [ "$backend" = lcb ] && display=LCB
-      grouped=$(printf '%s' "$limit" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev)
-      printf 'POLICY: %s backend: static stack bound not established (the final-image stack bound is not computed until the image decoder lands (R-0754)) against `policy.max-stack-bytes` = %s bytes [rule ConcreteSpec.Project.ClauseAccepted@1, %s]\n' \
-        "$display" "$grouped" "$display" >"$project_dir/expected-stderr"
-      rc=0
-      bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
-        bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend "$backend" \
-        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+  # [policy] max-stack-bytes on a target without a final-image checker, in each TOML form and on each
+  # backend: refused after the source phase and before any native job, citing the key (ISS-0191; a dotted
+  # key by its first part, as every manifest diagnostic does). aarch64-linux has a checker, so this loop
+  # is skipped there; the cases after it build its images.
+  grouped() { printf '%s' "$1" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev; }
+  # stack_build LABEL BACKEND OUTPUT STATUS EXPECTED-STDERR [ENV...]: the build ends with STATUS and
+  # exactly EXPECTED-STDERR; a refusal prints nothing, and leaves no OUTPUT and no stage.
+  stack_build() {
+    local label=$1 backend=$2 output=$3 status=$4 expected=$5
+    shift 5
+    local rc=0 left
+    printf '%s' "$expected" >"$project_dir/expected-stderr"
+    bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+      bounded "$native_secs" env "$@" "${cli[@]}" build "$stack_source" -o "$output" --backend "$backend" \
+      >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+    count=$((count + 1))
+    left=$(find "$project_dir" -maxdepth 1 -name '.concrete-build-*')
+    if [ "$rc" = "$status" ] && bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr" &&
+        [ -z "$left" ] && { [ "$status" = 0 ] || [ ! -s "$project_dir/stdout" ]; } &&
+        { [ "$status" != 1 ] || [ ! -e "$project_dir/$output" ]; }; then
+      echo "ok   CLI stack policy: $label"
+    else
+      echo "FAIL CLI stack policy: $label: expected status $status, got $rc${left:+, stage left: $left}"
+      cat "$project_dir/stderr"
+      check_failed "CLI stack policy: $label"
+    fi
+  }
+  stack_rule='ConcreteSpec.Project.ClauseAccepted@1'
+  stack_source=answer.con
+  if [ "$CONCRETE_NATIVE_TARGET" != aarch64-linux ]; then
+    for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
+      form=${stack_case%%:*}
+      limit=${stack_case#*:}
+      case "$form" in
+        header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit"; at='3:1, bytes 40..55' ;;
+        dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit"; at='2:1, bytes 31..37' ;;
+        inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit"; at='2:12, bytes 42..57' ;;
+      esac >"$project_dir/Concrete.toml"
+      for backend in llvm lcb; do
+        display=LLVM
+        [ "$backend" = lcb ] && display=LCB
+        stack_build "$stack_case [$backend, $CONCRETE_NATIVE_TARGET] is refused: no final-image checker" \
+          "$backend" output 1 "POLICY: $display backend: static stack bound not established (no final-image checker for $CONCRETE_NATIVE_TARGET) against \`policy.max-stack-bytes\` = $(grouped "$limit") bytes [rule $stack_rule, Concrete.toml:$at]
+"
+      done
+    done
+  fi
+  # The linked aarch64-linux images (cross-linked on x86_64-linux): the limit is compared with the
+  # bound the final-image checker computes from each image's bytes. Equal is accepted and published;
+  # one byte below is refused with the number, and the generation published before is unchanged. The
+  # two images of `20 + 22` have different bounds, so a limit checked against the other one fails.
+  if [ "$CONCRETE_NATIVE_TARGET" = aarch64-linux ] || [ "$CONCRETE_NATIVE_TARGET" = x86_64-linux ]; then
+    arm=(CONCRETE_NATIVE_TARGET=aarch64-linux "CONCRETE_NATIVE_POLICY=$CONCRETE_NATIVE_POLICY_AARCH64_LINUX")
+    stack_source=stack.con
+    printf 'fn main() -> u8 { return 20 + 22; }\n' >"$project_dir/$stack_source"
+    for stack_case in llvm:32:LLVM lcb:64:LCB; do
+      IFS=: read -r backend bound display <<<"$stack_case"
+      printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$bound" >"$project_dir/Concrete.toml"
+      stack_build "the limit $bound equal to the bound is accepted [$backend, aarch64-linux]" \
+        "$backend" "stack-$backend" 0 "" "${arm[@]}"
+      fact="$project_dir/stack-$backend/$backend.stack-fact"
       count=$((count + 1))
-      if [ "$rc" = 1 ] && [ ! -e "$project_dir/output" ] && [ ! -s "$project_dir/stdout" ] &&
-          bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
-        echo "ok   CLI stack policy $stack_case [$backend]: refused with the bound not established"
+      if has_match -Fx "bound: $bound bytes" <"$fact" && has_match -Fx 'verdict: within budget' <"$fact" &&
+          has_match -Fx "budget: $bound bytes ([policy] max-stack-bytes)" <"$fact"; then
+        echo "ok   CLI stack policy: the published stack fact states the bound and the verdict [$backend]"
       else
-        echo "FAIL CLI stack policy $stack_case [$backend]: expected status 1 and the POLICY refusal, got $rc"
-        cat "$project_dir/stderr"
-        check_failed "CLI stack policy $stack_case [$backend]"
+        echo "FAIL CLI stack policy: the published stack fact [$backend]"
+        cat "$fact"
+        check_failed "CLI stack fact [$backend]"
+      fi
+      before=$(cd "$project_dir/stack-$backend" && sha256sum -- * | sha256sum)
+      printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$((bound - 1))" >"$project_dir/Concrete.toml"
+      stack_build "one byte below the bound is refused with the bound [$backend, aarch64-linux]" \
+        "$backend" output 1 "POLICY: $display backend: static stack bound $bound bytes exceeds \`policy.max-stack-bytes\` = $((bound - 1)) bytes [rule $stack_rule, Concrete.toml:3:1, bytes 40..55]
+" "${arm[@]}"
+      # The published generation's own path stays occupied: no build replaces it, refused or not.
+      stack_build "a build into the published generation is refused [$backend, aarch64-linux]" \
+        "$backend" "stack-$backend" 2 "TOOL-FAILURE: incomplete (output directory exists: stack-$backend; replacing a published generation is refused; choose an absent output path)
+" "${arm[@]}"
+      count=$((count + 1))
+      if [ "$before" = "$(cd "$project_dir/stack-$backend" && sha256sum -- * | sha256sum)" ]; then
+        echo "ok   CLI stack policy: the prior generation is unchanged [$backend]"
+      else
+        echo "FAIL CLI stack policy: the prior generation changed [$backend]"
+        check_failed "CLI stack policy prior generation [$backend]"
       fi
     done
-  done
+  fi
   # The source phase precedes the stack policy: a refused source reports its own rule.
   printf 'fn main() -> u8 { return 042; }\n' >"$project_dir/bad.con"
   rc=0

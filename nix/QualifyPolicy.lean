@@ -533,6 +533,42 @@ private def checkInstalledPublication (cli control work ln : FilePath)
     "installed CLI did not publish independently of the interrupted stage"
   IO.FS.removeDirAll stale
 
+/-- `[policy] max-stack-bytes` through the installed CLI, whose target is fixed. On aarch64-linux, on both
+backends: the limit equal to the image's bound publishes, with the bound in the stack fact; one byte below
+it is refused with the bound and the key's position, publishes nothing, and leaves the generation published
+before unchanged. On a target without a final-image checker every limit is refused. -/
+private def checkStackLimit (p : Policy) (cli work : FilePath) (env : Array (String × String)) : IO Unit := do
+  IO.FS.createDir work
+  IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"
+  let build (limit : Nat) (backend output : String) : IO IO.Process.Output := do
+    IO.FS.writeFile (work / "Concrete.toml")
+      s!"language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = {limit}\n"
+    child cli #["build", "answer.con", "-o", output, "--backend", backend] work env
+  let refused (limit : Nat) (backend display reason : String) : IO Unit := do
+    let output ← build limit backend "refused"
+    let expected := s!"POLICY: {display} backend: static stack bound {reason} " ++
+      "[rule ConcreteSpec.Project.ClauseAccepted@1, Concrete.toml:3:1, bytes 40..55]\n"
+    ensure (output.exitCode == 1 && output.stdout.isEmpty && output.stderr == expected)
+      s!"installed CLI at the limit {limit} [{backend}]: expected exit 1 and '{expected}', received {output.exitCode}: {output.stderr}"
+    ensure ((← work.readDir).all fun entry =>
+      entry.fileName != "refused" && !entry.fileName.startsWith ".concrete-build-")
+      s!"the stack-policy refusal [{backend}] left a destination or a stage"
+  for (backend, display, bound) in [("llvm", "LLVM", 32), ("lcb", "LCB", 64)] do
+    if p.target == .armLinux then
+      discard (checkedOutput s!"{cli} at the limit equal to the bound" (← build bound backend backend))
+      let generation : IO (List (String × ByteArray)) := do
+        return (← (← (work / backend).readDir).toList.mapM fun entry =>
+          return (entry.fileName, ← IO.FS.readBinFile entry.path)).mergeSort (fun a b => a.1 ≤ b.1)
+      let published ← generation
+      let fact := String.fromUTF8! ((published.lookup s!"{backend}.stack-fact").getD .empty)
+      ensure (has fact s!"\nbound: {bound} bytes\nverdict: within budget\n") s!"unexpected {backend}.stack-fact: {fact}"
+      refused (bound - 1) backend display
+        s!"{bound} bytes exceeds `policy.max-stack-bytes` = {bound - 1} bytes"
+      ensure ((← generation) == published) s!"the stack-policy refusal [{backend}] changed the prior generation"
+    else
+      refused 8388608 backend display
+        s!"not established (no final-image checker for {p.target.name}) against `policy.max-stack-bytes` = 8,388,608 bytes"
+
 private def installedControls (p : Policy) (cli control copy redirfd ln : FilePath) (raw : String)
     (work : FilePath) : IO Unit := do
   let startup := work / "startup"
@@ -579,11 +615,12 @@ private def installedControls (p : Policy) (cli control copy redirfd ln : FilePa
     ensure ((← IO.FS.readBinFile (work / "out" / trace)) ==
       (← IO.FS.readBinFile (replay / "out" / trace)))
       s!"installed {backend} traces differ across build directories"
-    for file in [s!"{backend}.exe", s!"{backend}.link.sha256", s!"{backend}.trace"] do
+    for file in [s!"{backend}.exe", s!"{backend}.link.sha256", s!"{backend}.trace", s!"{backend}.stack-fact"] do
       ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
     let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
     ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
   checkInstalledPublication cli control work ln poison
+  checkStackLimit p cli (work / "stack-limit") poison
   -- Darwin has no /dev/full. A read-only descriptor also makes the receipt write fail.
   let (mode, device) := if ← (FilePath.mk "/dev/full").pathExists then ("-w", "/dev/full")
     else ("-r", "/dev/null")
