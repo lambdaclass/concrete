@@ -341,8 +341,9 @@ Quot.sound.
   a successful run of the production bundle (`Premises.RegistryLLVMHandoffs`) and satisfies the
   named LLVM-path premises at it (`Premises.RegistryLLVMPremises`: the modules' well-formedness and
   semantics, the object compilation, the link inputs and the image premises) yields an image the
-  source program corresponds with (`Chain.SourceImage`): the chain composer's image conclusion. No
-  checker examines an LLVM image; that is slice 1's.
+  source program corresponds with (`Chain.SourceImage`): the chain composer's image conclusion. The
+  claim is conditional on those named premises: slice 0 does not independently check the LLVM image
+  a build produces (docs/decisions.md, 2026-12-16).
   Hypotheses: print (`Concrete.Premises.P_registered_print`), handoff
   (`Concrete.Premises.RegistryLLVMHandoffs`), premises (`Concrete.Premises.RegistryLLVMPremises`).
   Conditions inside the conclusion: `Concrete.ImageTheorem.LaunchReady`,

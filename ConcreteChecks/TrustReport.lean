@@ -948,8 +948,8 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " (s!"Also proved ({s.claims.length} theorems, appendix A): {short (others.filter (!underPrinter ·))}; " ++
-      s!"under the LLVM printer premise: {short (others.filter underPrinter)}.") ++
+    wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
+      s!"assuming the LLVM printer: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++

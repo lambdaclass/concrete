@@ -2144,16 +2144,6 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
-  for (name, statement) in
-      [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
-       (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
-       (``Concrete.Native.run_spawns_authorized, ``TheoremChainContracts.authorizedPlan)] do
-    let authorization ← getConstInfo name
-    unless authorization matches .thmInfo _ do
-      return .error s!"{name} is not a theorem"
-    unless ← isDefEq authorization.type (mkConst statement) do
-      return .error s!"{name} changed its authorization contract"
-    if let .error e ← checkAxioms [name] then return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
   if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
   if let .error e ← checkNonvacuity
@@ -2164,7 +2154,10 @@ def checkComposition : MetaM (Except String Unit) := do
   for (name, contract) in
       [(``Concrete.Slice0EndToEnd.registered_refines_llvm_under, ``TheoremChainContracts.llvmUnder),
        (``Concrete.Slice0EndToEnd.registeredPrintsUnder_llvmBehaviors,
-         ``TheoremChainContracts.llvmPremiseUnder)] do
+         ``TheoremChainContracts.llvmPremiseUnder),
+       (``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
+       (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
+       (``Concrete.Native.run_spawns_authorized, ``TheoremChainContracts.authorizedPlan)] do
     if let .error e ← checkStatement name contract then return .error e
   for (name, fields) in expectedBuilds do
     if let .error e ← checkStructure name fields then return .error e

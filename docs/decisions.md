@@ -872,6 +872,13 @@ its own typed fidelity obligation under R-0505. 7d.2 and 7d.3 extend the gate as
 no gap may appear or widen silently, and when a gap is proved the gate requires the proof in the
 chain.
 
+Note, 2026-12-16 (a status note; the plan above stands as written): ISS-0156's gap on this list is
+proved, so the list no longer needs it. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes
+both LLVM routes from the source to the exact module pair under `P_registered_print`, with the safety
+and event permission of the matched source prefix in its conclusion. The generated chain has no gap on
+LLVM: its inventory of gaps (`Concrete.Chain.continuation .llvm`) is empty, the gate refuses any
+registered one, and the module and image endpoints are proved links under named premises.
+
 **7d.2** A typed Lean build plan and process runner (each job's role, exact executable identity,
 literal argv, environment, working directory and ordered inputs and outputs), with proofs that an
 accepted trace runs the required jobs in order on the registered bytes and links the exact ordered
