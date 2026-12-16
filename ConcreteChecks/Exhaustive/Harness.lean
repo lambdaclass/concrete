@@ -1,6 +1,7 @@
 import ConcreteChecks.Exhaustive.Expect
 import ConcreteChecks.Exhaustive.Space
 import Std.Sync.Mutex
+import Concrete.CheckAnswer
 import Concrete.Native.Policy
 
 /-!
@@ -36,6 +37,7 @@ bundle --out DIR [--concrete PATH] [--unchecked PATH]
 run --shard I/N --log DIR [--tokens N | --atoms N] [--jobs J] [--seconds S]
     [--concrete PATH] [--unchecked PATH] [--builders DIR] [--work DIR]
 summary DIR [--identity KEY]
+trace FILE
 ```
 
 The space is the slice-0 grammar's programs of at most N tokens over the representatives of
@@ -45,6 +47,9 @@ and its logs are of one space. Every subcommand refuses an option it does not ha
 and one without a value (`parseOptions`). A bound may be too small for any program (`--tokens 7`):
 `count` then counts 0 cases, and `run` refuses a shard that holds no case, as `summary` refuses such a
 space.
+
+`trace` answers whether every line of FILE is an observation a log may record (`ObservationTrace.parse?`),
+for the planted-bug runner (`scripts/checks/compiler/wrong_compiler.lean`), which imports only Lean's core.
 
 `prepare` writes the unchecked builder's project to `.lake/slice0-exhaustive-unchecked` and
 builds it with `lake`; `--unchecked` defaults to its executable.
@@ -2181,6 +2186,19 @@ def selftest (args : List String) : IO UInt32 := do
   IO.FS.removeDirAll work
   return if (← failures.get) == 0 then 0 else 1
 
+/-- `trace FILE`: the check, answered through `Concrete.CheckAnswer`, that FILE has at least one line,
+ends with a newline, and that `ObservationTrace.parse?` reads every line. -/
+def trace (args : List String) : IO UInt32 := do
+  let [file] := args | throw (IO.userError "trace expects one file of observation traces")
+  let text ← IO.FS.readFile file
+  Concrete.CheckAnswer.check do
+    let (last, observations) := match (text.splitOn "\n").reverse with
+      | last :: rest => (last, rest.reverse)
+      | [] => ("", [])
+    Concrete.CheckAnswer.require (last.isEmpty && !observations.isEmpty) s!"{file}: no line, or no final newline"
+    for o in observations do
+      Concrete.CheckAnswer.require (ObservationTrace.parse? o).isSome s!"malformed observation {o.quote}"
+
 /-- The entry point of `scripts/checks/compiler/slice0_exhaustive.lean`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -2190,9 +2208,10 @@ def main (args : List String) : IO UInt32 := do
   | "bundle" :: rest => bundle rest
   | "run" :: rest => run rest
   | "summary" :: rest => summary rest
+  | "trace" :: rest => trace rest
   | "selftest" :: rest => selftest rest
   | _ =>
-    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|selftest \
+    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|trace FILE|selftest \
       (see ConcreteChecks/Exhaustive/Harness.lean)"
     return 2
 
