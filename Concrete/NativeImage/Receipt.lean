@@ -408,28 +408,34 @@ theorem issue_image {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
   exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, transported views⟩
 
 /-- **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
-bytes one `concrete build` reads, what loading them gives, and every selection of the loaded input
-for which `issue` gives a file: the `SOURCE` argument's bytes are admitted as `path`, the manifest
-resolves, and under the registered reference and policy of the selection's target, with any
-intermediate views, the source program of `path` and the source file's bytes corresponds with the
-traced image (`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the LCB output,
-to the image, with no assembler, linker, lowering, runtime or decoding premise. -/
+bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
+gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve to
+the selection's resolution; the run `issue` traces is the registered run from those bytes
+(`Driver.BuildBytes.run`), at the production profile whose SSA work limit that resolution selects;
+and under the registered reference and policy of the selection's target, with any intermediate views,
+the source program of `path` and the source file's bytes corresponds with the traced image
+(`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the LCB output of that same
+run, to the image, with no assembler, linker, lowering, runtime or decoding premise. -/
 theorem issue_bytes_image {env : Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
-    {bytes : Driver.BuildBytes} {loaded : Driver.Loaded} (load : bytes.load = .ok loaded)
-    {s : Driver.Selection} (selected : s.input = loaded.input) {trace : Native.Trace}
-    {text file : List UInt8} (issued : issue env policy cwd s trace text = .ok file) :
+    {bytes : Driver.BuildBytes} {s : Driver.Selection} (load : bytes.load = .ok s.loaded)
+    {trace : Native.Trace} {text file : List UInt8} (issued : issue env policy cwd s trace text = .ok file) :
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       Driver.conFile path = true ∧
-      Driver.Project.resolve bytes.manifest = .ok loaded.resolution ∧
+      Driver.Project.resolve bytes.manifest = .ok s.loaded.resolution ∧
       ∃ c plan, traced policy cwd s trace = .ok (c, plan) ∧
+        bytes.run .lcb s.route s.target = .ok ⟨s.loaded.resolution, c.output⟩ ∧
         ∃ reg, nativeReference s.target = some reg ∧
           ∀ views : NativeModels reg.Env (Native.Receipt.profile s plan) reg.reference,
             Chain.SourceImage (reg.policy.models views) (Driver.production (lcbProfile s))
               (bytes.stageSource path) trace.lcbBuild.image := by
   obtain ⟨path, parsed, con, resolved, source⟩ := Driver.BuildBytes.load_ok load
   obtain ⟨c, plan, ht, reg, found, claim⟩ := issue_image issued
-  exact ⟨path, parsed, con, resolved, c, plan, ht, reg, found, source ▸ selected ▸ claim⟩
+  have ran : Driver.run (Driver.production (lcbProfile s)) s.route s.loaded.input.stageSource =
+      .ok c.output := by
+    rw [← Driver.carriers_output, (traced_ok ht).1]; rfl
+  exact ⟨path, parsed, con, resolved, c, plan, ht, Driver.BuildBytes.run_of_load load ran, reg, found,
+    source ▸ claim⟩
 
 /-- **Per-program O-IW on the image-validated route**, the proposition the premise catalog pairs with
 `issue_returnWords`: for every selection, on either route, policy, stage directory, trace and

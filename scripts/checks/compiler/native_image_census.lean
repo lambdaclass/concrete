@@ -116,13 +116,14 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
   let path := s!"tests/slice0/{program}.con"
   let bytes ← IO.FS.readBinFile path
   let target := (policyTarget t).lcb
-  let work := Driver.productionSSAWork
-  let llvm ← IO.ofExcept ((Driver.loadRun .llvm
-    (Driver.production (Driver.productionProfile .llvm target work)) route path bytes).mapError
+  let loaded ← IO.ofExcept ((Driver.BuildBytes.load ⟨path.toUTF8, none, bytes⟩).mapError
     Concrete.Refusal.render)
-  let lcb ← IO.ofExcept ((Driver.loadRun .lcb
-    (Driver.production (Driver.productionProfile .lcb target work)) route path bytes).mapError
-    Concrete.Refusal.render)
+  let output (backend : Interfaces.BackendKind) :=
+    IO.ofExcept ((Driver.run (Driver.production (Driver.productionProfile backend target
+      (Driver.ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError fun e =>
+        (Driver.Failure.toRefusal backend e).render)
+  let llvm ← output .llvm
+  let lcb ← output .lcb
   let llvmPlan ← IO.ofExcept ((Native.llvmPlan policy stage llvm).mapError Concrete.Refusal.render)
   let lcbPlan ← IO.ofExcept ((Native.lcbPlan policy stage lcb).mapError Concrete.Refusal.render)
   let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
@@ -131,12 +132,10 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
     | .error r => fail s!"{path}: native build refused: {r.render}"
     | .ok accepted => pure accepted
   let some lcbBuild := accepted.find? (·.backend == "lcb") | fail s!"{path}: no LCB build"
-  let input ← IO.ofExcept ((Stages.Input.load path bytes).mapError Concrete.Refusal.render)
   let body ← match h : Backend.EmitLCB.assemble lcb with
     | .ok body => pure (⟨body, h⟩ : {body : String // Backend.EmitLCB.assemble lcb = .ok body})
     | .error _ => fail s!"{path}: the LCB body does not assemble"
-  let selection : Driver.Selection := ⟨route, ConcreteSpec.Project.supportedLanguage, target, work, Driver.productionImageStackBytes,
-    some llvm, some ⟨lcb, body⟩, input, .absent, none⟩
+  let selection : Driver.Selection := ⟨route, loaded, target, some llvm, some ⟨lcb, body⟩⟩
   return ⟨selection, stage, [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
     ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))], lcbBuild⟩
 
@@ -218,7 +217,7 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
     let inventory := b.stage / "lcb.link.sha256"
     IO.FS.writeBinFile certificate ((records.lookup (FilePath.mk "lcb.cert")).getD .empty)
     IO.FS.writeBinFile inventory b.lcb.inventory
-    let verified ← (Native.verifyImage b.selection.input.path (b.stage / "lcb.exe") certificate inventory none).run
+    let verified ← (Native.verifyImage (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate inventory none).run
     cases := cases ++ [
       (s!"{name}.con's build ({if b.selection.route = .checked then "checked" else "unchecked"} route)", recordsText records, "lcb.cert; lcb.image-receipt"),
       (s!"{name}.con's published records", published b records, "accepted"),

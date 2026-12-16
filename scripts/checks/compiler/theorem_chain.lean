@@ -722,9 +722,8 @@ open Concrete.Driver Concrete.Backend System
 
 /-- The CLI's selection, restated whole: the CLI's loading (`cliLoad`: `SOURCE`'s UTF-8 bytes and
 the gate's three reads, of which the manifest's tells `onManifest` its bytes), then, from what it
-returns, the manifest bytes it read (recorded in the selection for the receipt), the caller's observation of the loaded input
-(`onLoad`, whose result the selection does not use), the SSA work limit and policy stack budget of
-its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
+returns (which the selection records whole), the caller's observation of the loaded input
+(`onLoad`, whose result the selection does not use), the SSA work limit of its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
 source phase of the first requested backend at that backend's source profile on that stage
 source, each requested backend's target phase at the production profile the target and that work
 limit select, through the shared claim selection (`selectClaim cliClaims`), and the interim stack
@@ -737,12 +736,9 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
     ExceptT Refusal IO Selection := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source)
     (cliReadManifest onManifest) cliReadSource
-  let manifestBytes := loaded.manifest
-  let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -766,9 +762,8 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end CliSelection
 
@@ -2619,16 +2614,13 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
     (onLoad : Concrete.Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
-  let first ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+  let _ ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) answer99Read
-  let manifestBytes := first.manifest
-  let resolution := first.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -2652,9 +2644,8 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings firstBackend then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings firstBackend then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 /-- `selectBuild` whose LLVM request loads again, through `loadVia` with the `return 99` source
 read, and runs the source phase on that input (agy's branched probe); the LCB branch is the
@@ -2669,12 +2660,9 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     else
       BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
         (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
-  let manifestBytes := loaded.manifest
-  let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -2698,9 +2686,8 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end SecondLoad
 
@@ -2948,12 +2935,18 @@ open TheoremChain in
   mutatedSelect `TheoremChainControls.noManifestSelect ``BuildBytes.cliReadManifest
     ``TheoremChainControls.noManifestRead
   mutatedSelect `TheoremChainControls.discardSelect ``Loaded.input ``TheoremChainControls.otherInput
-  mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
   mutatedSelect `TheoremChainControls.noLimitSelect ``sourceLimitRefusal ``TheoremChainControls.noLimit
   mutatedSelect `TheoremChainControls.noPolicySelect ``stackPolicyRefusal ``TheoremChainControls.noPolicy
   mutatedSelect `TheoremChainControls.bypassSelect ``BuildBytes.loadVia ``TheoremChainControls.bypassLoad
   mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
     ``TheoremChainControls.fixedArgument
+  -- A selection's outputs are at the SSA work limit of the project it holds (`Selection.lcb`), so a
+  -- selection at another limit is not a term: the kernel refuses the copy.
+  expectFailure "a CLI selection whose SSA work limit ignores the manifest (Codex's probe)"
+    "type mismatch" (← try
+        mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
+        pure (.ok ())
+      catch e => pure (.error (← e.toMessageData.toString)))
   -- The production code with another function as its compiled code.
   mutatedSelect `TheoremChainControls.implementedSelect ``Loaded.input ``Loaded.input
   modifyEnv fun env => (Compiler.implementedByAttr.setParam env `TheoremChainControls.implementedSelect
@@ -2986,9 +2979,6 @@ open TheoremChain in
     ("a CLI selection that compiles another input than the one it loaded",
       { base with cli := some (`TheoremChainControls.discardSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.discardSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.otherInput] where the restatement uses [Concrete.Driver.Loaded.input]"),
-    ("a CLI selection whose SSA work limit ignores the manifest (Codex's probe)",
-      { base with cli := some (`TheoremChainControls.fixedWorkSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.fixedWorkSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.fixedWork] where the restatement uses [Concrete.Driver.ssaWorkOf]"),
     ("a CLI selection without the source limits",
       { base with cli := some (`TheoremChainControls.noLimitSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.noLimitSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noLimit] where the restatement uses [Concrete.Driver.sourceLimitRefusal]"),

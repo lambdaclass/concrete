@@ -1288,6 +1288,18 @@ theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf 
       · cases h
   · cases h
 
+/-- The binding's project is the claim's. -/
+theorem bindingOf_project {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
+    b.project = c.project := by
+  unfold bindingOf at h
+  split at h
+  · split at h
+    · cases h
+    · cases h
+    · split at h <;> cases h
+      rfl
+  · cases h
+
 /-- What `endingAgrees` says of a `writeAll` ending. -/
 theorem endingAgrees_sound {backend : Interfaces.BackendKind} {ending : Ending}
     (h : endingAgrees backend ending = true) :

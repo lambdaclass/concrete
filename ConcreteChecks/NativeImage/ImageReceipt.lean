@@ -52,6 +52,10 @@ bytes issued for `answer` (their source digests differ, kernel-evaluated SHA-256
 verify` compares a published receipt with the bytes `issue` gives
 (`Native.Reproduce.checkImageRecords`).
 
+**One project.** `single_file_absent`: no selection names a manifest it does not hold.
+`otherProject_refused`: for a build in single-file mode, the build's own certificate with a present
+manifest's digest in its `project` line is refused at that line.
+
 `answer_siteObligation_refuted`: for every trace the `answer` output's plan accepts, the statement
 that every build whose handoff consumes that output links an image with a call site is false. O-IW at
 the image must be bounded by the image's own bytes, not by the handoff.
@@ -100,12 +104,20 @@ theorem imageChecks_builds {s : Driver.Selection} {route : Interfaces.Route} {in
     imageChecks (Native.Receipt.profile s plan) s.input
         (c'.output : Interfaces.LCBInput (Receipt.lcbProfile s)) image =
       imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image := by
-  obtain ⟨route, version, target, work, stack, llvm, lcb, input, manifest, manifestBytes⟩ := s
-  obtain ⟨r, i, t, w⟩ := builds
-  dsimp only at r i t w
-  subst r i t w
-  cases Except.ok.inj (ran.symm.trans (traced_ok ht).1)
-  rfl
+  -- The statement at any target and work limit, of which the selection's are the named ones.
+  have at_profile : ∀ {t : Backend.LCB.Target} {w : Nat} (_ : t = .aarch64Linux) (_ : w = Driver.productionSSAWork)
+      {c' : Driver.Carriers slice0 (Driver.productionProfile .lcb t w)},
+      Driver.carriers (Driver.production (Driver.productionProfile .lcb t w)) route input.stageSource = .ok c' →
+      imageChecks ⟨t, Driver.productionBIRSlots, Driver.productionImageStackBytes, w, plan.pins⟩ input
+          (c'.output : Interfaces.LCBInput (Driver.productionProfile .lcb t w)) image =
+        imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image := by
+    rintro _ _ rfl rfl c' same
+    cases Except.ok.inj (ran.symm.trans same)
+    rfl
+  have same := (traced_ok ht).1
+  rw [builds.route, builds.input] at same
+  rw [builds.input]
+  exact at_profile builds.target builds.work same
 
 /-- The producer accepts the builds of `input` on `route` that link `image` (header). -/
 def Accepted (route : Interfaces.Route) (input : Stages.Input) (image : ByteArray) : Prop :=
@@ -319,6 +331,42 @@ theorem otherCertificate_refused {env : Evidence.Replay.Environment} {policy : N
     split at bound <;> cases bound
     exact other (Option.some.inj image).symm
   · cases bound
+
+/-- **A certificate of another binding.** For every traced build, a certificate written under a binding
+that differs from the build's own is refused at the first field that differs. -/
+theorem otherBinding_refused {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy}
+    {cwd : System.FilePath} {s : Driver.Selection} {trace : Native.Trace} {c plan}
+    (ht : traced policy cwd s trace = .ok (c, plan)) {b other : CertificateFile.Binding}
+    {cert : Arm64Check.Certificate} {f : CertificateFile.BindingField}
+    (bound : CertificateFile.bindingOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) = .ok b)
+    (nodup : (cert.code.map Prod.fst).Nodup) (differs : CertificateFile.mismatch b other = some f) :
+    issue env policy cwd s trace (CertificateFile.write ⟨other, cert⟩) = .error (.certificate (.binding f)) := by
+  delta issue
+  simp only [ht, CertificateFileControls.field_refused bound nodup differs]
+
+/-- **One project.** No selection holds no manifest and names one: its manifest's identity is that of
+the bytes it holds (`Driver.Selection.identity`). -/
+theorem single_file_absent {s : Driver.Selection} (single : s.manifestBytes = none) : s.manifest = .absent := by
+  have same := s.identity
+  rw [single] at same
+  exact (Option.some.inj same).symm
+
+/-- **A certificate of another project** (the mismatch of the round 1 review: a certificate naming a
+manifest for a build without one): for every traced single-file build, the certificate that differs
+from the build's own only in naming the project of `otherManifest`, a manifest the resolver admits
+(`CertificateFileControls.otherProject_admitted`), is refused at the project. -/
+theorem otherProject_refused {env : Evidence.Replay.Environment} {policy : NativePolicy.Policy}
+    {cwd : System.FilePath} {s : Driver.Selection} (single : s.manifestBytes = none) {trace : Native.Trace} {c plan}
+    (ht : traced policy cwd s trace = .ok (c, plan)) {b : CertificateFile.Binding} {cert : Arm64Check.Certificate}
+    (bound : CertificateFile.bindingOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) (claimOf s plan trace) = .ok b)
+    (nodup : (cert.code.map Prod.fst).Nodup) :
+    issue env policy cwd s trace
+        (CertificateFile.write ⟨{ b with project := CertificateFileControls.otherProject }, cert⟩) =
+      .error (.certificate (.binding .project)) := by
+  refine otherBinding_refused ht bound nodup ?_
+  have project : b.project = .absent :=
+    (CertificateFile.bindingOf_project bound).trans (single_file_absent single)
+  simp [CertificateFile.mismatch, project, CertificateFileControls.otherProject_admitted.2.symm]
 
 /-! ## The binding's replay -/
 
