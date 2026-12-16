@@ -46,7 +46,7 @@ finding F2 is pending.
 
 The numbers come from `count` (the specification's predictions); an empty cell was not computed. The
 bound of the full run is the largest whose full run fits in one night
-([owner, 2026-12-16](../docs/decisions.md#decided-2026-12-16-exhaustive-bound)); it is fixed by a
+([owner, 2026-12-16](docs/decisions.md#decided-2026-12-16-exhaustive-bound)); it is fixed by a
 measured run, which has not been made.
 
 Estimated time of a full run, from costs measured on a shared 30-core x86_64 Linux machine with 6

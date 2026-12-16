@@ -5,7 +5,7 @@ import ConcreteChecks.Exhaustive.Grammar
 
 * `grammar tokens`: every program tree of the slice-0 grammar with at most `tokens` tokens whose
   names and literals are representatives (`Grammar.slice0Alphabet`), family `E`. Its exact content
-  is a theorem (`Grammar.enumeration_correct`, for any alphabet that repeats no entry and is readable,
+  is a theorem (`Grammar.enumeration_correct`, for any alphabet that is `Distinct` and `Readable`,
   which `slice0Alphabet` is; `Grammar.grammar_cases` for the cases below). It is not every program: a
   program with another name or literal is not in it.
 * `families atoms`: the four hand-chosen families of `Programs.lean` (`A`, `G`, `S`, `T`). No

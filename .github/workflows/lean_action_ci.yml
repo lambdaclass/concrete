@@ -790,7 +790,7 @@ jobs:
   # and both backends, against the specification, after the harness's controls. Larger bounds run
   # nightly, on aarch64 too (slice0-exhaustive.yml). Measured: on ubuntu-24.04-arm (4 vCPUs) the build took 5 min and the
   # controls 12 min (CI run 48657135889); on a 30-core x86-64 machine the run took 86 s at 6 jobs, 14
-  # CPU-minutes. That is about 25 min here, not yet measured on ubuntu-latest; the limit is twice it.
+  # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183); the limit is twice it.
   exhaustive-small:
     name: Slice 0 exhaustive (x86-64, 14 tokens)
     runs-on: ubuntu-latest

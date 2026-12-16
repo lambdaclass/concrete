@@ -13,7 +13,7 @@ whose tokens are within the scanner's digit limit (`Alphabet.Readable`):
   accept the text, and the tree they return reads as the same program;
 * `text_injective`: two programs with one text are equal;
 * `enumeration_correct`: the statement about the enumeration, for every bound, over an alphabet that
-  also repeats no entry (`Alphabet.Distinct`);
+  also lists no name or literal twice (`Alphabet.Distinct`);
 * `grammar_cases`, `grammar_cases_correct`: the cases the harness runs (`Space.cases`) are that
   enumeration over `slice0Alphabet`, once on each route.
 
@@ -689,12 +689,17 @@ theorem slice0Alphabet_readable : slice0Alphabet.Readable := ⟨by decide, by de
 
 /-! ## The cases the harness runs -/
 
+-- By `rfl`, for the reason the definitions above are (ISS-0085).
+private theorem cases_eq (bound : Nat) : (Space.grammar bound).cases =
+    (((slice0Alphabet.programs bound).map Program.spelled).toArray.map (⟨.checked, ·⟩)) ++
+      (((slice0Alphabet.programs bound).map Program.spelled).toArray.map (⟨.unchecked, ·⟩)) := rfl
+
 /-- The harness's case array for the grammar space is the enumeration over `slice0Alphabet`, every
 program on the checked route and then every program on the unchecked one, in the list's order. -/
 theorem grammar_cases (bound : Nat) : (Space.grammar bound).cases.toList =
     (slice0Alphabet.programs bound).map (fun p => ⟨.checked, p.spelled⟩) ++
       (slice0Alphabet.programs bound).map (fun p => ⟨.unchecked, p.spelled⟩) := by
-  simp [Space.cases, Space.programs, Function.comp_def]
+  simp [cases_eq, Function.comp_def]
 
 /-- On each route, the texts of the harness's cases are the texts of the enumeration that
 `enumeration_correct` describes, and none occurs twice. -/

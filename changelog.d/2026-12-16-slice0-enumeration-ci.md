@@ -6,7 +6,7 @@ merge group. `slice0-exhaustive.yml` now also runs nightly on main, at 19 tokens
 once on aarch64, and the x86-64 run checks the three planted bugs. Its dispatch inputs name the space
 (`tokens` or `atoms`) and the bound. The nightly bound, 19, is an estimate: the owner's rule is the
 largest size whose full run fits in one night
-([2026-12-16](../docs/decisions.md#decided-2026-12-16-exhaustive-bound)), and no run at 19 tokens has
+([2026-12-16](docs/decisions.md#decided-2026-12-16-exhaustive-bound)), and no run at 19 tokens has
 been measured. The time limits come from measured parts of
 earlier runs and from local runs; of the new jobs only the pull-request one has run on its CI runner
 (about 24 minutes).

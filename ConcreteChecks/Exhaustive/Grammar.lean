@@ -6,7 +6,7 @@ import ConcreteSpec.StageInterface
 
 `Alphabet.programs bound` lists the program trees of the slice-0 grammar with at most `bound`
 tokens whose names and literals come from a finite alphabet. `GrammarText.lean` states what the list
-is (`enumeration_correct`, for every bound and every alphabet that repeats no entry, `Distinct`, and
+is (`enumeration_correct`, for every bound and every alphabet that lists no name or literal twice, `Distinct`, and
 whose names and literals the lexer reads back, `Readable`): the registered lexer and parser read each program's text
 back as that program, every slice-0 source they accept within the bound and the alphabet is listed,
 and nothing is listed twice. This module defines the trees and the list and proves membership
