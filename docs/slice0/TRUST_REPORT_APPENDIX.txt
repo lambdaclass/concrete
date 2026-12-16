@@ -522,9 +522,9 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.ok output →
         ∀ {rule : ConcreteSpec.Core.RuleId}, ¬Concrete.Driver.Refusals.Forbids route input rule
 
-- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [db07f0c212e5] (library Concrete)
-  **A slice-0 program no rule forbids is accepted, stops at a named budget, or is refused by the one
-  validator in `Unexcluded`**, on either route and at every profile.
+- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [9ec6236e7be5] (library Concrete)
+  **A slice-0 program no rule forbids is accepted or stops at a named budget**, on either route and
+  at every profile.
   Hypotheses: wf (`Concrete.Interfaces.Source.WF`), slice (=), allowed (→).
   Statement:
     ∀ {profile : Concrete.Interfaces.Profile} {route : Concrete.Interfaces.Route}
@@ -1284,10 +1284,9 @@ F. NEITHER PROVED NOR TESTED above
 - LLVM from source to the module pair: no composed theorem (ISS-0156).
 - resource exhaustion at run time: LCB has no exhaustion observation; `[policy] max-stack-bytes` is
   not enforced (R-0754).
-- that a valid program is never refused (two backend validators may refuse one), and where a refusal
-  under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or
-  `LiteralTyped@1` should point: the theorems state the reported span, and no decision fixes it
-  (R-0759).
+- where a refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, `FreshLocal@1`,
+  `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the theorems state the reported span,
+  and no decision fixes it (R-0759).
 - `concrete build` publishes a receipt and a pre-link certificate per backend
   (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay
   (`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive

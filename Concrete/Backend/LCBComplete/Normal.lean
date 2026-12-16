@@ -190,4 +190,7 @@ theorem normalizeGraph_tree (tree : Tree graph n) :
 
 end Tree
 
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBComplete.normalBlock.eq_1
+
 end Concrete.Backend.LCBComplete

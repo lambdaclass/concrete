@@ -3013,3 +3013,11 @@ end Concrete.Backend.EmitLCB
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.collectSplitEdges.go.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instDefs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instWidth.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockBase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockPhiCount.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.blockSize.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instBase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.normalizeBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.normalizeTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.regIds.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.valueCount.eq_1

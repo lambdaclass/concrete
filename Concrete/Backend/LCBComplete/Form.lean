@@ -248,4 +248,9 @@ theorem reify_body {f : Source.Function} (ok : Body f) : reify f "canonical" fal
   | compare op => cases op <;> rfl
   | copy | divide => exact good.elim
 
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBComplete.nameBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBComplete.namePhi.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBComplete.named.eq_1
+
 end Concrete.Backend.LCBComplete
