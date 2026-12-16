@@ -57,6 +57,9 @@ inductive PayloadRole where
   /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
+  /-- The exact bytes of a build's published `sha256sum` inventory (`<backend>.link.sha256`,
+  `Concrete.Native.Trace.inventory`), which a detached image certificate binds. -/
+  | inventory
   /-- The canonical encoding of an SSA carrier, named by a Slice 1 SSA-pass payload
   (`Concrete.Driver.Slice1.SSAPassPayload`). -/
   | ssa
@@ -81,6 +84,7 @@ def PayloadRole.label : PayloadRole → String
   | .executable => "executable"
   | .certificate => "certificate"
   | .manifest => "manifest"
+  | .inventory => "inventory"
   | .ssa => "ssa"
   | .objectFile => "object-file"
   | .linkInput => "link-input"
@@ -91,7 +95,7 @@ def PayloadRole.label : PayloadRole → String
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
-   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .ssa, .objectFile,
+   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .inventory, .ssa, .objectFile,
    .linkInput, .executableNote, .refusalCertificate, .evidence, .receipt]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by

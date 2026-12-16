@@ -904,7 +904,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.run_spawns_authorized`: Root creation and all steps of a plan share the same
     authorized spawn boundary.
 
-- `P_digest_binding` (implementation) [0cddbea91c9d], assumed
+- `P_digest_binding` (implementation) [1525b4d63363], assumed
   digest-based replay and published inventories rely on collision resistance over canonical,
   domain-specific inputs: every evidence check is the fail-closed equation
   Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding
