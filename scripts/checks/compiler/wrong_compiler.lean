@@ -97,12 +97,21 @@ on C2's witness `chain`. A control whose seal or
 build fails, or that ends with any other final verdict, is `CONTROL FAILED`, and the run exits 2.
 The rules are checked by controls when this file elaborates (`Controls`).
 
+`--enumeration` runs the planted bugs of the exhaustive enumeration (`plants`, ROADMAP R-0756)
+instead of the catalogue: a miscompilation in each backend, taken from the catalogue, and a bug in
+the specification's evaluator. For each, it runs one named program of the enumeration through the
+exhaustive harness's own `run` subcommand, before and after the patch, in a scratch worktree. The bug
+is caught when the case passes before, is a `MISMATCH` after, and differs only in the part the bug is
+planted in (`Plant.verdict`). It checks that the comparison sees these three bugs, and nothing about
+other bugs.
+
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
 
     lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lean --run scripts/checks/compiler/wrong_compiler.lean --list
     lean --run scripts/checks/compiler/wrong_compiler.lean --tool-controls [SITE...]
     lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration [ID...]
 
 The runner imports only Lean's core and refuses to start under `lake env` (`lakeEnvironment`):
 every process it starts inherits its environment, and `lake env`'s `LEAN_PATH` and `PATH` would
@@ -1008,7 +1017,8 @@ def toolSites : List ToolSite :=
       | ["lost", name] => { site := s!"{prefix_}:{name}", file, entry, fault := .lost }
       | _ => { site := s!"{prefix_}:{n}", file, entry }
   at_ "runner" runnerFile "" ["reset", "seal", "lake:theorem-build", "lake:build", "lake:cli-build",
-    "rows", "witness-rows", "lake:emitter", "lake:emitter-run", "cli-witness", "lost:witness-run", "lake:ranges"] ++
+    "rows", "witness-rows", "lake:emitter", "lake:emitter-run", "cli-witness", "lost:witness-run", "lake:ranges",
+    "lake:enumeration-build", "enumeration-case"] ++
   at_ "common" commonFile rowsEntry ["lake:library-build", "lake:emitter-imports", "lake:emitter",
     "lake:emitter-run", "manifest-validator"] ++
   at_ "tests" testsFile rowsEntry ["manifest-control-validator", "native-build", "backend-limit-build",
@@ -1683,6 +1693,11 @@ def RowsRequirement.met : RowsRequirement → String → Bool
     rows.startsWith pre && rows.endsWith post && (rows.splitOn "; ").length == 1 &&
       rows.length > pre.length + post.length
 
+/-- Reset the worktree `slot` to its commit and its `.lake` to the checkout's. -/
+def resetSlot (x : Exec) (base slot : FilePath) : IO (Run × ToolClass) :=
+  x.tool "runner:reset" (fun _ => toolClass) slot limits.1 60
+    s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete --exclude /wrong-compiler {quote (base / ".lake").toString}/ .lake/"
+
 /-- The verdict of one mutant before its control requirement is applied (`runMutant`).
 
 A kill is reported only on positive evidence (`Verdict.signature`), each produced by the check
@@ -1703,8 +1718,7 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
       witness := "?", verdict }
   -- A tool failure or a timeout at any site: `INCOMPLETE`, before anything reads the tool's run.
   let incomplete (step : String) (cls : ToolClass) := unfinished s!"INCOMPLETE: {step}: {(cls.unfinished).getD "?"}"
-  let (reset, resetClass) ← x.tool "runner:reset" (fun _ => toolClass) slot sealLimit 60
-    s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete --exclude /wrong-compiler {quote (base / ".lake").toString}/ .lake/"
+  let (reset, resetClass) ← resetSlot x base slot
   if resetClass.unfinished.isSome then
     return unfinished s!"INCOMPLETE: the reset of the worktree: {(resetClass.unfinished).getD "?"}: {clip 200 (tailLines 1 reset.out)}"
   applyPatches slot m
@@ -1913,6 +1927,148 @@ def controlled (m : Mutant) (v : Verdict) : Verdict :=
 def runMutant (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict :=
   return controlled m (← measure x base slot out m)
 
+
+/-! ## The planted bugs of the enumeration (ROADMAP R-0756)
+
+The exhaustive harness (`ConcreteChecks/Exhaustive/Harness.lean`) compares the images of every
+enumerated program with the specification's answer. Each plant is one bug and one named program of the
+enumeration that shows it, run by the harness's `run` subcommand on the shard that holds that case
+alone. -/
+
+/-- Where a bug is planted, so what of the case's log line it may change. -/
+inductive PlantSide where
+  /-- The observation of the LLVM image, and nothing else. -/
+  | llvm
+  /-- The observation of the LCB image, and nothing else. -/
+  | lcb
+  /-- The specification's answer, and nothing else. -/
+  | specification
+  deriving BEq
+
+/-- A planted bug and the program of the enumeration that shows it: case `case` of the `cases` cases
+of the space `--tokens tokens`, on `route`, whose text is `program`. The text is compared with the
+text the harness ran (`Plant.verdict`), so a renumbered enumeration fails here instead of running
+another program. -/
+structure Plant where
+  mutant : Mutant
+  side : PlantSide
+  tokens : Nat
+  cases : Nat
+  case : Nat
+  route : String
+  program : String
+
+/-- The evaluator's addition traps on `127 + 1`, as if the sum crossed a signed bound. The second patch
+keeps the proof of `add_ok` (a successful addition is the sum), which stays true, so the evaluator's
+own module builds. No compiler stage runs the evaluator; the source-to-Core simulation
+(`Concrete/SourcePreparationProof.lean`) is proved against it and no longer builds, so `lake build`
+refuses this bug too. The harness does not import that proof. -/
+def evaluatorBug : Mutant :=
+  { id := "X1-evaluator-traps-at-128", stage := "specification", intent := "planted: the source evaluator's addition traps on 127 + 1"
+    patches := [
+      ⟨"ConcreteSpec/Spec/Slice0SourceSemantics.lean", "  match checkedAdd .u8 a b with\n",
+        "  match (if a = 127 ∧ b = 1 then .trap .arithmeticOverflow else checkedAdd .u8 a b) with\n"⟩,
+      ⟨"ConcreteSpec/Spec/Slice0SmallStep.lean",
+        "  by_cases range : IntTy.u8.inRange (a + b)\n  · simp [add, checkedAdd, range] at h\n",
+        "  by_cases range : IntTy.u8.inRange (a + b)\n  · by_cases top : a = 127 ∧ b = 1 <;> simp [add, checkedAdd, range, top] at h\n"⟩]
+    expected := "the exhaustive harness; the source-to-Core simulation" }
+
+/-- The catalogue's mutant `id` (`--check` refuses an id the catalogue lacks: it has no patch). -/
+def catalogued (id : String) : Mutant :=
+  (mutants.find? (·.id == id)).getD { id, stage := "", intent := "", patches := [], expected := "" }
+
+/-- One bug in each backend and one in the specification's evaluator. V6 is the catalogue's survivor:
+no theorem, fixture or registered row stops it. Its shortest witness traps at slot 2, so it has three
+additions. -/
+def plants : List Plant := [
+  { mutant := catalogued "V6-llvm-trap-word-saturates", side := .llvm
+    tokens := 17, cases := 60556, case := 37700, route := "unchecked"
+    program := "fn main ( ) -> u8 {\n    return 0 + 0 + 1 + 255 ;\n}\n" },
+  { mutant := catalogued "N7-runtime-exit-threshold-255", side := .lcb
+    tokens := 14, cases := 724, case := 6, route := "checked"
+    program := "fn main ( ) -> u8 {\n    return 255 ;\n}\n" },
+  { mutant := evaluatorBug, side := .specification
+    tokens := 14, cases := 724, case := 48, route := "checked"
+    program := "fn main ( ) -> u8 {\n    return 127 + 1 ;\n}\n" }]
+
+/-- The one case line of a shard log. -/
+structure CaseLine where
+  verdict : String
+  /-- The specification's answer. -/
+  answer : String
+  /-- The observations of the two images (`-` when the case ran none). -/
+  llvm : String
+  lcb : String
+  /-- The program, as the harness quotes it; a `pass` line has none. -/
+  program : Option String
+  deriving BEq
+
+/-- Read the log of a shard that holds the case of `p` alone. -/
+def Plant.read (p : Plant) (log : String) : Except String CaseLine := do
+  let [line] := (lines log).filter fun l => !l.isEmpty && !l.startsWith "#"
+    | throw "the shard's log does not hold exactly one case line"
+  let id :: _ :: route :: verdict :: _ :: answer :: trace :: rest := line.splitOn "\t"
+    | throw s!"malformed case line {clip 200 line}"
+  unless id == toString p.case && route == p.route do
+    throw s!"the line is of case {id} on the {route} route, not {p.case} on the {p.route} route"
+  let image (backend : String) : String :=
+    (((trace.splitOn " ").find? (·.startsWith s!"{backend}=")).getD "-")
+  return { verdict, answer, llvm := image "llvm", lcb := image "lcb", program := rest[1]? }
+
+/-- The verdict of a plant, from its case's line before and after the patch: `CAUGHT` only when the
+unpatched case passes and the patched one is a mismatch, on the named program, that differs from it in
+exactly the part the bug is planted in. A case that did not finish says nothing (`INCOMPLETE`). -/
+def Plant.verdict (p : Plant) (before after : CaseLine) : String :=
+  let unfinished (l : CaseLine) : Bool := l.verdict == "TIMEOUT" || l.verdict == "INFRA"
+  let changed := (if before.llvm != after.llvm then [PlantSide.llvm] else []) ++
+    (if before.lcb != after.lcb then [PlantSide.lcb] else []) ++
+    (if before.answer != after.answer then [PlantSide.specification] else [])
+  if unfinished before || unfinished after then
+    s!"INCOMPLETE: the case is {before.verdict} before the patch and {after.verdict} after it"
+  else if before.verdict != "pass" then s!"NOT CAUGHT: the case is {before.verdict} before the patch"
+  else if after.verdict != "MISMATCH" then s!"NOT CAUGHT: the case is {after.verdict} after the patch"
+  else if after.program != some p.program.quote then
+    s!"NOT CAUGHT: the case is another program, {after.program.getD "-"}"
+  else if changed != [p.side] then "NOT CAUGHT: the mismatch is not in the planted part alone"
+  else "CAUGHT"
+
+/-- Build what the harness runs: the harness, and for a compiler bug both builders; a bug in the
+specification leaves the checkout's builders in place, as no compiler stage runs the evaluator. -/
+def Plant.build (p : Plant) : String :=
+  let harness := "lake build ConcreteChecks.Exhaustive.Harness"
+  if p.side == .specification then harness
+  else s!"{harness} concrete && lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean prepare"
+
+/-- Run one plant in the worktree `slot`, keeping the logs under `out`. The checkout's builders are
+built first, so the case before the patch and the case after it differ by the patch alone. -/
+def runPlant (x : Exec) (base slot out : FilePath) (p : Plant) : IO String := do
+  let dir := out / p.mutant.id
+  if ← dir.pathExists then IO.FS.removeDirAll dir
+  IO.FS.createDirAll dir
+  let step (phase build : String) : IO (Except String CaseLine) := do
+    let (built, class_) ← x.tool "runner:enumeration-build" (fun _ => lakeClass) slot limits.2.1 60 build
+    IO.FS.writeFile (dir / s!"{phase}-build.log") built.out
+    if class_ != .ok then
+      return .error s!"the build {phase} the patch: {class_.unfinished.getD "a Lean error in the sources"}"
+    let log := dir / phase
+    let (ran, class_) ← x.tool "runner:enumeration-case" (fun _ => gateClass) slot limits.2.2.2 60
+      (s!"lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run --tokens {p.tokens} " ++
+        s!"--shard {p.case}/{p.cases} --jobs 1 --log \"$WC_LOG\"") #[("WC_LOG", some log.toString)]
+    IO.FS.writeFile (dir / s!"{phase}-run.log") ran.out
+    if let some why := class_.unfinished then return .error s!"the case {phase} the patch: {why}"
+    let file := log / s!"shard-{p.case}-of-{p.cases}.tsv"
+    unless ← file.pathExists do return .error s!"the case {phase} the patch: no shard log"
+    return p.read (← IO.FS.readFile file)
+  let (_, reset) ← resetSlot x base slot
+  if let some why := reset.unfinished then return s!"INCOMPLETE: the reset of the worktree: {why}"
+  let builders := { p with side := .llvm }.build
+  match ← step "before" builders with
+  | .error why => return s!"INCOMPLETE: {why}"
+  | .ok before =>
+    applyPatches slot p.mutant
+    match ← step "after" p.build with
+    | .error why => return s!"INCOMPLETE: {why}"
+    | .ok after => return p.verdict before after
 
 /-- What a result row was measured with: the commit and tree of the checkout (`HEAD`), the host
 target (`hostTarget`) and the SHA-256 of the tool identity (`toolIdentity`). -/
@@ -2178,6 +2334,15 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     IO.FS.writeFile stderr ""
     answer script.witnessAnswer
     pure ⟨.exited 0, ""⟩
+  | "runner:enumeration-case" =>
+    -- The first case of a plant passes; the next differs in the LLVM image alone.
+    let some log := envOf env "WC_LOG" | throw (IO.userError "fake: no log directory")
+    let first := ((← calls.get).filter (· == site)).length == 1
+    let line (verdict llvm rest : String) := s!"# header\n0\tE\tchecked\t{verdict}\tkey\texit 0\tbuild=b lcb=0 llvm={llvm}{rest}\n"
+    IO.FS.createDirAll log
+    IO.FS.writeFile ((log : FilePath) / "shard-0-of-1.tsv")
+      (if first then line "pass" "0" "" else line "MISMATCH" "1" s!"\tdetail\t{"p".quote}")
+    pure ⟨.exited (if first then 0 else 1), ""⟩
   | "runner:ranges" =>
     -- Lean's ranges of each file named after the helper: a command per non-empty line, and a
     -- theorem declaration over each line `theorem NAME …`.
@@ -2231,7 +2396,7 @@ site's own classifier); the emitter's sites are reached when the fixtures fail (
 the others on a passing run. -/
 def faultControls : IO Unit := do
   let fixturesFail : Script := { build := sourceError, library := 1 }
-  for site in toolSites.filter (·.file == runnerFile) do
+  for site in toolSites.filter (fun t => t.file == runnerFile && !t.site.startsWith "runner:enumeration") do
     let script := if site.site.startsWith "runner:emitter" || site.site == "runner:ranges" then fixturesFail else {}
     let (baseline, calls) ← dispatch (probe) script none
     unless final baseline.verdict && calls.contains site.site do
@@ -2241,6 +2406,45 @@ def faultControls : IO Unit := do
       throw (IO.userError s!"fault control {site.site} ({site.fault.name}): an injected failure gives `{v.verdict}`")
 
 #eval faultControls
+
+/-- The plant of the enumeration's controls: the fake's case, with no patch. -/
+def probePlant : Plant :=
+  { mutant := { pristine with id := "probe-plant" }, side := .llvm, tokens := 0, cases := 1, case := 0,
+    route := "checked", program := "p" }
+
+/-- `runPlant` through the fake processes: caught without a fault, and `INCOMPLETE` with a failure
+injected at each of its sites. Then `Plant.verdict` and `Plant.read` on a caught plant's lines with one
+thing changed each. -/
+def plantControls : IO Unit := do
+  let run (fault : Option (String × FaultKind)) : IO String := do
+    let dir ← IO.FS.createTempDir
+    try
+      IO.FS.createDirAll (dir / "slot")
+      let x : Exec := { run := fake {} (← IO.mkRef []), fault, lakeFault := (lakeFaultMark ++ ·) }
+      runPlant x dir (dir / "slot") (dir / "out") probePlant
+    finally IO.FS.removeDirAll dir
+  let baseline ← run none
+  unless baseline == "CAUGHT" do throw (IO.userError s!"plant control: the baseline is `{baseline}`")
+  for t in toolSites.filter fun t => t.site == "runner:reset" || t.site.startsWith "runner:enumeration" do
+    let v ← run (some (t.site, t.fault))
+    unless v.startsWith "INCOMPLETE: " do throw (IO.userError s!"plant control {t.site}: an injected failure gives `{v}`")
+
+#eval plantControls
+
+def passed : CaseLine := ⟨"pass", "exit 0", "llvm=0", "lcb=0", none⟩
+def caught : CaseLine := ⟨"MISMATCH", "exit 0", "llvm=1", "lcb=0", some "p".quote⟩
+
+#guard probePlant.verdict passed caught == "CAUGHT"
+#guard (probePlant.verdict { passed with verdict := "MISMATCH" } caught).startsWith "NOT CAUGHT"
+#guard (probePlant.verdict passed { caught with verdict := "pass" }).startsWith "NOT CAUGHT"
+#guard (probePlant.verdict passed { caught with program := some "q".quote }).startsWith "NOT CAUGHT"
+#guard (probePlant.verdict passed { caught with lcb := "lcb=1" }).startsWith "NOT CAUGHT"
+#guard (probePlant.verdict passed { caught with answer := "exit 1" }).startsWith "NOT CAUGHT"
+#guard ({ probePlant with side := .lcb }.verdict passed caught).startsWith "NOT CAUGHT"
+#guard (probePlant.verdict passed { caught with verdict := "TIMEOUT" }).startsWith "INCOMPLETE"
+#guard (probePlant.read "# h\n0\tE\tchecked\tpass\tk\texit 0\tlcb=0 llvm=0\n").toOption == some passed
+#guard (probePlant.read "# h\n1\tE\tchecked\tpass\tk\texit 0\tlcb=0 llvm=0\n").toOption.isNone
+#guard (probePlant.read "# h\n").toOption.isNone
 
 /-- The emitter's answer, through the dispatch (the fixtures fail, so the narrow emitter runs the
 witness rows): its exit 1 is an observation that differs only when the emitter reported it
@@ -2658,7 +2862,9 @@ def rangesControl (base : FilePath) : IO (Option String) := do
 
 def check (base : FilePath) : IO UInt32 := do
   let mut bad := 0
-  for m in mutants do
+  for p in plants do
+    if p.mutant.patches.isEmpty then IO.eprintln s!"{p.mutant.id}: a planted bug without a patch"; bad := bad + 1
+  for m in mutants ++ [evaluatorBug] do
     if m.patches.isEmpty then continue
     match ← patched base m with
     | .error why => IO.eprintln s!"{m.id}: {why}"; bad := bad + 1
@@ -2744,6 +2950,34 @@ partial def worker (x : Exec) (key : Key) (base slot out : FilePath) (queue : IO
 processes; the runner refuses to start when any is set. -/
 def lakeEnvironment : List String := ["LAKE", "LEAN_PATH", "LEAN_SRC_PATH"]
 
+/-- Whether the checkout's tracked files are `HEAD`'s; a run refuses to start otherwise. -/
+def atHead (base : FilePath) : IO Bool := do
+  let dirty ← sh base "git diff --quiet HEAD --"
+  if dirty.code != some 0 then
+    IO.eprintln "a tracked file differs from HEAD: commit it first (the worktrees measure HEAD)"
+  return dirty.code == some 0
+
+/-- `--enumeration`: run the plants named by `ids` (all if none), one at a time, at `HEAD`. Exit 0 when
+every one is caught, 1 when one is not, 2 when one is incomplete or the run could not start. -/
+def enumeration (base : FilePath) (ids : List String) : IO UInt32 := do
+  if (← check base) != 0 then return 2
+  let unknown := ids.filter fun i => !(plants.any (·.mutant.id == i))
+  unless unknown.isEmpty do IO.eprintln s!"not a planted bug: {unknown}"; return 2
+  unless ← atHead base do return 2
+  let dir := base / ".lake/wrong-compiler"
+  IO.FS.createDirAll dir
+  let head ← sh base "git rev-parse HEAD"
+  if head.code != some 0 then throw (IO.userError s!"git rev-parse failed\n{head.out}")
+  let slot := dir / "slot1"
+  worktree base slot head.out.trimAscii.toString
+  let mut verdicts := []
+  for p in plants.filter fun p => ids.isEmpty || ids.contains p.mutant.id do
+    let began ← IO.monoMsNow
+    let v ← runPlant (Exec.real base none) base slot (dir / "enumeration") p
+    IO.println s!"{p.mutant.id}: {v}: case {p.case} of --tokens {p.tokens}, {p.route} route, {p.program.quote} ({((← IO.monoMsNow) - began) / 1000} s)"
+    verdicts := v :: verdicts
+  return if verdicts.any (·.startsWith "INCOMPLETE") then 2 else if verdicts.all (· == "CAUGHT") then 0 else 1
+
 def main (args : List String) : IO UInt32 := do
   let base ← IO.currentDir
   for v in lakeEnvironment do
@@ -2752,6 +2986,7 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["--check"] => check base
   | "--tool-controls" :: names => toolControls base names
+  | "--enumeration" :: ids => enumeration base ids
   | ["--list"] =>
     for m in mutants do
       IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file))}\t{m.intent}\t{m.expected}"
@@ -2774,10 +3009,7 @@ def main (args : List String) : IO UInt32 := do
       let r ← sh base s!"git {args}"
       if r.code != some 0 then throw (IO.userError s!"git {args} failed\n{r.out}")
       return r.out.trimAscii.toString
-    let dirty ← sh base "git diff --quiet HEAD --"
-    if dirty.code != some 0 then
-      IO.eprintln "a tracked file differs from HEAD: commit it first (the worktrees measure HEAD)"
-      return 2
+    unless ← atHead base do return 2
     let out := dir / "results"
     IO.FS.createDirAll out
     let kind ← match ← IO.getEnv "CONCRETE_TOOL_FAULT_KIND" with
