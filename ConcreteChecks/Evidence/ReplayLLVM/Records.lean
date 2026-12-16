@@ -26,15 +26,15 @@ private def forgedGraph : Option Receipt := Produce.receipt env native.executabl
 private theorem forgedGraph_graph : (forgedGraph.map fun r => decide (ReceiptGraphChecks r)) = some true := by
   decide +kernel
 
--- It is refused (`Replay.checkLLVM_refused`), by the attestation check (an empty certificate graph, `Replay.Attested`): the
--- receipt's certificate is the forged one (`Produce.receipt_spec`), whose graph has a node.
+-- It is refused (`Replay.checkLLVM_refused`), by the attestation check (every certificate node an SSA-pass node,
+-- `Replay.Attested`): the receipt's certificate is the forged one (`Produce.receipt_spec`), whose graph has a print node.
 example : (forgedGraph.map (replay (build .checked))) = some false := by
   cases recorded : forgedGraph with
   | none => have := forgedGraph_graph; rw [recorded] at this; cases this
   | some r =>
     obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
     simp only [Option.map_some, Option.some.injEq]
-    exact Replay.checkLLVM_refused fun _ _ checks => nomatch checks.2.1.2
+    exact Replay.checkLLVM_refused fun _ _ checks => nomatch checks.2.1.2 _ (List.mem_singleton.mpr rfl)
 
 /-- A receipt with the note digest `d`. -/
 private def withNote (r : Receipt) (d : Digest .executableNote) : Receipt := { r with note := some d }
@@ -42,6 +42,11 @@ private def withNote (r : Receipt) (d : Digest .executableNote) : Receipt := { r
 private theorem withNote_certificate (r : Receipt) (d : Digest .executableNote) :
     (withNote r d).certificate = r.certificate ∧ (withNote r d).certificateDigest = r.certificateDigest :=
   ⟨rfl, rfl⟩
+
+/-- A receipt's note is in neither graph, so recording one keeps the graphs' admission. -/
+private theorem withNote_admits {fields : SSAFields} {r : Receipt} (d : Digest .executableNote)
+    (admits : Replay.Admits fields r) : Replay.Admits fields (withNote r d) :=
+  admits
 
 /-- A receipt that passes its own field checks without a note passes them with its expected note's
 digest (`ExpectedNote.digest`). -/
@@ -59,11 +64,12 @@ private theorem withNote_fields {env : Replay.Environment} {executable : Digest 
 /-- A receipt with the note digest `d` that passes its field checks records the digest of its expected
 note (`Replay.NoteDigestChecks.digest`). -/
 private theorem fields_note {env : Replay.Environment} {executable : Digest .executable} {r : Receipt}
-    {d : Digest .executableNote} {backend : Interfaces.BackendKind} {limits : Bool}
-    (accepted : (limits && decide (Replay.ReceiptFieldChecks env executable (withNote r d) backend)) = true) :
+    {d : Digest .executableNote} {backend : Interfaces.BackendKind} {limits admits : Bool}
+    (accepted : (limits && (decide (Replay.ReceiptFieldChecks env executable (withNote r d) backend) && admits)) =
+      true) :
     Digest.sha .executableNote (Wire.Canonical.payload (ExpectedNote r.certificate r.certificateDigest backend)) =
       some d :=
-  (of_decide_eq_true (Bool.and_eq_true _ _ |>.mp accepted).2).2.2.2.2.2.digest
+  (of_decide_eq_true (Bool.and_eq_true _ _ |>.mp (Bool.and_eq_true _ _ |>.mp accepted).2).1).2.2.2.2.2.digest
 
 /-- The expected LLVM note's digest is the expected LCB note's only if SHA-256 collides: the two notes
 differ in their backend. -/
@@ -95,7 +101,7 @@ private theorem noted_within : Records.within (Records.receiptFile.encode noted)
 -- term recomputes (`Replay.NoteDigestChecks`, `ExpectedNote.shaList_digest`).
 example : replay (build .checked) noted = true := by
   rw [replay_fields (withNote_certificate _ _).1 (withNote_certificate _ _).2, noted_within,
-    decide_eq_true (withNote_fields receipt_fields)]
+    decide_eq_true (withNote_fields receipt_fields), decide_eq_true (withNote_admits _ receipt_admits)]
   rfl
 
 -- The checked term refuses the receipt recording the other backend's note digest unless SHA-256

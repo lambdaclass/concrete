@@ -31,9 +31,11 @@ def claimFor (route : Interfaces.Route) : Driver.ClaimId :=
 /-- The claim the registration records for the checked LCB key. -/
 def claim : Driver.ClaimId := claimFor .checked
 
-/-- The production LCB profile on `target`, with no tool pins (replay does not read them). -/
+/-- The production LCB profile on `target`, listing the invocations of the LCB plan's fixture pins
+(`lcbPins`). -/
 def profile (target : Backend.LCB.Target) : ImageTheorem.Profile :=
-  ⟨target, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+  ⟨target, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
+   (lcbPins target).map (·.invocation)⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/
@@ -75,7 +77,7 @@ def build (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteA
 /-- The producer's publication of the build of `route` on `aarch64-macos`: the body it publishes and
 the receipt recorded for the inputs with that body, from one run (`Produce.lcbPublish`). -/
 def publicationFor (route : Interfaces.Route) : Option (ByteArray × Receipt) :=
-  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) [] (publishing route .aarch64Macos)
+  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) (lcbPins .aarch64Macos) (publishing route .aarch64Macos)
 
 set_option maxRecDepth 100000
 
@@ -103,14 +105,17 @@ theorem publication_eq : publicationFor .checked = some (bodyFile, receipt) :=
   (Option.some_get published).symm.trans (congrArg some (Prod.eta publication).symm)
 
 /-- **What the checked term decides of a receipt with the produced certificate**
-(`Produce.lcbPublish_check_fields`): with the published body, exactly the record limits and the
-receipt's own fields. -/
+(`Produce.lcbPublish_check_fields`): with the published body, exactly the record limits, the
+receipt's own fields and the admission of its two graphs against a Slice 0 run, which has no
+SSA-pass fields (`Certificate.ssaFieldsOf_other`), so neither graph may hold an SSA-pass node. -/
 theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
     (digest : r.certificateDigest = receipt.certificateDigest) :
     replay (build .checked .aarch64Macos bodyFile) r =
-      (Records.within (Records.receiptFile.encode r) && decide (Replay.ReceiptFieldChecks env native.executable r .lcb)) := by
-  have decided := Produce.lcbPublish_check_fields publication_eq cert digest
-  exact decided
+      (Records.within (Records.receiptFile.encode r) &&
+        (decide (Replay.ReceiptFieldChecks env native.executable r .lcb) && decide (Replay.Admits none r))) := by
+  obtain ⟨fields, other, -, hashed, decided⟩ := Produce.lcbPublish_check_fields publication_eq
+  rw [other (by decide)] at decided
+  exact decided (Replay.Regraphs.of_same hashed cert digest)
 
 /-- The registration records a claim in the library's record format for the LCB key of each route,
 and the project's manifest resolves to the default SSA work limit. -/
@@ -138,10 +143,11 @@ theorem withRun_eval {target : Backend.LCB.Target} {route : Interfaces.Route}
   · cases ran
 
 /-- The receipt recorded, without the producer's guards (`Produce.lcbRecord`), for the registered run
-of `route` on `target` with the body `body` published. -/
+of `route` on `target` with the body `body` published, with no SSA-pass fields: the producer's
+fields of a Slice 0 run (`Certificate.ssaFieldsOf_other`, used by `recordFor_check`). -/
 def recordFor (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteArray) : Option Receipt :=
   withRun target none (fun c =>
-    Produce.lcbRecord (build route target body) (claimFor route) (profile target) [] c.bir c.output) route
+    Produce.lcbRecord (build route target body) (claimFor route) (profile target) (lcbPins target) c.bir c.output none) route
 
 /-- The registration records a claim in the library's record format for the LCB key of every route. -/
 theorem claimFor_format_of (route : Interfaces.Route) : (claimFor route).format = Records.format := by
@@ -178,8 +184,9 @@ theorem recordFor_check {route : Interfaces.Route} {target : Backend.LCB.Target}
   unfold recordFor at recorded
   rw [eval] at recorded
   rw [eval]
+  rw [← ssaFieldsOf_other (passes := sel.inst.passes sel.profile) c (by unfold key; exact (by decide : ConcreteSpec.StageInterface.slice0 ≠ ConcreteSpec.StageInterface.sliceOne))] at recorded
   exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl (claimFor_format_of route)
-    claimFor_format.2.2 rfl recorded within
+    claimFor_format.2.2 ⟨rfl, rfl, rfl, rfl⟩ recorded within
 
 /-- A recorded receipt records the claim of its route and the profile of its target. -/
 theorem recordFor_certificate {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}

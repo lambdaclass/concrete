@@ -47,7 +47,7 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
   check (PayloadRole.all.map PayloadRole.label ==
     ["source", "compiler", "spec", "bir", "llvm-module", "lcb-source", "lcb-job",
      "assembly", "runtime", "site-table", "tool", "executable", "certificate", "manifest",
-     "object-file", "link-input", "executable-note", "refusal-certificate", "evidence", "receipt"])
+     "ssa", "object-file", "link-input", "executable-note", "refusal-certificate", "evidence", "receipt"])
     "payload label inventory changed"
   check ((encodeFrames ["a".toUTF8, "12:b".toUTF8]).data !=
       (encodeFrames ["a12:b".toUTF8]).data) "split and joined fields collide"

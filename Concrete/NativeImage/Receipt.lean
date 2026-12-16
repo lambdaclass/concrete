@@ -148,10 +148,11 @@ def buildInputs (input : Stages.Input) (build : Premises.RegistryLCBBuild) (env 
 
 /-- **The image-validated layer** of a receipt by the evidence `d`: the conditional-stack binding,
 its open premises on the certificate's lowering path, their graph with the final image
-kernel-checked by `d` (`Evidence.Produce.graphOf`), and the facts of the combined graph. -/
+kernel-checked by `d` (`Evidence.Produce.graphOf`, numbered after the certificate's nodes), and
+the facts of the combined graph. -/
 def validated (d : Digest .evidence) (r : Receipt) : Receipt :=
   let premises := ImageClaim.openPremises r.certificate.loweringPath .conditionalStack
-  let graph := Evidence.Produce.graphOf premises (.kernelChecked d)
+  let graph := Evidence.Produce.graphOf r.certificate.evidenceGraph.length premises (.kernelChecked d)
   { r with
     binding := .imageValidated .conditionalStack d
     evidenceGraph := graph
@@ -173,7 +174,7 @@ def receiptFor (trace : Native.Trace) (input : Stages.Input) (c : Driver.Carrier
   let native ← nativeDigests trace.lcbBuild
   let d ← evidenceOf cert
   let r ← Evidence.Produce.lcbRecord (buildInputs input trace.lcbBuild env native) lcbClaim
-    (receiptProfile plan) tools c.bir c.output
+    (receiptProfile plan) tools c.bir c.output (ssaFieldsOf (Driver.production lcbProfile) c)
   pure (validated d r)
 
 /-- The note format of an executable without a note: the published executable is the linked
@@ -245,13 +246,33 @@ theorem validated_graph (d : Digest .evidence) {r : Receipt} (empty : r.certific
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph]
-      exact ⟨List.nodup_range, fun id h => ⟨h, by omega⟩⟩
+      exact ⟨List.nodup_range' .., fun id h => ⟨h, by omega⟩⟩
     · intro p
       cases p <;> simp [HasEvidence]
     · simp
     · simp [HasDependencies]
     · simp [HasDependencies, ImageDependencies, ImageBinding.openPremises, openPremises_eq]
     · simp [HasEvidence, ImageBinding.finalEvidence]
+
+/-- The certificate graph the producer records of a Slice 0 run is empty: the run has no SSA-pass
+fields (`ssaFieldsOf_other`). -/
+theorem certificateGraph_empty (c : Driver.Carriers slice0 lcbProfile) :
+    Evidence.Produce.ssaGraph (ssaFieldsOf (Driver.production lcbProfile) c) = [] := by
+  rw [ssaFieldsOf_other c (by decide)]
+  rfl
+
+/-- **The image-validated layer is admitted in both graphs** at every run, whatever its evidence
+digest, of a receipt whose certificate records no evidence node: neither graph has an SSA-pass node
+(`Evidence.Produce.graphOf_admitted`). -/
+theorem validated_admission {key : Driver.InstanceKey} {inst : Driver.ExecutableInstance key}
+    {p : Driver.ProfileFor key.backend} {input : Stages.Input} (d : Digest .evidence) {r : Receipt}
+    (empty : r.certificate.evidenceGraph = []) : ReceiptSSAPassAdmission inst p input (validated d r) := by
+  refine ⟨fun _ _ => ?_, fun _ _ => ?_⟩
+  · change SSAPassAdmitted _ r.certificate.evidenceGraph
+    rw [empty]
+    exact fun _ member => nomatch member
+  · change SSAPassAdmitted _ (Evidence.Produce.graphOf _ _ (.kernelChecked d))
+    exact Evidence.Produce.graphOf_admitted _ _ _ rfl
 
 /-- What `receiptFor` records: the image-validated layer, by the evidence's digest, of the library's
 LCB record of the build under the recorded pins, environment and native digests. -/
@@ -262,7 +283,8 @@ theorem receiptFor_spec {trace : Native.Trace} {input : Stages.Input}
       environment tools = some env ∧ nativeDigests trace.lcbBuild = some native ∧
       evidenceOf cert = some d ∧
       Evidence.Produce.lcbRecord (buildInputs input trace.lcbBuild env native) lcbClaim
-        (receiptProfile plan) tools c.bir c.output = some r₀ ∧ r = validated d r₀ := by
+        (receiptProfile plan) tools c.bir c.output (ssaFieldsOf (Driver.production lcbProfile) c) =
+          some r₀ ∧ r = validated d r₀ := by
   simp only [receiptFor, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.some.injEq] at recorded
   obtain ⟨tools, ht, env, he, native, hn, d, hd, r₀, hr, rfl⟩ := recorded
@@ -339,16 +361,21 @@ theorem checks_iff_replay (references : NativeReferenceRegistry) {p : NativePoli
   obtain ⟨w, stack, id, birDigest, inputs, hmanifest, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.lcbCertificate_spec certified
   refine ⟨ChecksOf.replayOf, fun replay => ⟨rfl, ?_⟩⟩
-  have checks₀ := (Evidence.Produce.lcbRecord_checks rfl rfl rfl hr₀).mpr
-    ((Evidence.Produce.receiptOf_envelope hcd).mpr rfl)
-  obtain ⟨envelope, -, -, -, project, stackFixed, -, lowering, -, -, -, note⟩ := checks₀
   obtain ⟨names, digests⟩ := pinsOf_spec htools
+  -- The production profile with its pins: `productionProfile`'s bounds, the pins `pinsOf` read of
+  -- the plan's invocations, and the plan's roles (`Native.lcbPlan_roles`).
+  have production : ProductionProfile lcbRoles (receiptProfile plan) tools :=
+    ⟨rfl, rfl, names, Native.lcbPlan_roles planned⟩
+  have checks₀ := (Evidence.Produce.lcbRecord_checks rfl rfl hr₀).mpr
+    ⟨(Evidence.Produce.receiptOf_envelope hcd).mpr rfl, production⟩
+  obtain ⟨envelope, -, -, -, project, ⟨-, stackFixed, -⟩, -, lowering, -, -, -, note⟩ := checks₀
   obtain ⟨reads, linked⟩ := nativeDigests_reads (input := input) (env := env) hnative
   have handoffs := Native.lcb_handoffs (profile := productionProfile) planned accepted
   refine ⟨Evidence.Replay.registryReceiptChecks_of (i := buildInputs input trace.lcbBuild env native)
     (sel := lcbSelection trace.lcbBuild.image) (format := noNote) (validated_envelope.mpr envelope)
-    (validated_graph d rfl rfl) identity project stackFixed lowering hbir hinputs (validated_note.mpr note)
-    ⟨c, ran, rfl, rfl⟩ rfl (environment_identity henv) reads
+    (validated_graph d (certificateGraph_empty c) rfl) identity project stackFixed lowering hbir hinputs
+    (validated_note.mpr note) (validated_admission d (certificateGraph_empty c)) ⟨c, ran, rfl, rfl⟩ rfl
+    (environment_identity henv) reads
     ⟨⟨names, digests⟩, linked, handoffs⟩ ⟨rfl, rfl⟩, replay⟩
 
 /-! ## The producer and the checker -/

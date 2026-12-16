@@ -21,6 +21,13 @@ open System Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver
 
 set_option autoImplicit false
 
+/-- The replay environment the publication controls build with: the running executable's
+(`executableEnvironment`, as the installed package records). -/
+private def controlEnvironment : IO Evidence.Replay.Environment := do
+  match ← executableEnvironment.run with
+  | .ok env => pure env
+  | .error refusal => throw (IO.userError refusal.render)
+
 private def ensure (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)
 
@@ -155,7 +162,7 @@ private def checkSamePIDCollision (p : Policy) (selection : Selection) (dir : Fi
   -- Block every later candidate so a successful publish must have used -1.
   let later := (siblingCandidates parent "out" "build" pid).drop 2
   for path in later do IO.FS.createDir path
-  match ← (buildInto p out selection).run with
+  match ← (buildInto p out selection (← controlEnvironment)).run with
   | .ok () => pure ()
   | .error e => throw (IO.userError e.render)
   ensure ((← first.readDir).toList.map (·.fileName) == ["keep"] &&
@@ -194,7 +201,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
   | .ok resolved => ensure (resolved.toString == "/out") s!"double-root output resolved to {resolved}"
   | .error refusal => throw (IO.userError refusal.render)
   for path in [occupied, empty, file, dangling, dir / "missing/../occupied"] do
-    match ← (buildInto p path selection).run with
+    match ← (buildInto p path selection (← controlEnvironment)).run with
     | .ok () => throw (IO.userError s!"publication replaced {path}")
     | .error (.toolFailure reason) =>
       ensure (reason == (s!"output directory exists: {path}; replacing a published generation " ++
@@ -214,7 +221,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
       unless (← toolIO "observe the staged artifact" (stage / file).symlinkMetadata).type == .file do
         throw (.toolFailure s!"missing staged artifact before the injected failure: {file}")
     throw injected
-  let result ← (buildIntoWith { publicationIO p selection with
+  let result ← (buildIntoWith { publicationIO p selection (← controlEnvironment) with
     flush := fun stage => publicationResult (refuseBeforeRename stage).run } out).run
   match result with
   | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
@@ -222,7 +229,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
   ensure ((← absent out) && (← publicationStages dir).isEmpty)
     "pre-rename failure left a destination or stage"
   let cleanup := Refusal.toolFailure "injected cleanup failure"
-  let withCleanupFailure := { publicationIO p selection with
+  let withCleanupFailure := { publicationIO p selection (← controlEnvironment) with
     flush := fun stage => publicationResult (refuseBeforeRename stage).run
     remove := fun _ => pure (.error cleanup) }
   match ← (buildIntoWith withCleanupFailure out).run with
@@ -233,7 +240,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
     | throw (IO.userError "failed cleanup did not leave the acquired stage")
   let escaped := dir / "escaped-record"
   for path in [FilePath.mk "../escaped-record", (← IO.FS.realPath dir) / "escaped-record"] do
-    match ← (publicationIO p selection).write retained [(path, "escaped".toUTF8)] with
+    match ← (publicationIO p selection (← controlEnvironment)).write retained [(path, "escaped".toUTF8)] with
     | .error (.toolFailure reason) =>
       ensure ((reason.splitOn "invalid publication record name").length == 2) s!"wrong record refusal: {reason}"
     | _ => throw (IO.userError s!"publication did not refuse escaping record {path}")
@@ -247,7 +254,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
     | throw (IO.userError "interrupted publication did not leave exactly one stage")
   let marker := stale / "interrupted"
   writeNew marker "stale generation".toUTF8
-  match ← (buildInto p out selection).run with
+  match ← (buildInto p out selection (← controlEnvironment)).run with
   | .ok () => pure ()
   | .error e => throw (IO.userError e.render)
   ensure ((← publicationStages dir) == [stale] && (← IO.FS.readFile marker) == "stale generation" &&
@@ -331,7 +338,7 @@ def main (args : List String) : IO Unit := do
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
   if interrupt then
-    match ← (buildIntoWith { publicationIO p selection with
+    match ← (buildIntoWith { publicationIO p selection (← controlEnvironment) with
       flush := fun _ => publicationResult (IO.Process.exit 71) } "publication-controls/out").run with
     | .ok () => throw (IO.userError "interruption returned")
     | .error refusal => throw (IO.userError refusal.render)
