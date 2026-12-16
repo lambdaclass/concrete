@@ -1,4 +1,5 @@
 import Concrete.Native.Receipt
+import Concrete.Native.Build
 import Concrete.Native.Library
 import Concrete.CheckAnswer
 
@@ -26,11 +27,12 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   same library unchanged is accepted from the same relocated tree);
 * the reproduction: a wrong lowering, `lcb_rt.s` replaced by other assembly whose digest the
   receipt records; one tool pin's digest changed in the LLVM receipt; `runtime-premises.txt`
-  emptied;
-* the inventory: an extra file;
+  emptied; the image's certificate record (`lcb.cert`, or `lcb.cert-refused` when the build wrote a
+  note) with a newline appended, and the same record under the other outcome's name;
+* the inventory: an extra file; the image's certificate record removed;
 * the selection, before the publication is read: a source and a root manifest that `concrete build`
   refuses, each with the diagnostic of `concrete build`, which names the place as `PATH:LINE:COL`
-  (`citedRefusal`);
+  (`citedRefusal`), and the same manifest refused the same way by `concrete verify-image`;
 * both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
   for the backend checked before it;
 * the library snapshot (`snapshotControl`, in this process): a library file replaced after
@@ -43,7 +45,7 @@ published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4
 backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
 the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
 the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
-comparison, the extra file and the library snapshot. Every control runs on Linux. CI runs this file
+comparison, the extra file, the removed certificate record and the library snapshot. Every control runs on Linux. CI runs this file
 on `x86_64-linux` and `aarch64-linux`, not on `aarch64-macos`, whose runners have 7 GB (R-0505 tracks
 that job).
 -/
@@ -100,6 +102,12 @@ def rerecorded (dir dst : FilePath) (backend : String) (change : Receipt → Che
   IO.FS.writeBinFile (dst / s!"{backend}.receipt") ⟨(Records.receiptFile.encode r).toArray⟩
   IO.FS.writeBinFile (dst / s!"{backend}.certificate") ⟨(Records.certificateFile.encode r.certificate).toArray⟩
   return dst
+
+/-- The name of the image certificate record the publication `dir` of `backend` holds, and the name
+of the other outcome. -/
+def certificateNames (dir : FilePath) (backend : String) : IO (String × String) := do
+  let issued ← (dir / Native.certificateName backend true).pathExists
+  return (Native.certificateName backend issued, Native.certificateName backend !issued)
 
 /-- The LCB publication `dir` with its certificate changed by `change`. -/
 def recertified (dir dst : FilePath) (change : PreLinkCertificate → Check PreLinkCertificate) :
@@ -308,6 +316,20 @@ def main (args : List String) : IO UInt32 := do
       "fn main() -> u8 { return 42; }\n"
       "MANIFEST-KEY: Concrete.toml has unknown table '[nope]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:2:2, bytes 32..36]"
       lcb
+    -- `concrete verify-image` in the same project: the same manifest refusal, located the same way,
+    -- before it reads the image.
+    let refusedImage ← IO.Process.output
+      { cmd := s.concrete, args := #["verify-image", source, "absent", "absent", "absent"],
+        cwd := some (work / "refused-manifest") }
+    require (refusedImage.exitCode == 1 && refusedImage.stdout.isEmpty && refusedImage.stderr ==
+        "MANIFEST-KEY: Concrete.toml has unknown table '[nope]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:2:2, bytes 32..36]\n")
+      s!"verify-image of a project whose manifest is refused: exit {refusedImage.exitCode}\nstdout: {refusedImage.stdout}\nstderr: {refusedImage.stderr}"
+    say "ok   verify-image names the place of a manifest refusal"
+    -- The inventory: no image certificate record, refused before the kernel runs.
+    let (record, otherRecord) ← certificateNames lcb "lcb"
+    let bare ← changed lcb (work / "lcb-no-record") record id
+    IO.FS.removeFile (bare / record)
+    refusedWith s s!"a missing {record}" s!"{bare} is not the published inventory of its receipts' backends" bare
     if full then
       accepted s "the LLVM publication" ["llvm"] llvm
       accepted s "both backends' publication" ["llvm", "lcb"] both
@@ -359,6 +381,13 @@ def main (args : List String) : IO UInt32 := do
       refusedWith s "an emptied runtime-premises.txt"
         "llvm: the published runtime-premises.txt is not the runtime premise receipt"
         (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
+      refusedWith s s!"a changed {record}"
+        s!"lcb: the published {record} is not the image certificate record the verifier derives"
+        (← changed lcb (work / "lcb-record") record appendNewline)
+      let renamed ← changed lcb (work / "lcb-record-name") record id
+      IO.FS.rename (renamed / record) (renamed / otherRecord)
+      refusedWith s s!"the {record} published as {otherRecord}"
+        s!"lcb: the published {record} is not the image certificate record the verifier derives" renamed
       -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
       refused s "both backends' publication with a tampered lcb.exe" "lcb"
         "the published executable does not have the receipt's executable digest"

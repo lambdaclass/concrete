@@ -96,7 +96,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [4b875d07ae5c] (library
+- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [7811a8e8d7b4] (library
   Concrete)
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
@@ -202,7 +202,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
             (Concrete.Chain.routeSlots route) input output
 
-- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [af086931deba]
+- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [371f61ad136a]
   (library Concrete)
   **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
   bundle at the LLVM production profile the manifest's resolution selects, every successful run of
@@ -326,7 +326,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
 - `Concrete.NativeImage.Receipt.checkReceipt_returnWords` :
-  `Concrete.NativeImage.Receipt.RouteReturnWords` [4b62d1f4c523] (library Concrete)
+  `Concrete.NativeImage.Receipt.RouteReturnWords` [734203485504] (library Concrete)
   **O-IW at every image the receipt checker accepts** (plan step 6). For every input, policy, stage
   directory, trace, file and evidence `checkReceipt` accepts, the registered checked run of the
   input succeeds, its output's native plan accepts the trace, and the image the trace links
@@ -856,7 +856,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [dab9852992c8], assumed
+- `P_build_orchestration` (implementation) [f18f9624fdfe], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -893,7 +893,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.run_spawns_authorized`: Root creation and all steps of a plan share the same
     authorized spawn boundary.
 
-- `P_digest_binding` (implementation) [0cddbea91c9d], assumed
+- `P_digest_binding` (implementation) [1525b4d63363], assumed
   digest-based replay and published inventories rely on collision resistance over canonical,
   domain-specific inputs: every evidence check is the fail-closed equation
   Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding
@@ -1011,7 +1011,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [364ae6fa9fd0], assumed
+- `P_lean_runtime` (environment) [fb04553b2780], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1038,7 +1038,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [67106fb72a25], assumed
+- `P_output_directory_exclusive` (environment) [c3f96cb144ef], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1088,7 +1088,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [0de1875f0edb], assumed
+- `P_replay_identity` (environment) [6b660f65f9c9], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates

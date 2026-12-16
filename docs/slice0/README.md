@@ -43,8 +43,15 @@ nothing is published. The receipt records digests of the exact source bytes and
 path, the project manifest, the route, the backend, the target, the profile and
 the native plan's tool pins, the carriers the compiler produced, the published
 assembly or modules, the native objects, the link inputs and the executable.
-The trace, the link inventory and `runtime-premises.txt` have no digest in the
-receipt: `concrete verify` compares them with its reproduction.
+The trace, the link inventory, `runtime-premises.txt` and the image certificate have no
+digest in the receipt: `concrete verify` compares them with its reproduction.
+
+The image certificate is another file than the receipt's certificate. On aarch64
+Linux, `concrete build` writes `<backend>.cert`, the final-image checker's certificate
+of the executable, or `<backend>.cert-refused`, a note of the reason there is none; on
+other targets it always writes the note. `concrete verify-image SOURCE.con IMAGE
+CERTIFICATE INVENTORY` checks one image against its certificate, in compiled code,
+without the receipt; `INVENTORY` is the build's `<backend>.link.sha256`.
 
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline.
 Run it from the project root, in the development shell, with the `concrete`
@@ -83,7 +90,7 @@ layers, and the verdict is the conjunction of both:
    for byte with the record-file encoding of that certificate. It hashes
    neither the receipt nor the certificate file. It compares the receipt's
    build identity with the library identity. It is not given the trace, the
-   link inventory or `runtime-premises.txt`. From the compiled executable it
+   link inventory, `runtime-premises.txt` or the image certificate. From the compiled executable it
    takes only the files' bytes, the digests of the native objects, link inputs
    and executable, and the library identity.
 2. **The reproduction.** It reruns the build's own plan over the files it read,
@@ -96,7 +103,9 @@ layers, and the verdict is the conjunction of both:
    * `<backend>.link.sha256` and `<backend>.trace`;
    * `runtime-premises.txt`;
    * the receipt's tool pins: role, invocation and the policy tool's digest;
-   * the receipt and certificate bytes.
+   * the receipt and certificate bytes;
+   * the image's detached certificate (`<backend>.cert`) or the note of why it has none
+     (`<backend>.cert-refused`).
 
    This layer is compiled code (`Concrete.Native.Reproduce`), so it rests on
    the catalog's Lean-compiler premise.
@@ -126,7 +135,8 @@ heartbeats, and the budget. An accepted LCB declaration establishes
 The LLVM declaration gives the same three with `Replay.checkLLVM`
 (`llvm_check`, `llvm_reads`, `llvm_carriers`). There, the published
 `component.ll` and `launcher.ll` have the digests of the modules the run renders.
-The reproduction establishes `Concrete.Native.Reproduce.check_sound`. On LCB it
+The reproduction establishes `Concrete.Native.Reproduce.check_sound` and
+`checkImageCertificate_sound`. On LCB it
 also establishes `lcb_body` (the published `lcb_body.s` is the selected output's
 assembly) and `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's
 lowering of its runtime input).
@@ -164,8 +174,8 @@ on stdout:
 * a directory that is not the published inventory is refused before either
   layer runs.
 
-A source or `Concrete.toml` that `concrete build` refuses is refused before those
-checks, with the line and exit status `concrete build` gives it (a cited place is
+A directory that holds no receipt is refused first. After that, a source or
+`Concrete.toml` that `concrete build` refuses is refused before those checks, with the line and exit status `concrete build` gives it (a cited place is
 named `path:line:col`, below).
 
 A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
@@ -296,6 +306,10 @@ build instantiates the premises of either theorem with it.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
+Slice 0 closes with that claim still conditional for LLVM images: they are not independently
+checked, and checking them is slice 1 work
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)). For LCB images,
+closure also requires the final-image checker ([R-0754](../../ROADMAP.md#r-0754)).
 Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.

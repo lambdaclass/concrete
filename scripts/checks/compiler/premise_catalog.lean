@@ -438,9 +438,9 @@ example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    let receipts ← liftExcept (receiptRecords env selection built)
-    let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built ++ receipts⟩
+    let receipts ← liftExcept (receiptRecords env selection built.val)
+    let publication := prepared selection built.val
+    return { publication with records := publication.records ++ receipts }
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do

@@ -527,6 +527,11 @@ jobs:
   # The refusal mutants run in two shards (`refusal:K/2`, a deterministic partition by planned
   # module builds); the rows must name every shard of one count exactly once, and the
   # memory-exhaustion leg once (scripts/checks/lib/workflow_checks.py, check_mutation_shards).
+  # The base build is the default targets, every ConcreteChecks module among them, as in the Tests
+  # shards that build them. No module has a job of its own:
+  # ConcreteChecks/NativeImage/CertificateFileControls.lean shares its kernel computations between
+  # its theorems (2 min 40 s and 5.1 GB peak RSS on the development host, 2026-12-15; 20 min 35 s and
+  # 12.2 GB when each theorem repeated them, and this job then reached its limit in run 49535797592).
   mutation-controls:
     name: Mutation controls (Lean, shard ${{ matrix.shard }} of 2)
     # The compiler's devshell (flake.nix default), entered per step; the gates shell has no Lean.

@@ -5,8 +5,9 @@ A refusal that cites a rule at a place in a source file or in `Concrete.toml` no
 `[rule ConcreteSpec.Core.Slice0Rules.LocalBound@1, src/main.con:2:10, bytes 27..34]` where it printed
 `file 0, bytes 27..34`. This is [condition 6](docs/decisions.md#closure-2026-12-07-diagnostics) of
 slice 0's closure. The path, the line and the column follow the trap line: relative to the project
-root, 1-based, the column counting UTF-8 bytes. Rule IDs, precedence, exit codes, messages and the
-trap line are unchanged.
+root, 1-based, the column counting UTF-8 bytes. Rule IDs, precedence, exit codes and the trap
+line are unchanged. Messages are too, except the internal error for a token with an invalid location,
+which the registered route does not reach.
 
 `lineAt_columnAt_prefix` (`Concrete/Refusal.lean`) states, for every source and offset, the line as
 one more than the number of line endings before the offset (CRLF, a lone CR or a lone LF is one) and

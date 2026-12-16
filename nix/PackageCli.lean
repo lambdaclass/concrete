@@ -1,4 +1,4 @@
-import Concrete.Native.Build
+import Concrete.Native.VerifyImage
 import NativePolicy
 import PolicyAnchor
 import PackageVersion
@@ -24,7 +24,9 @@ abbrev Publish :=
   Policy → FilePath → Driver.Selection → Evidence.Replay.Environment → ExceptT Refusal IO Unit
 
 private def usage : String :=
-  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete facts | " ++
+  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
+    "concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
+    "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | " ++
     "concrete check-native-policy | concrete --version | concrete help"
 
 private def installedPolicy : IO Policy := do
@@ -47,8 +49,8 @@ private def build (publish : Publish) (read : IO.Ref FilesRead)
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   publish policy dir selection (← Native.executableEnvironment)
 
-private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
-    (args : List String) : ExceptT Refusal IO Unit := do
+/-- Refuse a loader override in the environment, before any command runs. -/
+private def checkLoader : ExceptT Refusal IO Unit :=
   Driver.toolIO "check loader environment" do
     if nativePolicyTarget == "aarch64-darwin" then
       for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
@@ -57,6 +59,10 @@ private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
           "DYLD_ROOT_PATH", "DYLD_FORCE_FLAT_NAMESPACE", "DYLD_SHARED_REGION"] do
         if (← IO.getEnv name).isSome then
           throw (IO.userError s!"loader override is present: {name}")
+
+private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
+    (args : List String) : ExceptT Refusal IO Unit := do
+  checkLoader
   let printLine (s : String) := Driver.writeOutput "stdout" IO.getStdout (s.push '\n')
   match args with
   | ["help"] | ["--help"] => printLine usage
@@ -72,6 +78,16 @@ private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
 /-- The installed CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
   let read ← IO.mkRef {}
+  -- `concrete verify-image` (`Native.verifyImage`), the development CLI's command.
+  if let some command := Native.verifyImageCommand
+      (fun bytes => read.modify ({ · with manifest := some bytes })) args then
+    let result ← try (do checkLoader; command).run catch e => pure (.error (.internal (toString e)))
+    match result with
+    | .ok verdict => return ← Native.reportVerdict verdict
+    | .error refusal =>
+      match ← (Driver.writeOutput "stderr" IO.getStderr ((refusal.renderIn (← read.get)).push '\n')).run with
+      | .ok () => return refusal.exitCode
+      | .error outputFailure => return outputFailure.exitCode
   let result ← try (dispatch publish read args).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok () => return 0

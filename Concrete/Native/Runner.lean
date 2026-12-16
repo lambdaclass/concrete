@@ -168,7 +168,21 @@ def Trace.files (trace : Trace) (plan : Plan) : List (FilePath × ByteArray) :=
 
 /-- The `sha256sum` inventory of a run. -/
 def Trace.inventory (plan : Plan) (trace : Trace) : String :=
-  String.join ((trace.files plan).map fun (path, bytes) => s!"{hex bytes}  {path}\n")
+  String.join ((trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)
+
+/-- **The lines of the inventory**: every line is an `inventoryLine`, and for every file of the run
+whose bytes SHA-256 accepts, the line of its digest and path is among them. -/
+theorem Trace.inventory_lines (plan : Plan) (trace : Trace) :
+    ∃ ls : List String, trace.inventory plan = String.join ls ∧ (∀ s ∈ ls, ∃ d p, s = inventoryLine d p) ∧
+      ∀ path bytes digest, (path, bytes) ∈ trace.files plan → Artifact.Sha256.hashStreaming bytes = some digest →
+        inventoryLine (digestHex digest) path.toString ∈ ls := by
+  refine ⟨(trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString, rfl, ?_, ?_⟩
+  · intro s hs
+    obtain ⟨⟨path, bytes⟩, -, rfl⟩ := List.mem_map.mp hs
+    exact ⟨_, _, rfl⟩
+  · intro path bytes digest mem h
+    refine List.mem_map.mpr ⟨(path, bytes), mem, ?_⟩
+    simp [hex, hexDigest_of_hash h]
 
 private def inputHex (reuse : Bool) (input : Input) (bytes : ByteArray) : String :=
   match reuse, input with

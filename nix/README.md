@@ -30,8 +30,9 @@ operating system ran remains `P_build_orchestration`.
 
 `DIR` receives the roots, the objects and images, each backend's `sha256sum` inventory
 (`<backend>.link.sha256`), trace (`<backend>.trace`, with the stage directory written `.`),
-evidence receipt (`<backend>.receipt`) and pre-link certificate (`<backend>.certificate`), and
-`runtime-premises.txt`. Both CLIs build in a fresh sibling stage, validate the
+evidence receipt (`<backend>.receipt`) and pre-link certificate (`<backend>.certificate`), each
+image's detached certificate (`<backend>.cert`) or the note of why it has none
+(`<backend>.cert-refused`), and `runtime-premises.txt`. Both CLIs build in a fresh sibling stage, validate the
 file inventory, flush output and rename the stage once to an absent `DIR`. An existing
 entry is refused, including a published generation. `P_output_directory_exclusive` protects
 the resolved destination and its ancestor entries from destination resolution through
