@@ -1216,9 +1216,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   # stack_build LABEL BACKEND OUTPUT STATUS EXPECTED-STDERR [ENV...]: the build ends with STATUS and
   # exactly EXPECTED-STDERR; a refusal prints nothing, and leaves no OUTPUT and no stage.
   stack_build() {
-    local label=$1 backend=$2 output=$3 status=$4 expected=$5
+    local label=$1
+    local backend=$2
+    local output=$3
+    local status=$4
+    local expected=$5
     shift 5
-    local rc=0 left
+    local rc=0
+    local left
     printf '%s' "$expected" >"$project_dir/expected-stderr"
     bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
       bounded "$native_secs" env "$@" "${cli[@]}" build "$stack_source" -o "$output" --backend "$backend" \
