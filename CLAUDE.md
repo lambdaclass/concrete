@@ -16,7 +16,7 @@ block independent development on other branches.
   validated release.
 - Avoid competing heavy local runs. Run at most two full suites, mutation
   campaigns or other CPU-heavy checks per machine at once; queue further ones
-  (ROADMAP R-0543). Prefer running full gate sets on the CI servers or in CI. Separate worktrees do not
+  (ROADMAP R-0543). The development server allows four (owner, 2026-12-16). Prefer running full gate sets on the CI servers or in CI. Separate worktrees do not
   provide separate CPU budgets. Continue light work while waiting, and honor
   explicit user limits on CPU use.
 - If CI fails, inspect the logs before diagnosing it. Repair the candidate on its

@@ -147,6 +147,10 @@ is refused; `local` checks the schedule parser's refusals (`scheduleControls`).
 | `local` replay of run 48989474690's `--out` file | `7652af5e` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms exercised by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
 | `local` (committed recording) | `6c493db0` (round 4) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 120 of 120; decoder bug 31 of 120; decoder-filtering generator keeps 86 of 120, bug unreported on each; 12 recording refusals, 7 schedule refusals; Codex's coverage probe refused (also as a file passed to `local`: exit 1, `b.cond o1=0 o0=0`, `adr op=1`, `tbz op=0` uncovered) |
 | `local` replay of run 48997015833's `--out` file | `6c493db0` (round 4) | x86-64 development host | that run's processor runs (round 3's harness) | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 6000 of 6000; decoder bug 1115 of 6000; decoder-filtering generator keeps 4765 of 6000, bug unreported on each |
+| `hardware` (CI on main, run 49045356805, job 150861308400) | `3842900e` (round 4 as landed, #350) | `ubuntu-24.04-arm`, Linux 7.0.0-1020-azure aarch64; CPU implementer 0x41, part 0xd49 (Arm Neoverse-N2), variant 0x0, revision 0 | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 14750678477304052555) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 290 s |
+| `hardware` (CI on main, run 49637183153) | `ee25a67e` | the same runner type, kernel version and processor | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 8775124724142577630) + 4 images | the same counts, 293 s |
+| `hardware` (CI on main, run 49777470132) | `d4b7adde` | the same | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 16705162214613495762) + 4 images | the same counts, 281 s |
+| `hardware` (CI on main, run 49806537067) | `d9bbc55d` | the same | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 8177799659557960918) + 4 images | the same counts, 292 s |
 | `hardware` mode, local test of the CI path, 2026-12-12 | round-2 working tree, before `604813c8` | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |
 
 Run 48989474690 ran round 2's harness on the processor. Round 3 (`7652af5e`, `b4a573da`) changes the
@@ -161,6 +165,14 @@ are unchanged (both recordings above replay digest for digest), and `0562e985` c
 of the check driver and repairs the import fidelity gate, which fails at `6c493db0`: the plant
 controls' admission line (`admit` renamed `admission`) and the stale-row check (a row must name a
 built `.olean`).
+
+Round 4's harness ran on the processor in the CI job on main: first in run 49045356805, on the
+commit that landed it, and the table lists three later runs. Between `0562e985` and `3842900e` the only
+harness change is the wording of one comment and one message of the check driver. Since then, up to
+`d9bbc55d`, the model-side module `IsaConformance.lean` changed only where it takes the launch witness
+from (`LaunchWitness.armLaunch`), and the generator did not change. The four runs' logs name the same four
+corpus-image digests. The numbers are from each run's `isa-conformance-aarch64-linux` artifact, which
+GitHub keeps for 90 days. These runs are on GitHub's hosted aarch64 runner; none is on the Mac mini.
 
 The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
 image digests and the elapsed time, and uploads the log, every run with each image's SHA-256
@@ -216,13 +228,11 @@ audit). Upstream's recorded snapshots (`ElfLoaderDiff`, `ProcessE2E`) come from
 
 ## Open
 
-- The x86 host's run: no Lean x86-64 model exists; the coordinator proposed that it wait for the
-  x86_64-linux target, and the owner has not ruled
-  ([record](../decisions.md#decided-2026-12-10-libc-target)); until the owner does, it stays part
-  of this increment.
-- aarch64-macos, with that target (R-0505); the Mac mini run belongs to it.
+- The x86 host's run: no Lean x86-64 model exists. It comes after slice 0
+  ([owner, 2026-12-14](../decisions.md#decided-2026-12-14-x86-hardware-after-slice0)).
+- aarch64-macos, with that target (R-0505). This record places the Mac mini run there; the owner has not
+  ruled on that placement, so until the owner does, the run stays part of slice 0's increment
+  ([same record](../decisions.md#decided-2026-12-14-x86-hardware-after-slice0)).
 - LCB's own ISA model (R-0505).
 - Comparison with the vendor's machine-readable specification (ASL, or Sail as upstream does).
-- The processor run of round 4's harness: the CI job on its commit. Round 4 changes no generated
-  vector (the committed recording replays digest for digest).
 - Confirming the non-canonical rotation finding on the processor (a dedicated probe image).

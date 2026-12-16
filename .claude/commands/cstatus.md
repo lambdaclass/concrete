@@ -16,7 +16,7 @@ Report status. Read-only: change nothing, kill nothing.
    To wait for a run, use `python3 -I scripts/ci-wait.py <run-id | SHA | branch>`; never `gh run watch`.
 4. **Machine load**: heavy runs here (`pgrep -fl 'lake build|scripts/checks/run.sh|codex exec'`),
    each with its working directory (`lsof -a -p <pid> -d cwd`), so you can tell which worktree
-   and repository owns it. More than 2 heavy runs is over the limit; say so, do not kill anything.
+   and repository owns it. More than 2 heavy runs (4 on the development server) is over the limit; say so, do not kill anything.
 5. **Issues and pull request**: the `ISSUES.tsv` rows this branch adds or changes
    (`git diff origin/main...HEAD -- ISSUES.tsv`), and the PR state and URL
    from `gh pr view`. Use `gh pr checks` to report required PR checks.
