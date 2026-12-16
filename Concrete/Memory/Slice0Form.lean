@@ -946,11 +946,11 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
     (memoryRan : Validate.lowerMemory mir = .ok memory)
     (memoryWF : memory.HandoffWF (language := sliceLanguage slice))
     (built : buildSSAWithWork memory = .ok ssa) :
-    ∃ origins last seg, SegOk [] 0 1 origins seg ∧ ssa.1.functions = ssaFunctions seg last ∧
-      ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
-  obtain ⟨rows, last, seg, rfl, -, ok, functions, -⟩ :=
+    ∃ rows last seg, Lowers rows p.ret rows Env.empty 0 1 seg ∧ SegOk [] 0 1 (rows.map (·.origin)) seg ∧
+      ssa.1.functions = ssaFunctions seg last ∧ ssa.1.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
+  obtain ⟨rows, last, seg, rfl, trace, ok, functions, -⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
-  refine ⟨_, last, seg, ok, ?_⟩
+  refine ⟨rows, last, seg, trace, ok, ?_⟩
   unfold buildSSAWithWork at built
   split at built
   case isFalse => cases built

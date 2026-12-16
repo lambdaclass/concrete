@@ -1455,7 +1455,7 @@ private theorem decodeLiteralWord_some_of_ok {language : CoreLanguage}
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralWord; rw [hl]; rfl⟩
 
-private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
+theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {entryBlk : BIRBlock lang}
     (hMem : entryBlk ∈ graph.blocks.toList) (hId : entryBlk.id = graph.entry) :
     graph.entry ∈ BIR.reachableBlocks graph := by
@@ -1463,7 +1463,7 @@ private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage T
   rw [mem_reachGraph_iff]
   exact .refl (List.mem_map.mpr ⟨entryBlk, hMem, hId⟩) (by intro h; cases h)
 
-private theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
+theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {blk tgt : BIRBlock lang} {edge : CFGEdge (Sigma (SSARead Ty lang.literal))}
     (hReach : blk.id ∈ BIR.reachableBlocks graph)
     (hBlk : blk ∈ graph.blocks.toList) (hEdge : edge ∈ blk.ending.successors)

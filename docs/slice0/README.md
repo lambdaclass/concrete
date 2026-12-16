@@ -348,17 +348,16 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
 * the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
 
 `Driver.NoOverRefusal.accepted_or_stopped` states what the run does with a slice-0 source no rule
-forbids, on either route and at every profile. It is accepted; or it stops at a named budget (the
-digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit); or the one
-validator whose completeness is not proved refuses it (`Driver.NoOverRefusal.Unexcluded`): the LCB
-job validator's admission of the function body, other than for a job limit. The metered SSA
-renaming check is complete: given the work it needs, it accepts the SSA the producer builds from
-the program (`Driver.NoOverRefusal.RenamingWork.accepts`). Each budget stop states the measurement
+forbids, on either route and at every profile. It is accepted, or it stops at a named budget (the
+digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit). The two metered or
+limited validators are complete: given the work it needs, the SSA renaming check accepts the SSA the
+producer builds from the program (`Driver.NoOverRefusal.RenamingWork.accepts`), and LCB's admission
+of the function body refuses the emitted body only at a job limit
+(`Driver.NoOverRefusal.body_admitted`). Each budget stop states the measurement
 of the run's own program (its SSA check's work, its SSA's frame slots, its BIR's trap sites, a
 size of its LCB body job) and that it is above the limit (`Driver.NoOverRefusal.BudgetStop`).
-LCB's admission leaves it unproved that a valid program is never refused. By
-`Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as
-internal (exit 4) is a refusal by that validator.
+By `Driver.NoOverRefusal.no_internal_failure`, the CLI reports no run on a slice-0 source as
+internal (exit 4).
 
 `refusal_sound` also fixes the primary span: the refused source breaks the reported rule at
 exactly that span (`Driver.Refusals.ForbidsAt`), and at no other (`forbidsAt_unique`):

@@ -1,22 +1,20 @@
 ### Slice 0: what the production run does with a program no rule forbids
 
 `Driver.NoOverRefusal.accepted_or_stopped` (R-0759), on both routes and at every profile: a slice-0
-source `Forbids` names under no rule is accepted, or stops at a named budget, or is refused by one of
-two validators whose completeness is not proved.
+source `Forbids` names under no rule is accepted or stops at a named budget. Programs that respect
+every decided rule are refused only for a size or work limit.
 
 * The budgets are the scanner's digit limit, the SSA checker's work, BIR frame slots, trap sites and
   the LCB job limits. Their rule IDs await an owner ruling, so the theorem names each budget and cites
   no rule as decided. Each stop states the measurement of the run's own program and that it exceeds the
   limit (`BudgetStop`): the work its SSA renaming check needs, its SSA's frame slots, its BIR's trap
   sites, or a size of its LCB body job.
-* The two validators (`Unexcluded`) are the metered SSA renaming check, refusing other than for its
-  work budget, and the LCB job validator's admission of the function body (`validateSource`), refusing
-  other than for a job limit. The rest of the job validator accepts every job the emitter builds.
+* The validators refuse nothing else: the metered SSA renaming check and LCB's admission of the function
+  body (`validateSource`) are proved complete on slice 0 (the entries on each), and the rest of the job
+  validator accepts every job the emitter builds.
 
-So "no over-refusal" is not proved in full. `internal_unexcluded` gives the same for the CLI's exit
-class: a run on a slice-0 source reported as internal (exit 4) is one of those two refusals.
-`NoInternalFailure` stays in `ConcreteChecks/WrongCompilerGaps.lean`, with a proof that it follows from
-`ValidatorsComplete`, the statement that neither validator refuses the producers' output.
+`no_internal_failure` gives the same for the CLI's exit class: it reports no run on a slice-0 source as
+internal (exit 4).
 
 Supporting proofs:
 

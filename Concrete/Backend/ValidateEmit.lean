@@ -407,7 +407,7 @@ private theorem mem_zipIdx_of_mem {α : Type} {xs : List α} {x : α} (h : x ∈
         exact ⟨idx, List.mem_cons_of_mem _ hidx⟩
   exact go 0 xs h
 
-private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → List β}
+theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → List β}
     (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
   induction xs with
   | nil => cases hx
@@ -418,7 +418,7 @@ private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → L
     | tail _ htl => exact ih h.2.1 htl
 
 
-private theorem mem_indexed_getElem? {α : Type} {l : List α} {k : Nat} {x : α}
+theorem mem_indexed_getElem? {α : Type} {l : List α} {k : Nat} {x : α}
     (h : (k, x) ∈ indexed l) : k < l.length ∧ l[k]? = some x := by
   have go : ∀ n (ys : List α), (k, x) ∈ Backend.Runtime.indexedFrom n ys →
       n ≤ k ∧ k < n + ys.length ∧ ys[k - n]? = some x := by
@@ -437,7 +437,7 @@ private theorem mem_indexed_getElem? {α : Type} {l : List α} {k : Nat} {x : α
   obtain ⟨_, hlt, hgt⟩ := go 0 l h
   exact ⟨by simpa using hlt, by simpa using hgt⟩
 
-private theorem indexed_length {α : Type} (l : List α) : (indexed l).length = l.length := by
+theorem indexed_length {α : Type} (l : List α) : (indexed l).length = l.length := by
   have go : ∀ n (ys : List α), (Backend.Runtime.indexedFrom n ys).length = ys.length := by
     intro n ys
     induction ys generalizing n with
@@ -445,7 +445,7 @@ private theorem indexed_length {α : Type} (l : List α) : (indexed l).length = 
     | cons _ rest ih => simp [Backend.Runtime.indexedFrom, ih]
   exact go 0 l
 
-private theorem getElem?_indexed_mem {α : Type} {l : List α} {k : Nat} {x : α}
+theorem getElem?_indexed_mem {α : Type} {l : List α} {k : Nat} {x : α}
     (h : l[k]? = some x) : (k, x) ∈ indexed l := by
   have hGet : (indexed l)[k]? = some (k, x) := by
     rw [Backend.Runtime.getElem?_indexed, h]
@@ -476,7 +476,7 @@ private theorem list_sum_take_le_all {α : Type} (f : α → Nat) (l : List α) 
   · simpa [List.take_length] using h hle
   · rw [List.take_of_length_le hge]; exact Nat.le_refl _
 
-private theorem mapM_except_getElem? {α β ε : Type} {f : α → Except ε β}
+theorem mapM_except_getElem? {α β ε : Type} {f : α → Except ε β}
     {xs : List α} {ys : List β} (h : xs.mapM f = .ok ys) :
     ys.length = xs.length ∧
     ∀ {i : Nat} {x : α}, xs[i]? = some x → ∃ y, ys[i]? = some y ∧ f x = .ok y := by
@@ -1671,6 +1671,17 @@ private theorem emitBIRUnvalidated_ok_inv {slice : Slice} {profile : Profile}
       · simp only [hLink, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h; cases h
   · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h; cases h
 
+/-- The emitted body is the adapted graph of the entry function. -/
+theorem emitted_adapts {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (h : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    ∃ graph, (∃ locals, AList.lookup bir.functions bir.entry = some (locals, graph)) ∧
+      EmitLCB.adaptGraph (sliceLanguage slice) graph = .ok output.body := by
+  obtain ⟨-, -, -, -, -, locals, graph, _, norm, blocks, entry, -, normalized, emitted, body⟩ := emitBIRUnvalidated_ok_inv h
+  refine ⟨graph, ⟨locals, entry⟩, ?_⟩
+  unfold EmitLCB.adaptGraph
+  simp only [normalized, emitted, body, bind, Except.bind, pure, Except.pure]
+
 private theorem blockBase_add_size_le_next {Ty : Type} {lang : LoweringLanguage Ty}
     (norm : EmitLCB.NormGraph lang) {j₁ j₂ : Nat} {b₁ : EmitLCB.NormBlock lang}
     (h1 : norm.blocks[j₁]? = some b₁) (hLt : j₁ < j₂) :
@@ -2004,7 +2015,7 @@ private theorem map_length_of_emitInsts {language : CoreLanguage}
     rw [hXsGet]
     simp [emitInst_length hXsEq]
 
-private theorem emitBlock_ok_inv {language : CoreLanguage}
+theorem emitBlock_ok_inv {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
     {norm : EmitLCB.NormGraph lang} {j : Nat} {nb : EmitLCB.NormBlock lang} {lb : Source.Block}
     (h : EmitLCB.emitBlock language norm (j, nb) = .ok lb) :
@@ -2079,7 +2090,7 @@ private theorem emitBlock_inst_slice {language : CoreLanguage}
   simpa only [List.getElem?_toArray] using
     getElem?_flatten_at xss i k xs hXsGet (by rw [emitInst_length hXsEq]; exact hk)
 
-private theorem edgesTo_fst {Ty : Type} {lang : LoweringLanguage Ty} {t p : Nat}
+theorem edgesTo_fst {Ty : Type} {lang : LoweringLanguage Ty} {t p : Nat}
     {term : EmitLCB.NormTerm lang} : ∀ x ∈ EmitLCB.edgesTo t p term, x.1 = p := by
   intro x hx
   cases term <;> simp only [EmitLCB.edgesTo] at hx <;> (try split at hx) <;> (try split at hx) <;>

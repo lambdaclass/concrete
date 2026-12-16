@@ -5,10 +5,6 @@ registered lowerings compute from a prepared slice-0 program, on either route an
 the metered SSA renaming check of the register lowering's candidate, given the work it needs,
 accepts. So that check stops such a run only at its work budget.
 
-`Driver.NoOverRefusal.Unexcluded` loses its constructor for that check. Of the validators, only LCB's
-admission of the function body is left without a completeness proof, so `ValidatorsComplete` in
-`ConcreteChecks/WrongCompilerGaps.lean` is now about that one.
-
 * `SSARenamingCheck.Passes` says that a check in `CheckM`, given the work it needs, succeeds with a
   value satisfying a postcondition. It composes through `bind` and mentions no budget.
 * `Memory.Slice0Shape.Lowers` is the graph of the register lowering on a slice-0 body, one constructor

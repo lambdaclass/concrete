@@ -8,11 +8,10 @@ import Concrete.Native.Runner
 Each `def … : Prop` below is the exact statement of a theorem that no theorem target states
 today and that would stop the mutants named in its doc comment: under each of them, one of the
 mutant's witnesses (recorded in `docs/slice0/WRONG_COMPILER.md`) is a counterexample. Each names
-the roadmap row it belongs to. The statements are not proved here. The file's theorems are
-`noInternalFailure_of_validatorsComplete`, which reduces `NoInternalFailure` to
-`ValidatorsComplete`, and `budgetCut_not_decided`, the control of `Driver.defaultBudgetIsDecided`:
-that theorem stops R3 and left this list when it joined the trust report.
-`NoInternalFailure` and `InventoryDigestsRetainedFiles` have no control here. The default `lake build`
+the roadmap row it belongs to. The statements are not proved here. Two left this list when they were
+proved: `Driver.defaultBudgetIsDecided`, which stops R3 (`budgetCut_not_decided` is its control), and
+`Driver.NoOverRefusal.no_internal_failure`, stated below for the sources `concrete build` loads.
+`InventoryDigestsRetainedFiles` has no control here. The default `lake build`
 elaborates this module, which checks the statements against the current definitions.
 
 The image checker's soundness (R-0754), which would stop N2, N4, N5, N7, V1, V2 and V6, is not
@@ -25,45 +24,15 @@ namespace WrongCompiler.Gaps
 
 open Concrete Concrete.Interfaces
 
-/-- **No internal failure** (R-0759, its "no over-refusal" clause, restricted to what can be stated
-before R-0500 gives each decided rule its judgment). On every profile and route, for every source
-`concrete build` can load (`Stages.Input`, whose stage source is a slice-0 source naming a file
-of its project), the registered chain's failure is never one the CLI reports as internal (exit
-4, `INTERNAL`): a validator
-refusal (`StageFailure.validationFailed`), an invalid stage input, an admission fragment or
-missing location, or an intra-IR pass failure. Every refusal it makes is then a source refusal
-(exit 1) or a limit (exit 2). The validators stay sound either way; this states that they never
-fire on the producers' own output.
-
-False under F5, L2, S1, S2 and R2, which theorems about the SSA producer (`Concrete.Memory.Slice0SSA`)
-now stop: under each, the registered run of a witness fails with `stage
-validation failed`, which the CLI reports as `INTERNAL`: `residual_trap` on the unchecked route
-(F5, L2, S1), `chain` on the checked route (S2) and `self_add` on the unchecked route (R2). -/
-def NoInternalFailure : Prop :=
-  ∀ (profile : Interfaces.Profile) (route : Route) (input : Stages.Input) (failure : Driver.Failure),
-    Driver.run (Driver.production profile) route input.stageSource = .error failure →
-      (failure.toRefusal profile.backend).exitCode ≠ 4
-
-/-- **What `NoInternalFailure` still lacks**: the validator of `Driver.NoOverRefusal.Unexcluded` does
-not refuse what the registered producers compute from a prepared slice-0 program. Its one
-constructor is the statement left to prove, for the Memory program `memory` a run lowers to:
-`LeanCompilerBackend.Verified.validateSource` accepts the body the LCB emitter gives for the BIR
-program built from `memory`, or refuses it for a job limit.
-
-The SSA renaming check is complete there (`Driver.NoOverRefusal.RenamingWork.accepts`, ISS-0193).
-Not proved (R-0759, ISS-XXXX). -/
-def ValidatorsComplete : Prop :=
-  ∀ (profile : Interfaces.Profile) (memory : Memory.ReferenceSSA.EarlyMem ConcreteSpec.StageInterface.slice0 profile)
-    (failure : StageFailure), ¬ Driver.NoOverRefusal.Unexcluded profile memory failure
-
-/-- `ValidatorsComplete` is enough: `Driver.NoOverRefusal.internal_unexcluded` excludes every other
-internal failure. -/
-theorem noInternalFailure_of_validatorsComplete (complete : ValidatorsComplete) : NoInternalFailure :=
-  fun profile _ input _ ran internal =>
-    have wf : Source.WF input.stageSource :=
-      (congrArg Option.isSome input.loaded :)
-    have ⟨_, _, memory, _, refused⟩ := Driver.NoOverRefusal.internal_unexcluded wf rfl ran internal
-    complete profile memory _ refused
+-- No longer a gap (R-0759, ISS-0193): `Driver.NoOverRefusal.no_internal_failure`, here for every
+-- source `concrete build` can load, on every profile and route. False under F5, L2, S1, S2 and R2: under
+-- each, the registered run of a witness fails with `stage validation failed`, which the CLI reports as
+-- `INTERNAL`.
+example (profile : Interfaces.Profile) (route : Route) (input : Stages.Input) (failure : Driver.Failure)
+    (ran : Driver.run (Driver.production profile) route input.stageSource = .error failure) :
+    (failure.toRefusal profile.backend).exitCode ≠ 4 :=
+  have wf : Source.WF input.stageSource := (congrArg Option.isSome input.loaded :)
+  Driver.NoOverRefusal.no_internal_failure wf rfl ran
 
 /-- Control of a theorem that is no longer a gap: `Driver.defaultBudgetIsDecided` states
 `Driver.BudgetIsDecided` of the compiler's `ssaWorkOf`, and the predicate is false for R3's (the

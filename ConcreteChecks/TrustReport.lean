@@ -445,9 +445,8 @@ def notCovered : List Gap := [
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
-  ⟨"valid programs never refused, some primary spans", "that a valid program is never refused (two " ++
-    "backend validators may refuse one), and where a refusal under `LocalsUsed@1`, `Lexed@2`, " ++
-    "`EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
+  ⟨"some primary spans", "where a refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, " ++
+    " `FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
     "theorems state the reported span, and no decision fixes it", "R-0759"⟩,
   ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
     "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
