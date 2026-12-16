@@ -2029,8 +2029,9 @@ structure CaseLine where
   /-- The build's observation. -/
   build : String
   /-- The two images' observations, `CLASS:VALUE:STDOUT:STDERR` (the harness's `RunTrace` without its
-  raw wait status, which in a trace `validTrace` accepts says besides only whether a signal dumped
-  core, the host's choice); `-` when the case ran none. -/
+  raw wait status); `-` when the case ran none. In a trace `validTrace` accepts, the wait status of an
+  exited or signaled image says besides only whether the signal dumped core, the host's choice; a
+  `held-open` image may have any terminal wait status, and no plant expects that class. -/
   llvm : String
   lcb : String
   /-- The program, as the harness quotes it; a `pass` line has none. -/
