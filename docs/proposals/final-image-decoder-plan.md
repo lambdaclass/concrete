@@ -584,7 +584,13 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 ### Milestone 3
 
-- **Per-program O-IW at the image**: prove, for every image a registered build links from a
+Part A is the first item below, for LCB images. Part B is the second, for LLVM images. Part B, the
+LLVM discharge of [O-IW](#obligation-o-iw-the-invalid-word-arm-is-unreachable) and the LLVM fields
+and controls of the certificate format moved to slice 1
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)). Until they land,
+claims about LLVM images are conditional on their named premises.
+
+- **Part A: per-program O-IW at the image**: prove, for every image a registered build links from a
   registered output (`Premises.RegistryLCBHandoffs`), that the image has a call site
   (`Arm64Claim.callSite`), that the rendered table is the one its return handler dispatches
   (`Arm64Claim.TableLinked`), and that `Arm64Claim.BodySimulation` holds at the site (finding 2),
@@ -592,8 +598,8 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   `TableLinked output build.image ∧ ∃ body ret, callSite build.image = some (body, ret) ∧
   BodySimulation output input.project n build.image body ret`;
   `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.
-- **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
-  their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
+- **Part B, in slice 1: LLVM image equivalence (R-0754's done-when for LLVM images).** Both
+  images are checked by `check` with their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
   gets every conclusion the LCB image gets for every input, not only the one fixed input of
   slice 0's tests. Plan: a relation between the two reference runs at the call and return of
   `concrete_body` (equal `w0` at the return, equal memory outside each body's frame), proved by a
