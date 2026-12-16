@@ -4,12 +4,12 @@ namespace Concrete.Memory.SSARenamingCheck
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-private def argumentEventsSpec {Ty : Type} {Lit : Ty → Type} :
+def argumentEventsSpec {Ty : Type} {Lit : Ty → Type} :
     {types : List Ty} → Args (MemoryRead Ty Lit) types → List (BindingEvent Ty)
   | _, .nil => []
   | _, .cons read rest => read.bindingEvents ++ argumentEventsSpec rest
 
-private def argumentEvents {Ty : Type} {Lit : Ty → Type}
+def argumentEvents {Ty : Type} {Lit : Ty → Type}
     (site : Occurrence) : {types : List Ty} → (args : Args (MemoryRead Ty Lit) types) →
     CheckM { events : List (BindingEvent Ty) // events = argumentEventsSpec args }
   | _, .nil => pure ⟨[], rfl⟩
@@ -257,7 +257,7 @@ structure BindingQuery {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph la
   ty : EarlyTy
 
 /-- The sealed requirement specification, evaluated for a reserved query. -/
-private def evaluateBindingRequirements {lang : LoweringLanguage EarlyTy}
+def evaluateBindingRequirements {lang : LoweringLanguage EarlyTy}
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (query : BindingQuery graph isCopy) :
     List BindingRequirement :=
   (bindingSpec (lang := lang)).val.reqs graph isCopy query.roots query.root query.ty
@@ -385,7 +385,7 @@ private theorem spends_chargeBindingEvent (site : Occurrence) (root : PlaceId) (
     exact spends_bind (spends_charge_place site root) (spends_charge_place site r) rfl
       |>.of_units (by simp [eventTally, BindingTally.units]; omega)
 
-private def argumentCount {Ty : Type} {Lit : Ty → Type} :
+def argumentCount {Ty : Type} {Lit : Ty → Type} :
     {types : List Ty} → Args (MemoryRead Ty Lit) types → Nat
   | _, .nil => 0
   | _, .cons _ rest => 1 + argumentCount rest
@@ -400,7 +400,7 @@ private theorem spends_argumentEvents {Ty : Type} {Lit : Ty → Type} (site : Oc
       (spends_pure site rfl) rfl) (by simp [argumentCount])
 
 /-- Units `instructionEvents` spends on an instruction (independent of the queried fact). -/
-private def instructionUnits {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → Nat
+def instructionUnits {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → Nat
   | .op _ _ args _ _ => argumentCount args + (argumentEventsSpec args).length
   | .call _ _ args _ => (args.map fun p => 1 + p.2.bindingEvents.length).sum +
       (args.flatMap fun p => p.2.bindingEvents).length
@@ -408,7 +408,7 @@ private def instructionUnits {Ty : Type} {lang : LoweringLanguage Ty} : MemoryIn
     (bindings.map fun binding => 1 + (MemoryPlace.bindingWrites binding.2.2).length).sum
   | _ => 0
 
-private theorem spends_instructionEvents {Ty : Type} {lang : LoweringLanguage Ty}
+theorem spends_instructionEvents {Ty : Type} {lang : LoweringLanguage Ty}
     (site : Occurrence) (isCopy : Ty → Bool) (inst : MemoryInst lang) :
     Spends site (instructionEvents site isCopy inst) (instructionUnits inst)
       ⟨inst.bindingEvents isCopy, rfl⟩ := by
@@ -788,7 +788,7 @@ private theorem spends_bindingRequirementsFirst {lang : LoweringLanguage EarlyTy
   unfold bindingRequirementsFirst
   exact spends_bind (spends_reserveFirst site graph isCopy roots root ty) (spends_pure site rfl) (Nat.add_zero _)
 
-private theorem spends_bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+theorem spends_bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     Spends site (bindingRequirementsMetered site graph isCopy roots root ty)
       (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)

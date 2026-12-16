@@ -11,6 +11,8 @@ import Concrete.Backend.Runtime
 import Concrete.Backend.LLVM
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCB
+import Concrete.Backend.LCBComplete.Admit
+import Concrete.Backend.LCBComplete.Emit
 import Concrete.Backend.LCBLimits
 import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
@@ -60,6 +62,15 @@ import Concrete.Memory.SSARenamingPlacement
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator
 import Concrete.Memory.SSARenamingCheck.Program
+import Concrete.Memory.SSARenamingComplete.Work
+import Concrete.Memory.SSARenamingComplete.Keys
+import Concrete.Memory.SSARenamingComplete.Incoming
+import Concrete.Memory.SSARenamingComplete.Operands
+import Concrete.Memory.SSARenamingComplete.Segment
+import Concrete.Memory.SSARenamingComplete.Function
+import Concrete.Memory.SSARenamingComplete.Static
+import Concrete.Memory.SSARenamingComplete.Adds
+import Concrete.Memory.SSARenamingComplete.Program
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes

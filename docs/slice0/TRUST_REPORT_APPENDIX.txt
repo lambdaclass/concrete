@@ -305,7 +305,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.PreparedSlice0Refines ast.source.project program core
 
-- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [2d66684fe245]
+- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [2db3cdec9c43]
   (library Concrete)
   The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`.
   Hypotheses: =, `Concrete.Interfaces.Memory.HandoffWF`, =.
@@ -326,7 +326,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
 - `Concrete.NativeImage.Receipt.issue_returnWords` : `Concrete.NativeImage.Receipt.RouteReturnWords`
-  [b50f6ace1133] (library Concrete)
+  [4c94c19c2c2e] (library Concrete)
   **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`): the
   producer's own O-IW checks and replay check give `ReturnCheck.imageReturnWords` its premises.
   Hypotheses: none.
@@ -431,7 +431,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                                                     n.process.observes (trace.lcbBuild.image, env)
                                                       o)
 
-- `Concrete.NativeImage.Receipt.issue_bytes_image` [481290f306bd] (library Concrete)
+- `Concrete.NativeImage.Receipt.issue_bytes_image` [85282fa02e7b] (library Concrete)
   **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
   bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
   gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve
@@ -629,10 +629,9 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.ok output →
         ∀ {rule : ConcreteSpec.Core.RuleId}, ¬Concrete.Driver.Refusals.Forbids route input rule
 
-- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [e6e8209b6321] (library Concrete)
-  **A slice-0 program no rule forbids is accepted, stops at a named budget, or is refused by one of
-  the two validators in `Unexcluded`, not for a resource limit**, on either route and at every
-  profile.
+- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [9ec6236e7be5] (library Concrete)
+  **A slice-0 program no rule forbids is accepted or stops at a named budget**, on either route and
+  at every profile.
   Hypotheses: wf (`Concrete.Interfaces.Source.WF`), slice (=), allowed (→).
   Statement:
     ∀ {profile : Concrete.Interfaces.Profile} {route : Concrete.Interfaces.Route}
@@ -1130,7 +1129,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [e46285e42fbb], assumed
+- `P_lean_runtime` (environment) [6d28fdc70a91], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1157,7 +1156,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [087a6665819d], assumed
+- `P_output_directory_exclusive` (environment) [f2d7069af616], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1207,7 +1206,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [2f85f61449d9], assumed
+- `P_replay_identity` (environment) [484cfda771cf], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1400,11 +1399,13 @@ F. NEITHER PROVED NOR TESTED above
 - LLVM from source to the module pair: no composed theorem (ISS-0156).
 - resource exhaustion at run time: LCB has no exhaustion observation; `[policy] max-stack-bytes` is
   not enforced (R-0754).
-- that a valid program is refused only for a resource limit (the SSA renaming check, on both
-  backends, or LCB's admission of the function body may refuse one for another reason), and where a
-  refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or
-  `LiteralTyped@1` should point: the theorems state the reported span, and no decision fixes it
-  (ISS-0193, R-0759).
+- that `concrete build` refuses a valid program nowhere outside `Driver.run`, which
+  `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting limits
+  before it, nor the target, assembly, native tool and stack-policy steps around and after it
+  (R-0759).
+- where a refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, `FreshLocal@1`,
+  `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the theorems state the reported span,
+  and no decision fixes it (R-0759).
 - `concrete build` publishes a receipt and a pre-link certificate per backend
   (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay
   (`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive

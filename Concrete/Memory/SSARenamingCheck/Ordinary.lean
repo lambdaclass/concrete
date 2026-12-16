@@ -7,15 +7,15 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private def readRegister (binding : TypedRead slice) : Option Nat :=
+def readRegister (binding : TypedRead slice) : Option Nat :=
   match binding.2 with
   | .literal _ => none
   | .value reg => some reg.id
 
-private def registerIds (env : CheckEnv slice) : List Nat :=
+def registerIds (env : CheckEnv slice) : List Nat :=
   env.bindings.filterMap (fun entry => readRegister entry.2)
 
-private theorem lookup_registerIds {env : CheckEnv slice} {root ty} {reg : SSAValue EarlyTy ty}
+theorem lookup_registerIds {env : CheckEnv slice} {root ty} {reg : SSAValue EarlyTy ty}
     (bound : env.rho root = some ⟨ty, .value reg⟩) : reg.id ∈ registerIds env :=
   List.mem_filterMap.mpr ⟨(root, ⟨ty, .value reg⟩), AList.lookup_mem bound, rfl⟩
 
@@ -58,7 +58,7 @@ structure OrdinaryCheck (memory : EarlyMem slice profile) (site : Occurrence) (i
   renamed : InstRenames (language := sliceLanguage slice) memory site.fn site.block idx
     env.rho inst ops dropped after.rho
 
-private def popOrigin (site : Occurrence) (origin : Origin) (origins : List Origin) :
+def popOrigin (site : Occurrence) (origin : Origin) (origins : List Origin) :
     CheckM { tail : List Origin // origins = origin :: tail } := do
   tick site
   match alignment : origins with
@@ -79,7 +79,7 @@ private def checkLifetimeInst (site : Occurrence) (root : PlaceId) (beginning : 
     return ⟨congrArg SSAInst.endLifetime same.down⟩
   | _, _ => reject ⟨``InstRenames, 1, by decide⟩ site
 
-private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence)
+def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (idx : Nat)
     (origin : Origin) (root : PlaceId) (beginning : Bool) (env : CheckEnv slice)
     (body : Body slice) (origins : List Origin) :
@@ -146,7 +146,7 @@ def checkAssign (site : Occurrence) (origin : Origin) {ty : EarlyTy}
       rw [fetched, ho, hd, hv]⟩
   | _ => reject ⟨``TransferDestRenames, 1, by decide⟩ site
 
-private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence)
+def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (idx : Nat)
     (origin : Origin) (bind : Bool) (env : CheckEnv slice) {ty : EarlyTy}
     (dst : MemoryPlace EarlyTy ty) (read : MemoryRead EarlyTy (EarlyLowering slice).literal ty)
@@ -270,7 +270,7 @@ def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence)
       · exact head.down
       · exact tail.down q h⟩
 
-private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
+def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (idx : Nat)
     (env : CheckEnv slice) (origin : Origin) {opcode : Operator} {types : List EarlyTy} {ty : EarlyTy}
     (dst : MemoryPlace EarlyTy ty) (op : (EarlyLowering slice).operation opcode types ty)
