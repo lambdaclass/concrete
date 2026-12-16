@@ -56,8 +56,8 @@ Theorems (every profile, both routes):
 * `refusal_complete`: every input `Forbids` names under `rule` is refused with a reported cause
   whose rule is exactly `rule`, or the run stops first at the scanner's digit limit
   (`DigitLimited`). The resource refusal precedes every later stage and can preempt any rule.
-* `forbidsAt_unique`: a verdict located as the compiler reports it has one location, except under
-  `Lexed@2`. With `refusal_sound`, the reported span is the only one the verdict admits.
+* `forbidsAt_unique`: a verdict located as the compiler reports it has one location. With
+  `refusal_sound`, the reported span is the only one the verdict admits.
 * `ForbidsAt.ruled`: what a ruling on F1 and F3 (below) must admit for the reported spans to be
   the decided ones.
 * `unsupported_refusal_primary`: for `AdmittedProduction@3` and `DecimalLiteral@1` the reported
@@ -77,9 +77,9 @@ compiler is not changed and nothing is ruled here.
 * `LocalsUsed@1` (finding F1 of `ConcreteChecks/IndependentSpec/Compare.lean`): is the primary span
   the `return`, where the obligation fails, or the unused binder? Reported: the `return`.
 * `Lexed@2` (finding F3): for an unfinished or forbidden unit, is the primary span inside the unit,
-  where it stops being one, or at the unit's first byte? Reported: `Concrete.Lex.LexicalStop`,
-  which starts at the first source failure of the bytes or inside the first unreadable unit. It
-  does not fix the offset inside the unit, so `forbidsAt_unique` excludes this rule.
+  where it stops being one, or at the unit's first byte? Reported: `Concrete.Lex.LexicalStop`, the
+  byte or byte-order mark at the first source failure, or the scalars at which reading the first
+  unreadable unit stops (`Concrete.Lex.UnitStop`, one case per kind of unit).
 * `EntryName@1`: is it the function's name, or the whole function? Reported: the name.
 * `FreshLocal@1`: is it the second binder's name, the whole second binding, or the first binder?
   Reported: the second binder's name.
@@ -1857,27 +1857,34 @@ private theorem parseForbidsAt_unique {input : Source} {rule rule' : RuleId}
     | malformed | outsideProduction => exact absurd same (by decide)
 
 /-- **A verdict has one location.** On a fixed route, the specification forbids a source under at
-most one rule (`forbids_unique`) at one location, with an unused local located at the return.
-`Slice0Rules.Lexed@2` is excluded: `Concrete.Lex.LexicalStop` bounds its location and does not fix
-it (finding F3). -/
+most one rule (`forbids_unique`) at one location, with an unused local located at the return and a
+lexical refusal at the source's one `Concrete.Lex.LexicalStop` (`LexicalStop.unique`). -/
 theorem forbidsAt_unique {route : Route} {input : Source} {rule rule' : RuleId}
-    {location location' : FileSpan} (decided : rule ≠ ⟨``Slice0Rules.Lexed, 2⟩)
+    {location location' : FileSpan}
     (forbidden : ForbidsAt reportedLocations route input rule location)
     (forbidden' : ForbidsAt reportedLocations route input rule' location') :
     rule = rule' ∧ location = location' := by
   have same := forbids_unique forbidden.forbids forbidden'.forbids
   refine ⟨same, ?_⟩
   cases forbidden with
-  | lexical => exact (decided rfl).elim
+  | lexical _ found none stop =>
+    cases forbidden' with
+    | lexical _ _ _ stop' =>
+      obtain ⟨file, found, stop⟩ := stop
+      obtain ⟨file', found', stop'⟩ := stop'
+      cases found.symm.trans found'
+      rw [stop.unique stop']
+    | parse parseForbidden' => cases parseForbidden' <;> exact absurd same (by decide)
+    | surface _ spec | core _ spec | localsUsed _ spec => exact (none (lexed_of_lexesTo found spec)).elim
   | parse parseForbidden =>
     cases forbidden' with
-    | lexical => exact (decided same).elim
+    | lexical => cases parseForbidden <;> exact absurd same (by decide)
     | parse parseForbidden' => exact parseForbidsAt_unique same parseForbidden parseForbidden'
     | surface _ spec parsed _ | core _ spec parsed _ _ _ _ | localsUsed _ spec parsed _ _ _ =>
       exact (parse_excludes_parsed parseForbidden.forbids spec parsed).elim
   | surface _ spec parsed first =>
     cases forbidden' with
-    | lexical => exact (decided same).elim
+    | lexical _ found none _ => exact (none (lexed_of_lexesTo found spec)).elim
     | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
     | surface _ spec' parsed' first' =>
       cases lexesTo_unique spec spec'
@@ -1891,7 +1898,7 @@ theorem forbidsAt_unique {route : Route} {input : Source} {rule rule' : RuleId}
       cases refused
   | core _ spec parsed prepared first used located =>
     cases forbidden' with
-    | lexical => exact (decided same).elim
+    | lexical _ found none _ => exact (none (lexed_of_lexesTo found spec)).elim
     | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
     | surface _ spec' parsed' first' =>
       cases lexesTo_unique spec spec'
@@ -1910,7 +1917,7 @@ theorem forbidsAt_unique {route : Route} {input : Source} {rule rule' : RuleId}
     | localsUsed => exact (used same).elim
   | localsUsed _ spec parsed prepared _ atReturn =>
     cases forbidden' with
-    | lexical => exact absurd same (by decide)
+    | lexical _ found none _ => exact (none (lexed_of_lexesTo found spec)).elim
     | parse parseForbidden' => exact (parse_excludes_parsed parseForbidden'.forbids spec parsed).elim
     | surface _ spec' parsed' first' =>
       cases lexesTo_unique spec spec'

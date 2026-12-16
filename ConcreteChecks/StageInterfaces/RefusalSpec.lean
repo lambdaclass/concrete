@@ -530,18 +530,16 @@ private theorem located_of_sparse {route : Route} {text : String} {rule : RuleId
 
 private theorem only_located {route : Route} {text : String} {rule : RuleId} {location : FileSpan}
     (reported : locatedSparse route text = some (rule, location))
-    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) (notLexed : rule ≠ ⟨``Slice0Rules.Lexed, 2⟩) :
-    OnlyLocatedUnder route text rule location :=
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) : OnlyLocatedUnder route text rule location :=
   have located := located_of_sparse reported notLimit
   ⟨located, fun _ _ other =>
-    have ⟨sameRule, sameLocation⟩ := forbidsAt_unique notLexed located.2 other
+    have ⟨sameRule, sameLocation⟩ := forbidsAt_unique located.2 other
     ⟨sameRule.symm, sameLocation.symm⟩⟩
 
 -- The decided freeze table (docs/decisions.md#decided-2026-11-28-refusal-precedence): each row's
--- rule at its bytes, on both routes. The lexical row fixes one program; the general location of
--- `Lexed@2` is finding F3, so nothing here says it is the only one.
+-- rule at its bytes, on both routes.
 example : ∀ route,
-    LocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
     OnlyLocatedUnder route r"fn main() -> u8 { return ; }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 25 26) ∧
     OnlyLocatedUnder route r"fn main() -> u8 { return missing }" ⟨``Slice0Rules.Parsed, 1⟩ (at' 33 34) ∧
     OnlyLocatedUnder route r"fn main() -> u8 { let Option {} = 1" ⟨``Slice0Rules.Parsed, 1⟩ (at' 35 35) ∧
@@ -552,18 +550,53 @@ example : ∀ route,
       ⟨``Slice0Rules.UnreservedLocal, 2⟩ (at' 22 28) := by
   intro route
   cases route <;>
-    exact ⟨located_of_sparse (by decide +kernel) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide)⟩
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
+
+-- A lexical refusal has one location, both ends of it (`Concrete.Lex.LexicalStop.unique`): of the
+-- spans starting at the `@`, the verdict admits only the one character. A longer, empty, reversed or
+-- past-the-end span is not a location of the verdict, and neither is a later start.
+example : ∀ route start stop,
+    ForbidsAt reportedLocations route (sourceOf r"fn main() -> u8 { return ; @ }")
+      ⟨``Slice0Rules.Lexed, 2⟩ (at' start stop) → start = 27 ∧ stop = 28 := by
+  intro route start stop other
+  have only : OnlyLocatedUnder route r"fn main() -> u8 { return ; @ }" ⟨``Slice0Rules.Lexed, 2⟩
+      (at' 27 28) := by
+    cases route <;> exact only_located (by decide +kernel) (by decide)
+  have same := (only.2 _ _ other).2
+  exact ⟨congrArg (·.startOffset) same, congrArg (·.endOffset) same⟩
+
+-- What is reported today inside a refused unit (finding F3): a leading zero at the second digit, a
+-- missing digit at what stands in its place, a word that is no suffix whole, a string at the
+-- escape's letter and at the end of the file, a byte literal at the missing quote, and a comment at
+-- the forbidden scalar.
+example : ∀ route,
+    OnlyLocatedUnder route r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 27) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 28) ∧
+    OnlyLocatedUnder route r"fn main() -> u8 { return 1u99; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 26 29) ∧
+    OnlyLocatedUnder route "fn main() -> u8 { return \"a\\q\"; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route "fn main() -> u8 { return \"a" ⟨``Slice0Rules.Lexed, 2⟩ (at' 27 27) ∧
+    OnlyLocatedUnder route "fn main() -> u8 { return '\\n; }" ⟨``Slice0Rules.Lexed, 2⟩ (at' 28 29) ∧
+    OnlyLocatedUnder route "fn main() -> u8 { // a\x01" ⟨``Slice0Rules.Lexed, 2⟩ (at' 22 23) := by
+  intro route
+  cases route <;>
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
 
 -- The freeze table's `AdditionFits@1`, at the `+` of the checked route.
 example : OnlyLocatedUnder .checked r"fn main() -> u8 { return 255 + 1; }" ⟨``Slice0Rules.AdditionFits, 1⟩
     (at' 29 30) :=
-  only_located (by decide +kernel) (by decide) (by decide)
+  only_located (by decide +kernel) (by decide)
 
 -- The other rules the precedence decision locates: a statement after `return`, and `}`.
 example : ∀ route,
@@ -574,9 +607,9 @@ example : ∀ route,
       (at' 25 29) := by
   intro route
   cases route <;>
-    exact ⟨only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide)⟩
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
 
 -- What is reported today for the rules whose location no decision fixes (findings in
 -- `Concrete/Driver/Refusals.lean`): the entry name, the second binder, the suffixed literal, the
@@ -593,11 +626,11 @@ example : ∀ route,
       (at' 34 44) := by
   intro route
   cases route <;>
-    exact ⟨only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide),
-      only_located (by decide +kernel) (by decide) (by decide)⟩
+    exact ⟨only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide),
+      only_located (by decide +kernel) (by decide)⟩
 
 /-! ### Resource and domain classes
 
