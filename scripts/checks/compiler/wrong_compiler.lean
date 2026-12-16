@@ -468,7 +468,7 @@ def mutants : List Mutant := [
     patches := [⟨nativeRunner, "  String.join ((trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)",
       "  String.join ((plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)"⟩]
     witnesses := [chain]
-    expected := "the dual-route harness, twice: sha256sum -c of the published inventory and native_trace_check's ordered-output digests" },
+    expected := "Trace.inventory_lines" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
     patches := [⟨"Concrete/Native/Publication.lean", "actual.all (·.regular) &&\n    expected.mergeSort == (actual.map (·.name)).mergeSort", "actual.all (·.regular) ||\n    expected.mergeSort == (actual.map (·.name)).mergeSort"⟩]
     witnesses := [chain]
