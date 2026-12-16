@@ -422,6 +422,22 @@ def positionIn (path : String) (text : SourceText) (offset : Nat) :
     ConcreteSpec.Transition.DiagnosticLocation :=
   ⟨path, text.lineAt offset, text.columnAt offset⟩
 
+/-- The position of byte `offset` of a loaded file, looked up in the index the file carries
+(`SourcePathSpan.File.positionAt`). An offset past the end is read as the end. -/
+def positionInFile (file : SourcePathSpan.File) (offset : Nat) :
+    ConcreteSpec.Transition.DiagnosticLocation :=
+  let position := file.positionAt (min offset file.length) (Nat.min_le_right ..)
+  ⟨file.path.render.text, position.line, position.column⟩
+
+/-- The indexed lookup gives `positionIn` of the file's path and text, at every offset. -/
+theorem positionInFile_eq (file : SourcePathSpan.File) (offset : Nat) :
+    positionInFile file offset = positionIn file.path.render.text file.source offset := by
+  have clamped : file.source.positionAt (min offset file.length) = file.source.positionAt offset := by
+    unfold SourceText.positionAt
+    rw [file.length_eq, SourceText.length, ← List.take_eq_take_min]
+  simp [positionInFile, positionIn, SourcePathSpan.File.positionAt_eq, clamped, SourceText.lineAt,
+    SourceText.columnAt]
+
 /-- The files a command read before it refused, which a refusal's spans index: the source and the
 bytes of `Concrete.toml`, each `none` when it was not read. -/
 structure FilesRead where
@@ -435,7 +451,7 @@ def Refusal.Site.position (read : FilesRead) :
     Refusal.Site → Option ConcreteSpec.Transition.DiagnosticLocation
   | .file span => do
     let file ← (← read.source).project.fileAt span.file
-    return positionIn file.path.render.text file.source span.startOffset
+    return positionInFile file span.startOffset
   | .manifest span => read.manifest.map fun bytes =>
     positionIn "Concrete.toml" (.ofBytes bytes.data.toList) span.start
   | .path .. | .policy _ => none
@@ -452,7 +468,8 @@ def Refusal.Site.renderIn (read : FilesRead) (site : Refusal.Site) : String :=
   | .policy backend => backend
 
 /-- A cited span of a file that the source read has is printed at that file's path, with the line and
-column `lineAt_columnAt_prefix` states of the span's start. -/
+column `lineAt_columnAt_prefix` states of the span's start. No theorem here states that every source
+refusal of a loaded build cites a span meeting `found`. -/
 theorem Refusal.Site.renderIn_file {read : FilesRead}
     {source : ConcreteSpec.StageInterface.Source} (loaded : read.source = some source)
     {span : FileSpan} {file : SourcePathSpan.File}
@@ -463,7 +480,7 @@ theorem Refusal.Site.renderIn_file {read : FilesRead}
         (before.reverse.takeWhile fun byte => byte != 13 && byte != 10).length + 1⟩ ++
       s!", bytes {span.startOffset}..{span.endOffset}" := by
   obtain ⟨line, column⟩ := lineAt_columnAt_prefix file.source span.startOffset
-  simp [Refusal.Site.renderIn, Refusal.Site.position, positionIn, loaded, found, line, column,
+  simp [Refusal.Site.renderIn, Refusal.Site.position, positionInFile_eq, positionIn, loaded, found, line, column,
     String.append_assoc, toString]
 
 /-- A cited span of a `Concrete.toml` that was read is printed at `Concrete.toml`, with the line and
@@ -494,7 +511,7 @@ theorem Refusal.Site.position_of_binds {read : FilesRead}
   refine ⟨file, found, ?_⟩
   have sameLine : span.line = file.source.lineAt span.startOffset := by rw [sameLine, start, line]
   have sameCol : span.col = file.source.columnAt span.startOffset := by rw [sameCol, start, column]
-  simp [Refusal.Site.position, loaded, resolved, positionIn, sameLine, sameCol]
+  simp [Refusal.Site.position, loaded, resolved, positionInFile_eq, positionIn, sameLine, sameCol]
 
 /-- The public renderer consumes the same citation as diagnostic validation. `read` holds the
 files the refusal's spans index, as far as the caller read them. -/
@@ -574,10 +591,13 @@ private def locationRuleLabel : SourcePathSpan.LocationRefusal → String
 
 /-- Transport any typed `ParseRefusal` from `ConcreteSpec.StageInterface` into
 the driver's single `Refusal` renderer (`Refusal.render`), retaining the exact
-rule revision (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) and span. -/
+rule revision (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) and span. An invalid token
+location is a compiler failure without a citation: the message gives what the token claims, which
+may name no file or a wrong line, not a `path:line:col` position. `BuildBytes.front_total` states
+that the registered parser's refusals on a loaded build are source refusals instead. -/
 def Refusal.ofParseRefusal : ParseRefusal → Refusal
   | .invalidStream span reason =>
-    .internal s!"invalid token stream location at file {span.file.index}, bytes {span.startOffset}..{span.endOffset} [rule {locationRuleLabel reason}]"
+    .internal s!"a token's location fails {locationRuleLabel reason}: it claims file index {span.file.index}, line {span.line}, column {span.col} and bytes {span.startOffset}..{span.endOffset}"
   | .malformed _ .unexpectedToken span => .source (.parser .unexpectedToken span.surface)
   | .malformed _ .unexpectedEnd span => .source (.parser .unexpectedEnd span.surface)
   | .malformed _ .trailingTokens span => .source (.parser .trailingTokens span.surface)

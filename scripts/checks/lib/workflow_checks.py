@@ -149,17 +149,23 @@ def check_mutation_shards(workflow):
 
 TESTS_JOB = "tests"
 TESTS_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}"
-TESTS_SHARDS = ("gates", "rows")
-TESTS_ARCHES = {"x86-64": "ubuntu-latest", "aarch64-macos": "macos-15"}
-# The whole-workspace Lean gates build every module and run no native code: once, on Linux.
-TESTS_LINUX_SHARDS = ("workspace",)
-TESTS_LINUX_ARCH = "x86-64"
+TESTS_RUNNERS = {"x86-64": "ubuntu-latest", "aarch64-linux": "ubuntu-24.04-arm",
+                 "aarch64-macos": "macos-15"}
+# The platforms of each tests.sh shard. One kernel verification of `verify` needs more memory than
+# the macOS runner has, so its second platform is aarch64-linux; the whole-workspace Lean gates
+# build every module and run no native code, so `workspace` runs once, on Linux.
+TESTS_SHARD_ARCHES = {
+    "gates": ("x86-64", "aarch64-macos"),
+    "rows": ("x86-64", "aarch64-macos"),
+    "verify": ("x86-64", "aarch64-linux"),
+    "workspace": ("x86-64",),
+}
 
 
 def check_test_shards(workflow):
-    """The Tests job's matrix rows run each native tests.sh shard (`gates`, `rows`) exactly once on
-    each native platform and the `workspace` shard exactly once on Linux (the three partition the
-    gate), each row through the one step that passes its shard to tests.sh, so a split drops no
+    """The Tests job's matrix rows run each tests.sh shard exactly once on each of its platforms
+    (`TESTS_SHARD_ARCHES`, on the runners of `TESTS_RUNNERS`) and nowhere else (the four shards partition
+    the gate), each row through the one step that passes its shard to tests.sh, so a split drops no
     check. Every row runs that step: neither the job nor the step has an `if` or a
     `continue-on-error`, the step runs in bash (the job's default shell, no override), and no
     environment of the workflow, the job or the step sets a CONCRETE_TEST_ variable (CONCRETE_TEST_EMIT_ONLY skips the native checks),
@@ -180,13 +186,11 @@ def check_test_shards(workflow):
                          "with no CONCRETE_TEST_ variable in its environment")
     rows = job["strategy"]["matrix"]["include"]
     found = sorted((row.get("arch"), row.get("runner"), row.get("shard")) for row in rows)
-    expected = sorted([(arch, runner, shard) for arch, runner in TESTS_ARCHES.items()
-                       for shard in TESTS_SHARDS] +
-                      [(TESTS_LINUX_ARCH, TESTS_ARCHES[TESTS_LINUX_ARCH], shard) for shard in TESTS_LINUX_SHARDS])
+    expected = sorted((arch, TESTS_RUNNERS[arch], shard)
+                      for shard, arches in TESTS_SHARD_ARCHES.items() for arch in arches)
     if found != expected:
-        raise ValueError(f"{TESTS_JOB}: the rows must run every shard of {list(TESTS_SHARDS)} exactly once "
-                         f"on each platform {sorted(TESTS_ARCHES)} and {list(TESTS_LINUX_SHARDS)} exactly "
-                         f"once on {TESTS_LINUX_ARCH}, found {found}")
+        raise ValueError(f"{TESTS_JOB}: the rows must run every shard exactly once on each of its "
+                         f"platforms, expected {expected}, found {found}")
     return len(rows)
 
 
@@ -1562,8 +1566,8 @@ def check_workflows(names):
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "memory-exhaustion"}))
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "refusal"}))
     test_rows = check_test_shards(workflow)
-    print(f"  ok   {TESTS_JOB} runs {len(TESTS_SHARDS)} shards on {len(TESTS_ARCHES)} platforms and "
-          f"{len(TESTS_LINUX_SHARDS)} on {TESTS_LINUX_ARCH} ({test_rows} rows)")
+    placement = "; ".join(f"{shard} on {', '.join(arches)}" for shard, arches in TESTS_SHARD_ARCHES.items())
+    print(f"  ok   {TESTS_JOB} runs {placement} ({test_rows} rows)")
 
     def test_shard_control(diagnostic, edit):
         changed = copy.deepcopy(workflow)
@@ -1579,6 +1583,19 @@ def check_workflows(names):
         runner="ubuntu-latest"))
     test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
         next(row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace")))
+
+    def tests_row(job, arch, shard):
+        return next(row for row in job["strategy"]["matrix"]["include"]
+                    if row["arch"] == arch and row["shard"] == shard)
+
+    for arch in TESTS_SHARD_ARCHES["verify"]:
+        test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
+            tests_row(job, arch, "verify")))
+    # Each shard keeps its own platforms: `verify` moved to macOS, `gates` moved to aarch64-linux.
+    test_shard_control("exactly once", lambda job: tests_row(job, "aarch64-linux", "verify").update(
+        arch="aarch64-macos", runner="macos-15"))
+    test_shard_control("exactly once", lambda job: tests_row(job, "aarch64-macos", "gates").update(
+        arch="aarch64-linux", runner="ubuntu-24.04-arm"))
     test_shard_control("exactly once", lambda job: next(
         row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace").update(
         arch="aarch64-macos", runner="macos-15"))

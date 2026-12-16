@@ -410,6 +410,40 @@ instance (slice : Slice) (profile : Profile) :
 abbrev bir (slice : Slice) (profile : Profile) : Wire.Codec (BIR (sliceLoweringLanguage slice) profile) :=
   codec _
 
+/-! ## The SSA carrier
+
+The carrier `buildSSA` hands off and the SSA passes hand on, written by the same rule, so that a
+Slice 1 SSA-pass payload (`Driver.Slice1.SSAPassPayload`) names its two carriers by the digests of
+their canonical encodings (`Evidence.DigestDomain.ssa`). -/
+
+instance {A C : Type} [Canonical A] [Canonical C] : Canonical (Terminator A C) :=
+  ofEquiv (β := CFGEdge A ⊕ (C × CFGEdge A × CFGEdge A) ⊕ Option A ⊕ (TrapKind × Origin) ⊕ Unit)
+    (fun | .inl e => .jump e | .inr (.inl (c, y, n)) => .branch c y n | .inr (.inr (.inl v)) => .ret v
+         | .inr (.inr (.inr (.inl (k, o)))) => .trap k o | .inr (.inr (.inr (.inr ()))) => .invalid)
+    (fun | .jump e => .inl e | .branch c y n => .inr (.inl (c, y, n)) | .ret v => .inr (.inr (.inl v))
+         | .trap k o => .inr (.inr (.inr (.inl (k, o)))) | .invalid => .inr (.inr (.inr (.inr ()))))
+    (fun t => by cases t <;> rfl)
+
+/-- An SSA carrier at any profile (the profile is not written). Its fields in order: project,
+entry, signatures, functions (locals and graph), layouts, mutable locals, declarations. -/
+@[reducible] def ssaCanonical {Ty : Type} [Canonical Ty] (lang : LoweringLanguage Ty)
+    [∀ o ts t, Canonical (lang.operation o ts t)] (profile : Profile) : Canonical (SSA lang profile) :=
+  ofEquiv (β := Project × FnId × AList FnId (FunctionSignature Ty) ×
+      AList FnId (LocalTypes Ty × SSAGraph lang) × AList FnId (AList PlaceId Layout) ×
+      AList FnId (List PlaceId) × Declarations)
+    (fun (p, e, s, f, l, m, d) => ⟨p, e, s, f, l, m, d⟩)
+    (fun c => (c.project, c.entry, c.signatures, c.functions, c.layouts, c.mutableLocals,
+      c.declarations))
+    (fun _ => rfl)
+
+instance (slice : Slice) (profile : Profile) :
+    Canonical (SSA (sliceLoweringLanguage slice) profile) :=
+  ssaCanonical (sliceLoweringLanguage slice) profile
+
+/-- The SSA carrier codec of a slice's lowering language, at every profile. -/
+abbrev ssa (slice : Slice) (profile : Profile) : Wire.Codec (SSA (sliceLoweringLanguage slice) profile) :=
+  codec _
+
 /-! ## The LCB source function and job -/
 
 section LCB

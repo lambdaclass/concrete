@@ -22,38 +22,43 @@
 # (lib/bounded.sh) at a registered site (scripts/checks/compiler/wrong_compiler.lean, `toolSites`):
 # its failure as a tool makes the gate INCOMPLETE, never a failed check.
 #
-# Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
+# Shards (the CI Tests matrix, one job per shard and platform it runs on): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
 # split builds); `tests.sh rows` runs the manifest controls, every manifest row, the
-# emitter-equality controls and the dual-route harness; `tests.sh workspace` runs the
+# emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
+# `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
+# aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
 # whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
 # module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
-# comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates` and `rows`
-# build the driver; `workspace` does not. With no argument (`all`) it runs all three in one process.
-# The three shards partition the gate: every check runs in exactly one of them.
+# comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows` and
+# `verify` build the driver; `workspace` does not. With no argument (`all`) it runs all four in one
+# process. The four shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
 shard=${1:-all}
 case "$shard" in
-  all|gates|rows|workspace) ;;
-  *) echo "usage: tests.sh [all|gates|rows|workspace]" >&2; exit 2 ;;
+  all|gates|rows|verify|workspace) ;;
+  *) echo "usage: tests.sh [all|gates|rows|verify|workspace]" >&2; exit 2 ;;
 esac
-# The workspace shard emits nothing, so an emit-only run of it would check nothing: refused.
-if [[ $shard == workspace && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
-  echo "tests.sh: the workspace shard has no emit-only mode" >&2
+# The workspace and verify shards emit nothing, so an emit-only run of either would check nothing:
+# refused.
+if [[ ( $shard == workspace || $shard == verify ) && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
+  echo "tests.sh: the $shard shard has no emit-only mode" >&2
   exit 2
 fi
-# It runs neither the emitter nor native code: the shared setup builds nothing for it.
-[[ $shard != workspace ]] || slice0_lean_only=1
-# Its import fidelity step builds every module under the gate's address-space cap (it is not a
-# `bounded` command). Lean reserves a 1 GiB stack for each thread it starts, and elaborating
+# They run neither the emitter, LCB's command line nor a built executable: the shared setup builds
+# nothing for them.
+[[ $shard != workspace && $shard != verify ]] || slice0_lean_only=1
+# The workspace shard's import fidelity step builds every module under the gate's address-space cap
+# (it is not a `bounded` command). Lean reserves a 1 GiB stack for each thread it starts, and elaborating
 # ConcreteChecks.StageInterfaces.Frontend.PrecedenceControls starts about 60 whatever
 # LEAN_NUM_THREADS (1, 2 or 4) and the CPUs it may use (4 to 30): 63-70 GiB reserved, so under the
 # default 64 GiB cap a cold build fails to create a thread. Shards that run it get 128.
-[[ $shard == gates || $shard == rows ]] || : "${SLICE0_GATE_MEM_GB:=128}"
+[[ $shard != workspace && $shard != all ]] || : "${SLICE0_GATE_MEM_GB:=128}"
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
 source scripts/checks/lib/has_match.sh
+fail=0
 
 # The whole-workspace Lean gates (workspace shard): import fidelity over every module the
 # lakefile's targets build, and the stage-interface controls with their inventory of every Lean
@@ -129,7 +134,7 @@ fi
 # The trap row exercises exactly the expression masked by the reserved-binder refusal
 # (gates shard).
 fixture_dir=$(dirname "$test_manifest")
-if [[ $shard != rows ]]; then
+if [[ $shard == gates || $shard == all ]]; then
   sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
   bounded_compare diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
   echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
@@ -140,6 +145,41 @@ fi
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+fi
+# The `concrete verify` controls (verify shard) on the answer program of a project whose manifest is
+# the language pin alone: each publication as built is accepted by both layers (the kernel's term
+# and the compiled reproduction), and each copy changed in exactly one place is refused by the check
+# it targets (the kernel's term, the reproduction or the inventory), naming it
+# (verify_controls.lean, which makes the publications itself). Each verification runs the kernel:
+# about 40 s and 8.4-9.1 GB per backend on x86-64, more than CI's 7 GB macOS runner has, so CI runs
+# this shard on x86-64 and aarch64-linux; a run on aarch64-macos takes the controls' stated subset.
+# The controls write straight to the log, which is printed however they end: bounded_run discards
+# the output of a try that times out, and bounded_tool exits 3 on a tool failure or a timeout, here
+# only from the subshell. After a first try that timed out, the second stops at once on the first's
+# scratch directory (the controls refuse an existing WORK), with no answer: INCOMPLETE.
+if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
+  verify_project="$work/verify-project"
+  mkdir -p "$verify_project"
+  printf 'language-rules-version = "0.1"\n' >"$verify_project/Concrete.toml"
+  printf 'fn main() -> u8 { return 42; }\n' >"$verify_project/answer.con"
+  verify_lean=scripts/checks/compiler/verify_controls.lean
+  verify_log="$work/verify-controls.log"
+  verify_rc=0
+  # shellcheck disable=SC2016
+  (bounded_tool -c bounded_answer_class tests:verify-controls \
+    bounded 3600 bash -c 'exec "$@" >>"$0" 2>&1' "$verify_log" \
+    lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \
+    "$verify_project" answer.con "$work/verify") >>"$verify_log" 2>&1 || verify_rc=$?
+  cat "$verify_log"
+  case "$verify_rc" in
+    0) ;;
+    1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
+    *) exit "$verify_rc" ;;
+  esac
+fi
+if [[ $shard == verify ]]; then
+  echo "tests: verify shard"
+  exit "$fail"
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # The publication qualification entry point (scripts/checks/compiler/publication_control.lean)
@@ -453,7 +493,6 @@ LEAN
   # ("LLVM mutation controls (ARCH)": scripts/checks/compiler/mutation_controls.sh llvm).
 fi
 
-fail=0
 count=0
 examples=0
 # check NAME DIR SECS RETRY: build both backends in DIR, run them and judge them.

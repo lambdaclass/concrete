@@ -1,6 +1,7 @@
 import Concrete.Native.Build
 
-/-! The checked-publication control changes only the route of the selected backend outputs. -/
+/-! The checked-publication control changes only the route of the selected backend outputs (and
+the route the selection names, which the receipts record). -/
 
 open Concrete Concrete.Driver Concrete.NativePolicy Concrete.Backend System
 
@@ -25,7 +26,9 @@ private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal I
     let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
     verifyFiles policy
     return policy
-  Native.buildInto policy dir { checked with llvm := some llvm, lcb := some ⟨lcb, body⟩ }
+  Native.buildInto policy dir
+    { checked with route := .unchecked, llvm := some llvm, lcb := some ⟨lcb, body⟩ }
+    (← Native.executableEnvironment)
 
 def main (args : List String) : IO UInt32 := do
   let ["build", source, "-o", dir] := args

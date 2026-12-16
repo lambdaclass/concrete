@@ -23,11 +23,11 @@ private def withBinding (r : Receipt) : Receipt :=
   let path := r.certificate.loweringPath
   let forged : ImageBinding := .imageValidated .provedStack (fixture .evidence 8)
   let premises := forged.openPremises path
-  let nodes := Produce.graphOf premises forged.finalEvidence
+  let nodes := Produce.graphOf r.certificate.evidenceGraph.length premises forged.finalEvidence
   { r with
     binding := forged
     evidenceGraph := nodes
-    facts := factsFromEvidence ([] ++ nodes)
+    facts := factsFromEvidence (r.certificate.evidenceGraph ++ nodes)
     openPremises := premises }
 
 private theorem withBinding_certificate (r : Receipt) :
@@ -54,7 +54,7 @@ private theorem forgedBinding_fields :
 example : replay (build .checked .aarch64Macos bodyFile) forgedBinding = false := by
   obtain ⟨-, -, -, -, -, -, unattested⟩ := forgedBinding_fields
   rw [replay_fields (withBinding_certificate receipt).1 (withBinding_certificate receipt).2,
-    decide_eq_false (fun fields => unattested fields.2.2.2.1), Bool.and_false]
+    decide_eq_false (fun fields => unattested fields.2.2.2.1), Bool.false_and, Bool.and_false]
 
 /-- A certificate with one node of its own: a kernel-checked BIR correspondence with any evidence
 digest, which the facts then record as established. -/
@@ -72,15 +72,15 @@ private theorem forgedGraph_graph :
       (forgedGraph.map fun r => decide (⟨.birCorrespondence, .established, [100]⟩ ∈ r.facts)) = some true := by
   decide +kernel
 
--- The checked term refuses it, by the attestation check (an empty certificate graph): the receipt's
--- certificate is the forged one (`Produce.receipt_spec`), whose graph has a node.
+-- The checked term refuses it, by the attestation check (every certificate node an SSA-pass node): the
+-- receipt's certificate is the forged one (`Produce.receipt_spec`), whose graph has a BIR node.
 example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
   cases recorded : forgedGraph with
   | none => have := forgedGraph_graph.1; rw [recorded] at this; cases this
   | some r =>
     obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
     simp only [Option.map_some, Option.some.injEq]
-    exact Replay.check_refused fun _ _ checks => nomatch checks.2.1.2
+    exact Replay.check_refused fun _ _ checks => nomatch checks.2.1.2 _ (List.mem_singleton.mpr rfl)
 
 /-! ## The record format -/
 
@@ -95,18 +95,19 @@ certificate digest among them, and copies the native object and link-input diges
 verifier's native inputs. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir c.output
+    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir c.output
+      none
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
 private def oldFormatChecks : Option Bool :=
   withRun .aarch64Macos none fun c =>
-    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir
-      c.output).map fun r =>
+    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir
+      c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `6`, the registered claim's is too, and the old-format receipt is
+/-- The library's format is `7`, the registered claim's is too, and the old-format receipt is
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 6 ∧ claim.format = 6 ∧ oldFormat.isSome = true := by
+private theorem oldFormat_recorded : Records.format = 7 ∧ claim.format = 7 ∧ oldFormat.isSome = true := by
   decide +kernel
 
 /-- Whether the registration refuses to select claim `c` at the checked key and the LCB profile
@@ -141,7 +142,7 @@ example : (oldFormat.map fun r => unselected r.certificate.profile r.certificate
 
 -- **Receipt envelope.** At the run the receipt was recorded from, the checks (`Replay.Checks`) decide
 -- it exactly as its envelope's do (`Produce.lcbRecord_checks`: every other check holds of it, its
--- claim-dependent evidence digests included), and the envelope refuses it at its format check
+-- claim-dependent evidence digests and its production profile included), and the envelope refuses it at its format check
 -- (`Replay.EnvelopeChecks`: the claim's format is the library's). The assertion reads no selection.
 example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) ∧
     (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) = some false := by
@@ -151,16 +152,17 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
   unfold oldFormat at produced
   rw [eval] at produced
   have checks : Replay.Checks (build .checked .aarch64Macos bodyFile) r c.bir c.output ↔
-      Replay.EnvelopeChecks env native.executable r :=
+      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile lcbRoles (profile .aarch64Macos) (lcbPins .aarch64Macos) :=
     Produce.lcbRecord_checks (i := build .checked .aarch64Macos bodyFile) (profile := profile .aarch64Macos) rfl
-      claimFor_format.2.2 rfl produced
+      claimFor_format.2.2 produced
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by
     have format : r.certificate.claim.format = Records.format := envelope.1
     rw [(Produce.lcbRecord_certificate produced).1, oldFormat_recorded.1] at format
     exact absurd format (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
-  exact ⟨congrArg some (decide_eq_decide.mpr checks), congrArg some (decide_eq_false refused)⟩
+  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl, rfl⟩))),
+    congrArg some (decide_eq_false refused)⟩
 
 /-! ## The replay environment -/
 
@@ -173,7 +175,7 @@ example (registry : ClaimRegistry) (i : Replay.BuildInputs) (r : Receipt)
   cases passed : Replay.check registry ⟨{ i with env := { i.env with commands } }, Records.receiptFile.encode r⟩ with
   | false => rfl
   | true =>
-    obtain ⟨r', decoded, _, _, _, _, _, _, checks⟩ := Replay.check_sound passed
+    obtain ⟨r', decoded, _, _, _, _, _, _, checks, _⟩ := Replay.check_sound passed
     cases Produce.decode_receipt decoded
     exact absurd checks.1.2.2.2.1.symm other
 

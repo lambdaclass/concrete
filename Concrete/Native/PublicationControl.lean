@@ -40,8 +40,8 @@ theorem controlled_eq (ops : Publication.Ops BaseIO Refusal) :
     { controlled ops with flush := ops.flush } = ops := rfl
 
 /-- `buildInto` with the qualification barrier: the same transaction over `controlled` operations. -/
-def buildIntoControlled (p : Policy) (original : FilePath) (selection : Selection) :
-    ExceptT Refusal IO Unit :=
-  buildIntoWith (controlled (publicationIO p selection)) original
+def buildIntoControlled (p : Policy) (original : FilePath) (selection : Selection)
+    (env : Evidence.Replay.Environment) : ExceptT Refusal IO Unit :=
+  buildIntoWith (controlled (publicationIO p selection env)) original
 
 end Concrete.Native

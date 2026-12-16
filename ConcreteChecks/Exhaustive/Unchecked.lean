@@ -51,9 +51,10 @@ def select (read : IO.Ref FilesRead) (source : FilePath) :
   let root ← toolIO "resolve project root" (IO.FS.realPath ".")
   unless path == root / source do
     throw (.usageError "source path must be canonical and project-relative")
-  let resolution ← liftExcept <| (← Driver.Project.checkInvocation
+  let manifestBytes ← liftExcept <| (← Driver.Project.readManifest
     (fun bytes => read.modify ({ · with manifest := some bytes }))
     (root / "Concrete.toml")).mapError Refusal.manifest
+  let resolution ← liftExcept ((Driver.Project.resolve manifestBytes).mapError Refusal.manifest)
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
@@ -68,8 +69,9 @@ def select (read : IO.Ref FilesRead) (source : FilePath) :
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let llvm ← liftExcept (unchecked .llvm)
-  return ⟨resolution.version, target.lcb, ssaWork, Driver.imageStackBytesOf resolution.settings,
-    some llvm, some ⟨lcb, body⟩, input, resolution.identity⟩
+  return ⟨.unchecked, resolution.version, target.lcb, ssaWork,
+    Driver.imageStackBytesOf resolution.settings, some llvm, some ⟨lcb, body⟩, input,
+    resolution.identity, manifestBytes⟩
 
 /-- `concrete build SOURCE -o DIR` on the unchecked route. -/
 def build (read : IO.Ref FilesRead) (source dir : FilePath) :
@@ -82,7 +84,7 @@ def build (read : IO.Ref FilesRead) (source dir : FilePath) :
     let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
     verifyFiles policy
     return policy
-  Native.buildInto policy dir selection
+  Native.buildInto policy dir selection (← Native.executableEnvironment)
 
 /-- The process behaviour of `concrete build` (`Main.main`): exit 0, or the refusal's line on
 stderr and its exit status. -/

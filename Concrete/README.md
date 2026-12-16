@@ -17,7 +17,10 @@ native tool policy's jobs in a stage, lowers the LCB runtime shim in process, ve
 files, and requires a replay in another directory to agree. The Lake-built CLI flushes the selected
 language-rules version before publication. Use exit status 0 to confirm
 publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
-objects and image. The build receipt
+objects and image, and its evidence receipt (`<backend>.receipt`) and pre-link certificate
+(`<backend>.certificate`): the record of the run that the checked replay terms re-run, bound to
+the exact source, root manifest, route, backend, target and tool pins
+([Native/Receipt.lean](Native/Receipt.lean)). The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, stack provisioning,
 launch admission, OS liveness, stderr and exit progress, agreement with the target ISA, and the
 fidelity of the process model to the operating system.
@@ -112,7 +115,7 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `SSA.lower_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
 | Registered source → LLVM | On LLVM profiles every registered edge before `emit` is validated, and the emitter edge is trusted under the LLVM printer premise at its exact output, the `LLVMInput` carrier. No theorem composes the source-to-LLVM run under that premise (ISS-0156). |
-| Native | No registered image claim binds the files `concrete build` writes to their native image: the build does not run the image checker. The verifier's reference registry (`ImageTheorem.nativeReference`) registers aarch64-linux, its process specification under its execution policy, and no other target. For an aarch64-linux image that `NativeImage.Arm64Check.check` accepts, `NativeImage.Arm64Claim.imageClaim` proves the conditional-stack claim over the Slice 0 source semantics at the image's checked stack demand, which the profile's image stack bound must cover; an image-validated receipt binding replays such a claim through the registry (`Certificate.ImageBindingReplays`, the conjunct `Certificate.ValidatedReceiptChecks` adds to the registered receipt checks), which gives the image step's source-to-image correspondence (`Certificate.ValidatedReceiptChecks.sourceImageObservations`). For LCB the step from the registered output to the image, `Premises.Slice0LCBImage` over the handoff `Premises.RegistryLCBHandoffs`, is proved under the named LCB-path premises (`Chain.lcb_outputImage`). For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the module pair of an `LLVMInput` carrier, including the LLVM module well-formedness and semantics premises, which the LLVM printer premise does not supply. The native conformance test builds the checked-in fixtures on both backends. |
+| Native | No registered image claim binds the files `concrete build` writes to their native image: the build does not run the image checker. The verifier's reference registry (`ImageTheorem.nativeReference`) registers aarch64-linux, its process specification under its execution policy, and no other target. For an aarch64-linux image that `NativeImage.Arm64Check.check` accepts against the certificate its bytes determine (`Arm64Check.certificateOf`), whose published file agrees with those bytes, `NativeImage.Arm64Claim.imageClaim` proves the conditional-stack claim over the Slice 0 source semantics at the image's checked stack demand, given that the profile's image stack bound covers that demand, a source observation of the program whose status and stderr the certificate's observation reads, and a launch ready at the certificate's window (the checked `answer` image replays for the answer source and not for the zero source: `ConcreteChecks.NativeImage.ImageReceipt`); an image-validated receipt binding replays such a claim through the registry (`Certificate.ImageBindingReplays`, the conjunct `Certificate.ValidatedReceiptChecks` adds to the registered receipt checks), which gives the image step's source-to-image correspondence (`Certificate.ValidatedReceiptChecks.sourceImageObservations`). For LCB the step from the registered output to the image, `Premises.Slice0LCBImage` over the handoff `Premises.RegistryLCBHandoffs`, is proved under the named LCB-path premises (`Chain.lcb_outputImage`). For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the module pair of an `LLVMInput` carrier, including the LLVM module well-formedness and semantics premises, which the LLVM printer premise does not supply. The native conformance test builds the checked-in fixtures on both backends. |
 
 **The scalar BIR contract.** BIR defines integer and flag values, the site table used to decode trap results, and a frame-slot count. Final-image stack bytes require separate evidence about the native artifact and launcher.
 BIR is the one boundary that both backends read. It is designed for both from the start:
@@ -304,8 +307,9 @@ recorded target selects the run's emitter, so a certificate whose target disagre
 is refused; the SSA work limit is bound exactly to the replayed project's (`ProjectMatches`); the
 BIR slot bound is a lower bound the run enforces, so a recorded bound below the program's frame is
 refused (the run refuses there), while any recorded bound the frame fits passes with the same run;
-and the image stack bound is not read by the run and not bound by these checks, so a certificate
-recording any image stack bound passes. The stack budget constrains the produced image and is
+and the image stack bound is not read by the run, but both registered checks require it to equal
+the production bound (`Driver.productionImageStackBytes`), so a certificate recording any other
+image stack bound is refused. The stack budget constrains the produced image and is
 bound with its enforcement at the image step (`Premises.Slice0LCBImage`, ISS-0157);
 `RegistryRefusalChecks` validates a
 refusal certificate by replaying the refusal at its recorded stage and profile through the
@@ -316,8 +320,9 @@ requires the published bytes to preserve the linked image's decoding, admission,
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
 over registered values and the LLVM route's handoff. The image-validated binding replays its
 claim over the source program the registered frontend reads, through the reference registry
-(`Certificate.ImageBindingReplays`, a conjunct of `RegistryReceiptChecks`), and only at a Slice 0
-selection, the semantics the claim is stated against (`RegistryReceiptChecks.imageValidated_slice0`).
+(`Certificate.ImageBindingReplays`, the conjunct `Certificate.ValidatedReceiptChecks` adds to
+`RegistryReceiptChecks`; the base receipt checks alone do not establish it), and only at a Slice 0
+selection, the semantics the claim is stated against (`ValidatedReceiptChecks.imageValidated_slice0`).
 Checked final-image claims (`ImageClaim`) prove correctness directly for the executable, without
 the intermediate backend contracts; on aarch64-linux a claim also proves the image premises
 relating the process to the decoded machine (`ImagePremises.decoder`, `decodedExecution`,
