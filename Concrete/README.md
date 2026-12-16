@@ -23,7 +23,9 @@ the exact source, root manifest, route, backend, target and tool pins
 ([Native/Receipt.lean](Native/Receipt.lean)). Each image also has its detached certificate
 (`<backend>.cert`) or a note of why it has none (`<backend>.cert-refused`), and the LCB image its
 image-validated receipt (`lcb.image-receipt`) or a note of why it has none
-(`lcb.image-receipt-refused`) ([Native/Build.lean](Native/Build.lean)). The build receipt
+(`lcb.image-receipt-refused`) ([Native/Build.lean](Native/Build.lean)), and its stack fact
+(`<backend>.stack-fact`): the image's stack bound, its status and premises, and the verdict on the
+project's stack limit ([Native/StackFact.lean](Native/StackFact.lean)). The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, stack provisioning,
 launch admission, OS liveness, stderr and exit progress, agreement with the target ISA, and the
 fidelity of the process model to the operating system.
@@ -512,8 +514,8 @@ Human output, JSON and future policies all render the same `Report`.
 | Recursion depth bound | `established`: 0, since there are no calls. |
 | May block | `established`: no. |
 | BIR frame slots (IR) | `established`: *n*. Reported as slots, never as bytes. |
-| Stack bytes, stack exhaustion (artifact) | `notEstablished`: no final-artifact/target stack evidence. |
-| Bounded (derived: terminates ∧ stack bound ∧ no blocking) | `notEstablished`, blocked on the stack bytes. |
+| Stack bytes (artifact) | `conditional` on the premises `concrete facts` lists, for an aarch64-linux image the final-image checker accepts; otherwise `notEstablished`. Published per image as `<backend>.stack-fact`. |
+| Bounded (derived: terminates ∧ stack bound ∧ no blocking) | `notEstablished`: not composed from its parts. |
 
 **Identity and replay.** Every report carries:
 - typed function and site identities;

@@ -116,7 +116,9 @@ layers, and the verdict is the conjunction of both:
    * the image's detached certificate (`<backend>.cert`) or the note of why it has none
      (`<backend>.cert-refused`);
    * on LCB, the image-validated receipt (`lcb.image-receipt`) or the note of why it has none
-     (`lcb.image-receipt-refused`).
+     (`lcb.image-receipt-refused`);
+   * the image's stack fact (`<backend>.stack-fact`), and that the project's stack limit admits the
+     image.
 
    This layer is compiled code (`Concrete.Native.Reproduce`), so it rests on
    the catalog's Lean-compiler premise.
@@ -280,14 +282,23 @@ and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 
 The schema also admits `[policy] max-stack-bytes`, a whole-program stack limit
-in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB), to be checked
-against the final linked binary. No backend computes that bound yet, and an
-unknown bound is a refusal, so a manifest that sets the key is refused with a
-`POLICY` diagnostic (exit 1) after the source is checked and before any native
-job runs. A build without the key is not checked against the default either.
-Enforcement lands with the final-image decoder (R-0754).
+in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB).
+`concrete build` checks it on each linked image before publishing. On
+`aarch64-linux` the final-image checker computes the image's stack bound from its
+exact bytes, on both backends. A bound above the limit, or an image the checker
+does not accept, is refused with a `POLICY` diagnostic (exit 1) that cites the key
+in `Concrete.toml`, and nothing is published. The other targets have no
+final-image checker yet, so there a manifest that sets the key is refused after
+the source is checked and before any native job runs.
+
+Without the key, every bound the checker establishes is within the default (it is
+at most 128 KiB), and an image without a bound is built and reported as
+`notEstablished`. The build publishes each image's bound, its status and premises,
+and the verdict in `<backend>.stack-fact`; `concrete facts` lists the status per
+backend and target. The bound does not say that the system provides that much
+stack.
 See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget)
-and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-budget).
+and its [landing note](../decisions.md#landed-2026-12-16-stack-budget).
 
 <!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
 <!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->

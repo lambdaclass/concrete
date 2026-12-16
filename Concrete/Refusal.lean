@@ -418,7 +418,8 @@ theorem renderTrapLine_locationText (kind : TrapKind)
   simp [ConcreteSpec.Transition.renderTrapLine, locationText, String.append_assoc, toString]
 
 /-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, or bytes of
-`Concrete.toml`. -/
+`Concrete.toml`. A `path` has no file position: the command-line argument is refused before any file is
+read, so its bytes are positions in the argument. -/
 inductive Refusal.Site where
   | file (span : ConcreteSpec.StageInterface.FileSpan)
   | path (start stop : Nat)

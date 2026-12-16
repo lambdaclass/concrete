@@ -674,10 +674,9 @@ profile's target header. The work limit is the manifest's `budgets.ssa-work-tick
 default the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
 pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
-`2 ^ 32`. The stack field refuses nothing. The slot ceiling is an executable
-refusal condition; that it refuses no previously accepted program is unverified,
-since no reachable-slot bound has been proved (ISS-0155, which also asks the owner
-for production values).
+`2 ^ 32`. The stack field refuses nothing; the project's stack limit is checked on the linked image
+(`Native.admitStack`). The slot ceiling is an executable refusal condition that no slice-0 source within
+the source limits reaches (`Driver.NoOverRefusal.frameSlots_unreached`, ISS-0155).
 
 Removed with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
 `Stages.unchecked`, `Stages.prepareLCB` and their theorems (`Stages` keeps only the
@@ -2087,12 +2086,13 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `9` (`Concrete/Evidence/Records.lean:59`). This
+5. **A fresh format number.** `Records.format` is `10` (`Concrete/Evidence/Records.lean:62`). This
    branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
    format `5` as `6`; the merged library was `7`, format `8` adds
-   the malformed bare manifest value (R-0759), and format `9` the compiler-checked evidence of an
-   image-validated receipt (R-0754). The CLI's registration records format `0`
-   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `8`
+   the malformed bare manifest value (R-0759), format `9` the compiler-checked evidence of an
+   image-validated receipt (R-0754), and format `10` the stack-policy refusal stage, with the refused
+   image's digest and the position of the key (R-0743). The CLI's registration records format `0`
+   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `9`
    (`ConcreteChecks/Evidence/ReplayRefusal.lean:150`).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
    the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
@@ -2243,10 +2243,11 @@ What is missing, with estimates (Lean lines unless stated):
      * the image's detached certificate or the note of why it has none (`<backend>.cert`,
        `<backend>.cert-refused`, R-0754);
      * on LCB, the image-validated receipt or the note of why it has none (`lcb.image-receipt`,
-       `lcb.image-receipt-refused`, R-0754).
+       `lcb.image-receipt-refused`, R-0754);
+     * the stack fact (`<backend>.stack-fact`).
 
-     The trace, the link inventory, `runtime-premises.txt`, the image certificate and the
-     image-validated receipt are compared here only; the kernel is not given them. What passing establishes is `Reproduce.check_sound`,
+     The trace, the link inventory, `runtime-premises.txt`, the image certificate, the
+     image-validated receipt and the stack fact are compared here only; the kernel is not given them. What passing establishes is `Reproduce.check_sound`,
      `checkImageRecords_sound`, `lcb_body` and `lcb_lowered`.
 
    The verdict lines are printed only when every backend passes both layers.
@@ -2386,7 +2387,7 @@ What is missing, with estimates (Lean lines unless stated):
    three parts:
    * an envelope version ahead of the certificate;
    * a typed extension point for item 5's evidence;
-   * a new format number with refusal controls for format `9`.
+   * a new format number with refusal controls for format `10`.
 
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and

@@ -1236,6 +1236,45 @@ coordinator did not rule on them.
    in this interim; it is listed as a proposal awaiting owner approval. Until decided,
    `concrete facts` keeps its no-argument form.
 
+<a id="landed-2026-12-16-stack-budget"></a>
+#### Implementation note (2026-12-16): the limit is enforced on the linked image
+
+Written by the writer of R-0743's stack-limit step; it changes no ruling above. Item 5 of the
+2026-12-09 ruling and item 4 of the 2026-12-11 ruling are implemented:
+
+1. **The bound** is the linked image's stack demand (`Driver.imageStackDemand`), which the
+   final-image checker computes from the exact bytes of an aarch64-linux image of either backend
+   ([an image's stack demand is the window its checker proves](#decided-2026-12-11-image-stack-demand)).
+   It covers the process's user stack from the image's entry to its exit, so it includes startup and
+   the library code the run reaches, which item 4 of the amendment left out of the scope.
+   No disassembler runs, so item 3's `TOOL-FAILURE` case does not arise.
+2. **With the key.** After linking and before publication, an image whose demand is at most the limit
+   is admitted; a larger demand, and an image the checker does not accept, is refused (exit 1) and
+   nothing is published (`Native.admitStack`, `Native.published_images_within`). A target with no
+   final-image checker (x86_64-linux, aarch64-macos) can give no image a bound, so its builds are
+   still refused before any native job, as item 1 of the 2026-12-11 ruling places the refusal.
+3. **Without the key.** The 8 MiB default holds of every image with a bound, because the checker
+   accepts no window above 128 KiB (`Driver.imageStackDemand_le_default`). An image without a bound is
+   built and its fact says `notEstablished`. That last part is the writer's reading: item 2 of the
+   2026-12-11 ruling gives its reason (refusing every build would stop the compiler), which still
+   holds on the two targets without a checker, but no record rules on it after the decoder.
+4. **Facts.** Each build publishes `<backend>.stack-fact` beside the image (bound, status, premises,
+   scope, budget, verdict), and `concrete facts` lists the status per backend and target. They replace
+   `Driver.lcbStackFact` and `Driver.llvmStackFact`. The file is a report: no replay reads it, and
+   `concrete verify` recomputes it.
+5. **Replay.** A stack-policy refusal is recorded with the refused image's digest, the profile, the
+   limit and the manifest identity, and replays from the image's bytes (record format 10). Replay does
+   not show that the build's jobs link that image.
+6. **Profile.** The limit stays in `policyMaxStackBytes`, apart from
+   `ImageTheorem.Profile.maxImageStackBytes` (item 4 of the 2026-12-09 ruling, which left open whether
+   this round restores item 5 of the amendment). Nothing needs it in the profile: the published theorem
+   and the refusal's replay both take it from the manifest.
+7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No
+   program the CLI accepts is known to link an image the checker refuses, so that control takes a real
+   build with its linked image damaged (`scripts/checks/compiler/native_image_census.lean`).
+8. **`productionBIRSlots`** keeps its value: no slice-0 source within the source limits reaches it
+   (`Driver.NoOverRefusal.frameSlots_unreached`).
+
 <a id="proposal-2026-12-11-audit-reseal"></a>
 ### Proposal 2026-12-11: one sealed change for the slice-0 audit (awaiting the coordinator)
 

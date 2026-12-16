@@ -1160,5 +1160,5 @@ image with a positive demand, since some admitted launch provisions less
 needs its own format number. LLVM receipts are unchanged.
 
 **What remains of slice 0's clauses.** The first run of the publication end to
-end on the aarch64 CI job (P2); and `[policy] max-stack-bytes`, which the driver still refuses instead of
-comparing it with the decoded demand (`Premises.stackBudgetStatus`).
+end on the aarch64 CI job (P2). `[policy] max-stack-bytes` is compared with the decoded demand of each linked
+image before publication (`Native.admitStack`, `Premises.stackBudgetStatus`).

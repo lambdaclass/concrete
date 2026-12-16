@@ -25,9 +25,11 @@ theorem at the CLI's own reads. `BuildBytes.run` runs the registered chain of `b
 from those bytes, at the production profile whose SSA work limit the manifest selects
 (`ssaWorkOf`); on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
 claim selection runs (`cliClaims_build`). `selectBuild` also refuses, outside `BuildBytes.run`, a
-source past the token or nesting limit (`sourceLimitRefusal`, before the source phase) and a
-manifest that sets `[policy] max-stack-bytes` (`stackPolicyRefusal`, after both phases): those
-refusals are not part of `run`, so a `run` that succeeds can still be refused by the CLI.
+source past the token or nesting limit (`sourceLimitRefusal`, before the source phase) and, on a
+target without a final-image checker, a manifest that sets `[policy] max-stack-bytes`
+(`targetStackRefusal`, after both phases); the publication refuses a linked image above that limit
+or without a bound (`Native.admitStack`). Those refusals are not part of `run`, so a `run` that
+succeeds can still be refused by the CLI.
 Source-file UTF-8 decoding is the lexer's (`Concrete.Lex.decodeUtf8_sound`,
 `Concrete.Lex.decodeUtf8_complete`).
 
