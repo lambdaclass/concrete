@@ -35,7 +35,8 @@ missing location, or an intra-IR pass failure. Every refusal it makes is then a 
 (exit 1) or a limit (exit 2). The validators stay sound either way; this states that they never
 fire on the producers' own output.
 
-Stops F5, L2, S1, S2 and R2: under each, the registered run of a witness fails with `stage
+False under F5, L2, S1, S2 and R2, which theorems about the SSA producer (`Concrete.Memory.Slice0SSA`)
+now stop: under each, the registered run of a witness fails with `stage
 validation failed`, which the CLI reports as `INTERNAL`: `residual_trap` on the unchecked route
 (F5, L2, S1), `chain` on the checked route (S2) and `self_add` on the unchecked route (R2). -/
 def NoInternalFailure : Prop :=

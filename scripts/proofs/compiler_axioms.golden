@@ -12276,12 +12276,12 @@ _private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.transfer.mat
 _private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.transfer.match_5.eq_2	propext
 _private.Concrete.Backend.LCB.0.Option.bind.match_1.eq_1	
 _private.Concrete.Backend.LCB.0.Option.bind.match_1.eq_2	
-_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.absent	propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.arrayLoop	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.bind	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.fold	propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.guard	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.limited	
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.lookup	propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.loop	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.map	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.Measures.mapM	Quot.sound propext

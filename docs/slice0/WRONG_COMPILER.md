@@ -916,6 +916,25 @@ the lemma `identContinue?_iff` and an example read. R1 still dies in the theorem
 `scanIdentBody_sound`/`_complete`, the per-token soundness and completeness theorems.
 `Lex.lex_correct` states only soundness of a successful lexing.
 
+## Rerun of the refusing mutants (2026-12-16)
+
+The six mutants that refuse valid programs, rerun at commit `db7cfccee` on `x86_64-linux`, with the
+pristine control (`control ok`). The theorem build now includes `Concrete.Driver.NoOverRefusal`, and it
+stops each of them. The round-3 table above is not changed.
+
+| mutant | verdict | stopped by |
+|---|---|---|
+| F5, L2, S1 | killed: build | `Memory.Slice0Shape.lowerInsts_residual_step` (`Concrete/Memory/Slice0SSA.lean`): the segment a residual addition lowers to |
+| S2 | killed: build | `Memory.Slice0Shape.lowerInsts_discharged`, the same for a discharged addition |
+| R2 | killed: build | `lowerInsts_residual_step`: the lowering succeeds on every residual addition |
+| R3 | killed: build | `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`) |
+
+A change that makes the SSA renaming check or LCB's body admission refuse a valid program would not
+be stopped by a theorem: `Driver.NoOverRefusal.accepted_or_stopped` allows it as `Unexcluded`. One that
+refuses for a budget the program does not exceed would be: with LCB's block check lowered to 12 while
+still reporting the limit 64, `Backend.LCBLimits.validateSource_limit` no longer checks (by hand, in
+a scratch copy of the pinned package).
+
 ## Coverage of the accepted language
 
 The theorems say nothing about which programs are accepted, and LLVM's code generation, the
@@ -1021,8 +1040,8 @@ an obligation in text, handed to the image-checker stream (round 6).
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
-| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4). `Driver.NoOverRefusal.internal_unexcluded` proves it except for two validators, so what is missing is `ValidatorsComplete`: the metered SSA renaming check and the LCB validator's admission of the function body refuse nothing the registered producers compute from a prepared slice-0 program. The mutants were not re-run against the new theorems | [R-0759](../../ROADMAP.md#r-0759) |
-| R3 | none now: `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`, in the trust report) states `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD Manifest.ssaWorkTicksDefault`, where the specification's `ssaWorkTicksDefault = 64000000` is written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. The statement is false for R3's function (`budgetCut_not_decided`). The mutant was not re-run: the results above predate the theorem | [R-0759](../../ROADMAP.md#r-0759) |
+| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4). `Driver.NoOverRefusal.internal_unexcluded` proves it except for two validators, so what is missing is `ValidatorsComplete`: the metered SSA renaming check and the LCB validator's admission of the function body refuse nothing the registered producers compute from a prepared slice-0 program. The theorems proved since already stop these five mutants ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
+| R3 | none now: `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`, in the trust report) states `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD Manifest.ssaWorkTicksDefault`, where the specification's `ssaWorkTicksDefault = 64000000` is written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. The statement is false for R3's function (`budgetCut_not_decided`). The theorem stops the mutant ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
 | N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |
 

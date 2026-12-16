@@ -85,14 +85,6 @@ private theorem Measures.relabeled {f : Source.Function} {α ε ε' : Type} [Lim
   | error e => exact .other (other e)
   | ok a => exact .ok
 
-/-- A failed lookup refuses the input, not its size. -/
-private theorem Measures.absent {f : Source.Function} {ε α β : Type} [LimitError ε] {o : Option α} {e : ε}
-    {k : α → Except ε β} (other : ∀ r m l, e ≠ LimitError.limitError r m l) (next : ∀ a, Measures f (k a)) :
-    Measures f (match o with | some a => k a | _ => throw e) := by
-  cases o with
-  | none => exact .other other
-  | some a => exact next a
-
 /-- A guard that refuses, then the rest. -/
 private theorem Measures.guard {f : Source.Function} {ε β : Type} [LimitError ε] {c : Prop} [Decidable c] {e : ε}
     {k : Unit → Except ε β} (refuses : c → Measures f (.error e : Except ε β))
@@ -141,6 +133,21 @@ private theorem Measures.mapM {f : Source.Function} {ε α β : Type} [LimitErro
   intro r m l ran
   exact list rows.toList r m l (by rw [← Array.toList_mapM, ran]; rfl)
 
+/-- A name lookup refuses an unknown name, not a size. The package's two lookups are private, so each
+use infers `step` and checks by `rfl` that it is the lookup written here. -/
+private theorem Measures.lookup {f : Source.Function}
+    {step : LeanCompilerBackend.NameIndex.Lookup String Nat → String → Except AdmissionError Nat}
+    {ids : LeanCompilerBackend.NameIndex.Lookup String Nat} {name : String} (message : String → String)
+    (same : step = fun ids name => do
+      let some i := ids.get name | throw (.invalidInput (message name))
+      pure i) :
+    Measures f (step ids name) := by
+  subst same
+  dsimp only
+  cases ids.get name with
+  | none => exact .other (by nofun)
+  | some => exact .ok
+
 /-- Admission of one operand: it is refused by kind, or for an unknown name or a wrong width. The
 package's admission function `step` is private, so each use infers it and checks these four cases. -/
 private theorem Measures.operand {f : Source.Function} {α : Type}
@@ -149,8 +156,12 @@ private theorem Measures.operand {f : Source.Function} {α : Type}
     (symbol : ∀ v, Measures f (step (.symbol v)) := by exact fun _ => .other (by nofun))
     (threadSymbol : ∀ v, Measures f (step (.threadSymbol v)) := by exact fun _ => .other (by nofun))
     (temporary : ∀ v, Measures f (step (.temporary v)) := by
-      exact fun _ => .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .absent (by nofun) fun _ =>
-        .guard (fun _ => .other (by nofun)) fun _ => .ok) :
+      refine fun _ => .bind ?_ fun _ _ => ?_
+      · exact .lookup (fun name => s!"unknown temporary %{name}") rfl
+      · generalize (_ : Array (String × LeanCompilerBackend.Width))[(_ : Nat)]? = found
+        cases found with
+        | none => exact .other (by nofun)
+        | some => exact .guard (fun _ => .other (by nofun)) fun _ => .ok) :
     Measures f (step value) := by
   cases value with
   | constant v => exact constant v
@@ -158,8 +169,7 @@ private theorem Measures.operand {f : Source.Function} {α : Type}
   | threadSymbol v => exact threadSymbol v
   | temporary v => exact temporary v
 
--- The package's private helpers are named here only by unification, which unfolds them.
-set_option smartUnfolding false in
+-- The package's private helpers are named here only by unification.
 /-- The admission step on a named function whose sizes are `f`'s. -/
 private theorem admit_measures {f : Source.Function} {named : LeanCompilerBackend.Function}
     (parameters : named.parameters.size = f.parameters.size) (blocks : named.blocks.size = f.blocks.size)
@@ -192,11 +202,13 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
   case phi =>
     refine .guard (fun _ => .other (by nofun)) fun _ => ?_
     refine .bind (.fold fun _ entry => ?_) fun _ _ => ?_
-    · refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
+    · refine .bind ?_ fun _ _ => ?_
+      · exact .lookup (fun name => s!"unknown block @{name}") rfl
       obtain ⟨_, value⟩ := entry
       refine .bind ?_ fun _ _ => .ok
       exact .operand value
-    refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
+    refine .bind ?_ fun _ _ => .ok
+    · exact .lookup (fun name => s!"unknown temporary %{name}") rfl
   all_goals
     refine .bind (.arrayLoop fun statement _ _ => ?_) fun _ _ => ?_
     · cases statement with
@@ -204,7 +216,8 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
         refine .bind ?_ fun _ _ => .ok
         obtain ⟨_, _, operation, _, _⟩ := inst
         refine .guard (fun _ => .other (by nofun)) fun _ => ?_
-        refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
+        refine .bind ?_ fun _ _ => ?_
+        · exact .lookup (fun name => s!"unknown temporary %{name}") rfl
         cases operation with
         | copy value => exact .bind (.map (.operand value)) fun _ _ => .ok
         | binary op lhs rhs =>
@@ -225,11 +238,13 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
       · rename_i value _
         exact .bind (.map (.operand value)) fun _ _ => .ok
       · exact .other (by nofun)
-      · exact .bind (.map (.absent (by nofun) fun _ => .ok)) fun _ _ => .ok
+      · refine .bind (.map ?_) fun _ _ => .ok
+        · exact .lookup (fun name => s!"unknown block @{name}") rfl
       · rename_i condition _ _ _
         refine .bind (.operand condition) fun _ _ => ?_
-        refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
-        exact .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
+        refine .bind ?_ fun _ _ => .bind ?_ fun _ _ => .ok
+        · exact .lookup (fun name => s!"unknown block @{name}") rfl
+        · exact .lookup (fun name => s!"unknown block @{name}") rfl
       · exact .other (by nofun)
 
 /-! ## The named copy the package admits has the body's sizes -/
@@ -359,7 +374,6 @@ private theorem measured_of_sizes {f : Source.Function} {named : LeanCompilerBac
       List.foldl_map, List.foldl_map, phis, shifted, defined, Array.size_map, parameters]
     rfl
 
-set_option smartUnfolding false in
 /-- A job-limit refusal of a function body states one of its sizes, above the limit. -/
 private theorem validateSource_limit (f : Source.Function) : Measures f (validateSourceWithWork f) := by
   unfold validateSourceWithWork
@@ -396,7 +410,6 @@ private theorem validateSource_limit (f : Source.Function) : Measures f (validat
   refine .bind (admit_measures inputs blocks defined frame) fun _ _ => ?_
   exact .guard (fun _ => .other (by nofun)) fun _ => .ok
 
-set_option smartUnfolding false in
 private theorem job_measures (job : FunctionJob) : Measures job.code.body (validateJobWithWork job) := by
   unfold validateJobWithWork
   refine .guard (fun _ => .other (by nofun)) fun _ => ?_
@@ -416,10 +429,13 @@ private theorem job_measures (job : FunctionJob) : Measures job.code.body (valid
     cases last with
     | none => exact .ok
     | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
-  · refine .absent (by nofun) fun _ => .guard (fun _ => .other (by nofun)) fun _ => ?_
-    cases last with
-    | none => exact .ok
-    | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
+  · cases job.code.body.blocks[origin.block]? with
+    | none => exact .other (by nofun)
+    | some =>
+      refine .guard (fun _ => .other (by nofun)) fun _ => ?_
+      cases last with
+      | none => exact .ok
+      | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
 
 /-- **A job-limit refusal measures the job**: the job validator refuses a job for a resource limit
 only with a size of that job's body, and the size is above the stated limit. -/
@@ -436,7 +452,6 @@ theorem validateJob_limit {job : FunctionJob} {resource : String} {measured limi
 private theorem guard_passed {ε α : Type} {c : Prop} [Decidable c] {e : ε} {k : Unit → Except ε α}
     (passes : ¬ c) : (if c then (throw e : Except ε Unit) >>= k else k ()) = k () := ite_eq_right passes
 
-set_option smartUnfolding false in
 /-- The job validator accepts everything in a body job but its body, so it refuses one only where body
 admission refuses the body. -/
 theorem bodyJob_refusal {f : Source.Function} {reason : CompileError}
