@@ -465,8 +465,8 @@ def mutants : List Mutant := [
   -- Round 3: `Trace.inventory` alone. `Trace.files`, which `verifyRetained` also reads, is
   -- unchanged (round 2 patched `Trace.files`, so its kill came from the mutated check itself).
   { id := "P2-inventory-digests-inputs", stage := "publication", intent := "the published sha256 inventory hashes each job's inputs under its output names"
-    patches := [⟨nativeRunner, "  String.join ((trace.files plan).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")",
-      "  String.join ((plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")"⟩]
+    patches := [⟨nativeRunner, "  String.join ((trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)",
+      "  String.join ((plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)"⟩]
     witnesses := [chain]
     expected := "the dual-route harness, twice: sha256sum -c of the published inventory and native_trace_check's ordered-output digests" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
