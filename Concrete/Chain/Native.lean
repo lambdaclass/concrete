@@ -106,18 +106,8 @@ def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
     (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
 
-/-- The native LLVM model `n.llvmModule` on the exact module pair behaves only as `interpretation`
-interprets `output.packageBytes` (the same two byte arrays, `LLVMInput.packageBytes`). The
-registered premise is the instance at the printer proposition's opaque `llvmBehaviors`
-(`RegistryLLVMModuleBehaviors`). Every finite execution is safe, its
-events are permitted by the model, and its trace is a prefix of an interpreted behavior;
-every terminating execution is the interpreted termination with the same result and
-trace; every divergent execution has the same visible trace as an interpreted divergence;
-and a stuck execution is the interpreted `.wrong`. The printer proposition speaks only of
-`llvmBehaviors`, so without this link it says nothing about `n.llvmModule`. With it and
-`ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
-pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
-matched prefix are not supplied here. -/
+/-- The module-semantics premise `RegistryLLVMModuleBehaviors`, with the trusted interpretation
+`llvmBehaviors` as a parameter. -/
 def RegistryLLVMModuleBehaviorsUnder (interpretation : Slice0EndToEnd.LLVMInterpretation)
     {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
@@ -137,20 +127,24 @@ def RegistryLLVMModuleBehaviorsUnder (interpretation : Slice0EndToEnd.LLVMInterp
     ConcreteSpec.Transition.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
   (∀ q, m.stuck modules q → interpreted .wrong)
 
-/-- `P_llvm_module_semantics`: the native LLVM model on the exact module pair behaves only as the
-trusted interpretation `llvmBehaviors` says. -/
+/-- The native LLVM model `n.llvmModule` on the exact module pair behaves only as the
+printer proposition's opaque `llvmBehaviors` interprets `output.packageBytes`
+(the same two byte arrays, `LLVMInput.packageBytes`). Every finite execution is safe, its
+events are permitted by the model, and its trace is a prefix of an interpreted behavior;
+every terminating execution is the interpreted termination with the same result and
+trace; every divergent execution has the same visible trace as an interpreted divergence;
+and a stuck execution is the interpreted `.wrong`. The printer proposition speaks only of
+`llvmBehaviors`, so without this link it says nothing about `n.llvmModule`. With it and
+`ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
+pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
+matched prefix are not supplied here. -/
 def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   RegistryLLVMModuleBehaviorsUnder llvmBehaviors n output
 
-/-- What a native LLVM composition owes beyond the printer proposition, at the exact module
-bytes of the registered output: `RegistryLLVMWellFormed` and `RegistryLLVMModuleBehaviors`, then
-refinement of the module pair by its two objects when the pair is well formed, refinement of the
-objects by the link inputs, and `ImageTheorem.ImagePremises` at the exact image. The catalog states
-each of them as a premise; the trusted-base lines of `concrete facts` name them. The module
-semantics is stated here at an interpretation of the bytes; `RegistryLLVMPremises` is the
-registered instance. -/
+/-- The native LLVM obligations `RegistryLLVMPremises`, with the trusted interpretation
+`llvmBehaviors` as a parameter of the module semantics. -/
 def RegistryLLVMPremisesUnder (interpretation : Slice0EndToEnd.LLVMInterpretation) {Env : Type}
     {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
@@ -169,8 +163,11 @@ def RegistryLLVMPremisesUnder (interpretation : Slice0EndToEnd.LLVMInterpretatio
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
 
-/-- The native LLVM obligations of a registered build, at the trusted interpretation
-`llvmBehaviors`. -/
+/-- What a native LLVM composition owes beyond the printer proposition, at the exact module
+bytes of the registered output: `RegistryLLVMWellFormed` and `RegistryLLVMModuleBehaviors`, then
+refinement of the module pair by its two objects when the pair is well formed, refinement of the
+objects by the link inputs, and `ImageTheorem.ImagePremises` at the exact image. The catalog states
+each of them as a premise; the trusted-base lines of `concrete facts` name them. -/
 def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile))

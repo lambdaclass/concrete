@@ -137,7 +137,7 @@ milestone 3, go with your recommendations")
 
 1. The fuzzing part of [R-0760](../ROADMAP.md#r-0760) moves to after slice 0.
 2. The source-byte roots stay in slice 0 and are done: `Concrete.Driver.bytes_refines`,
-   `Concrete.Driver.bytes_realizes_llvm`, the front end's verdict on every input
+   `Concrete.Driver.bytes_realizes_llvm` (since 2026-12-16 `bytes_refines_llvm`), the front end's verdict on every input
    (`BuildBytes.front_total`) and the fallback check (`ConcreteChecks.FrontendFallback`) are on
    main at `c20038ae3`, with the premises and the one exception their
    [changelog entry](../changelog.d/2026-12-11-r0760-source-byte-roots.md) states.

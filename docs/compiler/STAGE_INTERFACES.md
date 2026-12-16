@@ -631,9 +631,9 @@ the two phases are the run of any checked instance whose front end is uniform,
 `Driver.sourcePhaseOf_slice0` that either backend's source phase is
 `Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and
 `Driver.finish_lcb_ran` carries a successful LCB result to the registered run. The
-LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
-profiles every edge before `emit` is validated, and `emit` stays under the LLVM printer premise.
-The source-to-LLVM composition under that premise is not stated yet (ISS-0156).
+LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. `registered_refines` covers the LCB profiles. On LLVM
+profiles every edge before `emit` is validated, `emit` stays under the LLVM printer premise, and
+`Slice0EndToEnd.registered_refines_llvm` composes the route to the exact module bytes under it.
 
 `RoutePipeline.run` reports a failure as `Σ R : Type, R`, which a driver cannot
 render. `Concrete.Driver.run` executes the registry's own stage values in the
@@ -932,9 +932,10 @@ composition owes beyond the printer proposition: `RegistryLLVMWellFormed`
 object-compilation conjunct) and `RegistryLLVMModuleBehaviors` (the link from the
 printer proposition's opaque `llvmBehaviors` on `output.packageBytes` to
 `n.llvmModule` on the pair), then the object compilation of both modules, the link
-inputs and the image premises at them. No theorem composes the LLVM route from
-source to its output under the printer proposition (ISS-0156).
-LLVM remains an unproven backend.
+inputs and the image premises at them. `Slice0EndToEnd.registered_refines_llvm` composes the LLVM
+route from source to its output under the printer proposition alone, and
+`Slice0EndToEnd.registered_llvm_image` continues to the image under these premises.
+LLVM remains an unproven backend: no theorem establishes the printer proposition.
 
 ### Composition after R-0743 steps 6 and 7
 
@@ -961,7 +962,9 @@ contract. `registeredSlice0Parsed_refines` (unchecked) or
 `LowersUnchecked` or `LowersCore` supplies Core to MIR. `BuildsSSA`, `BuildsBIR` and
 `EmitsLCB` supply Memory to LCB, composed by `behaviorTrans`. The MIR-to-Memory
 contract relates MIR results to `Memory.MatchingResult` only. An LCB result is a
-return or a trap (`Slice0EndToEnd.lcbResult_ne_resourceExhausted`). For each
+return or a trap. The proof goes through the BIR, which the LLVM route shares:
+no supported BIR program ends in `.resourceExhausted`
+(`Backend.NoExhaustion.result_ne_resourceExhausted`). For each
 terminating LCB execution, the Memory execution that the refinement matches to it
 therefore does not end in `.resourceExhausted`, and `Memory.result_cases` gives the
 matching result (`Slice0EndToEnd.LowersMemory.refines_through`). The composition
@@ -1017,11 +1020,11 @@ the chain composer concludes that correspondence with no LCB gap. The CLI builds
 the build-orchestration premise binds to the build's actual invocations, and
 `Concrete.Native.lcb_tracedImage` composes it into the source program's
 correspondence with the image. The LLVM counterpart is
-`Concrete.Native.llvm_tracedImage`, which still consumes ISS-0156 and the LLVM printer premise. No native reference instantiates the image premises of either theorem (ISS-0159).
+`Concrete.Native.llvm_tracedImage`, whose chain witness takes the LLVM printer premise. No native reference instantiates the image premises of either theorem (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
-`composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
-edge remains under the LLVM printer premise.
+`composed` entries list. The LLVM profiles have their own entry, whose theorem takes the LLVM
+printer premise.
 
 ## Reseal procedure
 

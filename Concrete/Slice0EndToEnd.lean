@@ -400,14 +400,23 @@ every route and native profile, every build whose pinned handoff consumes the ex
 a successful run of the production bundle (`Premises.RegistryLLVMHandoffs`) and satisfies the named
 LLVM-path premises at it (`Premises.RegistryLLVMPremises`: the modules' well-formedness and
 semantics, the object compilation, the link inputs and the image premises) yields an image the
-source program corresponds with (`Chain.ImagePost`): the chain composer's image conclusion. No
+source program corresponds with (`Chain.SourceImage`): the chain composer's image conclusion. No
 checker examines an LLVM image; that is slice 1's. -/
 theorem registered_llvm_image (route : Route) (profile : ImageTheorem.Profile)
     (run : Premises.NativeRun .llvm passes route profile)
-    (print : Premises.P_registered_print (passes (Premises.nativeProfile .llvm profile))) :
-    ImagePost .llvm passes profile run.input run.output := by
+    (print : Premises.P_registered_print (passes (Premises.nativeProfile .llvm profile)))
+    {Env : Type} {platform : ImageTheorem.TargetReference Env profile.target}
+    (n : ImageTheorem.NativeModels Env profile platform) (tools : ImageTheorem.NativeTools)
+    (resolve : ImageTheorem.ToolResolver) (build : Premises.RegistryLLVMBuild)
+    (handoff : Premises.RegistryLLVMHandoffs profile tools resolve run.llvm build)
+    (premises : Premises.RegistryLLVMPremises n run.llvm build) :
+    SourceImage n (passes (Premises.nativeProfile .llvm profile)) run.input build.image := by
   cases route with
-  | checked => exact (Chain.compose (checkedLLVMSpine print) run (ready run.ran)).2 trivial
-  | unchecked => exact (Chain.compose (uncheckedLLVMSpine print) run (ready run.ran)).2 trivial
+  | checked =>
+    exact (Chain.compose (checkedLLVMSpine print) run (ready run.ran)).2 trivial n tools resolve build
+      handoff premises
+  | unchecked =>
+    exact (Chain.compose (uncheckedLLVMSpine print) run (ready run.ran)).2 trivial n tools resolve build
+      handoff premises
 
 end Concrete.Slice0EndToEnd

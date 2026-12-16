@@ -221,6 +221,12 @@ abbrev Slice0LLVMImage : Prop :=
   ∀ (route : Route) (profile : ImageTheorem.Profile)
     (run : NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
     P_registered_print (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) →
-    Chain.ImagePost .llvm Concrete.Slice0EndToEnd.passes profile run.input run.output
+    ∀ {Env : Type} {platform : ImageTheorem.TargetReference Env profile.target}
+      (n : ImageTheorem.NativeModels Env profile platform) (tools : ImageTheorem.NativeTools)
+      (resolve : ImageTheorem.ToolResolver) (build : RegistryLLVMBuild),
+      RegistryLLVMHandoffs profile tools resolve run.llvm build →
+      RegistryLLVMPremises n run.llvm build →
+      Chain.SourceImage n (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) run.input
+        build.image
 
 end Concrete.Premises

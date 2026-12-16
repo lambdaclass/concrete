@@ -110,13 +110,20 @@ example : Slice0SourceToLLVM =
         Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output := rfl
 
 /-- `slice0_source_to_llvm_image` states: on every route and native profile, under the printer
-premise, every native run of the production bundle's LLVM output has the chain's LLVM image
-conclusion (`Concrete.Chain.ImagePost`, conditional on the named LLVM-path premises it carries). -/
+premise, every build whose handoff consumes the exact module pair of a run of the production bundle,
+and satisfies the named LLVM-path premises at it, yields an image the source program corresponds with
+(`Concrete.Chain.SourceImage`). -/
 example : Slice0LLVMImage =
     ∀ (route : Route) (profile : ImageTheorem.Profile)
       (run : NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
       P_registered_print (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) →
-      Chain.ImagePost .llvm Concrete.Slice0EndToEnd.passes profile run.input run.output := rfl
+      ∀ {Env : Type} {platform : ImageTheorem.TargetReference Env profile.target}
+        (n : ImageTheorem.NativeModels Env profile platform) (tools : ImageTheorem.NativeTools)
+        (resolve : ImageTheorem.ToolResolver) (build : RegistryLLVMBuild),
+        RegistryLLVMHandoffs profile tools resolve run.llvm build →
+        RegistryLLVMPremises n run.llvm build →
+        Chain.SourceImage n (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) run.input
+          build.image := rfl
 
 /-- `slice0_source_to_lcb_bytes` states: every successful run of either Slice 0 route of the
 production bundle from the bytes one `concrete build` reads, at the LCB production profile the
