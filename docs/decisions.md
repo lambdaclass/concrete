@@ -111,6 +111,21 @@ Not settled by the answer: how many hours "one night" is, and on which hosts. Th
 records both. The figures in `.github/workflows/slice0-exhaustive.yml` are extrapolations, not that
 measurement.
 
+<a id="decided-2026-12-16-heavy-runs"></a>
+## Decided 2026-12-16 — Up to four heavy runs at once on the development server
+
+Status: decided; amends [R-0543](../ROADMAP.md#r-0543)'s limit of two heavy runs per machine, for the
+development server only
+Source: owner
+
+Owner, 2026-12-16, verbatim: "yes you can run 4". The coordinator's log records it as raising the limit
+on heavy runs (full suites, mutation campaigns and other CPU-heavy checks) on the development server
+from two to four.
+
+What changes: up to four heavy runs may run at the same time on the development server.
+
+What does not change: the answer covers no other machine, so the limit of two stays on each of them.
+
 <a id="decided-2026-12-14-toolchain-after-slice0"></a>
 ## Decided 2026-12-14 — The from-source toolchain (R-0761) moves to after slice 0
 
