@@ -24,11 +24,10 @@ diverges, so each premise is a reflexive refinement and liveness holds.
 environment satisfies the run conditions, so the witness's `RunReady` conjunct is exactly what
 launch admission controls.
 
-The LLVM antecedent has no such witness: `P_llvm_module_semantics`
-(`Premises.RegistryLLVMModuleBehaviors`) requires an interpreted behavior of the opaque
-`llvmBehaviors` for every finite module execution, and an opaque predicate has no provable
-instance. That witness stays with ISS-0159, which no longer covers an LCB image gap: the LCB
-output-to-image link is proved (`Concrete.Chain.lcb_outputImage`).
+The LLVM claim's witnesses are in `LLVMNonvacuity`, at an interpretation of the run's own bytes: at
+the registered one, `P_llvm_module_semantics` (`Premises.RegistryLLVMModuleBehaviors`) requires an
+interpreted behavior of the opaque `llvmBehaviors` for every finite module execution, and an opaque
+predicate has no provable instance until LLVM IR has a defined semantics (R-0755).
 -/
 
 namespace ConcreteChecks.StageInterfaces.NativeNonvacuity
