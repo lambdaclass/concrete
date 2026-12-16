@@ -10622,6 +10622,7 @@ Concrete.NativeImage.Receipt.issue_image	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_ok	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_returnWords	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.issue_stackStatus	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.openPremises_eq	
 Concrete.NativeImage.Receipt.registered_of	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.traced_ok	Classical.choice Quot.sound propext

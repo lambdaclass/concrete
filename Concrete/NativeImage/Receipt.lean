@@ -36,6 +36,8 @@ file's digest (`validated`): the conditional-stack claim, the premises that stay
   binding's replay (`Certificate.SelectedValidatedReceiptChecks`) under the verifier's reference
   registry and the image's evidence reader (`imageEvidence`), in every replay context that
   identifies `env` and resolves the pins as the trace does;
+- `issue_stackStatus`: the decoded receipt lists the image's stack budget (`P_image_stack`) among its
+  open premises;
 - `issue_image`: the image step of the end-to-end claim (`Chain.SourceImage`, the conclusion of
   `Native.lcb_tracedImage`) holds of the traced image, without that theorem's LCB-path premises
   (`Premises.RegistryLCBPremises`);
@@ -365,6 +367,19 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
       rfl lowering hbir hinputs (validated_note.mpr note) (validated_admission d empty) ⟨c, ran, rfl, rfl⟩ rfl
       identifies reads ⟨pins, linked, resolves ▸ handoffs⟩ ⟨rfl, rfl⟩
   · exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, text, cert, verified, hd⟩
+
+/-- **The stack status an issued receipt records.** Every file `issue` gives decodes to a receipt whose
+claim is the conditional-stack one and whose open premises list the image's stack budget
+(`P_image_stack`): it is not discharged. -/
+theorem issue_stackStatus {env : Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8}
+    (issued : issue env policy cwd s trace text = .ok file) :
+    ∃ r d, Evidence.Records.receiptFile.readBounded Evidence.Records.within file = some r ∧
+      r.binding = .imageValidated .conditionalStack d ∧ .imageStack ∈ r.openPremises := by
+  obtain ⟨_, _, -, -, -, r, d, -, -, rfl, within⟩ := issue_ok issued
+  refine ⟨validated d r, d, (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩, rfl, ?_⟩
+  change ExternalPremise.imageStack ∈ ImageClaim.openPremises r.certificate.loweringPath .conditionalStack
+  cases r.certificate.loweringPath <;> decide
 
 /-- **The image step of the end-to-end claim, from the issued receipt.** For every selection, policy,
 stage directory, trace and certificate file for which `issue` gives a file, under the verifier's

@@ -371,7 +371,7 @@ def buildRoute : Prose :=
     llvmCoverage
 
 def stackBudgetStatus : Prose :=
-  ["stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until final linked binary decoding lands (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and a build without it is not checked against the 8 MiB default; LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
+  ["stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until the driver compares it with the demand decoded from each linked image (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and no build is refused for exceeding the 8 MiB default; an image-validated LCB receipt is issued only for an image whose decoded demand is within that default, and lists the image's stack budget as open (Concrete.NativeImage.Receipt.issue_stackStatus); LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
