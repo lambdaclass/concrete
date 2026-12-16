@@ -149,7 +149,7 @@ def main (args : List String) : IO UInt32 := do
     | throw (IO.userError "missing CONCRETE_NATIVE_POLICY")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← loadFromStore target policyPath
-  let selection ← IO.ofExcept ((← (selectBuild source none (pure target.lcb) (fun _ => pure ())).run).mapError Refusal.render)
+  let selection ← IO.ofExcept ((← (selectBuild source none (pure target.lcb) (fun _ => pure ()) (fun _ => pure ())).run).mapError Refusal.render)
   let plans ← IO.ofExcept ((selectionPlans selection p stage).mapError Refusal.render)
   Concrete.CheckAnswer.check do
     for (backend, plan) in plans do

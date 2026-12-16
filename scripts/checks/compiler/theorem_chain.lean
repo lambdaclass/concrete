@@ -686,11 +686,11 @@ def cliLocate (source : System.FilePath) :
   return (path, root)
 
 /-- The CLI's manifest read, restated: `Concrete.toml` at the located root
-(`Project.readManifest`). -/
-def cliReadManifest (place : System.FilePath × System.FilePath) :
+(`Project.readManifest`), which tells `onRead` the bytes read. -/
+def cliReadManifest (onRead : ByteArray → IO Unit) (place : System.FilePath × System.FilePath) :
     ExceptT Concrete.Refusal IO (Option ByteArray) :=
   ExceptT.mk do
-    return (← Concrete.Driver.Project.readManifest (place.2 / "Concrete.toml")).mapError
+    return (← Concrete.Driver.Project.readManifest onRead (place.2 / "Concrete.toml")).mapError
       Concrete.Refusal.manifest
 
 /-- The CLI's source read, restated: the bytes of the file at the located path. -/
@@ -699,20 +699,21 @@ def cliReadSource (place : System.FilePath × System.FilePath) :
   Concrete.Driver.toolIO "read source" (IO.FS.readBinFile place.1)
 
 /-- The CLI's loading, restated: `loadVia` on `SOURCE`'s UTF-8 bytes with the CLI's three reads. -/
-def cliLoad (source : System.FilePath) : ExceptT Concrete.Refusal IO Concrete.Driver.Loaded :=
-  Concrete.Driver.BuildBytes.loadVia source.toString.toUTF8 (cliLocate source) cliReadManifest
-    cliReadSource
+def cliLoad (source : System.FilePath) (onRead : ByteArray → IO Unit) :
+    ExceptT Concrete.Refusal IO Concrete.Driver.Loaded :=
+  Concrete.Driver.BuildBytes.loadVia source.toString.toUTF8 (cliLocate source)
+    (cliReadManifest onRead) cliReadSource
 
 /-- The CLI's loading is the loading of the bytes its reads return, in `IO`: when the CLI's three
 reads, run in turn from the world `w₀`, return a place, `manifest` and `bytes`, `cliLoad` from
 `w₀` returns `BuildBytes.load` of `SOURCE`'s UTF-8 bytes, `manifest` and `bytes`. -/
 def cliReads : Prop :=
-  ∀ (source : System.FilePath) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
+  ∀ (source : System.FilePath) (onRead : ByteArray → IO Unit) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
     {place : System.FilePath × System.FilePath} {manifest : Option ByteArray} {bytes : ByteArray},
     (cliLocate source).run w₀ = .ok (.ok place) w₁ →
-    (cliReadManifest place).run w₁ = .ok (.ok manifest) w₂ →
+    (cliReadManifest onRead place).run w₁ = .ok (.ok manifest) w₂ →
     (cliReadSource place).run w₂ = .ok (.ok bytes) w₃ →
-    ∃ w, (cliLoad source).run w₀ =
+    ∃ w, (cliLoad source onRead).run w₀ =
       .ok (Concrete.Driver.BuildBytes.load ⟨source.toString.toUTF8, manifest, bytes⟩) w
 
 section CliSelection
@@ -720,8 +721,8 @@ section CliSelection
 open Concrete.Driver Concrete.Backend System
 
 /-- The CLI's selection, restated whole: the CLI's loading (`cliLoad`: `SOURCE`'s UTF-8 bytes and
-the gate's three reads), then, from what it returns, the manifest bytes it read (recorded in the
-selection for the receipt), the caller's observation of the loaded input
+the gate's three reads, of which the manifest's tells `onManifest` its bytes), then, from what it
+returns, the manifest bytes it read (recorded in the selection for the receipt), the caller's observation of the loaded input
 (`onLoad`, whose result the selection does not use), the SSA work limit and policy stack budget of
 its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
 source phase of the first requested backend at that backend's source profile on that stage
@@ -731,10 +732,11 @@ policy (`stackPolicyRefusal`) of the resolution. The gate requires the code of t
 code (`checkCli`), so every callback, every argument and every use of what the loading returns
 is pinned, not only the loading's. -/
 def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) (onLoad : Concrete.Stages.Input → IO Unit) :
+    (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
+    (onLoad : Concrete.Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
-  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source) cliReadManifest
-    cliReadSource
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source)
+    (cliReadManifest onManifest) cliReadSource
   let manifestBytes := loaded.manifest
   let resolution := loaded.resolution
   let input := loaded.input
@@ -2583,7 +2585,7 @@ def answer99Read (_ : System.FilePath × System.FilePath) : ExceptT Concrete.Ref
 
 /-- A manifest read that reports no `Concrete.toml` whatever the root holds: the replacement of
 `BuildBytes.cliReadManifest` in `noManifestSelect`. -/
-def noManifestRead (_ : System.FilePath × System.FilePath) :
+def noManifestRead (_ : ByteArray → IO Unit) (_ : System.FilePath × System.FilePath) :
     ExceptT Concrete.Refusal IO (Option ByteArray) :=
   pure none
 
@@ -2614,12 +2616,13 @@ open Concrete Concrete.Driver Concrete.Backend System
 /-- `selectBuild` with a second loading, through `loadVia` with the `return 99` source read, whose
 input it compiles (agy's probe): its first loading is the CLI's, argument by argument. -/
 def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) (onLoad : Concrete.Stages.Input → IO Unit) :
+    (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
+    (onLoad : Concrete.Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
   let first ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-    BuildBytes.cliReadManifest BuildBytes.cliReadSource
+    (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-    BuildBytes.cliReadManifest answer99Read
+    (BuildBytes.cliReadManifest onManifest) answer99Read
   let manifestBytes := first.manifest
   let resolution := first.resolution
   let input := loaded.input
@@ -2657,14 +2660,15 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
 read, and runs the source phase on that input (agy's branched probe); the LCB branch is the
 production one. -/
 def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) (onLoad : Concrete.Stages.Input → IO Unit) :
+    (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
+    (onLoad : Concrete.Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
   let loaded ← if backend == some .llvm then
       BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-        BuildBytes.cliReadManifest answer99Read
+        (BuildBytes.cliReadManifest onManifest) answer99Read
     else
       BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-        BuildBytes.cliReadManifest BuildBytes.cliReadSource
+        (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let manifestBytes := loaded.manifest
   let resolution := loaded.resolution
   let input := loaded.input

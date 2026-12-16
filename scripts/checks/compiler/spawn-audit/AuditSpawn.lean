@@ -342,7 +342,8 @@ private def rebuildWithoutDispatch (root dir : FilePath) (source : String) : IO 
       cwd := some root
     }
     unless result.exitCode == 0 do throw (IO.userError s!"copy isolated CLI inputs: {result.stderr}")
-  copy #["Main.lean", "Concrete", "Concrete.lean", "ConcreteSpec", "ConcreteSpec.lean",
+  -- `vendor`: the CLI's image verifier runs the vendored AArch64 model (lakefile `srcDir`).
+  copy #["Main.lean", "Concrete", "Concrete.lean", "ConcreteSpec", "ConcreteSpec.lean", "vendor",
     "lakefile.toml", "lake-manifest.json", "lean-toolchain"] isolated
   copy #[".lake/packages/lean-compiler-backend"] (isolated / ".lake/packages")
   -- Cached object traces name the original paths. Build the dependency here as well.

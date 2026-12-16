@@ -30,6 +30,7 @@ Arm64.Memory.allNoLazyFree.eq_def	propext
 Arm64.Memory.allPerm.eq_1	propext
 Arm64.Memory.allPerm.eq_2	propext
 Arm64.Memory.allPerm.eq_def	propext
+Arm64.Memory.canExec.eq_1	propext
 Arm64.Memory.canRead.eq_1	propext
 Arm64.Memory.isLazyFree.eq_1	propext
 Arm64.Memory.perm._sparseCasesOn_1.else_eq	propext
@@ -37,6 +38,7 @@ Arm64.Memory.perm.eq_1	propext
 Arm64.Memory.read16.eq_1	Quot.sound propext
 Arm64.Memory.read32.eq_1	Quot.sound propext
 Arm64.Memory.read64.eq_1	Quot.sound propext
+Arm64.Memory.read8.eq_1	
 Arm64.Memory.readSized.eq_1	Quot.sound propext
 Arm64.Memory.readSized.eq_2	Quot.sound propext
 Arm64.Memory.readSized.eq_3	Quot.sound propext
@@ -265,6 +267,7 @@ Concrete.Artifact.PayloadRole.compiler.sizeOf_spec
 Concrete.Artifact.PayloadRole.evidence.sizeOf_spec	
 Concrete.Artifact.PayloadRole.executable.sizeOf_spec	
 Concrete.Artifact.PayloadRole.executableNote.sizeOf_spec	
+Concrete.Artifact.PayloadRole.inventory.sizeOf_spec	
 Concrete.Artifact.PayloadRole.lcbJob.sizeOf_spec	
 Concrete.Artifact.PayloadRole.lcbSource.sizeOf_spec	
 Concrete.Artifact.PayloadRole.linkInput.sizeOf_spec	
@@ -3011,6 +3014,7 @@ Concrete.Evidence.DigestDomain.compiler.sizeOf_spec
 Concrete.Evidence.DigestDomain.evidence.sizeOf_spec	
 Concrete.Evidence.DigestDomain.executable.sizeOf_spec	
 Concrete.Evidence.DigestDomain.executableNote.sizeOf_spec	
+Concrete.Evidence.DigestDomain.inventory.sizeOf_spec	
 Concrete.Evidence.DigestDomain.lcbFunction.sizeOf_spec	
 Concrete.Evidence.DigestDomain.lcbJob.sizeOf_spec	
 Concrete.Evidence.DigestDomain.linkInput.sizeOf_spec	
@@ -3490,6 +3494,9 @@ Concrete.Evidence.instDecidableEqDigest._proof_1	propext
 Concrete.Evidence.instDecidableEqDigest._proof_2	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_1	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_2	
+Concrete.FilesRead.mk.inj	Quot.sound propext
+Concrete.FilesRead.mk.injEq	Quot.sound propext
+Concrete.FilesRead.mk.sizeOf_spec	Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb	Classical.choice Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb_bytes	Classical.choice Quot.sound propext
 Concrete.FinalRoots.slice0_source_to_lcb_image	Classical.choice Quot.sound propext
@@ -7770,6 +7777,7 @@ Concrete.Native.AcceptedBuild.accepted	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedBuild.mk.inj	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedBuild.mk.injEq	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedBuild.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.Native.AcceptedBuild.planned.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedFrom.cons_inv	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedFrom.nil_inv	Classical.choice Quot.sound propext
 Concrete.Native.AcceptedFrom.steps	Classical.choice Quot.sound propext
@@ -7906,6 +7914,7 @@ Concrete.Native.Record.localInputs_eq	propext
 Concrete.Native.Record.mk.inj	
 Concrete.Native.Record.mk.injEq	propext
 Concrete.Native.Record.mk.sizeOf_spec	
+Concrete.Native.Reproduce.checkImageCertificate_sound	Classical.choice Quot.sound propext
 Concrete.Native.Reproduce.check_sound	Classical.choice Quot.sound propext
 Concrete.Native.Reproduce.files_eq	
 Concrete.Native.Reproduce.firstDiffering_none	Quot.sound propext
@@ -7952,6 +7961,7 @@ Concrete.Native.StepAccepted.output	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.outputs	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.step	Classical.choice Quot.sound propext
 Concrete.Native.Trace.inputsOf.eq_1	
+Concrete.Native.Trace.inventory_lines	Classical.choice Quot.sound propext
 Concrete.Native.Trace.lcbBuild.eq_1	Quot.sound propext
 Concrete.Native.Trace.lcbBuildIdentity.eq_1	Quot.sound propext
 Concrete.Native.Trace.llvmBuild.eq_1	
@@ -8012,7 +8022,10 @@ Concrete.Native.VerifyCommand.KernelResult.refused.sizeOf_spec
 Concrete.Native.VerifyCommand.KernelResult.undecided.inj	
 Concrete.Native.VerifyCommand.KernelResult.undecided.injEq	propext
 Concrete.Native.VerifyCommand.KernelResult.undecided.sizeOf_spec	
+Concrete.Native.VerifyCommand.reproduce._proof_1	Classical.choice Quot.sound propext
 Concrete.Native.artifactNames.eq_1	propext
+Concrete.Native.buildSelection._proof_1	Classical.choice Quot.sound propext
+Concrete.Native.certificateRecords.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.checkFrom.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.checkFrom.eq_2	Classical.choice Quot.sound propext
 Concrete.Native.checkFrom.eq_3	Classical.choice Quot.sound propext
@@ -8076,6 +8089,7 @@ Concrete.Native.instDecidableEqRole.decEq._proof_4
 Concrete.Native.instDecidableEqStep.decEq._proof_1	
 Concrete.Native.instDecidableEqStep.decEq._proof_2	
 Concrete.Native.instDecidableEqStep.decEq._proof_3	
+Concrete.Native.inventory_lists	Classical.choice Quot.sound propext
 Concrete.Native.lcbIdentity_eq	
 Concrete.Native.lcbPlan.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected.eq_1	Classical.choice Quot.sound propext
@@ -8103,10 +8117,15 @@ Concrete.Native.lookupPath_append	propext
 Concrete.Native.lookupPath_cons	
 Concrete.Native.lookupPath_nil	
 Concrete.Native.pinnedLCBRevision_eq	
+Concrete.Native.prepared.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.prepared_names_safe	Classical.choice Quot.sound propext
 Concrete.Native.publicationIO_contract	Classical.choice Quot.sound propext
+Concrete.Native.runOne._proof_1	Classical.choice Quot.sound propext
+Concrete.Native.runPlanned._proof_1	Classical.choice Quot.sound propext
+Concrete.Native.runPlanned._proof_2	Classical.choice Quot.sound propext
 Concrete.Native.runSteps_spawns_authorized	Classical.choice Quot.sound propext
 Concrete.Native.run_spawns_authorized	Classical.choice Quot.sound propext
-Concrete.Native.selectionPlans_names_safe	Classical.choice Quot.sound propext
+Concrete.Native.selectionPlansOf._proof_1	Classical.choice Quot.sound propext
 Concrete.NativeEntry.Insn.callMain.sizeOf_spec	
 Concrete.NativeEntry.Insn.word.inj	
 Concrete.NativeEntry.Insn.word.injEq	propext
@@ -8197,6 +8216,7 @@ Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_4	Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_6	Quot.sound propext
 Concrete.NativeImage.Arm64Check.check_entry	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.check_nodup	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.check_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.demand_congr	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.demand_spec	Classical.choice Quot.sound propext
@@ -8215,6 +8235,8 @@ Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_3
 Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_4	
 Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_5	
 Concrete.NativeImage.Arm64Check.noAbort	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.not_mem_of_lookup	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.Arm64Check.record_nodup	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.Arm64Check.runOk.eq_1	Quot.sound propext
 Concrete.NativeImage.Arm64Check.runOk_sound	Quot.sound propext
 Concrete.NativeImage.Arm64Check.stackDemand_of_agree	Classical.choice Quot.sound propext
@@ -8226,6 +8248,7 @@ Concrete.NativeImage.Arm64Check.stubOffsets
 Concrete.NativeImage.Arm64Check.stubs_entryWords	Quot.sound propext
 Concrete.NativeImage.Arm64Check.walk._sparseCasesOn_3.else_eq	propext
 Concrete.NativeImage.Arm64Check.walk.eq_def	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.walk_nodup	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.walk_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.writeAllOk_sound	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.NativeImage.Arm64Claim.Arm.mk.inj	
@@ -8501,6 +8524,7 @@ Concrete.NativeImage.Arm64Launch.agree_of_via	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.aligned_sub	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.aligned_sub._proof_1_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.classify_sound	propext
+Concrete.NativeImage.Arm64Launch.classify_toInstr	propext
 Concrete.NativeImage.Arm64Launch.entryMemory_cells	
 Concrete.NativeImage.Arm64Launch.entry_image	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.NativeImage.Arm64Launch.entry_image._proof_1_5	Quot.sound propext
@@ -9582,6 +9606,381 @@ Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_7
 Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_8	
 Concrete.NativeImage.Census.instDecidableEqTarget._proof_1	
 Concrete.NativeImage.Census.instDecidableEqTarget._proof_2	
+Concrete.NativeImage.CertificateFile.Binding.mk.inj	
+Concrete.NativeImage.CertificateFile.Binding.mk.injEq	propext
+Concrete.NativeImage.CertificateFile.Binding.mk.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.backend.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.image.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.inventory.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.lcbCertificate.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.lcbImage.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.ofNat_ctorIdx	
+Concrete.NativeImage.CertificateFile.BindingField.path.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.profiles.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.project.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.route.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.source.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.BindingField.target.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Claim.mk.inj	Quot.sound propext
+Concrete.NativeImage.CertificateFile.Claim.mk.injEq	Quot.sound propext
+Concrete.NativeImage.CertificateFile.Claim.mk.sizeOf_spec	Quot.sound propext
+Concrete.NativeImage.CertificateFile.File.mk.inj	
+Concrete.NativeImage.CertificateFile.File.mk.injEq	propext
+Concrete.NativeImage.CertificateFile.File.mk.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.addSubExt.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.addSubImm.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.addSubShift.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.adr.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.b.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.bCond.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.bl.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.cbz.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.condSelect.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.ldr.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.logicalImm.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.logicalShift.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.moveWide.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.nop.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.ofNat_ctorIdx	
+Concrete.NativeImage.CertificateFile.Mnemonic.ret.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.str.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.system.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Mnemonic.tbz.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.backend.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.binding.inj	
+Concrete.NativeImage.CertificateFile.Refusal.binding.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.binding.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.check.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.count.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.digest.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.duplicate.inj	
+Concrete.NativeImage.CertificateFile.Refusal.duplicate.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.duplicate.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.ending.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.form.inj	
+Concrete.NativeImage.CertificateFile.Refusal.form.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.form.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.inventory.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.malformed.inj	
+Concrete.NativeImage.CertificateFile.Refusal.malformed.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.malformed.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.mislabelled.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.missing.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.noncanonical.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.observation.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.order.inj	
+Concrete.NativeImage.CertificateFile.Refusal.order.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.order.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.source.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.text.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.transfer.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.uncertified.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.version.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Transfer.mk.inj	
+Concrete.NativeImage.CertificateFile.Transfer.mk.injEq	propext
+Concrete.NativeImage.CertificateFile.Transfer.mk.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.bindingOf_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.bytesOf_ofByteArray	Quot.sound propext
+Concrete.NativeImage.CertificateFile.certificateChecks.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.certificateChecks_eq	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.certificateChecks_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingAgrees_sound	
+Concrete.NativeImage.CertificateFile.endingField.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingField.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingField.eq_3	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingField_endingLine	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingLine.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingLine.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.endingLine_ok	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateFile.field.eq_1	propext
+Concrete.NativeImage.CertificateFile.field.eq_2	propext
+Concrete.NativeImage.CertificateFile.fieldWith.eq_1	propext
+Concrete.NativeImage.CertificateFile.fieldWith.eq_2	propext
+Concrete.NativeImage.CertificateFile.fieldWith_of	propext
+Concrete.NativeImage.CertificateFile.field_tok	propext
+Concrete.NativeImage.CertificateFile.fileLines.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.fileLines_ok	Classical.choice Quot.sound propext	+16 simp auxiliaries
+Concrete.NativeImage.CertificateFile.formSyntax.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_10	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_11	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_12	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_13	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_14	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_15	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_16	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_17	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_18	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_19	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_20	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_3	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_4	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_5	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_6	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_7	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_8	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax.eq_9	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.formSyntax_ok	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateFile.imageDigest_ofByteArray	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_10	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_11	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_3	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_4	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_5	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_6	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_7	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_8	
+Concrete.NativeImage.CertificateFile.instDecidableEqBinding.decEq._proof_9	
+Concrete.NativeImage.CertificateFile.instDecidableEqBindingField._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqBindingField._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqFile.decEq._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqFile.decEq._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqFile.decEq._proof_3	
+Concrete.NativeImage.CertificateFile.instDecidableEqMnemonic._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqMnemonic._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_10	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_11	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_3	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_4	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_5	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_6	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_7	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_8	
+Concrete.NativeImage.CertificateFile.instDecidableEqRefusal.decEq._proof_9	
+Concrete.NativeImage.CertificateFile.instDecidableEqTransfer.decEq._proof_1	
+Concrete.NativeImage.CertificateFile.instDecidableEqTransfer.decEq._proof_2	
+Concrete.NativeImage.CertificateFile.instDecidableEqTransfer.decEq._proof_3	
+Concrete.NativeImage.CertificateFile.instDecidableLists._proof_1	Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldAddSubOp._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldAddSubOp._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldBackend._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldBackend._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldBackendKind._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldBackendKind._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldCondCode._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldCondCode._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldCondSelectOp._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldCondSelectOp._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldDigest._proof_1	propext
+Concrete.NativeImage.CertificateFile.instFieldDigest._proof_2	Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldDigest._proof_3	Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldDigest._simp_1	
+Concrete.NativeImage.CertificateFile.instFieldExtendType._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldExtendType._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldLogicalOp._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldLogicalOp._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMemWidth._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMemWidth._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMnemonic._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMnemonic._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMoveWideOp._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldMoveWideOp._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldReg._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldReg._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldReg._simp_8	propext
+Concrete.NativeImage.CertificateFile.instFieldRegWidth._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldRegWidth._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldRoute._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldRoute._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldShiftType._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldShiftType._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldTarget._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.instFieldTarget._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.inventoryLine_bytes	Quot.sound propext
+Concrete.NativeImage.CertificateFile.issue.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.issue_eq	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.keywords_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.listedBackend._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.CertificateFile.listedBackend._sparseCasesOn_2.else_eq	propext
+Concrete.NativeImage.CertificateFile.listedBackend_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.listedDigest_ofByteArray	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.lists_join	Quot.sound propext
+Concrete.NativeImage.CertificateFile.mapM_parse_comp	Quot.sound propext
+Concrete.NativeImage.CertificateFile.mismatch.eq_1	propext
+Concrete.NativeImage.CertificateFile.mismatch_none	propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateFile.mismatch_self	propext
+Concrete.NativeImage.CertificateFile.observationField.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.observationField.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.observationField_of	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parse.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_10	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_11	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_12	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_13	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_14	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_15	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_16	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_17	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_18	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_19	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_20	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_21	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_22	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_23	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_24	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_25	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_26	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_27	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_28	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_29	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_3	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_30	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_31	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_32	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_33	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_34	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_35	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_36	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_4	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_5	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_6	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_7	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_8	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseArgs.eq_9	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseHex._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.CertificateFile.parseHex.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseHex_printHex	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseInstr.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseInstr.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseInstr_formSyntax	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseLines.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseLines.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseLines_fileLines	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseLines_nodup	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseOpt.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseOpt_printOpt	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseProject.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseProject_printProject	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseReg._sparseCasesOn_3.else_eq	propext
+Concrete.NativeImage.CertificateFile.parseReg.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseReg.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRow.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRow.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRow_fresh	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRows.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRows.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRows.eq_def	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parseRows_nodup	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateFile.parseRows_rowLines	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateFile.parse_iff	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parse_nodup	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.parse_write	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printHex.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printHex.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printHex_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printOpt.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printOpt.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printOpt_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printProject.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printProject.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printProject_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printReg.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printReg.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.printReg.eq_3	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.profilesField.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.profilesField.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.read.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.read_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.read_write	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.read_write_of_check	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLine.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLines.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLines.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLines.eq_def	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLines_length	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.rowLines_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.transferOfFields_map	propext
+Concrete.NativeImage.CertificateFile.transfer_eq	propext
+Concrete.NativeImage.CertificateFile.verify.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify.eq_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verifyWith.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verifyWith_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify_backend	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify_issue	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify_transfer	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.verify_write	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.version.eq_1	
+Concrete.NativeImage.CertificateFile.write.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.write_parse	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateText.Field.parse_print	
+Concrete.NativeImage.CertificateText.Field.print_ok	
+Concrete.NativeImage.CertificateText.digit_facts	
+Concrete.NativeImage.CertificateText.hexByte.eq_1	
+Concrete.NativeImage.CertificateText.hexBytes.eq_1	
+Concrete.NativeImage.CertificateText.hexBytes_printable	Quot.sound propext	+3 simp auxiliaries
+Concrete.NativeImage.CertificateText.hexBytes_printable._proof_1_6	Quot.sound propext
+Concrete.NativeImage.CertificateText.hexNat.eq_1	
+Concrete.NativeImage.CertificateText.hexNat_ok	Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateText.hexPrefix.eq_1	
+Concrete.NativeImage.CertificateText.instFieldBitVec._proof_1	Quot.sound propext
+Concrete.NativeImage.CertificateText.instFieldBitVec._proof_2	Quot.sound propext
+Concrete.NativeImage.CertificateText.instFieldBool._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateText.instFieldBool._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateText.instFieldNat._proof_1	Quot.sound propext
+Concrete.NativeImage.CertificateText.instFieldNat._proof_2	Quot.sound propext
+Concrete.NativeImage.CertificateText.joinWith._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.CertificateText.joinWith.eq_1	propext
+Concrete.NativeImage.CertificateText.joinWith.eq_2	propext
+Concrete.NativeImage.CertificateText.joinWith.eq_3	propext
+Concrete.NativeImage.CertificateText.joinWith.eq_def	propext
+Concrete.NativeImage.CertificateText.joinWith_no	Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.CertificateText.lines_render	Quot.sound propext
+Concrete.NativeImage.CertificateText.mapM_digitOf	Quot.sound propext
+Concrete.NativeImage.CertificateText.ne_of_printable	propext
+Concrete.NativeImage.CertificateText.newline.eq_1	
+Concrete.NativeImage.CertificateText.numeral.eq_1	
+Concrete.NativeImage.CertificateText.numeral_ok	Quot.sound propext	+3 simp auxiliaries
+Concrete.NativeImage.CertificateText.numeral_ok._proof_1_5	Quot.sound propext
+Concrete.NativeImage.CertificateText.ofNumeral_numeral	Quot.sound propext
+Concrete.NativeImage.CertificateText.ofNumeral_numeral._proof_1_1	Quot.sound propext
+Concrete.NativeImage.CertificateText.parseHexBytes.eq_1	
+Concrete.NativeImage.CertificateText.parseHexBytes.eq_2	
+Concrete.NativeImage.CertificateText.parseHexBytes.eq_3	
+Concrete.NativeImage.CertificateText.parseHexBytes.eq_def	
+Concrete.NativeImage.CertificateText.parseHexBytes_hexBytes	Quot.sound propext
+Concrete.NativeImage.CertificateText.parseHexBytes_hexBytes._proof_1_3	Quot.sound propext
+Concrete.NativeImage.CertificateText.parseHexNat_hexNat	Quot.sound propext
+Concrete.NativeImage.CertificateText.pieces.eq_1	
+Concrete.NativeImage.CertificateText.pieces_eq	propext
+Concrete.NativeImage.CertificateText.pieces_joinWith	propext
+Concrete.NativeImage.CertificateText.printable.eq_1	
+Concrete.NativeImage.CertificateText.rdigits.eq_1	
+Concrete.NativeImage.CertificateText.rdigits.eq_2	
+Concrete.NativeImage.CertificateText.rdigits.eq_def	
+Concrete.NativeImage.CertificateText.rdigits_lt	Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_10	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_11	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_12	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_13	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_7	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_lt._proof_1_8	Quot.sound propext
+Concrete.NativeImage.CertificateText.rdigits_ne_nil	propext
+Concrete.NativeImage.CertificateText.render.eq_1	propext
+Concrete.NativeImage.CertificateText.render_pieces	Quot.sound propext
+Concrete.NativeImage.CertificateText.rval.eq_1	
+Concrete.NativeImage.CertificateText.rval.eq_2	
+Concrete.NativeImage.CertificateText.rval.eq_def	
+Concrete.NativeImage.CertificateText.rval_rdigits	propext
+Concrete.NativeImage.CertificateText.space.eq_1	
+Concrete.NativeImage.CertificateText.splitOn.eq_1	
+Concrete.NativeImage.CertificateText.splitOn.eq_2	
+Concrete.NativeImage.CertificateText.splitOn.eq_def	
+Concrete.NativeImage.CertificateText.splitOnGo.eq_1	
+Concrete.NativeImage.CertificateText.splitOnGo.eq_2	
+Concrete.NativeImage.CertificateText.splitOnGo.eq_def	
+Concrete.NativeImage.CertificateText.splitOnGo_eq	propext
+Concrete.NativeImage.CertificateText.splitOn_append	propext
+Concrete.NativeImage.CertificateText.tokenOk.eq_1	
+Concrete.NativeImage.CertificateText.tokenOk_ne	Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.CertificateText.tokenOk_of	Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.HeaderFacts.machine	
 Concrete.NativeImage.Elf64.HeaderFacts.phnumPos	
 Concrete.NativeImage.Elf64.HeaderFacts.profile	
@@ -9931,6 +10330,38 @@ Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_5
 Concrete.NativeImage.EntryWords.fixedWords_decode	Quot.sound propext
 Concrete.NativeImage.EntryWords.fixedWords_decode._proof_1_1	Quot.sound propext
 Concrete.NativeImage.EntryWords.numbers	
+Concrete.NativeImage.ImageBackend.Holds.eq_1	Quot.sound propext
+Concrete.NativeImage.ImageBackend.codeAddresses.eq_1	
+Concrete.NativeImage.ImageBackend.decodedAt_mem	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_3	Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_4	Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_5	Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_7	Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_8	Quot.sound propext
+Concrete.NativeImage.ImageBackend.decodedAt_mem._proof_1_9	Quot.sound propext
+Concrete.NativeImage.ImageBackend.exec_cell	propext
+Concrete.NativeImage.ImageBackend.holds.eq_1	Quot.sound propext
+Concrete.NativeImage.ImageBackend.holds_iff	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.ImageBackend.imageBackend._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.ImageBackend.imageBackend._sparseCasesOn_2.else_eq	propext
+Concrete.NativeImage.ImageBackend.imageBackend_iff	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.ImageBackend.kindOf.eq_1	
+Concrete.NativeImage.ImageBackend.kindOf.eq_2	
+Concrete.NativeImage.ImageBackend.loadedByte_past	Quot.sound propext
+Concrete.NativeImage.ImageBackend.loadedByte_past._proof_1_1	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses	Classical.choice Quot.sound propext	+4 simp auxiliaries
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_10	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_11	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_12	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_6	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_7	Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_8	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.mem_codeAddresses._proof_1_9	Quot.sound propext
+Concrete.NativeImage.ImageBackend.pagesContain_add	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.pagesContain_add._proof_1_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.pagesContain_add._proof_1_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.pagesContain_add._proof_1_3	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageBackend.writeAllCode_mem	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.certificateOf_of_agree	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.claimChecks.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.claimChecks_eq	Classical.choice Quot.sound propext
@@ -9940,6 +10371,9 @@ Concrete.NativeImage.ImageReplay.replayCheck._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.ImageReplay.replayCheck_certificate	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.replayCheck_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.replayCheck_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageReplay.sourceReads.eq_1	Quot.sound propext
+Concrete.NativeImage.ImageReplay.sourceReads_eq	Quot.sound propext
+Concrete.NativeImage.ImageReplay.sourceReads_sound	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.AT_BASE.eq_1	
 Concrete.NativeImage.LinuxEntry.AT_CLKTCK.eq_1	
 Concrete.NativeImage.LinuxEntry.AT_EGID.eq_1	
@@ -10385,6 +10819,8 @@ Concrete.NativePolicy.Tool.mk.injEq	propext
 Concrete.NativePolicy.Tool.mk.sizeOf_spec	
 Concrete.NativePolicy.dispatchArgs.eq_1	propext
 Concrete.NativePolicy.dispatchArgs.eq_2	propext
+Concrete.NativePolicy.hexDigest.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.hexDigest_of_hash	Classical.choice Quot.sound propext
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_1	
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_2	
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_3	
@@ -10615,6 +11051,17 @@ Concrete.Refusal.Site.path.sizeOf_spec
 Concrete.Refusal.Site.policy.inj	
 Concrete.Refusal.Site.policy.injEq	propext
 Concrete.Refusal.Site.policy.sizeOf_spec	
+Concrete.Refusal.Site.position.eq_1	Quot.sound propext
+Concrete.Refusal.Site.position.eq_2	Quot.sound propext
+Concrete.Refusal.Site.position.eq_3	Quot.sound propext
+Concrete.Refusal.Site.position.eq_4	Quot.sound propext
+Concrete.Refusal.Site.position_of_binds	Classical.choice Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_1	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_2	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_3	Quot.sound propext
+Concrete.Refusal.Site.renderIn.eq_4	Quot.sound propext
+Concrete.Refusal.Site.renderIn_file	Classical.choice Quot.sound propext
+Concrete.Refusal.Site.renderIn_manifest	Classical.choice Quot.sound propext
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext
 Concrete.Refusal.backendProfile.sizeOf_spec	
@@ -10638,6 +11085,7 @@ Concrete.Refusal.path.sizeOf_spec
 Concrete.Refusal.reference._proof_1	Quot.sound propext
 Concrete.Refusal.reference._proof_2	Quot.sound propext
 Concrete.Refusal.reference._proof_3	Quot.sound propext
+Concrete.Refusal.renderIn_reference	Classical.choice Quot.sound propext
 Concrete.Refusal.source.inj	
 Concrete.Refusal.source.injEq	propext
 Concrete.Refusal.source.sizeOf_spec	
@@ -11176,6 +11624,7 @@ Concrete.admissionMissingLocation_exitCode	propext
 Concrete.admissionRefused_exitCode	propext
 Concrete.groupTable.eq_1	Classical.choice Quot.sound propext
 Concrete.groupTable_getD	Classical.choice Quot.sound propext
+Concrete.groupedDigits.group._sparseCasesOn_1.else_eq	propext
 Concrete.instDecidableEqManifestRefusal.decEq._proof_1	
 Concrete.instDecidableEqManifestRefusal.decEq._proof_10	
 Concrete.instDecidableEqManifestRefusal.decEq._proof_11	
@@ -11255,6 +11704,17 @@ Concrete.instDecidableEqRefusal.decEq._proof_8
 Concrete.instDecidableEqRefusal.decEq._proof_9	
 Concrete.instDecidableEqSourceMeasure._proof_1	
 Concrete.instDecidableEqSourceMeasure._proof_2	
+Concrete.lineAt_columnAt_prefix	Classical.choice Quot.sound propext
+Concrete.lineAt_columnAt_prefix._proof_1_1	Quot.sound propext
+Concrete.lineEndings.eq_1	propext
+Concrete.lineEndings.eq_2	propext
+Concrete.lineEndings.eq_3	propext
+Concrete.lineEndings.eq_def	propext
+Concrete.locationText.eq_1	propext
+Concrete.positionIn.eq_1	
+Concrete.positionInFile._proof_1	Quot.sound propext
+Concrete.positionInFile.eq_1	Quot.sound propext
+Concrete.positionInFile_eq	Classical.choice Quot.sound propext
 Concrete.prepareSurface0_project	Classical.choice Quot.sound propext
 Concrete.prepareSurface0_refines	Classical.choice Quot.sound propext
 Concrete.prepareSurface0_terminal_agrees	Classical.choice Quot.sound propext
@@ -11263,6 +11723,7 @@ Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0ParsedAdmitted_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_project	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
+Concrete.renderTrapLine_locationText	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
@@ -18187,6 +18648,8 @@ _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.follo
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.follow.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.record.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.record.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_1	propext
@@ -18195,6 +18658,8 @@ _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_6.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.List.filter.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.List.filter.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Claim.0.Concrete.NativeImage.Arm64Claim.bodyReturnAt.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Claim.0.Concrete.NativeImage.Arm64Claim.bodyReturnAt.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Confine.0.Arm64.MemWidth.bytes.match_1.eq_1	
@@ -18665,6 +19130,136 @@ _private.Concrete.NativeImage.Arm64WriteAll.0.Concrete.NativeImage.Arm64WriteAll
 _private.Concrete.NativeImage.Arm64WriteAll.0.Concrete.NativeImage.Arm64WriteAll.writeAllCall.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64WriteAllSafe.0.Concrete.NativeImage.Arm64WriteAll.writeAllCall.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64WriteAllSafe.0.Concrete.NativeImage.Arm64WriteAll.writeAllCall.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.bindingOf.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.bindingOf.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.bindingOf.match_1.eq_3	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.bindingOf.match_3.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.bindingOf.match_3.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.certificateChecks.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.certificateChecks.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.endingField.match_3.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.endingField.match_3.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.endingField.match_3.eq_3	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.endingLine.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.endingLine.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_10	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_11	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_12	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_13	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_14	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_15	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_16	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_17	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_18	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_19	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_20	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_3	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_4	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_5	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_6	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_7	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_8	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.formSyntax.match_1.eq_9	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.listedBackend.match_1.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.listedBackend.match_1.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.listedBackend.match_1.eq_3	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parse.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parse.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parse.match_3.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parse.match_3.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_1.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_1.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_10.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_10.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_12.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_12.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_14.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_14.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_16.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_16.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_10	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_11	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_12	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_13	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_14	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_15	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_16	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_17	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_18	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_3	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_4	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_5	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_6	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_7	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_8	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_18.eq_9	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_4.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_4.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_6.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_6.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_8.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseArgs.match_8.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseInstr.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseInstr.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseLines.match_1.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseLines.match_1.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseReg.match_3.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseReg.match_3.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_3.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_3.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_5.eq_1	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRow.match_5.eq_2	propext
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_3.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_3.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_5.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.parseRows.match_5.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printHex.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printHex.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printOpt.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printOpt.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printProject.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printProject.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printReg.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printReg.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.printReg.match_1.eq_3	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.profilesField.match_3.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.profilesField.match_3.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.read.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.read.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.rowLines.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.rowLines.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verify.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verify.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_3.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_3.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_5.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Concrete.NativeImage.CertificateFile.verifyWith.match_5.eq_2	
+_private.Concrete.NativeImage.CertificateFile.0.Except.map.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateFile.0.Except.map.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.joinWith.match_1.eq_1	propext
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.joinWith.match_1.eq_2	propext
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.joinWith.match_1.eq_3	propext
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.parseHexBytes.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.parseHexBytes.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.parseHexBytes.match_1.eq_3	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.rdigits.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.rdigits.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.rval.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.rval.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.splitOn.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.splitOn.match_1.eq_2	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.splitOnGo.match_1.eq_1	
+_private.Concrete.NativeImage.CertificateText.0.Concrete.NativeImage.CertificateText.splitOnGo.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_3	
@@ -18697,10 +19292,32 @@ _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_1
 _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_2	
-_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.claimChecks.match_1.eq_1	
-_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.claimChecks.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Arm64.Memory.perm.match_1.eq_1	propext
+_private.Concrete.NativeImage.ImageBackend.0.Arm64.Memory.perm.match_1.eq_2	propext
+_private.Concrete.NativeImage.ImageBackend.0.Arm64.Memory.rawPerm.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Arm64.Memory.rawPerm.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Launch.segCell.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Launch.segCell.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Svc.entryMemory.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Svc.entryMemory.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Svc.entryMemory.match_1.eq_3	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Sym.decodedAt.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.Arm64Sym.decodedAt.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.holds.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.holds.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.imageBackend.match_1.eq_1	propext
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.imageBackend.match_1.eq_2	propext
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.imageBackend.match_1.eq_3	propext
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.kindOf.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.kindOf.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.writeAllCode.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Concrete.NativeImage.ImageBackend.writeAllCode.match_1.eq_2	
+_private.Concrete.NativeImage.ImageBackend.0.Option.r.match_1.eq_1	
+_private.Concrete.NativeImage.ImageBackend.0.Option.r.match_1.eq_2	
 _private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.replayCheck.match_1.eq_1	propext
 _private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.replayCheck.match_1.eq_2	propext
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.sourceReads.match_1.eq_1	
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.sourceReads.match_1.eq_2	
 _private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.LaunchWitness.provisioned.match_1.eq_1	
 _private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.LaunchWitness.provisioned.match_1.eq_2	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.EntryState.read.match_1.eq_1	
@@ -18830,6 +19447,26 @@ _private.Concrete.Parse.0.List.filterMap.match_1.eq_2
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.inj	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.injEq	propext
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.sizeOf_spec	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_1	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_2	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_3	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.position.match_1.eq_4	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_1	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_2	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_3	
+_private.Concrete.Refusal.0.Concrete.Refusal.Site.renderIn.match_1.eq_4	
+_private.Concrete.Refusal.0.Concrete.advance_column	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line	Classical.choice Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_5	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_6	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_7	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_8	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.advance_line._proof_1_9	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_1	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_2	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings.match_1.eq_3	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings_cons	propext
+_private.Concrete.Refusal.0.Concrete.lineEndings_cr	propext
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_1	
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_2	
 _private.Concrete.SSA.0.Concrete.SSA.Above.eq_1	Classical.choice Quot.sound propext

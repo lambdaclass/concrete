@@ -27,9 +27,13 @@ the policy and the native outputs, and compares bytes.
    of the receipt the producer makes of the trace (`Receipt.ofBackend`, whose pins are
    `Receipt.pinsOf` of the plan's invocations with the executables the run read); and the published
    receipt and certificate are the producer's files of that receipt (`Receipt.filesOf`).
+3. **Check the image's certificate record** (`checkImageCertificate`): the published `<backend>.cert`,
+   or `<backend>.cert-refused`, is the record the build's writer makes of the accepted trace
+   (`Native.certificateRecord`), under the name that record's outcome gives. On aarch64-linux the
+   writer runs the final-image checker, here in compiled code.
 
 **What passing establishes**: `check_sound` (the files, the accepted trace, the records and the
-receipt), `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's lowering of the selected
+receipt), `checkImageCertificate_sound` (the image's certificate file or note), `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's lowering of the selected
 output's runtime input) and `lcb_body` (the published `lcb_body.s` is `EmitLCB.assemble` of the
 selected output, on every target).
 
@@ -161,6 +165,24 @@ theorem check_sound {snapshot : Snapshot} {env : Replay.Environment} {selection 
   rename_i receipt
   exact ⟨firstDiffering_none files, accepted, Decidable.of_not_not inventory,
     Decidable.of_not_not rendered, Decidable.of_not_not premises, r, produced, firstDiffering_none receipt⟩
+
+/-- **The check of a build's image certificate record**: the file the build writes for the image, its
+detached certificate or the note of why it has none (`certificateRecords`), is published under its
+name with its bytes. -/
+def checkImageCertificate (snapshot : Snapshot) (selection : Selection) (build : AcceptedBuild) :
+    Except String Unit :=
+  match firstDiffering snapshot (certificateRecords selection [build]) with
+  | some (path, _) => .error s!"the published {path} is not the image certificate record the verifier derives"
+  | none => .ok ()
+
+theorem checkImageCertificate_sound {snapshot : Snapshot} {selection : Selection} {build : AcceptedBuild}
+    (passed : checkImageCertificate snapshot selection build = .ok ()) :
+    ∀ e ∈ certificateRecords selection [build], lookupPath e.1 snapshot = some e.2 := by
+  unfold checkImageCertificate at passed
+  split at passed
+  · cases passed
+  · rename_i same
+    exact firstDiffering_none same
 
 /-- A trace's files: the plan's roots, then each record's outputs (`Trace.files`, by definition). -/
 theorem files_eq (trace : Trace) (plan : Plan) :

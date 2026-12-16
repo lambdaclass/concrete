@@ -128,9 +128,18 @@ def digestHex (digest : ByteArray) : String :=
   let hex := "0123456789abcdef".toList.toArray
   String.ofList <| digest.data.toList.flatMap fun b => [hex[b.toNat / 16]!, hex[b.toNat % 16]!]
 
+/-- One line of a `sha256sum` inventory: the hexadecimal digest, two spaces, the path and a
+newline. The published inventory (`Native.Trace.inventory`) and the detached image certificate's
+verifier (`NativeImage.CertificateFile.inventoryLineOf`) render it with this one function. -/
+def inventoryLine (digest path : String) : String := s!"{digest}  {path}\n"
+
 /-- The lowercase hexadecimal SHA-256 of `bytes`, with SHA-256's length bound. -/
 def hexDigest (bytes : ByteArray) : Option String :=
   (Artifact.Sha256.hashStreaming bytes).map digestHex
+
+theorem hexDigest_of_hash {bytes digest : ByteArray} (h : Artifact.Sha256.hashStreaming bytes = some digest) :
+    hexDigest bytes = some (digestHex digest) := by
+  simp [hexDigest, h]
 
 /-- The anchor module the policy generator writes beside `tool-policy.json` (`PolicyAnchor.lean`):
 the policy's target and the SHA-256 of its exact bytes. The installed CLI compiles this module in
