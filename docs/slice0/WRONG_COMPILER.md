@@ -37,8 +37,8 @@ finish makes the verdict `INCOMPLETE`, never a kill, a pass or a survivor (round
 
 1. the seal (`scripts/checks/stage_interfaces.sh`);
 2. the **theorem build**: `lake build` of `theoremTargets` (`Concrete.Stages`,
-   `Concrete.Slice0EndToEnd`, `Concrete.Driver.Refines`, `Concrete.Chain.NativeLinks` and the CLI
-   `concrete`). A failure without a Lean error at a source position is Lake's, `INCOMPLETE`
+   `Concrete.Slice0EndToEnd`, `Concrete.Driver.Refines`, `Concrete.Driver.NoOverRefusal`,
+   `Concrete.Chain.NativeLinks` and the CLI `concrete`). A failure without a Lean error at a source position is Lake's, `INCOMPLETE`
    (round 6, `lakeClass`). If it fails with one, nothing else runs. For a control that is
    `CONTROL FAILED`. Otherwise
    the verdict is `killed: build` only when some error that is not a linter's lies inside a
@@ -1021,7 +1021,7 @@ an obligation in text, handed to the image-checker stream (round 6).
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
-| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4). `Driver.NoOverRefusal.internal_unexcluded` proves it except for two validators, so what is missing is `ValidatorsComplete`: the metered SSA renaming check and the LCB job validator refuse nothing the registered producers compute from a prepared slice-0 program. The mutants were not re-run against the new theorems | [R-0759](../../ROADMAP.md#r-0759) |
+| F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4). `Driver.NoOverRefusal.internal_unexcluded` proves it except for two validators, so what is missing is `ValidatorsComplete`: the metered SSA renaming check and the LCB validator's admission of the function body refuse nothing the registered producers compute from a prepared slice-0 program. The mutants were not re-run against the new theorems | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | none now: `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`, in the trust report) states `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD Manifest.ssaWorkTicksDefault`, where the specification's `ssaWorkTicksDefault = 64000000` is written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. The statement is false for R3's function (`budgetCut_not_decided`). The mutant was not re-run: the results above predate the theorem | [R-0759](../../ROADMAP.md#r-0759) |
 | N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |

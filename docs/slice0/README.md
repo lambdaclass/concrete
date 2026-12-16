@@ -351,9 +351,9 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
 forbids, on either route and at every profile. It is accepted; or it stops at a named budget (the
 digit limit, SSA checker work, BIR frame slots, trap sites or an LCB job limit); or one of two
 validators whose completeness is not proved refuses it (`Driver.NoOverRefusal.Unexcluded`): the
-metered SSA renaming check, other than for its work budget, or the LCB job validator, other than
-for a job limit. Each budget stop states the measurement of the run's own program (its SSA check's
-work, its SSA's frame slots, its BIR's trap sites, the size of one of its LCB jobs) and that it is
+metered SSA renaming check, other than for its work budget, or the LCB job validator's admission of
+the function body, other than for a job limit. Each budget stop states the measurement of the run's own program (its SSA check's
+work, its SSA's frame slots, its BIR's trap sites, a size of its LCB body job) and that it is
 above the limit (`Driver.NoOverRefusal.BudgetStop`). The two validators leave it
 unproved that a valid program is never refused. By
 `Driver.NoOverRefusal.internal_unexcluded`, a run on a slice-0 source that the CLI reports as

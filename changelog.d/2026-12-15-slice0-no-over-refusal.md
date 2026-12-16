@@ -8,9 +8,10 @@ two validators whose completeness is not proved.
   the LCB job limits. Their rule IDs await an owner ruling, so the theorem names each budget and cites
   no rule as decided. Each stop states the measurement of the run's own program and that it exceeds the
   limit (`BudgetStop`): the work its SSA renaming check needs, its SSA's frame slots, its BIR's trap
-  sites, or a size of one of its emitted LCB jobs.
+  sites, or a size of its LCB body job.
 * The two validators (`Unexcluded`) are the metered SSA renaming check, refusing other than for its
-  work budget, and the LCB job validator, refusing other than for a job limit.
+  work budget, and the LCB job validator's admission of the function body (`validateSource`), refusing
+  other than for a job limit. The rest of the job validator accepts every job the emitter builds.
 
 So "no over-refusal" is not proved in full. `internal_unexcluded` gives the same for the CLI's exit
 class: a run on a slice-0 source reported as internal (exit 4) is one of those two refusals.
@@ -29,7 +30,9 @@ Supporting proofs:
   rule on any smaller budget, and from there on gives one result whatever the budget, never a refusal
   under the work rule. The proof is a field of `CheckM`, so every check has it.
 * `Backend.LCBLimits.validateJob_limit`: a job-limit refusal by the pinned LCB validator states a size
-  of that job's own body, above the limit it reports.
+  of that job's own body, above the limit it reports. `LCBLimits.bodyJob_refusal` and
+  `EmitLCB.validateJobs_body`: the validator refuses an emitted program only where body admission refuses
+  its body.
 
 The gaps file did not elaborate on main: its control built a manifest's settings with two of four
 fields. It is now the module `ConcreteChecks/WrongCompilerGaps.lean`, so the default `lake build`

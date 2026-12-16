@@ -14,8 +14,9 @@ source that `Refusals.Forbids` names under no rule
   measurement of the run's own program (`RunMemory`) and that it exceeds the limit, or
 * is refused by one of the two validators whose completeness is not proved (`Unexcluded`): the
   metered SSA renaming check, for a reason other than its work budget, on a well-formed SSA
-  candidate; or, on LCB only, the job validator, for a reason other than a job limit, on a
-  well-formed BIR program.
+  candidate; or, on LCB only, the job validator's admission of the body
+  (`LeanCompilerBackend.Verified.validateSource`), for a reason other than a job limit, on the body
+  emitted from a well-formed BIR program.
 
 So this is not yet "no over-refusal": that needs `Unexcluded` empty. No other refusal is left. MIR and Memory lowering
 refuse nothing; SSA promotion, the residual-check and lifetime preflights, register lowering and
@@ -83,11 +84,6 @@ def EmitsLCB : {profile : Profile} → BIR (sliceLoweringLanguage slice0) profil
   | ⟨.lcb, _, _, _, _⟩, bir, output => (production _).emit bir = .ok output
   | ⟨.llvm, _, _, _, _⟩, _, _ => False
 
-/-- The LCB jobs of an emitted program: its body and its additional jobs. -/
-def JobOf {profile : Profile} (output : LCBInput profile)
-    (job : LeanCompilerBackend.Verified.FunctionJob) : Prop :=
-  job = Backend.LCBJob.lcbFunctionJob output.body ∨ ∃ key, (key, job) ∈ output.additionalJobs
-
 /-- The run whose Memory program is `memory` stopped at a budget. Each constructor names the budget
 and states that program's own measurement and that it exceeds the limit. -/
 inductive BudgetStop (profile : Profile) (memory : EarlyMem slice0 profile) : StageFailure → Prop
@@ -105,11 +101,11 @@ inductive BudgetStop (profile : Profile) (memory : EarlyMem slice0 profile) : St
   /-- The trap sites a hosted result word can distinguish, against this program's BIR. -/
   | trapSites {bir} : RunBIR memory bir → LCBInput.trapCapacity < bir.sites.size →
       BudgetStop profile memory (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
-  /-- A size limit of one LCB job: `measured` is that size of a job emitted for this program. -/
-  | lcbJob {bir} {output : LCBInput profile} {job} {resource : String} {measured limit : Nat} :
+  /-- A size limit of LCB's job for the body, the only emitted job it can refuse: `measured` is that size
+  of the body emitted for this program. -/
+  | lcbJob {bir} {output : LCBInput profile} {resource : String} {measured limit : Nat} :
       RunBIR memory bir → EmitsLCB bir output →
-      JobOf output job → Backend.LCBLimits.BodySize job.code.body resource measured limit →
-      limit < measured →
+      Backend.LCBLimits.BodySize output.body resource measured limit → limit < measured →
       BudgetStop profile memory (.invalidLCBJob (.admission (.resourceLimit resource measured limit)))
 
 /-- The Memory the registered lowerings produce from a prepared slice-0 program. -/
@@ -130,14 +126,15 @@ inductive Unexcluded (profile : Profile) (memory : EarlyMem slice0 profile) : St
   | renaming {units : Nat} {reason : Memory.SSARenamingCheck.CheckFailure} :
       LoweredFrom memory → RenamingWork memory units (.error reason) → units ≤ profile.maxSSAWork →
       Unexcluded profile memory (reason.toStageFailure profile)
-  /-- The LCB job validator refuses a job emitted from the well-formed BIR program, not for a
-  job limit. -/
-  | lcbJob {bir} {output : LCBInput profile} {reason : LeanCompilerBackend.Verified.CompileError} :
+  /-- LCB's admission of function bodies refuses the body emitted from the well-formed BIR program, not
+  for a job limit. The rest of the job validator accepts (`LCBLimits.bodyJob_refusal`,
+  `EmitLCB.validateJobs_body`). -/
+  | lcbJob {bir} {output : LCBInput profile} {error : LeanCompilerBackend.Verified.AdmissionError} :
       LoweredFrom memory → RunBIR memory bir → bir.WF (language := sliceLanguage slice0) →
       EmitsLCB bir output →
-      Backend.EmitLCB.validateJobs output = .error reason →
-      (∀ resource measured limit, reason ≠ .admission (.resourceLimit resource measured limit)) →
-      Unexcluded profile memory (.invalidLCBJob reason)
+      LeanCompilerBackend.Verified.validateSource output.body = .error error →
+      (∀ resource measured limit, error ≠ .resourceLimit resource measured limit) →
+      Unexcluded profile memory (.invalidLCBJob (.admission error))
 
 /-- No `Unexcluded` refusal reports a resource limit of the compiler's own. -/
 theorem Unexcluded.notResource {profile : Profile} {memory : EarlyMem slice0 profile} {bound : ResourceRefusal} :
@@ -178,31 +175,6 @@ private theorem renaming_failure {profile : Profile} {memory : EarlyMem slice0 p
     cases stopped.symm.trans failed
     exact .inl (.ssaWork work over)
 
-/-- A job validation that stops at a job limit stops one of the emitted jobs, at its own size. -/
-private theorem validateJobs_limit {profile : Profile} {output : LCBInput profile} {resource : String}
-    {measured limit : Nat}
-    (refused : Backend.EmitLCB.validateJobs output = .error (.admission (.resourceLimit resource measured limit))) :
-    ∃ job, JobOf output job ∧ Backend.LCBLimits.BodySize job.code.body resource measured limit ∧
-      limit < measured := by
-  rcases ExceptLemmas.bind_eq_error.mp refused with body | ⟨_, -, more⟩
-  · exact ⟨_, .inl rfl, Backend.LCBLimits.validateJob_limit body⟩
-  · have found : ∀ {jobs : AList FnId LeanCompilerBackend.Verified.FunctionJob},
-        jobs.forM (fun pair => LeanCompilerBackend.Verified.validateJob pair.2) =
-          .error (.admission (.resourceLimit resource measured limit)) →
-        ∃ pair ∈ jobs, LeanCompilerBackend.Verified.validateJob pair.2 =
-          .error (.admission (.resourceLimit resource measured limit)) := by
-      intro jobs
-      induction jobs with
-      | nil => exact nofun
-      | cons pair jobs ih =>
-        intro refused
-        rcases ExceptLemmas.bind_eq_error.mp refused with first | ⟨_, -, rest⟩
-        · exact ⟨pair, List.mem_cons_self, first⟩
-        · obtain ⟨pair, member, refused⟩ := ih rest
-          exact ⟨pair, List.mem_cons_of_mem _ member, refused⟩
-    obtain ⟨pair, member, refused⟩ := found more
-    exact ⟨pair.2, .inr ⟨pair.1, member⟩, Backend.LCBLimits.validateJob_limit refused⟩
-
 private theorem emit_failure {profile : Profile} {memory : EarlyMem slice0 profile}
     {bir : BIR (sliceLoweringLanguage slice0) profile}
     {failure : StageFailure} (source : LoweredFrom memory) (built : RunBIR memory bir)
@@ -225,11 +197,14 @@ private theorem emit_failure {profile : Profile} {memory : EarlyMem slice0 profi
     · exact .inl (.trapSites built over)
     · rw [linked] at links; cases links
     · rw [supported] at found; cases found
-    · by_cases limit : ∃ resource measured limit, reason = .admission (.resourceLimit resource measured limit)
+    · have refused := Backend.EmitLCB.validateJobs_body (language := sliceLanguage slice0) (bir := bir)
+        (output := output) emitted refused
+      obtain ⟨error, body, rfl⟩ := Backend.LCBLimits.bodyJob_refusal refused
+      by_cases limit : ∃ resource measured limit, error = .resourceLimit resource measured limit
       · obtain ⟨_, _, _, rfl⟩ := limit
-        obtain ⟨_, job, size, over⟩ := validateJobs_limit refused
-        exact .inl (.lcbJob built emitted job size over)
-      · exact .inr (.lcbJob source built wf emitted refused fun r m l same => limit ⟨r, m, l, same⟩)
+        obtain ⟨size, over⟩ := Backend.LCBLimits.validateJob_limit refused
+        exact .inl (.lcbJob built emitted size over)
+      · exact .inr (.lcbJob source built wf emitted body fun r m l same => limit ⟨r, m, l, same⟩)
 
 /-- The chain after Core, on a prepared slice-0 program. -/
 private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguage slice0)}

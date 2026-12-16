@@ -43,9 +43,16 @@ def NoInternalFailure : Prop :=
     Driver.run (Driver.production profile) route input.stageSource = .error failure →
       (failure.toRefusal profile.backend).exitCode ≠ 4
 
-/-- **What `NoInternalFailure` still lacks**: neither validator of
-`Driver.NoOverRefusal.Unexcluded` (the metered SSA renaming check, and the LCB job validator)
-refuses what the registered producers compute from a prepared slice-0 program. Not proved. -/
+/-- **What `NoInternalFailure` still lacks**: neither validator of `Driver.NoOverRefusal.Unexcluded`
+refuses what the registered producers compute from a prepared slice-0 program. Its two constructors
+are the two statements left to prove, for the Memory program `memory` a run lowers to:
+
+* the SSA renaming check (`SSARenamingCheck.producerCheck`) of the candidate register lowering builds
+  from `memory` does not reject it, given all the work it needs;
+* `LeanCompilerBackend.Verified.validateSource` accepts the body the LCB emitter gives for the BIR
+  program built from `memory`, or refuses it for a job limit.
+
+Not proved (R-0759, ISS-XXXX). -/
 def ValidatorsComplete : Prop :=
   ∀ (profile : Interfaces.Profile) (memory : Memory.ReferenceSSA.EarlyMem ConcreteSpec.StageInterface.slice0 profile)
     (failure : StageFailure), ¬ Driver.NoOverRefusal.Unexcluded profile memory failure

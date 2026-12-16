@@ -1,14 +1,19 @@
 import Concrete.ExceptLemmas
+import Concrete.Backend.LCBJob
 import LeanCompilerBackend.Verified.Job
 
 /-!
-# What an LCB job-limit refusal measures
+# What an LCB job refusal says
 
 The job validator of the pinned package refuses a job whose function body is too large for its first
 profile with `AdmissionError.resourceLimit resource measured limit`. `validateJob_limit`: such a
 refusal states a size of that job's own body (`BodySize`), and the size is above the stated limit.
 So a validator that refused below its limit, or reported a size the body does not have, would not
 satisfy it.
+
+`bodyJob_refusal`: of the body job the compiler builds (`LCBJob.lcbFunctionJob`), the validator accepts
+the header, the plans and the debug record, so it refuses one only where body admission
+(`validateSource`) refuses the body.
 -/
 
 namespace Concrete.Backend.LCBLimits
@@ -81,11 +86,11 @@ private theorem Measures.relabeled {f : Source.Function} {α ε ε' : Type} [Lim
   | ok a => exact .ok
 
 /-- A failed lookup refuses the input, not its size. -/
-private theorem Measures.absent {f : Source.Function} {α β : Type} {o : Option α} {s : String}
-    {k : α → Except AdmissionError β} (next : ∀ a, Measures f (k a)) :
-    Measures f (match o with | some a => k a | _ => throw (.invalidInput s)) := by
+private theorem Measures.absent {f : Source.Function} {ε α β : Type} [LimitError ε] {o : Option α} {e : ε}
+    {k : α → Except ε β} (other : ∀ r m l, e ≠ LimitError.limitError r m l) (next : ∀ a, Measures f (k a)) :
+    Measures f (match o with | some a => k a | _ => throw e) := by
   cases o with
-  | none => exact .other (by nofun)
+  | none => exact .other other
   | some a => exact next a
 
 /-- A guard that refuses, then the rest. -/
@@ -142,7 +147,7 @@ local macro "measure_operand" value:ident : tactic => `(tactic|
   | constant => exact .ok
   | symbol | threadSymbol => exact .other (by nofun)
   | temporary =>
-    exact .bind (.absent fun _ => .ok) fun _ _ => .absent fun _ =>
+    exact .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .absent (by nofun) fun _ =>
       .guard (fun _ => .other (by nofun)) fun _ => .ok)
 
 -- The package's private helpers are named here only by unification, which unfolds them.
@@ -179,11 +184,11 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
   case phi =>
     refine .guard (fun _ => .other (by nofun)) fun _ => ?_
     refine .bind (.fold fun _ entry => ?_) fun _ _ => ?_
-    · refine .bind (.absent fun _ => .ok) fun _ _ => ?_
+    · refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
       obtain ⟨_, value⟩ := entry
       refine .bind ?_ fun _ _ => .ok
       measure_operand value
-    refine .bind (.absent fun _ => .ok) fun _ _ => .ok
+    refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
   all_goals
     refine .bind (.arrayLoop fun statement _ _ => ?_) fun _ _ => ?_
     · cases statement with
@@ -191,7 +196,7 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
         refine .bind ?_ fun _ _ => .ok
         obtain ⟨_, _, operation, _, _⟩ := inst
         refine .guard (fun _ => .other (by nofun)) fun _ => ?_
-        refine .bind (.absent fun _ => .ok) fun _ _ => ?_
+        refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
         cases operation with
         | copy value => exact .bind (.map (by measure_operand value)) fun _ _ => .ok
         | binary op lhs rhs =>
@@ -212,11 +217,11 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
       · rename_i value _
         exact .bind (.map (by measure_operand value)) fun _ _ => .ok
       · exact .other (by nofun)
-      · exact .bind (.map (.absent fun _ => .ok)) fun _ _ => .ok
+      · exact .bind (.map (.absent (by nofun) fun _ => .ok)) fun _ _ => .ok
       · rename_i condition _ _ _
         refine .bind (by measure_operand condition) fun _ _ => ?_
-        refine .bind (.absent fun _ => .ok) fun _ _ => ?_
-        exact .bind (.absent fun _ => .ok) fun _ _ => .ok
+        refine .bind (.absent (by nofun) fun _ => .ok) fun _ _ => ?_
+        exact .bind (.absent (by nofun) fun _ => .ok) fun _ _ => .ok
       · exact .other (by nofun)
 
 /-! ## The named copy the package admits has the body's sizes -/
@@ -403,13 +408,10 @@ private theorem job_measures (job : FunctionJob) : Measures job.code.body (valid
     cases last with
     | none => exact .ok
     | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
-  · dsimp only
-    split
-    · refine .guard (fun _ => .other (by nofun)) fun _ => ?_
-      cases last with
-      | none => exact .ok
-      | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
-    · exact .other (by nofun)
+  · refine .absent (by nofun) fun _ => .guard (fun _ => .other (by nofun)) fun _ => ?_
+    cases last with
+    | none => exact .ok
+    | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
 
 /-- **A job-limit refusal measures the job**: the job validator refuses a job for a resource limit
 only with a size of that job's body, and the size is above the stated limit. -/
@@ -421,5 +423,35 @@ theorem validateJob_limit {job : FunctionJob} {resource : String} {measured limi
   cases ran : validateJobWithWork job with
   | error => rw [ran] at refused; cases refused; rfl
   | ok => rw [ran] at refused; cases refused
+
+/-- A guard that does not fire leaves the rest. -/
+private theorem guard_passed {ε α : Type} {c : Prop} [Decidable c] {e : ε} {k : Unit → Except ε α}
+    (passes : ¬ c) : (if c then (throw e : Except ε Unit) >>= k else k ()) = k () := ite_eq_right passes
+
+set_option smartUnfolding false in
+/-- The job validator accepts everything in a body job but its body, so it refuses one only where body
+admission refuses the body. -/
+theorem bodyJob_refusal {f : Source.Function} {reason : CompileError}
+    (refused : validateJob (LCBJob.lcbFunctionJob f) = .error reason) :
+    ∃ error, validateSource f = .error error ∧ reason = .admission error := by
+  have rest : validateJobWithWork (LCBJob.lcbFunctionJob f) =
+      (validateSourceWithWork f).mapError CompileError.admission := by
+    unfold validateJobWithWork
+    refine (guard_passed Bool.false_ne_true).trans ?_
+    refine (guard_passed Bool.false_ne_true).trans ?_
+    refine (guard_passed (by dsimp only [LCBJob.lcbFunctionJob]; decide +kernel)).trans ?_
+    refine (guard_passed Bool.false_ne_true).trans ?_
+    change (validateSourceWithWork f).mapError CompileError.admission >>= _ = _
+    cases validateSourceWithWork f with
+    | error => rfl
+    | ok work =>
+      change ite _ _ _ = _
+      refine (guard_passed (Bool.ne_true_of_eq_false (bne_self_eq_false (planAbi f)))).trans ?_
+      exact guard_passed (Bool.ne_true_of_eq_false (bne_self_eq_false (planFrame f)))
+  rw [validateJob, rest] at refused
+  change ∃ error, (validateSourceWithWork f).map (fun _ => ()) = .error error ∧ _
+  cases admitted : validateSourceWithWork f with
+  | error e => rw [admitted] at refused; exact ⟨e, rfl, (Except.error.inj refused).symm⟩
+  | ok => rw [admitted] at refused; cases refused
 
 end Concrete.Backend.LCBLimits

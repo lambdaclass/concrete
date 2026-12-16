@@ -1070,14 +1070,14 @@ example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profil
   | lcbJob => cases same
 
 -- LCB: a job-limit refusal is a `BudgetStop` only above the limit, so a validator that refused 13
--- blocks while reporting the limit 64 would not be covered. The job is one emitted for the run.
+-- blocks while reporting the limit 64 would not be covered. The body is the one emitted for the run.
 example {profile : Profile} {memory : Memory.ReferenceSSA.EarlyMem slice0 profile} :
     ¬ NoOverRefusal.BudgetStop profile memory
       (.invalidLCBJob (.admission (.resourceLimit "blocks" 13 64))) := by
   generalize same : StageFailure.invalidLCBJob _ = failure
   intro stop
   cases stop with
-  | lcbJob _ _ _ _ over => cases same; omega
+  | lcbJob _ _ _ over => cases same; omega
   | ssaWork | frameSlots | trapSites => cases same
 
 /-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/

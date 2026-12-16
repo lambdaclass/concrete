@@ -633,7 +633,7 @@ of particular programs rather than prove a property of every program. The theore
 first for every mutant; when it passes, the mutant goes on to the default build, the rows and the
 witnesses even if the fixtures fail, so the verdict says whether anything beyond them stops it. -/
 def theoremTargets : String :=
-  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Chain.NativeLinks concrete"
+  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Driver.NoOverRefusal Concrete.Chain.NativeLinks concrete"
 
 def occurrences (text pattern : String) : Nat :=
   if pattern.isEmpty then 0 else (text.length - (text.replace pattern "").length) / pattern.length
