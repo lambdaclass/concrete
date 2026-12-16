@@ -13891,6 +13891,22 @@ _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_3.eq_1	Qu
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_3.eq_2	Quot.sound propext
 _private.Concrete.Chain.Compose.0.Concrete.Chain.emitted_lcb	Classical.choice Quot.sound propext
 _private.Concrete.Chain.Compose.0.Concrete.Chain.stage_corresponds	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_1	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_10	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_11	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_12	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_13	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_14	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_15	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_16	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_2	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_3	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_4	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_5	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_6	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_7	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_8	
+_private.Concrete.Chain.Descriptor.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_9	
 _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.append.match_1.eq_1	
 _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.append.match_1.eq_2	
 _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.slots.match_1.eq_1	
@@ -13898,22 +13914,6 @@ _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.slots.match_1.eq_2
 _private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_1	
 _private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_2	
 _private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_3	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_1	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_10	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_11	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_12	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_13	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_14	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_15	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_16	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_2	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_3	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_4	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_5	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_6	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_7	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_8	
-_private.Concrete.Chain.Witness.0.Concrete.Chain.RegistrySlot.pipeline.match_1.eq_9	
 _private.Concrete.Chain.Witness.0.Concrete.Chain.SlotSeq.Realizes.match_1.eq_1	Quot.sound propext
 _private.Concrete.Chain.Witness.0.Concrete.Chain.SlotSeq.Realizes.match_1.eq_2	Quot.sound propext
 _private.Concrete.Chain.Witness.0.Concrete.Chain.exit_append	
