@@ -1711,6 +1711,11 @@ def RowsRequirement.met : RowsRequirement → String → Bool
     rows.startsWith pre && rows.endsWith post && (rows.splitOn "; ").length == 1 &&
       rows.length > pre.length + post.length
 
+/-- One item of a `rows` signature: `differs ROW` or `check LABEL`. `, ` separates the items
+(`signatureForm`), so a label's own `, ` is written `; ` (the dual-route harness's labels say
+`got …, expected …`). -/
+def signatureItem (kind name : String) : String := s!"{kind} {name.replace ", " "; "}"
+
 /-- Reset the worktree `slot` to its commit and its `.lake` to the checkout's. -/
 def resetSlot (x : Exec) (base slot : FilePath) : IO (Run × ToolClass) :=
   x.tool "runner:reset" (fun _ => toolClass) slot limits.1 60
@@ -1897,7 +1902,7 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   let signature := "; ".intercalate (sealSignature ++
     (match fixtures with | some decls => [s!"fixtures: {", ".intercalate decls}"] | none => []) ++
     (if rowChecksFail then
-      [s!"rows: {", ".intercalate ((rowDiffers.map (s!"differs {·}")) ++ rowsRun.checks.map (s!"check {·}"))}"]
+      [s!"rows: {", ".intercalate (rowDiffers.map (signatureItem "differs") ++ rowsRun.checks.map (signatureItem "check"))}"]
      else []))
   let named (kind : Effect) := effects.filter (·.1 == kind)
   let reasons := ((named .refuses).map (refusalReason ·.2.2)).eraseDups
@@ -2799,6 +2804,10 @@ def killControls : IO Unit := do
   let check : Script := { rowsExtra := [⟨"dual-route harness", "check", "failed"⟩], rowsFail := 1, rowsExit := some 1 }
   expect "a check failed" (subject) check fun v =>
     v.verdict == "killed: rows (no witness change)" && v.signature == "rows: check dual-route harness"
+  -- A label holding the items' separator: the row the runner writes is one it reads back.
+  let comma : Script := { check with rowsExtra := [⟨"harness: got 133, expected 134", "check", "failed"⟩] }
+  expect "a check whose label has a comma" (subject) comma fun v =>
+    v.signature == "rows: check harness: got 133; expected 134"
   expect "seal and rows" (subject) { differs with sealAnswer := some "1\n", sealRun := ⟨.exited 1, ""⟩ } fun v =>
     v.verdict == "killed: seal + rows (no witness change)" && v.signature == "seal: answer 1; rows: differs fake_row"
   expect "rows fail with no record" (subject) { rowsExit := some 1 }
