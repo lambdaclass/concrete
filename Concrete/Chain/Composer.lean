@@ -10,16 +10,17 @@ pipeline order), one successful run of the bundle (`Premises.NativeRun`) and the
 invariant at its input, and it concludes the chain's claim about that run (`Claim`):
 
 * the backend's run conclusion (`RunPost`): source safety and behavioral refinement by the LCB
-  output (`SourceToLCB`) on LCB; the slot-by-slot realization of the route on LLVM, whose source
-  composition is ISS-0156's gap;
+  output (`SourceToLCB`) on LCB; on LLVM, source safety and refinement by the exact module pair
+  `concrete build` writes, under the trusted interpretation of its bytes (`SourceToLLVM`), where
+  the witness is conditional on the printer premise;
 * the native continuation: every registered gap of the backend at that run (`Gaps`) gives the
   backend's image conclusion (`ImagePost`), the source program's correspondence with the image
   of every build whose pinned handoff consumes the run's exact output under the backend's named
   premises. Every other link of the continuation is proved (`Concrete.Chain.NativeLinks`) and
   reported with its endpoints (`provedLinks`); a gap stands only where no proof exists, and the
-  composer's proof consumes each one. On LCB no gap remains: the output-to-image link follows from
-  the named premises (`lcb_outputImage`), so `Gaps .lcb` is `True`. On LLVM, ISS-0156's source
-  composition to the module pair.
+  composer's proof consumes each one. No gap remains on either backend: the links after the run
+  conclusion follow from the named premises (`lcb_outputImage`, `lcb_sourceImage`,
+  `llvm_sourceImage`), so `Gaps` is `True`.
 
 A registered root is `compose` applied to its registered spine, projected to the run conclusion,
 and nothing else (the theorem-chain gate checks the root's arm has exactly that shape). The
@@ -66,17 +67,17 @@ structure Gap (backend : BackendKind) where
   statement : Lean.Name
   deriving DecidableEq
 
-/-- The registered gaps of each backend's continuation, in the order `Gaps` conjoins them. On
-LCB: none, every link is proved. On LLVM: ISS-0156's source composition to the module pair. -/
+/-- The registered gaps of each backend's continuation, in the order `Gaps` conjoins them: none,
+every link is proved. -/
 def continuation : (backend : BackendKind) → List (Gap backend)
   | .lcb => []
-  | .llvm => [⟨.source, .modules, "ISS-0156", ``Premises.LLVMSourceToModules⟩]
+  | .llvm => []
 
 /-- Every registered gap of `backend` at one run, conjoined in `continuation`'s order. -/
 def Gaps : (backend : BackendKind) → (bundle : Bundle) → (route : Route) →
     (profile : ImageTheorem.Profile) → NativeRun backend bundle route profile → Prop
   | .lcb, _, _, _, _ => True
-  | .llvm, bundle, route, profile, run => Premises.LLVMSourceToModules bundle route profile run
+  | .llvm, _, _, _, _ => True
 
 /-- A proved link of the continuation on `backend`: its endpoints, what it composes besides the
 named premises (the run conclusion or a gap, as prose that names no premise), and its theorems (in
@@ -91,9 +92,10 @@ structure ProvedLink (backend : BackendKind) where
 /-- The proved links of each backend's continuation, for reports. On LCB: the ordered link inputs
 refine the output, the image's process refines the link inputs, the two compose into the
 output-to-image link, and the run conclusion with that link composes into the source program's
-correspondence with the image. On LLVM: the ordered link inputs refine the module pair, the
-image's process refines the link inputs, and ISS-0156's source composition with the module
-semantics composes into the source program's correspondence with the image. -/
+correspondence with the image. On LLVM: the module pair refines the source program (the module
+endpoint, the run conclusion itself), the ordered link inputs refine the module pair, the image's
+process refines the link inputs, and the run conclusion with the module semantics composes into
+the source program's correspondence with the image (the native endpoint). -/
 def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
   | .lcb =>
     [⟨.output, .linkInputs, [], [``lcb_output_linkInputs]⟩,
@@ -101,20 +103,20 @@ def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
      ⟨.output, .image, [], [``lcb_outputImage]⟩,
      ⟨.source, .image, [.text "run conclusion"], [``lcb_sourceImage]⟩]
   | .llvm =>
-    [⟨.modules, .linkInputs, [], [``llvm_modules_linkInputs]⟩,
+    [⟨.source, .modules, [], [``route_refines_llvm]⟩,
+     ⟨.modules, .linkInputs, [], [``llvm_modules_linkInputs]⟩,
      ⟨.linkInputs, .image, [], [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
-     ⟨.source, .image, [.text "ISS-0156"], [``llvm_sourceImage]⟩]
+     ⟨.source, .image, [.text "run conclusion"], [``llvm_sourceImage]⟩]
 
 /-! ## The claim -/
 
 /-- The run conclusion of a chain on `backend` about one run from `input` to `output` of `passes`
-at `route`: `SourceToLCB` on LCB; on LLVM, the route's slot-by-slot realization. -/
-def RunPost : (backend : BackendKind) → (route : Route) → {profile : ImageTheorem.Profile} →
+of either route: `SourceToLCB` on LCB, `SourceToLLVM` on LLVM. -/
+def RunPost : (backend : BackendKind) → {profile : ImageTheorem.Profile} →
     Passes slice0 (nativeProfile backend profile) → Source →
     BackendOutput (nativeProfile backend profile) → Prop
-  | .lcb, _, _, passes, input, output => SourceToLCB passes input output
-  | .llvm, route, _, passes, input, output =>
-    (routeSlots route).Realizes (registry passes) input output
+  | .lcb, _, passes, input, output => SourceToLCB passes input output
+  | .llvm, _, passes, input, output => SourceToLLVM passes input output
 
 /-- The source program `passes` lexes and parses from `input`, with the exact lexer and parser
 runs and their registered judgments, corresponds with the modeled process of `image`
@@ -123,19 +125,13 @@ def SourceImage {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     {iprofile : Interfaces.Profile} (passes : Passes slice0 iprofile) (input : Source)
     (image : ByteArray) : Prop :=
-  ∃ stream ast tree program,
-    (registry passes).lexer.run input = .ok stream ∧
-    Lexes input stream ∧
-    (registry passes).parser.run stream = .ok ast ∧
-    ParsesWith (sliceParser slice0) stream.parserView ast ∧
-    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-    Concrete.Elab.surfaceProgram tree = some program ∧
+  SourceProgram passes input fun program =>
     Premises.SourceImageObservations n input.project program image
 
 /-- The image conclusion of a chain on `backend` about one run from `input` to `output` of
 `bundle`: every build whose pinned handoff consumes the exact output (on LLVM, its module pair)
 and satisfies the backend's named premises at it yields an image the source program corresponds
-with; on LLVM, under the exact printer premise of the bundle. -/
+with. On LLVM the printer premise enters through the chain's witness, not here. -/
 def ImagePost : (backend : BackendKind) → (bundle : Bundle) → (profile : ImageTheorem.Profile) →
     Source → BackendOutput (nativeProfile backend profile) → Prop
   | .lcb, bundle, profile, input, output =>
@@ -146,7 +142,6 @@ def ImagePost : (backend : BackendKind) → (bundle : Bundle) → (profile : Ima
       Premises.RegistryLCBPremises n input.project output build →
       SourceImage n (bundle (nativeProfile .lcb profile)) input build.image
   | .llvm, bundle, profile, input, output =>
-    Premises.P_registered_print (bundle (nativeProfile .llvm profile)) →
     ∀ {Env : Type} {platform : TargetReference Env profile.target}
       (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
       (build : Premises.RegistryLLVMBuild),
@@ -158,7 +153,7 @@ def ImagePost : (backend : BackendKind) → (bundle : Bundle) → (profile : Ima
 continuation, every registered gap of the backend at that run giving its image conclusion. -/
 def Claim (backend : BackendKind) (bundle : Bundle) (route : Route)
     (profile : ImageTheorem.Profile) (run : NativeRun backend bundle route profile) : Prop :=
-  RunPost backend route (bundle (nativeProfile backend profile)) run.input run.output ∧
+  RunPost backend (bundle (nativeProfile backend profile)) run.input run.output ∧
     (Gaps backend bundle route profile run → ImagePost backend bundle profile run.input run.output)
 
 /-! ## The composer -/
@@ -166,10 +161,10 @@ def Claim (backend : BackendKind) (bundle : Bundle) (route : Route)
 /-- **The chain composer.** A witness that every slot of the route meets its exact contract at
 the bundle, in pipeline order, composes one successful run from a ready input into the chain's
 claim: the witness realizes the run slot by slot (`SlotChainProof.realize`), the realized
-handoffs compose into the run conclusion (`checked_refines`, `unchecked_refines` on LCB), and the
-image conclusion composes from the gaps at the run: on LCB, which has none, the run conclusion
-with the proved output-to-image link (`lcb_outputImage`, `lcb_sourceImage`); on LLVM, ISS-0156's source composition with the module
-semantics, the module-to-link-input and link-input-to-image links under the named premises
+handoffs compose into the run conclusion (`route_refines_lcb`, `route_refines_llvm`), and the
+image conclusion composes from it: on LCB with the proved output-to-image link
+(`lcb_outputImage`, `lcb_sourceImage`); on LLVM with the module semantics, the
+module-to-link-input and link-input-to-image links under the named premises
 (`llvm_sourceImage`). -/
 theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
     {profile : ImageTheorem.Profile}
@@ -180,23 +175,15 @@ theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
   have realized := spine.realize ready run.ran
   cases backend with
   | lcb =>
-    have root : SourceToLCB (bundle (nativeProfile .lcb profile)) run.input run.output := by
-      cases route with
-      | checked => exact checked_refines realized
-      | unchecked => exact unchecked_refines realized
+    have root := route_refines_lcb realized
     refine ⟨root, fun _ => ?_⟩
     intro Env platform n tools resolve build handoffs premises
-    obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, refines⟩ :=
-      root
     obtain ⟨launch, maximal, progress⟩ := lcb_outputImage run n tools resolve build handoffs premises
-    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-      lcb_sourceImage refines launch maximal progress⟩
+    exact root.imp fun _ refines => lcb_sourceImage refines launch maximal progress
   | llvm =>
-    refine ⟨realized, fun gap print => ?_⟩
+    have root := route_refines_llvm realized
+    refine ⟨root, fun _ => ?_⟩
     intro Env platform n tools resolve build _handoffs premises
-    obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe,
-      behaviors⟩ := gap print
-    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-      llvm_sourceImage safe behaviors premises⟩
+    exact root.imp fun _ refines => llvm_sourceImage refines premises
 
 end Concrete.Chain

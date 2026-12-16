@@ -13,14 +13,14 @@ theorem's root, the byte statement of the registered chain whose byte root it is
 The statements cannot be trusted from the checkout alone: a definition they name could be weakened
 in the checkout, and the reference and the roots would then agree on the weakened text.
 `reference.golden`, next to this file, pins them independently of the checkout: every declaration
-of their statement closure (the three statements, the axioms, the comparator's primitive constants
+of their statement closure (the five statements, the axioms, the comparator's primitive constants
 and every definition, inductive type and theorem statement those name, transitively;
 scripts/proofs/theorems.lean, PROOF_MODE=statements), one line each, and the SHA-256 of all of
 them in the kernel's view. `scripts/proofs/final_roots.lean` recomputes it from this module's
 environment and refuses any difference; its `--update` rewrites the golden, and a change to that
 file is a change to what slice 0 publishes, reviewed as one, apart from any proof.
 
-The three statements, as they read when unfolded, are restated below and checked against the
+The five statements, as they read when unfolded, are restated below and checked against the
 catalog's constants by `rfl`; the golden pins every definition they name.
 
 The proofs are the producer's, the theorems the catalog and the chain name (as `Concrete.FinalRoots`
@@ -36,6 +36,12 @@ theorem Concrete.FinalRoots.slice0_source_to_lcb : Concrete.Premises.Slice0Sourc
 
 theorem Concrete.FinalRoots.slice0_source_to_lcb_image : Concrete.Premises.Slice0LCBImage :=
   Concrete.Slice0EndToEnd.registered_lcb_image
+
+theorem Concrete.FinalRoots.slice0_source_to_llvm : Concrete.Premises.Slice0SourceToLLVM :=
+  Concrete.Slice0EndToEnd.registered_refines_llvm
+
+theorem Concrete.FinalRoots.slice0_source_to_llvm_image : Concrete.Premises.Slice0LLVMImage :=
+  Concrete.Slice0EndToEnd.registered_llvm_image
 
 theorem Concrete.FinalRoots.slice0_source_to_lcb_bytes : Concrete.Premises.Slice0BytesToLCB :=
   Concrete.Driver.bytes_refines
@@ -75,6 +81,42 @@ example : Slice0LCBImage =
     ∀ (route : Route) (profile : ImageTheorem.Profile)
       (run : NativeRun .lcb Concrete.Slice0EndToEnd.passes route profile),
       LCBOutputImage Concrete.Slice0EndToEnd.passes route profile run := rfl
+
+/-- `slice0_source_to_llvm` states: under the printer premise of the production bundle, every
+successful run of either Slice 0 route of it on an LLVM profile lexes and parses its input by the
+exact lexer and parser runs, elaborates it to a source program, and that program is safe and refined
+by the bytes of the emitted component and launcher modules, as the opaque `llvmBehaviors` interprets
+them (`Concrete.Slice0EndToEnd.SourceLLVMRefines`). -/
+example : Slice0SourceToLLVM =
+    ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+      {input : Source}
+      {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)},
+      P_registered_print (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) →
+      (Registry.pipeline (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route).run input =
+          .ok output →
+      ∃ stream ast tree program,
+        (registry (Concrete.Slice0EndToEnd.passes
+          (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).lexer.run input =
+            .ok stream ∧
+        Lexes input stream ∧
+        (registry (Concrete.Slice0EndToEnd.passes
+          (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).parser.run stream =
+            .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧
+        Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output := rfl
+
+/-- `slice0_source_to_llvm_image` states: on every route and native profile, under the printer
+premise, every native run of the production bundle's LLVM output has the chain's LLVM image
+conclusion (`Concrete.Chain.ImagePost`, conditional on the named LLVM-path premises it carries). -/
+example : Slice0LLVMImage =
+    ∀ (route : Route) (profile : ImageTheorem.Profile)
+      (run : NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
+      P_registered_print (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) →
+      Chain.ImagePost .llvm Concrete.Slice0EndToEnd.passes profile run.input run.output := rfl
 
 /-- `slice0_source_to_lcb_bytes` states: every successful run of either Slice 0 route of the
 production bundle from the bytes one `concrete build` reads, at the LCB production profile the

@@ -101,7 +101,9 @@ example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
 example : Slice0BytesToLCB := Concrete.Driver.bytes_refines
 
-example : Slice0BytesLLVMRealizes := Concrete.Driver.bytes_realizes_llvm
+example : Slice0SourceToLLVM := Concrete.Slice0EndToEnd.registered_refines_llvm
+
+example : Slice0BytesToLLVM := Concrete.Driver.bytes_refines_llvm
 
 /-- Coverage is indexed by projection name so the gate can compare it with
 every field of the sealed Registry, including the intra-IR pipelines. -/
@@ -168,8 +170,9 @@ def theorems : List Lean.Name := [
   ``Concrete.registeredSlice0Parsed_refines,
   ``Concrete.registeredSlice0ParsedAdmitted_refines,
   ``Concrete.Premises.registeredMemorySSA_refines,
-  -- The composed Slice 0 source-to-LCB theorem and its non-exhaustion bridge.
-  ``Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted,
+  -- The Slice 0 source-to-BIR theorem both backends compose with, and its non-exhaustion bridge.
+  ``Concrete.Slice0EndToEnd.registered_refines_bir,
+  ``Concrete.Backend.NoExhaustion.result_ne_resourceExhausted,
   ``Concrete.Slice0EndToEnd.LowersMemory.refines_through,
   -- The ordered chain: the descriptor equals the sealed routes and the witness realizes a run
   -- (the registered chains' own theorems are appended from the registration, `chainTheorems`).
@@ -181,6 +184,7 @@ def theorems : List Lean.Name := [
   ``Concrete.Driver.build_eq_phases,
   ``Concrete.Driver.cliClaims_build,
   ``Concrete.Driver.finish_lcb_ran,
+  ``Concrete.Driver.finish_llvm_ran,
   ``Concrete.Interfaces.StageFailure.toRefusal_exitCode,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
@@ -290,7 +294,7 @@ def theorems : List Lean.Name := [
   -- The source-byte roots (R-0760): the driver theorems from the bytes `concrete build` reads,
   -- the CLI's loading as the loading they state, and the front end's verdict on every byte input.
   ``Concrete.Driver.bytes_refines,
-  ``Concrete.Driver.bytes_realizes_llvm,
+  ``Concrete.Driver.bytes_refines_llvm,
   ``Concrete.Driver.BuildBytes.loadCli_reads,
   ``Concrete.Driver.BuildBytes.front_total,
   -- F30 representation correspondences: retain all existing headlines and audit the bridge too.
@@ -363,12 +367,11 @@ def runtimeReceipt : String :=
   "\n".intercalate (runtimePremises.map fun p => p.line) ++ "\n"
 
 def imageObligation : Prose :=
-  ["image claim open [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: no registered image claim binds the files concrete build writes to their native image (on LCB the step from the registered output, whose body EmitLCB.assemble assembles and whose runtime-input bytes concrete build writes, to the image is proved under the named LCB-path premises, Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image; the LLVM route has no composed source theorem, and its native premises, including the modules' well-formedness and their semantics, which the printer contract ", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, " does not state, are stated at the registered output by ", .decl `Concrete.Premises.RegistryLLVMPremises, "), and concrete build does not run the image checker; the aarch64-linux native reference is registered with its execution policy (Concrete.ImageTheorem.nativeReference), over which Concrete.NativeImage.Arm64Claim.imageClaim proves the conditional-stack image claim over the Slice 0 source semantics for an image that Concrete.NativeImage.Arm64Check.check accepts, given a launch ready at the certificate's stack window, the window's bound by the profile's image stack bound, and that the certificate's observation reads as the source's; an image-validated receipt binding replays that claim through the registry (Concrete.Certificate.ImageBindingReplays), and no native reference is registered for the other targets"]
+  ["image claim open [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: no registered image claim binds the files concrete build writes to their native image (on LCB the step from the registered output, whose body EmitLCB.assemble assembles and whose runtime-input bytes concrete build writes, to the image is proved under the named LCB-path premises, Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image; on LLVM the source-to-image correspondence is proved under the printer contract and the named LLVM-path premises, Concrete.Premises.Slice0LLVMImage by Concrete.Slice0EndToEnd.registered_llvm_image; those premises, including the modules' well-formedness and their semantics, which the printer contract ", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, " does not state, are stated at the registered output by ", .decl `Concrete.Premises.RegistryLLVMPremises, "), and concrete build does not run the image checker; the aarch64-linux native reference is registered with its execution policy (Concrete.ImageTheorem.nativeReference), over which Concrete.NativeImage.Arm64Claim.imageClaim proves the conditional-stack image claim over the Slice 0 source semantics for an image that Concrete.NativeImage.Arm64Check.check accepts, given a launch ready at the certificate's stack window, the window's bound by the profile's image stack bound, and that the certificate's observation reads as the source's; an image-validated receipt binding replays that claim through the registry (Concrete.Certificate.ImageBindingReplays), and no native reference is registered for the other targets"]
 
 def buildRoute : Prose :=
   (["build route: on a source Concrete.Driver.sourceLimitRefusal does not refuse (token count within Concrete.Driver.tokenLimit and delimiter nesting within Concrete.Driver.nestingLimit, Concrete.Driver.sourceLimitRefusal_spec; the rest are refused under Slice0Rules.WithinLimit@1 before the parser runs), concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; "] : Prose) ++ lcbCoverage ++
-    (["; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: "] : Prose) ++
-    llvmCoverage
+    (["; "] : Prose) ++ llvmCoverage
 
 def stackBudgetStatus : Prose :=
   ["stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until final linked binary decoding lands (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and a build without it is not checked against the 8 MiB default; LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]

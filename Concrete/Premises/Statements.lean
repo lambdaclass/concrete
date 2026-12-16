@@ -8,8 +8,8 @@ import Concrete.Driver.Bytes
 # The registered claim statements
 
 The fixed propositions the registered chains are bound to (`Concrete.Driver.Slice0Registration`):
-the public source-to-LCB statement, the driver and LLVM run statements, and the production
-bundle's LCB output-to-image step. The native continuation's statements, over one run of a
+the public source-to-LCB and source-to-LLVM statements, their driver and byte restatements, and the
+production bundle's image steps. The native continuation's statements, over one run of a
 registered bundle, are in `Concrete.Chain.Native`, below the chain composer that states them.
 They are stated independently of the proofs; the theorem-chain gate checks each registered root
 against its statement and each gap against its own contract.
@@ -72,11 +72,13 @@ theorem registeredBirPasses_sound
 
 /-! ## Root statements of the registered chains -/
 
-/-- **Registered LLVM run statement.** Under the exact printer premise, every successful run of
-either Slice 0 route of the production bundle on an LLVM profile is realized slot by slot over
-the route's slot sequence, each stage's run and accepted contract retained up to the exact LLVM
-output. -/
-abbrev RegistryLLVMRealizes : Prop :=
+/-- Source safety and refinement by the emitted LLVM module pair, under the exact printer premise,
+for every successful run of either Slice 0 route of the production bundle on an LLVM profile, with
+the exact lexer and parser runs that produce the source program: every behavior the trusted
+interpretation gives the exact component and launcher bytes `concrete build` writes
+(`LLVMInput.packageBytes`) is a source behavior. `Driver.run_refines_llvm` instantiates this
+statement at the driver's own run. -/
+abbrev Slice0SourceToLLVM : Prop :=
   ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source}
     {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)},
@@ -85,8 +87,18 @@ abbrev RegistryLLVMRealizes : Prop :=
     (Registry.pipeline (Concrete.Slice0EndToEnd.passes
       (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route).run input =
         .ok output →
-    (Chain.routeSlots route).Realizes (registry (Concrete.Slice0EndToEnd.passes
-      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output
+    ∃ stream ast tree program,
+      (registry (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).lexer.run input =
+          .ok stream ∧
+      Lexes input stream ∧
+      (registry (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).parser.run stream =
+          .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output
 
 /-- **The driver's run statement.** The run `concrete build` executes on the production bundle
 at an LCB profile (`Driver.run`, the typed run with stage-tagged failures) is covered by the
@@ -112,9 +124,9 @@ abbrev Slice0DriverRefines : Prop :=
 
 /-- **The driver's LLVM run statement.** Under the exact printer premise of the production bundle,
 the run `concrete build` executes on that bundle at an LLVM profile (`Driver.run`, the typed run
-with stage-tagged failures) is realized slot by slot over the route's slot sequence up to its
-exact LLVM output, as `RegistryLLVMRealizes` states for the registered run. -/
-abbrev Slice0DriverLLVMRealizes : Prop :=
+with stage-tagged failures) is covered by the source-to-LLVM statement (`Slice0SourceToLLVM`) at
+its exact output. -/
+abbrev Slice0DriverLLVMRefines : Prop :=
   ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source}
     {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)},
@@ -122,8 +134,18 @@ abbrev Slice0DriverLLVMRealizes : Prop :=
       (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) →
     Driver.run (Driver.production
       (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route input = .ok output →
-    (Chain.routeSlots route).Realizes (registry (Driver.production
-      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output
+    ∃ stream ast tree program,
+      (registry (Driver.production
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).lexer.run input =
+          .ok stream ∧
+      Lexes input stream ∧
+      (registry (Driver.production
+        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).parser.run stream =
+          .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output
 
 /-- **The bytes-to-LCB statement.** Every successful run of either Slice 0 route of the production
 bundle from the bytes one `concrete build` reads (`Driver.BuildBytes`: the `SOURCE` argument, the
@@ -153,12 +175,14 @@ abbrev Slice0BytesToLCB : Prop :=
         Concrete.Elab.surfaceProgram tree = some program ∧
         Concrete.Slice0EndToEnd.SourceLCBRefines (bytes.stageSource path).project program output
 
-/-- **The bytes-to-LLVM run statement.** Under the printer premise of the production bundle at the
+/-- **The bytes-to-LLVM statement.** Under the printer premise of the production bundle at the
 LLVM production profile the resolved manifest selects, every successful run of either Slice 0 route
 from the bytes one `concrete build` reads admitted the argument's bytes as a path naming a `.con`
-file, resolved the manifest's bytes to the run's resolution, and is realized slot by slot from the
-stage source of that path and the file's bytes up to its exact LLVM output. -/
-abbrev Slice0BytesLLVMRealizes : Prop :=
+file, resolved the manifest's bytes to the run's resolution, and has the driver's source-to-LLVM
+conclusion on the stage source of that path and the file's bytes: the exact lexer and parser runs
+with their registered judgments, the decoded surface program, its safety and refinement by the
+exact component and launcher bytes of the output. -/
+abbrev Slice0BytesToLLVM : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
     {output : LLVMInput (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))},
@@ -169,9 +193,16 @@ abbrev Slice0BytesLLVMRealizes : Prop :=
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       Driver.conFile path = true ∧
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
-      (Chain.routeSlots route).Realizes (registry (Driver.production
-        (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))))
-        (bytes.stageSource path) output
+      ∃ stream ast tree program,
+        (registry (Driver.production (Driver.productionProfile .llvm target
+          (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+        Lexes (bytes.stageSource path) stream ∧
+        (registry (Driver.production (Driver.productionProfile .llvm target
+          (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧
+        Concrete.Slice0EndToEnd.SourceLLVMRefines (bytes.stageSource path).project program output
 
 /-- The LCB output-to-image step of the production bundle, on every route and native profile:
 the step after `Slice0SourceToLCB` the premise catalog records, conditional on the named
@@ -180,5 +211,16 @@ abbrev Slice0LCBImage : Prop :=
   ∀ (route : Route) (profile : ImageTheorem.Profile)
     (run : NativeRun .lcb Concrete.Slice0EndToEnd.passes route profile),
     LCBOutputImage Concrete.Slice0EndToEnd.passes route profile run
+
+/-- The LLVM native endpoint of the production bundle, on every route and native profile: the
+step after `Slice0SourceToLLVM` the premise catalog records, under the same printer premise and
+the named LLVM-path premises (proved by `Slice0EndToEnd.registered_llvm_image`). Every build whose
+pinned handoff consumes the run's exact module pair yields an image the source program corresponds
+with. -/
+abbrev Slice0LLVMImage : Prop :=
+  ∀ (route : Route) (profile : ImageTheorem.Profile)
+    (run : NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
+    P_registered_print (Concrete.Slice0EndToEnd.passes (nativeProfile .llvm profile)) →
+    Chain.ImagePost .llvm Concrete.Slice0EndToEnd.passes profile run.input run.output
 
 end Concrete.Premises

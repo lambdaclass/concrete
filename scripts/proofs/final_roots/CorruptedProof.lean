@@ -10,7 +10,7 @@ The source-to-LCB root, added to the environment WITHOUT kernel checking (`debug
 the producer's proof of the image root (`Concrete.Slice0EndToEnd.registered_lcb_image`) as its value.
 The two statements are different propositions, neither definitionally equal to the other (their
 first binders range over different inductive types), so every proof checker must refuse this
-declaration. The image and byte roots are the real ones. This is the `.olean` form of the control,
+declaration. The other roots are the real ones. This is the `.olean` form of the control,
 for the checkers that replay `.olean` files (`leanchecker --fresh`, `lean4lean --fresh`), which name
 the declaration they refuse; the stream checkers get the honest stream with one root's proof swapped
 instead (`export_inventory.py swap`), which differs from the accepted stream only there.
@@ -25,6 +25,12 @@ run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .thmDecl {
 
 theorem Concrete.FinalRoots.slice0_source_to_lcb_image : Concrete.Premises.Slice0LCBImage :=
   Concrete.Slice0EndToEnd.registered_lcb_image
+
+theorem Concrete.FinalRoots.slice0_source_to_llvm : Concrete.Premises.Slice0SourceToLLVM :=
+  Concrete.Slice0EndToEnd.registered_refines_llvm
+
+theorem Concrete.FinalRoots.slice0_source_to_llvm_image : Concrete.Premises.Slice0LLVMImage :=
+  Concrete.Slice0EndToEnd.registered_llvm_image
 
 theorem Concrete.FinalRoots.slice0_source_to_lcb_bytes : Concrete.Premises.Slice0BytesToLCB :=
   Concrete.Driver.bytes_refines

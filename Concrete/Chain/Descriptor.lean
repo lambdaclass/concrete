@@ -165,22 +165,47 @@ def SlotSeq.assemble {slice : Slice} {profile : Profile} (r : Registry slice pro
 #guard_msgs (drop info) in #print axioms SlotSeq.assemble.eq_2
 #guard_msgs (drop info) in #print axioms SlotSeq.assemble.eq_def
 
-/-- The shared lowering suffix: the MIR passes, Memory lowering and passes, SSA construction
-and passes, BIR construction and passes, and the profile-selected emitter. -/
-def loweringSlots : SlotSeq .mir .output :=
-  .cons .mirPasses <| .cons .lowerMemory <| .cons .memoryPasses <| .cons .buildSSA <|
-  .cons .ssaPasses <| .cons .buildBIR <| .cons .birPasses <| .cons .emit .nil
+/-- Append slot sequences. -/
+def SlotSeq.append : {a b c : Point} → SlotSeq a b → SlotSeq b c → SlotSeq a c
+  | _, _, _, .nil, rest => rest
+  | _, _, _, .cons slot first, rest => .cons slot (first.append rest)
 
-/-- The descriptor's slot sequence of each route. The checked prefix is the lexer, parser,
-elaborator, admission and Core lowering; the unchecked prefix is the lexer, parser,
-elaborator, eligibility, typing and unchecked lowering. Both continue with `loweringSlots`. -/
-def routeSlots : Route → SlotSeq .source .output
+/-- The shared lowering slots before the emitter: the MIR passes, Memory lowering and passes, SSA
+construction and passes, BIR construction and passes; then `rest`. -/
+def loweringTo {b : Point} (rest : SlotSeq .bir b) : SlotSeq .mir b :=
+  .cons .mirPasses <| .cons .lowerMemory <| .cons .memoryPasses <| .cons .buildSSA <|
+  .cons .ssaPasses <| .cons .buildBIR <| .cons .birPasses rest
+
+/-- The slots of a route up to the BIR the emitter reads, then `rest`. The checked prefix is the
+lexer, parser, elaborator, admission and Core lowering; the unchecked prefix is the lexer, parser,
+elaborator, eligibility, typing and unchecked lowering. Both continue with `loweringTo`. -/
+def routeTo {b : Point} (route : Route) (rest : SlotSeq .bir b) : SlotSeq .source b :=
+  match route with
   | .checked =>
     .cons .lexer <| .cons .parser <| .cons .elaborator <| .cons .admission <|
-    .cons .lowerCore loweringSlots
+    .cons .lowerCore (loweringTo rest)
   | .unchecked =>
     .cons .lexer <| .cons .parser <| .cons .elaborator <| .cons .eligibility <|
-    .cons .typing <| .cons .lowerUnchecked loweringSlots
+    .cons .typing <| .cons .lowerUnchecked (loweringTo rest)
+
+/-- The profile-selected emitter's slot alone. -/
+def emitSlots : SlotSeq .bir .output := .cons .emit .nil
+
+/-- The slots of a route up to the BIR the emitter reads. -/
+def birSlots (route : Route) : SlotSeq .source .bir := routeTo route .nil
+
+/-- The descriptor's slot sequence of each route: the prefix to the BIR, then the emitter. -/
+def routeSlots (route : Route) : SlotSeq .source .output := routeTo route emitSlots
+
+theorem routeSlots_eq (route : Route) : routeSlots route = (birSlots route).append emitSlots := by
+  cases route <;> rfl
+
+theorem SlotSeq.assemble_append {slice : Slice} {profile : Profile} (r : Registry slice profile) :
+    {a b c : Point} → (first : SlotSeq a b) → (rest : SlotSeq b c) →
+      (first.append rest).assemble r = pipelineAppend (first.assemble r) (rest.assemble r)
+  | _, _, _, .nil, _ => rfl
+  | _, _, _, .cons slot first, rest => by
+    simp only [SlotSeq.append, SlotSeq.assemble, assemble_append r first rest, pipelineAppend_assoc]
 
 /-- **The descriptor is the sealed route construction.** For every registry bundle,
 assembling a route's slot sequence gives exactly the registered pipeline of that route. -/

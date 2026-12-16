@@ -235,19 +235,21 @@ structure ComposedTheorem where
   proposition : Lean.Name
   theoremName : Lean.Name
   scope : Prose
-  /-- The step between the theorem's conclusion and the artifact a user runs. -/
+  /-- The step between the theorem's conclusion and the artifact a user runs: from the output (LCB)
+  or restated from the source (LLVM) to the native image. -/
   image : Prose
   /-- The Lean statement of that step. -/
   imageStatement : Lean.Name
   /-- The theorem proving that step under the named premises it states. -/
   imageTheorem : Lean.Name
-  /-- Catalog premises that stay open between the conclusion and the running image. -/
+  /-- Catalog premises that stay open between the source and the running image: those the theorem
+  itself takes (the LLVM printer) and those beyond its conclusion. -/
   openBeyond : List Key
 
-/-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
-theorem's scope and the build-route line. -/
+/-- What `concrete build` writes on LLVM profiles and what the composed theorem covers of it, shared
+verbatim by that theorem's scope and the build-route line. -/
 def llvmCoverage : Prose :=
-  ["on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at its exact output, the LLVMInput carrier, under the printer hypothesis it takes (through ", .decl `Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print, ", whose hypothesis is ", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, "), and no theorem composes the source-to-LLVM run (ISS-0156)"]
+  ["on LLVM profiles concrete build writes the component and launcher modules' bytes (LLVMInput.bytesAt); slice0_source_to_llvm concludes source safety and behavioral refinement by those exact bytes (LLVMInput.packageBytes), as the opaque interpretation Concrete.Interfaces.llvmBehaviors reads them, under one hypothesis besides the run's success, the printer contract of the bundle's emitter (", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, ", through ", .decl `Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print, "); no theorem establishes that contract"]
 
 /-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
 verbatim by the composed theorem's scope and the build-route line. -/
@@ -257,12 +259,22 @@ def lcbCoverage : Prose :=
 def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
-    (["both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with the run's success as the theorem's only hypothesis; Concrete.Driver.bytes_refines restates it from the bytes concrete build reads (Concrete.Driver.BuildBytes: the SOURCE argument, Concrete.toml or its absence, and the source file), with path admission, the manifest's resolution and the single-file project inside the proof (Concrete.Driver.BuildBytes.run_ok); applying it to the run the installed concrete executable performs relies on the Lean kernel, the Lean compiler and the Lean runtime. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): "] : Prose) ++ lcbCoverage ++ ([". It does not cover the LLVM output concrete build writes: "] : Prose) ++ llvmCoverage ++ ([". LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program"] : Prose),
+    (["both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with the run's success as the theorem's only hypothesis; Concrete.Driver.bytes_refines restates it from the bytes concrete build reads (Concrete.Driver.BuildBytes: the SOURCE argument, Concrete.toml or its absence, and the source file), with path admission, the manifest's resolution and the single-file project inside the proof (Concrete.Driver.BuildBytes.run_ok); applying it to the run the installed concrete executable performs relies on the Lean kernel, the Lean compiler and the Lean runtime. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): "] : Prose) ++ lcbCoverage ++ ([". LCBInput.Execution observes only returns and traps, so its model cannot express resource exhaustion; that the Memory execution matched to a terminating output execution does not end in .resourceExhausted is proved on both backends from the BIR it lowers to (Concrete.Backend.NoExhaustion.result_ne_resourceExhausted, consumed by Concrete.Slice0EndToEnd.LowersMemory.refines_through), and the theorem does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program"] : Prose),
     ["the native image of every build whose handoff consumes the registered LCB output exactly (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) refines that output under the LCB-path premises at it (Concrete.Premises.RegistryLCBPremises), on every successful registry run: its process prefixes are safe under the launch conditions, its maximal runs refine the output's under the run conditions, and it observes something under the run conditions when the output does; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_handoffs supplies that handoff from an accepted trace of the build plan; no theorem relates that trace to the build's actual invocations. The verifier's reference registry registers aarch64-linux only (Concrete.ImageTheorem.nativeReference); for an image the final-image checker accepts, an image-validated claim (Concrete.Certificate.ImageBindingReplays), which concrete build does not produce, gives the image step's source-to-image correspondence at the image's stack demand, and Concrete.NativeImage.Arm64Claim.decodedPremises proves from such a claim the conclusions of the fields decoder, decodedExecution and decodedLiveness of Concrete.ImageTheorem.ImagePremises over the aarch64-linux policy's models; the receipt of such a binding lists the premises Concrete.Certificate.ImageClaim.openPremises returns for it, and each premise line above states its image-receipt status; no native reference is registered for the other targets (ISS-0159)"],
     `Concrete.Premises.Slice0LCBImage,
     `Concrete.Slice0EndToEnd.registered_lcb_image,
     ([.lcbNative, .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder,
       .loader, .runtime, .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness,
+      .stderrProgress, .isa, .processFidelity, .buildOrchestration, .digestBinding].map Key.image ++
+      [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive])⟩,
+  ⟨"slice0_source_to_llvm", `Concrete.Premises.Slice0SourceToLLVM,
+    `Concrete.Slice0EndToEnd.registered_refines_llvm,
+    (["both Slice 0 routes of the same bundle on LLVM profiles: "] : Prose) ++ llvmCoverage ++ (["; Concrete.Driver.bytes_refines_llvm restates it from the bytes concrete build reads, and applying it to the run the installed concrete executable performs relies on the Lean kernel, the Lean compiler and the Lean runtime. Without the printer contract the same run is proved safe and refined by the well-formed BIR its emitter ran on (Concrete.Slice0EndToEnd.registered_refines_bir)"] : Prose),
+    ["the source program corresponds with the native image of every build whose handoff consumes the registered module pair exactly (Concrete.Premises.RegistryLLVMHandoffs: both modules' bytes, their objects, the ordered link to the image), on every successful registry run, under the printer contract and the LLVM-path premises at that output (", .decl `Concrete.Premises.RegistryLLVMPremises, ": the modules' well-formedness and semantics, the object compiler, the link inputs and the image premises). Concrete.Native.llvm_handoffs supplies that handoff from an accepted trace of the build plan; no theorem relates that trace to the build's actual invocations. No checker of an LLVM image exists, and no registered native reference instantiates these premises for one (ISS-0159)"],
+    `Concrete.Premises.Slice0LLVMImage,
+    `Concrete.Slice0EndToEnd.registered_llvm_image,
+    ([.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .linkInputs, .linker,
+      .decoder, .loader, .runtime, .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness,
       .stderrProgress, .isa, .processFidelity, .buildOrchestration, .digestBinding].map Key.image ++
       [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive])⟩
 ]

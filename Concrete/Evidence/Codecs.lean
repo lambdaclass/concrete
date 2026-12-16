@@ -151,9 +151,9 @@ project's effective SSA work limit (`Replay.StageSelected`).
   reader that reads `d` as that replayed refusal.
 
 These are statements about the registered run, not about the source program. The source-level
-theorems are `Driver.run_refines` (LCB) and `Driver.run_realizes_llvm` (LLVM). Both are stated for
+theorems are `Driver.run_refines` (LCB) and `Driver.run_refines_llvm` (LLVM). Both are stated for
 the production bundle (`Driver.production`) only, so they say nothing of a registry another
-bundle builds. `Driver.run_realizes_llvm` also takes `Premises.P_registered_print`: the catalog's
+bundle builds. `Driver.run_refines_llvm` also takes `Premises.P_registered_print`: the catalog's
 printer proposition `P_print` on every well-formed BIR the registered LLVM edge emits. It is a
 premise of that theorem, and no replay term discharges it.
 

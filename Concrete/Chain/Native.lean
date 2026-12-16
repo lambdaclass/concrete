@@ -1,5 +1,4 @@
 import Concrete.Chain.Compose
-import Concrete.Premises.Print
 import Concrete.Theorem
 
 /-!
@@ -7,10 +6,10 @@ import Concrete.Theorem
 
 The statements of the native continuation after a registered chain's output, stated over one run
 of a registered Slice 0 bundle (`NativeRun`): the native builds of each backend, their pinned tool
-handoffs and named premises, the LCB output-to-image link (proved in `Concrete.Chain.NativeLinks`)
-and the registered gaps' fixed propositions. They sit below
-`Concrete.Slice0EndToEnd`, so that the chain composer (`Concrete.Chain.compose`) can state, in its
-own type, every gap of a backend at the run it composes; the root and claim statements stay in
+handoffs and named premises, and the LCB output-to-image link (proved in
+`Concrete.Chain.NativeLinks`). They sit below `Concrete.Slice0EndToEnd`, so that the chain composer
+(`Concrete.Chain.compose`) can state, in its own type, each backend's image conclusion about the
+run it composes; the root and claim statements stay in
 `Concrete.Premises.Statements`.
 -/
 
@@ -107,9 +106,10 @@ def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
     (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
 
-/-- The native LLVM model `n.llvmModule` on the exact module pair behaves only as the
-printer proposition's opaque `llvmBehaviors` interprets `output.packageBytes`
-(the same two byte arrays, `LLVMInput.packageBytes`). Every finite execution is safe, its
+/-- The native LLVM model `n.llvmModule` on the exact module pair behaves only as `interpretation`
+interprets `output.packageBytes` (the same two byte arrays, `LLVMInput.packageBytes`). The
+registered premise is the instance at the printer proposition's opaque `llvmBehaviors`
+(`RegistryLLVMModuleBehaviors`). Every finite execution is safe, its
 events are permitted by the model, and its trace is a prefix of an interpreted behavior;
 every terminating execution is the interpreted termination with the same result and
 trace; every divergent execution has the same visible trace as an interpreted divergence;
@@ -118,12 +118,13 @@ and a stuck execution is the interpreted `.wrong`. The printer proposition speak
 `ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
 pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
 matched prefix are not supplied here. -/
-def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
+def RegistryLLVMModuleBehaviorsUnder (interpretation : Slice0EndToEnd.LLVMInterpretation)
+    {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   let modules := (output.bytesAt .component, output.bytesAt .launcher)
   let m := n.llvmModule
-  let interpreted := llvmBehaviors (E := Empty) output.packageBytes
+  let interpreted := interpretation output.packageBytes
   (∀ q, m.finite modules q → m.safe modules q ∧ (∀ e ∈ m.trace modules q, m.permitted modules e) ∧
     ∃ behavior, interpreted behavior ∧
       match behavior with
@@ -136,19 +137,29 @@ def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
     ConcreteSpec.Transition.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
   (∀ q, m.stuck modules q → interpreted .wrong)
 
+/-- `P_llvm_module_semantics`: the native LLVM model on the exact module pair behaves only as the
+trusted interpretation `llvmBehaviors` says. -/
+def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
+  RegistryLLVMModuleBehaviorsUnder llvmBehaviors n output
+
 /-- What a native LLVM composition owes beyond the printer proposition, at the exact module
 bytes of the registered output: `RegistryLLVMWellFormed` and `RegistryLLVMModuleBehaviors`, then
 refinement of the module pair by its two objects when the pair is well formed, refinement of the
 objects by the link inputs, and `ImageTheorem.ImagePremises` at the exact image. The catalog states
-each of them as a premise; the trusted-base lines of `concrete facts` name them. -/
-def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
+each of them as a premise; the trusted-base lines of `concrete facts` name them. The module
+semantics is stated here at an interpretation of the bytes; `RegistryLLVMPremises` is the
+registered instance. -/
+def RegistryLLVMPremisesUnder (interpretation : Slice0EndToEnd.LLVMInterpretation) {Env : Type}
+    {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile))
     (build : RegistryLLVMBuild) : Prop :=
   let modules := (output.bytesAt .component, output.bytesAt .launcher)
   -- `P_llvm_module_wf` and `P_llvm_module_semantics`.
   RegistryLLVMWellFormed n output ∧
-  RegistryLLVMModuleBehaviors n output ∧
+  RegistryLLVMModuleBehaviorsUnder interpretation n output ∧
   -- `P_toolchain[llvm]`.
   (n.llvmWellFormed modules →
     Contracts.Refines n.llvmModule n.objectOperands modules
@@ -158,6 +169,14 @@ def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
 
+/-- The native LLVM obligations of a registered build, at the trusted interpretation
+`llvmBehaviors`. -/
+def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (RegistryLLVMProfile profile))
+    (build : RegistryLLVMBuild) : Prop :=
+  RegistryLLVMPremisesUnder llvmBehaviors n output build
+
 /-! ## The native continuation of a registered run
 
 Every link of a registered chain's continuation after its registered output is a proposition
@@ -166,8 +185,9 @@ statement has type `NativeLinkStatement backend`. Its endpoints are that run's a
 input it reads, the registered output it writes, the exact module pair `concrete build` writes for
 an LLVM output (`LLVMInput.bytesAt`), and the image a pinned build of exactly those bytes links.
 Adjacent links of one continuation are stated over the same run, so they share the same artifact
-values and bytes. The registered gaps' fixed propositions below are such statements; none is
-proved or assumed: a gap blocks composition at its link until a later step discharges it. The
+values and bytes. A registered gap's fixed proposition would be such a statement, neither proved
+nor assumed, and would block composition at its link until a later step proves it; no gap is
+registered. The
 theorem-chain gate checks each gap's statement, instantiated at the chain's bundle and route,
 against its own contract. A link stated here that follows from the named premises is proved
 (`Concrete.Chain.NativeLinks`) and is not a gap. -/
@@ -265,33 +285,5 @@ def RegistryLLVMHandoffs (profile : ImageTheorem.Profile) (tools : NativeTools)
     tools.llvmObject pin binary (output.bytesAt .launcher) build.launcherObject) ∧
   (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
     tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
-
-/-- **ISS-0156, LLVM source composition** (a link from the source to the module pair). Under the
-exact printer premise of the bundle, the run lexes and parses its input into a surface program,
-with the exact lexer and parser runs and their registered judgments; that program is safe, and
-every behavior the trusted LLVM interpretation gives the exact module pair the run writes
-(`output.packageBytes`, the two `LLVMInput.bytesAt` arrays) is a source behavior: a termination
-with the same observation and trace, reached by a safe source prefix whose events are permitted,
-or a divergence with the same visible trace; no interpreted behavior goes wrong. -/
-def LLVMSourceToModules : NativeLinkStatement .llvm := fun passes _ profile run =>
-  P_registered_print (passes (nativeProfile .llvm profile)) →
-  ∃ stream ast tree program,
-    (registry (passes (nativeProfile .llvm profile))).lexer.run run.input = .ok stream ∧
-    Lexes run.input stream ∧
-    (registry (passes (nativeProfile .llvm profile))).parser.run stream = .ok ast ∧
-    ParsesWith (sliceParser slice0) stream.parserView ast ∧
-    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-    Concrete.Elab.surfaceProgram tree = some program ∧
-    let src := ConcreteSpec.Slice0Source.Execution
-    let a := (run.input.project, program)
-    ProgramSafe src a ∧
-    ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
-      llvmBehaviors run.llvm.packageBytes behavior →
-      match behavior with
-      | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
-          (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
-      | .diverges trace => ∃ run, src.diverges a run ∧
-          ConcreteSpec.Transition.SameInfiniteTrace (fun i => src.trace a (run i)) trace
-      | .wrong => False
 
 end Concrete.Premises
