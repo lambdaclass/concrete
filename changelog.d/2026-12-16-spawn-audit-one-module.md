@@ -11,10 +11,13 @@ with the compiler until the macOS runner exceeded the step's 600 s bound, and on
 - The audit and the control call the same function, `auditGraph`: executable root, startup roots,
   dispatch worker, walks, coverage and inventory. The other controls and all messages are unchanged.
 - The importers were compiled against the original module. The walk resolves references by name, so
-  they reach the altered body. A copy of the original body inlined into an importer would be refused
-  as an unauthorized process creation, another message, so it would fail the control.
-- The control no longer builds and links an altered executable. It tests the graph check; the link
-  checks run on the production executable and keep their own controls.
+  they reach the altered body. A copy of the original body inlined into an importer and reachable
+  from the startup roots or `main` would be refused as an unauthorized process creation, another
+  message, so it would fail the control.
+- The control no longer builds and links an altered executable, and no longer runs plain
+  `audit-spawn Main` on one, so nothing tests that the command turns a coverage failure into a nonzero
+  exit. It tests the graph check; the link checks run on the production executable and keep their own
+  controls.
 
 Time of `audit-spawn Main --controls`, one run each on a shared x86_64-linux machine
 (`LEAN_NUM_THREADS=4`):
@@ -22,8 +25,7 @@ Time of `audit-spawn Main --controls`, one run each on a shared x86_64-linux mac
 | Phase | Before | After |
 |---|---|---|
 | Driver environment controls | 0.3 s | 0.4 s |
-| Artifact verification, import, link check and its controls | 2.3 s | 2.3 s |
-| Graph check and audit record | 6.9 s | 7.6 s |
+| Artifact verification, import, link check and its controls; graph check and audit record | 9.2 s | 9.9 s |
 | Probe, startup and missing-main controls | 5.2 s | 5.6 s |
 | Same-module controls | 0.6 s | 0.6 s |
 | Dispatch-removal control | 174.2 s | 0.9 s |

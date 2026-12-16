@@ -385,9 +385,11 @@ dispatch module. That is sound for this control. Lean does not check an import's
 resolves each reference by name, so a reference to the dispatch reads the altered body, and a
 reference to a declaration the altered module no longer has fails as unresolved. A copy of the
 original body that the compiler inlined or specialised into an importer still references
-`IO.Process.output` from a declaration other than the worker, which the walk refuses with its own
-message. Either outcome fails the control; neither passes it. The marker shows that the altered
-module was loaded. -/
+`IO.Process.output` from a declaration other than the worker; if the startup roots or `main` reach
+it, the walk refuses it with its own message. Either outcome fails the control; neither passes it.
+A copy that neither reaches does not affect the control: the coverage check fails before the walk
+over every project declaration, which the audit itself always runs. The marker shows that the
+altered module was loaded. -/
 private def checkDispatchRemoval (setupPath : FilePath) : IO Unit := do
   let setup ← ModuleSetup.load setupPath
   let env ← importClosure setup.name setup.importArts
