@@ -14,6 +14,101 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-16-llvm-images-slice1"></a>
+## Decided 2026-12-16 — Checking LLVM images moves to slice 1
+
+Status: decided; amends points 1, 2 and 4 of the
+[final-image checker decision](#decided-2026-12-09-final-image-checker)
+Source: owner
+
+Question (coordinator, 2026-12-16): "LLVM images: can checking them move to slice 1? Slice 0 would
+then close with LLVM images marked as conditional, meaning not independently checked. I recommend
+yes, because it removes a large piece of work."
+
+Owner, 2026-12-16, verbatim: "okay tyyes to 2 and 3". The answer covers this question (2) and the
+[size bound](#decided-2026-12-16-exhaustive-bound) (3).
+
+What changes:
+
+1. [R-0754](../ROADMAP.md#r-0754)'s checking of LLVM images moves to slice 1: part B of its
+   milestone 3 (an LLVM image checked directly or proved equivalent to the checked LCB image) and
+   the LLVM clauses of its done-when. Slice 0's closure no longer waits for it.
+2. Slice 0's claims about LLVM images stay conditional on their named premises. Every text that
+   states such a claim says so, and says that the image is not independently checked.
+
+What does not change:
+
+1. LCB images, on both routes, stay in slice 0 with every clause of R-0754's done-when.
+2. The conditions on an equivalence proof
+   ([2026-12-09](#decided-2026-12-09-final-image-checker)) apply in slice 1 as written.
+3. The question did not mention the final-binary stack bound for LLVM images
+   ([stack budget](#amendment-2026-12-06-stack-budget), R-0754's done-when (2)), or LLVM's part in
+   [R-0756](../ROADMAP.md#r-0756) and [R-0757](../ROADMAP.md#r-0757). Those slice-0 requirements
+   stand.
+
+Findings on point 3, for the coordinator (not rulings):
+
+- *Stack bound.* The number needs no moved work: `Arm64Check.stackDemand` computes it from an LLVM
+  image's own bytes, and the kernel evaluates it on both committed LLVM images. It is defined only
+  for an image `Arm64Check.check` accepts, so enforcing it runs that check on LLVM images too. That
+  use gives a bound, not a claim that the image is correct.
+- *Stack status in the receipt.* This clause cannot be met for an LLVM image without the moved work.
+  `provedStack` and `conditionalStack` are the two forms of `Certificate.ImageClaim`, and both
+  include the image's correctness (`ImageCorrect`). Slice 0 needs another way to state an LLVM
+  image's stack status, or a ruling that moves this clause too.
+- *R-0757.* Of its six LLVM mutants (V1 to V6), the three assigned to the image checker, V1, V2 and
+  V6, can no longer count on it in slice 0. Registered rows stop V1 and V2 (round 8's measurement). Nothing stops V6 today, so slice 0 needs a test that
+  does: a registered row that traps at slot 2 or later, or an R-0756 mismatch. By the enumerator's
+  definition the latter needs a bound of at least 4 leaves (a trap at the third addition). These
+  would be listed as stopped by tests, not by proofs.
+- *R-0756.* It compares native runs with the specification and needs none of the moved work.
+- *Witnesses.* The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) (item 3) asks for
+  checked-exit and unchecked-trap witnesses on both backends before slice 0 closes. The question did
+  not mention it, so it stands. R-0754's own LLVM witnesses moved, so the LLVM half of that item
+  needs either its own evidence or a ruling.
+
+<a id="decided-2026-12-16-outside-review-last"></a>
+## Decided 2026-12-16 — Outside experts review slice 0 when the project's own work on it is done
+
+Status: decided; answers when the review in the [bar decision](#decided-2026-12-09-top-bar)
+(item 10) happens
+Source: owner
+
+Context (coordinator, 2026-12-16): "Can the outside review happen after slice 0 closes?", with the
+recommendation that it happen after slice 0 closes and before the public release.
+
+Owner, 2026-12-16, verbatim: "can't we do it us alone and at the end of phase 0 have people review
+it".
+
+What changes: the project finishes and closes slice 0 itself; the outside review of the finished
+result ([R-0763](../ROADMAP.md#r-0763)) follows, and slice 0's closure does not wait for it. The
+review is still required before the public release.
+
+What does not change: what the reviewers read, the recording of their findings and dispositions, and
+every other closure requirement. Who the reviewers are is still open.
+
+<a id="decided-2026-12-16-exhaustive-bound"></a>
+## Decided 2026-12-16 — The exhaustive test's bound is the largest that runs in one night
+
+Status: decided; answers the size-bound question the
+[bar decision](#decided-2026-12-09-top-bar) left open (item 1)
+Source: owner ([same answer](#decided-2026-12-16-llvm-images-slice1), verbatim: "okay tyyes to 2
+and 3")
+
+Question (coordinator, 2026-12-16): "Exhaustive test size: is 'the largest size whose full run fits
+in one night' okay? I recommend yes."
+
+What changes: [R-0756](../ROADMAP.md#r-0756)'s bound is the largest size whose full run, with both
+backends on both routes, fits in one night. The number is fixed by measurement and then recorded
+with its program count. It is not measured yet, so no number is recorded here.
+
+What does not change: the rest of R-0756's done-when, including the enumerator's kernel-checked
+completeness theorem and the full run on the exact closure candidate.
+
+Not settled by the answer: how many hours "one night" is, and on which hosts. The measurement
+records both. The figures in `.github/workflows/slice0-exhaustive.yml` are extrapolations, not that
+measurement.
+
 <a id="decided-2026-12-14-toolchain-after-slice0"></a>
 ## Decided 2026-12-14 — The from-source toolchain (R-0761) moves to after slice 0
 
@@ -487,7 +582,8 @@ proposes that an item is met when its row's done-when holds.
 Amended by the owner on 2026-12-14: [item 8](#decided-2026-12-14-toolchain-after-slice0),
 [item 6's fuzzing](#decided-2026-12-14-parser-fuzzing-after-slice0) and
 [item 7's x86 run](#decided-2026-12-14-x86-hardware-after-slice0) move to after slice 0, and
-[item 9](#decided-2026-12-14-more-lean-checkers) gains checkers.
+[item 9](#decided-2026-12-14-more-lean-checkers) gains checkers. On 2026-12-16 the owner fixed
+[item 1's size bound](#decided-2026-12-16-exhaustive-bound).
 
 1. Exhaustive differential testing: every slice-0 program up to a size bound, built by both
    backends, with the native runs compared with the specification
@@ -571,18 +667,20 @@ Open, not decided:
   [open target question](#decided-2026-12-09-final-image-checker)), the x86 run waits until an
   x86-64 Lean model exists, which the x86_64-linux target would bring. It awaits the owner with
   the target question.
-- Who the outside reviewers of item 10 are, and whether "before release" means before slice 0
-  closes or before the first release that publishes slice 0's claims. The roadmap places the
-  review before slice 0 closes, since the owner added it to closure; that placement is the
-  coordinator's reading.
-- R-0756's size bound. The coordinator proposes the largest bound whose full run fits the nightly
-  budget on the CI servers, recorded with its program count; any later change is reviewed.
+- Who the outside reviewers of item 10 are. When they review was answered on 2026-12-16
+  ([record](#decided-2026-12-16-outside-review-last)): after slice 0 closes, before release.
+- Answered on 2026-12-16 ([record](#decided-2026-12-16-exhaustive-bound)): R-0756's size bound is
+  the largest whose full run fits in one night, fixed by measurement. The question as it stood: the
+  coordinator proposed the largest bound whose full run fits the nightly budget on the CI servers,
+  recorded with its program count, with any later change reviewed.
 - R-0759's rule IDs for the budget refusals (see the proposal above).
 
 <a id="decided-2026-12-09-final-image-checker"></a>
 ## Decided 2026-12-09 — Slice 0 includes a Lean-proved checker of the exact final native image
 
-Status: decided (the owner's answers); the questions under "Open" are not decided
+Status: decided (the owner's answers); the questions under "Open" are not decided. Amended by the
+owner on 2026-12-16: [checking LLVM images moves to slice 1](#decided-2026-12-16-llvm-images-slice1),
+so points 1, 2 and 4 bind slice 0 for LCB images only
 Source: owner
 
 Context: the [2026-12-08 bar audit](project/RESEARCH_LOG.md#2026-12-09-final-image-checker), by
@@ -865,6 +963,8 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    [owner's bar decision](#decided-2026-12-09-top-bar)). Amended 2026-12-14: R-0761,
    R-0760's fuzzing and R-0746's x86 run are [no longer](#decided-2026-12-14-toolchain-after-slice0)
    closure conditions. The [six conditions of 2026-12-07](#decided-2026-12-07-closure-items) are.
+   Amended 2026-12-16: R-0754's clauses for LLVM images
+   [move to slice 1](#decided-2026-12-16-llvm-images-slice1).
    Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
@@ -2649,8 +2749,8 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
-9. [Who the outside reviewers are and when they review, R-0756's size bound, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
+8. Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): the final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up (R-0754).
+9. [Who the outside reviewers are, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -3752,8 +3852,9 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   - <a id="foundation-q8"></a>*Question 8*, [native image](proposals/FOUNDATION.md#q8): R-0505's later
     native-image closure and Q8.1's conditional endpoint stay. Amended 2026-12-09 by the
     [owner's decision](#decided-2026-12-09-final-image-checker): the image theorem and checker move
-    into slice 0 under R-0754, for each target the owner requires before slice 0 closes (which
-    targets is open); images the checker has not accepted keep
+    into slice 0 under R-0754, for each target the owner requires before slice 0 closes
+    (aarch64-linux only, [2026-12-10](#decided-2026-12-10-libc-target); LLVM images [move to slice 1](#decided-2026-12-16-llvm-images-slice1),
+    2026-12-16); images the checker has not accepted keep
     the conditional endpoint, and R-0505 keeps the later native-profile obligations.
   - <a id="foundation-q9"></a>*Question 9*, [trap kinds](proposals/FOUNDATION.md#q9): the trap kind names and
     their renderings are decided before the first slice that prints them.
