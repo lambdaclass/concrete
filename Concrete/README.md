@@ -253,8 +253,9 @@ every behavior the opaque `llvmBehaviors` gives the exact component and launcher
 (`LLVMInput.packageBytes`) is a source behavior. `Driver.run_refines_llvm` and
 `Driver.bytes_refines_llvm` restate it for the driver's run. The native image is a separate step,
 `Slice0EndToEnd.registered_llvm_image`, also under the premises `Premises.RegistryLLVMPremises`
-states at the module pair; no checker examines an LLVM image. `concrete facts` reports this boundary and every open
-premise.
+states at the module pair; slice 0 does not independently check the LLVM image a build produces
+([2026-12-16](../docs/decisions.md#decided-2026-12-16-llvm-images-slice1)). `concrete facts` reports
+this boundary and every open premise.
 
 [`Concrete/Theorem.lean`](Theorem.lean) keeps the native vocabulary these statements use: tool
 pins and resolution (`Profile`, `ToolInvocation`, `NativeTools`), the registry's type

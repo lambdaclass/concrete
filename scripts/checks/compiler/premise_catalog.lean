@@ -963,31 +963,40 @@ private def foreignLLVMImageStep : Prop :=
     ∃ other, checkerLLVMHandoff profile tools resolve other build
 
 /-- What this gate expects of one composed theorem of the catalog: its source contract, its image
-step, the lowering paths whose premises stay open, and statements that must not equal either
+step, the catalog premises its source contract takes, the lowering paths whose other premises stay
+open beyond it, and statements that must not equal either
 contract. -/
 private structure ComposedContract where
   id : String
   source : Name
   image : Name
+  hypotheses : List Key
   paths : List LoweringPath
   sourceControls : List Name
   imageControls : List Name
 
 private def composedContracts : List ComposedContract := [
-  ⟨"slice0_source_to_lcb", ``sourceToLCBContract, ``imageStepContract, [.lcbVerified, .lcbCompatibility],
+  ⟨"slice0_source_to_lcb", ``sourceToLCBContract, ``imageStepContract, [], [.lcbVerified, .lcbCompatibility],
     [``safetyOnlyToLCB, ``boundedToLCB], [``unboundImageStep, ``foreignHandoffImageStep]⟩,
-  ⟨"slice0_source_to_llvm", ``sourceToLLVMContract, ``llvmImageStepContract, [.llvm],
+  ⟨"slice0_source_to_llvm", ``sourceToLLVMContract, ``llvmImageStepContract, [.image .llvmPrinter], [.llvm],
     [``safetyOnlyToLLVM, ``printerlessToLLVM], [``unboundLLVMImageStep, ``foreignLLVMImageStep]⟩]
 
-/-- The premises open beyond a composed theorem over `paths`: every external premise of one of them,
-then the Lean and publication premises. -/
-private def openPremises (paths : List LoweringPath) : List Key :=
-  (external.filter fun key => (image key).paths.any paths.contains).map Key.image ++
+/-- The premises open beyond a composed theorem: every external premise of one of its paths that it
+does not take as a hypothesis, then the Lean and publication premises. -/
+private def openPremises (contract : ComposedContract) : List Key :=
+  ((external.filter fun key => (image key).paths.any contract.paths.contains).map Key.image).filter
+      (!contract.hypotheses.contains ·) ++
     [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive]
 
-/-- The open premises this gate expects of the composed theorem `id`; none for an unexpected one. -/
-private def openPremisesOf (id : String) : List Key :=
-  ((composedContracts.find? (·.id == id)).map (openPremises ·.paths)).getD []
+/-- The end of the line this gate expects of the composed theorem `id`: its hypotheses, when it takes
+a catalog premise, then the premises open beyond it. Empty for an unexpected one. -/
+private def expectedPremises (id : String) : String :=
+  match composedContracts.find? (·.id == id) with
+  | none => ""
+  | some contract =>
+    (if contract.hypotheses.isEmpty then "" else
+      s!"hypothesis: {", ".intercalate (contract.hypotheses.map Key.id)}; ") ++
+    s!"open beyond its conclusion: {", ".intercalate ((openPremises contract).map Key.id)}"
 
 /-- The proposition a control states: its type when it is a theorem, itself when it is a statement. -/
 private def controlStatement (control : Name) : CommandElabM Expr := do
@@ -1221,9 +1230,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       throwError "{entry.id}: expected the independent contract {contract.source}"
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
-    unless entry.openBeyond == openPremises contract.paths do
-      throwError "{entry.id}: open premises must be exactly its lowering paths', the Lean and the publication premises"
-    for key in entry.openBeyond do
+    unless entry.hypotheses == contract.hypotheses do
+      throwError "{entry.id}: its hypotheses must be exactly the catalog premises its source contract takes"
+    unless entry.openBeyond == openPremises contract do
+      throwError "{entry.id}: open premises must be exactly its lowering paths' others, the Lean and the publication premises"
+    for key in entry.hypotheses ++ entry.openBeyond do
       unless keys.contains key do
         throwError "{entry.id}: {key.id} is not an active premise"
     let some (.defnInfo step) := env.find? entry.imageStatement
@@ -1321,7 +1332,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- stage-interface table equals the line this gate expects. A premise's line carries `assumed`
   -- and the image-receipt status `expectedImageStatus` computes for it; a stage discharge's line
   -- its theorem checked above; a composed theorem's line its checked theorems and the open
-  -- premises this gate computes for it (`openPremisesOf`); a chain's line its checked premises (`expectedChainLine`). These are the
+  -- premises this gate computes for it (`expectedPremises`); a chain's line its checked premises (`expectedChainLine`). These are the
   -- only lines that print a premise id. Catalog prose (premise statements, the composed theorem's
   -- scope and image text, the proved links, the route lines) is printed from the catalog through
   -- `Concrete.Premises.Prose.render`, after the source check above.
@@ -1337,7 +1348,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
       composedEntries.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; " ++
         s!"image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
-        s!"open beyond its conclusion: {", ".intercalate ((openPremisesOf entry.id).map Key.id)}") ++
+        expectedPremises entry.id) ++
       Driver.chains.map expectedChainLine ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
   let factsExpected := factsExpectedOf all composed
   let tableExpected := all.map fun p => expectedRow p (statusOf p)
@@ -1497,9 +1508,12 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         loader.tableRow misclassified, tableExpected),
       ("the composed theorem without P_loader open", "concrete facts", facts, composedLine,
         ComposedTheorem.line { lcb with openBeyond := lcb.openBeyond.erase (.image .loader) }, factsExpected),
-      ("the composed LLVM theorem without its printer premise open", "concrete facts", facts,
+      ("the composed LLVM theorem without its printer hypothesis", "concrete facts", facts,
+        ComposedTheorem.line llvm, ComposedTheorem.line { llvm with hypotheses := [] }, factsExpected),
+      ("the composed LLVM theorem with its printer hypothesis among the premises beyond it", "concrete facts", facts,
         ComposedTheorem.line llvm,
-        ComposedTheorem.line { llvm with openBeyond := llvm.openBeyond.erase (.image .llvmPrinter) }, factsExpected),
+        ComposedTheorem.line { llvm with hypotheses := [], openBeyond := llvm.hypotheses ++ llvm.openBeyond },
+        factsExpected),
       ("a rendered line only: P_loader worded retired", "runtime receipt", runtimeReceipt, loader.line,
         loader.line.replace s!"] {assumed} :: " "] retired by R-0754 :: ", receiptExpected),
       ("a rendered line only: P_loader with a not-needed image wording", "runtime receipt", runtimeReceipt, loader.line,

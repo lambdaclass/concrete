@@ -228,8 +228,8 @@ def discharges : List PremiseDischarge := [
     `Concrete.NativeImage.Receipt.checkReceipt_returnWords⟩
 ]
 
-/-- A theorem composed from registered edge theorems, the proposition it proves, and
-the trust boundaries that remain open beyond its conclusion. -/
+/-- A theorem composed from registered edge theorems, the proposition it proves, the catalog premises
+it assumes, and the trust boundaries that remain open beyond its conclusion. -/
 structure ComposedTheorem where
   id : String
   proposition : Lean.Name
@@ -242,8 +242,10 @@ structure ComposedTheorem where
   imageStatement : Lean.Name
   /-- The theorem proving that step under the named premises it states. -/
   imageTheorem : Lean.Name
-  /-- Catalog premises that stay open between the source and the running image: those the theorem
-  itself takes (the LLVM printer) and those beyond its conclusion. -/
+  /-- Catalog premises the theorem itself takes as hypotheses. -/
+  hypotheses : List Key
+  /-- The other catalog premises open between the source and the running image, beyond the theorem's
+  conclusion. -/
   openBeyond : List Key
 
 /-- What `concrete build` writes on LLVM profiles and what the composed theorem covers of it, shared
@@ -263,6 +265,7 @@ def composed : List ComposedTheorem := [
     ["the native image of every build whose handoff consumes the registered LCB output exactly (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) refines that output under the LCB-path premises at it (Concrete.Premises.RegistryLCBPremises), on every successful registry run: its process prefixes are safe under the launch conditions, its maximal runs refine the output's under the run conditions, and it observes something under the run conditions when the output does; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_handoffs supplies that handoff from an accepted trace of the build plan; no theorem relates that trace to the build's actual invocations. The verifier's reference registry registers aarch64-linux only (Concrete.ImageTheorem.nativeReference); for an image the final-image checker accepts, an image-validated claim (Concrete.Certificate.ImageBindingReplays), which concrete build does not produce, gives the image step's source-to-image correspondence at the image's stack demand, and Concrete.NativeImage.Arm64Claim.decodedPremises proves from such a claim the conclusions of the fields decoder, decodedExecution and decodedLiveness of Concrete.ImageTheorem.ImagePremises over the aarch64-linux policy's models; the receipt of such a binding lists the premises Concrete.Certificate.ImageClaim.openPremises returns for it, and each premise line above states its image-receipt status; no native reference is registered for the other targets (ISS-0159)"],
     `Concrete.Premises.Slice0LCBImage,
     `Concrete.Slice0EndToEnd.registered_lcb_image,
+    [],
     ([.lcbNative, .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder,
       .loader, .runtime, .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness,
       .stderrProgress, .isa, .processFidelity, .buildOrchestration, .digestBinding].map Key.image ++
@@ -270,10 +273,11 @@ def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_llvm", `Concrete.Premises.Slice0SourceToLLVM,
     `Concrete.Slice0EndToEnd.registered_refines_llvm,
     (["both Slice 0 routes of the same bundle on LLVM profiles: "] : Prose) ++ llvmCoverage ++ (["; Concrete.Driver.bytes_refines_llvm restates it from the bytes concrete build reads, and applying it to the run the installed concrete executable performs relies on the Lean kernel, the Lean compiler and the Lean runtime. Without the printer contract the same run is proved safe and refined by the well-formed BIR its emitter ran on (Concrete.Slice0EndToEnd.registered_refines_bir)"] : Prose),
-    ["the source program corresponds with the native image of every build whose handoff consumes the registered module pair exactly (Concrete.Premises.RegistryLLVMHandoffs: both modules' bytes, their objects, the ordered link to the image), on every successful registry run, under the printer contract and the LLVM-path premises at that output (", .decl `Concrete.Premises.RegistryLLVMPremises, ": the modules' well-formedness and semantics, the object compiler, the link inputs and the image premises). Concrete.Native.llvm_handoffs supplies that handoff from an accepted trace of the build plan; no theorem relates that trace to the build's actual invocations. No checker of an LLVM image exists, and no registered native reference instantiates these premises for one (ISS-0159)"],
+    ["the source program corresponds with the native image of every build whose handoff consumes the registered module pair exactly (Concrete.Premises.RegistryLLVMHandoffs: both modules' bytes, their objects, the ordered link to the image), on every successful registry run, under the printer contract and the LLVM-path premises at that output (", .decl `Concrete.Premises.RegistryLLVMPremises, ": the modules' well-formedness and semantics, the object compiler, the link inputs and the image premises). Concrete.Native.llvm_handoffs supplies that handoff from an accepted trace of the build plan; no theorem relates that trace to the build's actual invocations. The claim is conditional on these premises: slice 0 does not independently check the LLVM image a build produces (R-0754 checks LLVM images in slice 1), and no registered native reference instantiates these premises for one (ISS-0159)"],
     `Concrete.Premises.Slice0LLVMImage,
     `Concrete.Slice0EndToEnd.registered_llvm_image,
-    ([.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .linkInputs, .linker,
+    [.image .llvmPrinter],
+    ([.llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .linkInputs, .linker,
       .decoder, .loader, .runtime, .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness,
       .stderrProgress, .isa, .processFidelity, .buildOrchestration, .digestBinding].map Key.image ++
       [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive])⟩
@@ -769,7 +773,7 @@ def cellRefusals (text : String) : List String :=
 
 /-- The composed theorem's line in `concrete facts`. -/
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
-  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate (entry.openBeyond.map Key.id)}"
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; {if entry.hypotheses.isEmpty then "" else s!"hypothesis: {", ".intercalate (entry.hypotheses.map Key.id)}; "}open beyond its conclusion: {", ".intercalate (entry.openBeyond.map Key.id)}"
 
 end Concrete.Premises
 

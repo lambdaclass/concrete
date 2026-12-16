@@ -142,7 +142,7 @@ def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run
 registered statements and premise propositions live in `Concrete.Premises`; the composer's image
 conclusion `Concrete.Chain.SourceImage` states the traced image claims and the LLVM one, over the
 source program `Concrete.Chain.SourceProgram` reads from the input. -/
-def statementLayer : List Name := 
+def statementLayer : List Name :=
   [`Concrete.Premises, ``Concrete.Chain.SourceImage, ``Concrete.Chain.SourceProgram]
 
 /-- A file and a text that must occur in it, exactly. -/
@@ -902,6 +902,10 @@ private def claimHead (m : Measured) : String :=
   | some st => s!"{code m.claim.theoremName} : {code st}"
   | none => code m.claim.theoremName
 
+/-- The claim takes the registered LLVM printer premise as a hypothesis. -/
+def underPrinter (m : Measured) : Bool :=
+  m.shape.hypotheses.any fun h => (h.splitOn s!"`{``Concrete.Premises.P_registered_print}`").length > 1
+
 /-- The rendered report: the summary and the appendix. -/
 structure Pages where
   summary : String
@@ -922,6 +926,10 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
     [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
       s!"({rr.whenShort})"]
   let notReplayed := unreplayed r s
+  let others := s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
+    some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
+    some m.claim.theoremName != imageClaim.map (·.claim.theoremName)
+  let short (ms : List Measured) := ", ".intercalate (ms.map (·.claim.theoremName.components.getLast!.toString))
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
     [s!"SLICE 0 TRUST REPORT: summary. Claims, premises, [fingerprint]s in full: TRUST_REPORT_APPENDIX.txt"] ++
@@ -940,11 +948,8 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " (s!"Also proved ({s.claims.length} theorems, appendix A): " ++
-      ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
-        some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
-        some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
-        fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
+    wrap "" "  " (s!"Also proved ({s.claims.length} theorems, appendix A): {short (others.filter (!underPrinter ·))}; " ++
+      s!"under the LLVM printer premise: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
