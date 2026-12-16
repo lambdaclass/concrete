@@ -57,7 +57,9 @@ no theorem proves yet (ISS-0156) and the named LLVM-path premises at an `LLVMInp
 takes no build handoff, so it does not tie that carrier or image to the files a build writes. No
 production native reference instantiates the premises of either theorem. The planned conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
-under the named backend, toolchain and execution premises. Real machine code and OS execution
+under the named backend, toolchain and execution premises. In Slice 0 it stays conditional for LLVM
+images, which are not independently checked until
+[Slice 1](docs/decisions.md#decided-2026-12-16-llvm-images-slice1). Real machine code and OS execution
 remain outside the proved endpoints. The language specification remains provisional until the
 Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#proof-boundary).
 

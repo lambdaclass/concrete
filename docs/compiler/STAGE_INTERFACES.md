@@ -2371,7 +2371,7 @@ What is missing, with estimates (Lean lines unless stated):
    the Lean-compiler premise. The verdict makes no claim from the final-image checker
    ([R-0754](../../ROADMAP.md#r-0754)): on `aarch64-linux` the reproduction runs it in compiled code
    only to compare the published `<backend>.cert` or note with the one the build writes
-   (`Reproduce.checkImageCertificate`). That checker is a separate Slice 0 closure requirement
+   (`Reproduce.checkImageCertificate`). That checker is, for LCB images, a separate Slice 0 closure requirement
    ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up (ISS-0189).
 8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt

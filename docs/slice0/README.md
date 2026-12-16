@@ -302,6 +302,10 @@ build instantiates the premises of either theorem with it.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
+Slice 0 closes with that claim still conditional for LLVM images: they are not independently
+checked, and checking them is slice 1 work
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)). For LCB images,
+closure also requires the final-image checker ([R-0754](../../ROADMAP.md#r-0754)).
 Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
