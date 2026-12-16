@@ -309,10 +309,11 @@ if (cd -- "$answer_root" &&
   # The trace check binds the directory to the files on disk and to the source it is given (both
   # accepted on 1ccd0d32): a copy of the answer build with one executable replaced, and the answer
   # build checked against another program's source, are each the check's failed verdict (answer 1).
+  # So is the compiler's refusal of the source, which the check names with the refusal (ISS-0195).
   cp -R -- "$cli_answer" "$work/cli/tampered"
   printf '#!/bin/sh\nexit 77\n' >"$work/cli/tampered/llvm.exe"
   other_rel="$(dirname -- "$answer_rel")/bindings.con"
-  for trace_control in tampered other-source; do
+  for trace_control in tampered other-source refused-source; do
     trace_rc=0
     (
       BOUNDED_GATE_LOG="$work/cli/trace-$trace_control.log"
@@ -320,9 +321,11 @@ if (cd -- "$answer_root" &&
       case "$trace_control" in
         tampered) native_trace_check "$work/cli/tampered" "$answer_rel" ;;
         other-source) native_trace_check "$cli_answer" "$other_rel" ;;
+        refused-source) native_trace_check "$cli_answer" "$first_rel" ;;
       esac
     ) >"$work/cli/trace-$trace_control.out" 2>&1 || trace_rc=$?
-    if [ "$trace_rc" = 1 ]; then
+    if [ "$trace_rc" = 1 ] && { [ "$trace_control" != refused-source ] ||
+        has_match -F "the compiler refuses $first_rel: CORE-CHECK: " <"$work/cli/trace-$trace_control.out"; }; then
       ok "native trace check: refuses the $trace_control directory"
     else
       dual_route_show "native trace check, $trace_control" "$work/cli/trace-$trace_control.out"

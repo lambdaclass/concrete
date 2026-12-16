@@ -11,7 +11,8 @@ answer only when the helper wrote that same status to the answer file (`bounded_
 `answerClass`). `report` writes it.
 
 A check reports an answer only when it ran to a verdict. `check` runs a body in `Check`, whose own
-failure (`fail`, or `throw` of a `String`) is the check's verdict: answer 1. An exception of `IO`
+failure (`fail`, or `throw` of a `String`) is the check's verdict: answer 1. So is the compiler's
+refusal of a program the check needs it to accept (`accepted`). An exception of `IO`
 (a file that cannot be read, a missing variable, any `IO.userError`) is not a verdict: it escapes
 `check`, nothing is reported, and Lean's runtime exits 1 without an answer, which the classifiers
 read as a tool failure.
@@ -38,6 +39,17 @@ def fail {α : Type} (why : String) : Check α := throw why
 
 /-- The check fails with `why` unless `ok`. -/
 def require (ok : Bool) (why : String) : Check Unit := unless ok do fail why
+
+/-- What the compiler returned on `program`, which the check needs it to accept. A refusal is the
+check's verdict and names the program and the refusal (`render`), unless `tool` holds of it (the
+refusal reports an unusable file or tool, not the program): that is an exception of `IO`. -/
+def accepted {ε α : Type} (program : String) (render : ε → String) (result : Except ε α)
+    (tool : ε → Bool := fun _ => false) : Check α :=
+  match result with
+  | .ok value => pure value
+  | .error refusal =>
+    if tool refusal then throwThe IO.Error (IO.userError s!"{program}: {render refusal}")
+    else fail s!"the compiler refuses {program}: {render refusal}"
 
 /-- The `main` of a helper whose checks fail in `Check`: 0 when `body` returns, 1 when it fails
 (its reason printed on stderr), each reported (`report`). An exception of `IO` escapes unreported. -/

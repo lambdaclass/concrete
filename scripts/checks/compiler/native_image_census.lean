@@ -103,28 +103,27 @@ structure Built where
   images : List (String × ByteArray)
   lcb : Native.AcceptedBuild
 
-/-- Build one program's two images in `stage` the way `concrete build` does. -/
+/-- Build one program's two images in `stage` the way `concrete build` does. The compiler's refusal
+of the program is the census's verdict (`CheckAnswer.accepted`); a tool's failure is not. -/
 def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
-    (route : Interfaces.Route) (stage : FilePath) : IO Built := do
+    (route : Interfaces.Route) (stage : FilePath) : CheckAnswer.Check Built := do
   let path := s!"tests/slice0/{program}.con"
   let bytes ← IO.FS.readBinFile path
   let target := (policyTarget t).lcb
   let work := Driver.productionSSAWork
-  let llvm ← IO.ofExcept ((Driver.loadRun .llvm
-    (Driver.production (Driver.productionProfile .llvm target work)) route path bytes).mapError
-    Concrete.Refusal.render)
-  let lcb ← IO.ofExcept ((Driver.loadRun .lcb
-    (Driver.production (Driver.productionProfile .lcb target work)) route path bytes).mapError
-    Concrete.Refusal.render)
-  let llvmPlan ← IO.ofExcept ((Native.llvmPlan policy stage llvm).mapError Concrete.Refusal.render)
-  let lcbPlan ← IO.ofExcept ((Native.lcbPlan policy stage lcb).mapError Concrete.Refusal.render)
+  let built {α : Type} (result : Except Concrete.Refusal α) : CheckAnswer.Check α :=
+    CheckAnswer.accepted path Concrete.Refusal.render result (tool := (·.code == "TOOL-FAILURE"))
+  let llvm ← built (Driver.loadRun .llvm
+    (Driver.production (Driver.productionProfile .llvm target work)) route path bytes)
+  let lcb ← built (Driver.loadRun .lcb
+    (Driver.production (Driver.productionProfile .lcb target work)) route path bytes)
+  let llvmPlan ← built (Native.llvmPlan policy stage llvm)
+  let lcbPlan ← built (Native.lcbPlan policy stage lcb)
   let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
   IO.FS.createDirAll stage
-  let accepted ← match ← (Native.runAccepted policy stage plans).run with
-    | .error r => fail s!"{path}: native build refused: {r.render}"
-    | .ok accepted => pure accepted
+  let accepted ← built (← (Native.runAccepted policy stage plans).run)
   let some lcbBuild := accepted.find? (·.backend == "lcb") | fail s!"{path}: no LCB build"
-  let input ← IO.ofExcept ((Stages.Input.load path bytes).mapError Concrete.Refusal.render)
+  let input ← built (Stages.Input.load path bytes)
   return ⟨input, stage, [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
     ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))], lcbBuild⟩
 
@@ -247,7 +246,7 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
 
 /-- Rebuild the images of every target this host builds and compare them with (or, under
 `--update`, write them over) the committed ones. -/
-def freshBuild (update : Bool) : IO Bool := do
+def freshBuild (update : Bool) : CheckAnswer.Check Bool := do
   let built ← builtTargets
   if built.isEmpty then
     IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
@@ -753,7 +752,11 @@ def main (args : List String) : IO UInt32 := do
       ok := false
   for t in targets do
     ok := (← imageControls t) && ok
-  ok := (← freshBuild update) && ok
+  match ← (freshBuild update).run with
+  | .ok passed => ok := passed && ok
+  | .error why =>
+    IO.eprintln s!"FAIL fresh build: {why}"
+    ok := false
   let mut defs := ""
   for t in targets do
     let (text, fixtures, errors) ← renderTarget t

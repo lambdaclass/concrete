@@ -207,9 +207,9 @@ private def checkTrace (stage : FilePath) (backend : String) (plan : Plan) :
       checkControls files step record
 
 /-- The check: each backend's published directory against the plans of the given source
-(`checkTrace`). Its inputs (the arguments, the target and policy the environment names, the plans
-the policy selects for the source) are not under check: a missing or unusable one is a tool's
-failure, never the check's verdict. -/
+(`checkTrace`). Its inputs (the arguments, the target and policy the environment names) are not under
+check: a missing or unusable one is a tool's failure, never the check's verdict. The compiler's
+refusal of the source is the verdict (`CheckAnswer.accepted`). -/
 def main (args : List String) : IO UInt32 := do
   let [stage, source] := args | throw (IO.userError "expected the published artifact directory and source")
   let some targetName ← IO.getEnv "CONCRETE_NATIVE_TARGET"
@@ -218,9 +218,10 @@ def main (args : List String) : IO UInt32 := do
     | throw (IO.userError "missing CONCRETE_NATIVE_POLICY")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← loadFromStore target policyPath
-  let selection ← IO.ofExcept ((← (selectBuild source none (pure target.lcb) (fun _ => pure ()) (fun _ => pure ())).run).mapError Refusal.render)
-  let plans ← IO.ofExcept ((selectionPlans selection p stage).mapError Refusal.render)
   Concrete.CheckAnswer.check do
+    let selected ← (selectBuild source none (pure target.lcb) (fun _ => pure ()) (fun _ => pure ())).run
+    let plans ← Concrete.CheckAnswer.accepted source Refusal.render
+      (selected >>= (selectionPlans · p stage)) (tool := (·.code == "TOOL-FAILURE"))
     for (backend, plan) in plans do
       checkTrace stage backend plan
     if target == .x86Linux then

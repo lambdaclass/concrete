@@ -27,7 +27,9 @@ a time in a scratch worktree of the revision under test, then records what stops
    unless the run stopped because the mutant refuses to build a row;
 5. the witness rows: `tests.sh rows` again, with `CONCRETE_TEST_MANIFEST` naming a copy of the
    manifest whose first rows are the mutant's witness rows and with the controls skipped, so a
-   witness row never decides whether a registered check passes;
+   witness row never decides whether a registered check passes. The gate stops at the first row the
+   compiler refuses, so the witness rows it had not begun run again in a further pass, until each
+   has been begun;
 6. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
    the observation the pristine compiler gives.
 
@@ -718,17 +720,20 @@ def applyPatches (slot : FilePath) (m : Mutant) : IO Unit := do
   | .ok files => for (file, text) in files do IO.FS.writeFile (slot / file) text
   | .error why => throw (IO.userError s!"{m.id}: {why}")
 
-/-- Write the mutant's witness sources and the witness manifest. This runs after the registered
-rows, which therefore see the checkout's own `tests/` unchanged. -/
+/-- Write the mutant's witness sources. This runs after the registered rows, which therefore see the
+checkout's own `tests/` unchanged. -/
 def writeWitnesses (slot : FilePath) (m : Mutant) : IO Unit := do
   IO.FS.createDirAll (slot / "tests/wrong_compiler")
-  let mut extra := ""
   for w in m.witnesses do
     match w with
-    | .cli name source _ => IO.FS.writeFile (slot / witnessPath name) source
-    | .row name source expect =>
-      IO.FS.writeFile (slot / witnessPath name) source
-      extra := extra ++ s!"wc_{name}\tcon:{witnessPath name}\t{expect}\tslice0\n"
+    | .cli name source _ | .row name source _ => IO.FS.writeFile (slot / witnessPath name) source
+
+/-- Write the witness manifest: the mutant's witness rows named in `rows`, then the checkout's. -/
+def writeWitnessManifest (slot : FilePath) (m : Mutant) (rows : List String) : IO Unit := do
+  let extra := String.join (m.witnesses.filterMap fun
+    | .row name _ expect =>
+      if rows.contains name then some s!"wc_{name}\tcon:{witnessPath name}\t{expect}\tslice0\n" else none
+    | .cli .. => none)
   let header := "id\tprogram\texpect\tslice\n"
   match (← IO.FS.readFile (slot / "tests/manifest.tsv")).splitOn header with
   | [before, after] => IO.FS.writeFile (slot / witnessManifest) (before ++ header ++ extra ++ after)
@@ -1835,31 +1840,41 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   let rowWitnesses := m.witnesses.filterMap fun | .row n .. => some n | .cli .. => none
   if !rowWitnesses.isEmpty then
     if rowsRun.runnable then
-      let witnessRecords := logs / "witness-rows-outcomes.tsv"
-      if ← witnessRecords.pathExists then IO.FS.removeFile witnessRecords
-      let (pass, passClass) ← x.tool "runner:witness-rows" (fun _ => gateClass) slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
-        #[("CONCRETE_TEST_MANIFEST", some witnessManifest), ("CONCRETE_TEST_MANIFEST_SKIP_CONTROLS", some "1"),
-          ("CONCRETE_TEST_OUTCOMES", some witnessRecords.toString)]
-      IO.FS.writeFile (logs / "witness-rows.log") pass.out
-      if passClass.unfinished.isSome then return incomplete "tests.sh rows (witness pass)" passClass
-      let records ← match ← readRecords witnessRecords with
-        | .ok records => pure records
-        | .error why => return verdictOf rowsVerdict "not run" s!"INCOMPLETE: the witness pass: {why}"
-      let witnessRun ← match readRows (if passClass == .ok then 0 else 1) records with
-        | .ok run => pure run
-        | .error why => return verdictOf rowsVerdict "not run" s!"INCOMPLETE: the witness pass {why}"
-      unless rowWitnesses.any (fun n => witnessRun.rows.any (·.1 == s!"wc_{n}")) do
-        return verdictOf rowsVerdict "not run"
-          s!"INCOMPLETE: the witness pass recorded no witness row (exit {witnessRun.exit})"
-      for name in rowWitnesses do
-        let failLine := ((lines pass.out).filter (·.startsWith s!"FAIL wc_{name} ")).headD ""
-        match rowClass records s!"wc_{name}" with
-        | .ok => pure ()
-        | .refused =>
-          effects := effects ++ [(.refuses, name, s!"row {name}: {clip 200 (tailLines 3 (pass.out.splitOn "\nBounded runs:").head!)}")]
-        | .differs => effects := effects ++ [(.miscompiles, name, s!"row {name}: {clip 200 failLine}")]
-        | .incomplete why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: witness row {name}: {why}"
-        | .unobserved => unobserved := unobserved ++ [name]
+      -- `tests.sh` stops at a row whose emit fails, so the rows after it are not begun: each pass
+      -- runs the rows no earlier pass began, and must begin at least one.
+      let mut pending := rowWitnesses
+      let mut passes := 0
+      while !pending.isEmpty do
+        passes := passes + 1
+        let suffix := if passes == 1 then "" else s!"-{passes}"
+        writeWitnessManifest slot m pending
+        let witnessRecords := logs / s!"witness-rows{suffix}-outcomes.tsv"
+        if ← witnessRecords.pathExists then IO.FS.removeFile witnessRecords
+        let (pass, passClass) ← x.tool "runner:witness-rows" (fun _ => gateClass) slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
+          #[("CONCRETE_TEST_MANIFEST", some witnessManifest), ("CONCRETE_TEST_MANIFEST_SKIP_CONTROLS", some "1"),
+            ("CONCRETE_TEST_OUTCOMES", some witnessRecords.toString)]
+        IO.FS.writeFile (logs / s!"witness-rows{suffix}.log") pass.out
+        if passClass.unfinished.isSome then return incomplete "tests.sh rows (witness pass)" passClass
+        let records ← match ← readRecords witnessRecords with
+          | .ok records => pure records
+          | .error why => return verdictOf rowsVerdict "not run" s!"INCOMPLETE: the witness pass: {why}"
+        let witnessRun ← match readRows (if passClass == .ok then 0 else 1) records with
+          | .ok run => pure run
+          | .error why => return verdictOf rowsVerdict "not run" s!"INCOMPLETE: the witness pass {why}"
+        let (begun, rest) := pending.partition fun n => witnessRun.rows.any (·.1 == s!"wc_{n}")
+        if begun.isEmpty then
+          return verdictOf rowsVerdict "not run"
+            s!"INCOMPLETE: the witness pass recorded no witness row (exit {witnessRun.exit})"
+        for name in begun do
+          let failLine := ((lines pass.out).filter (·.startsWith s!"FAIL wc_{name} ")).headD ""
+          match rowClass records s!"wc_{name}" with
+          | .ok => pure ()
+          | .refused =>
+            effects := effects ++ [(.refuses, name, s!"row {name}: {clip 200 (tailLines 3 (pass.out.splitOn "\nBounded runs:").head!)}")]
+          | .differs => effects := effects ++ [(.miscompiles, name, s!"row {name}: {clip 200 failLine}")]
+          | .incomplete why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: witness row {name}: {why}"
+          | .unobserved => unobserved := unobserved ++ [name]
+        pending := rest
     else
       match ← emitterRows x slot m with
       | .error why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: {why}"
@@ -2007,9 +2022,9 @@ def overflowAt (column site : Nat) : String :=
 trap line of site 1 (`…:2:18 (site 1)`) instead of site 2's (`…:2:22 (site 2)`); with N7 the LCB image
 prints `concrete: runtime: invalid result word` and aborts instead of exiting 255; with the evaluator's
 bug the specification answers an overflow instead of exit 128. This runner has no SHA-256, so those
-three stderr lines are given by their digests (of the line with its newline). V6 is the catalogue's survivor:
-no theorem, fixture or registered row stops it. Its shortest witness traps at slot 2, so it has three
-additions. -/
+three stderr lines are given by their digests (of the line with its newline). No theorem or fixture stops
+V6; in the catalogue the registered row `source_twelve_site_last_trap` does. Its shortest witness traps at
+slot 2, so it has three additions. -/
 def plants : List Plant := [
   { mutant := catalogued "V6-llvm-trap-word-saturates", side := .llvm
     tokens := 17, cases := 60556, case := 37700, route := "unchecked"
@@ -2320,7 +2335,8 @@ runs; the status `tests.sh` records for the library build (not 0: the fixtures f
 runs); the registered rows' records of the fake row `fake_row`'s two runs, extra records, the
 `fail` flag and the exit status (by default 0, or 1 when the library build fails); the class of
 the public CLI build at which the registered rows stop (`tests.sh rows` then exits 1 after
-recording it), if they stop, and their output; the CLI witnesses' build (a failed one publishes nothing) and the
+recording it), if they stop, and their output; the witness rows the compiler refuses, at the first of
+which a witness pass stops; the CLI witnesses' build (a failed one publishes nothing) and the
 outcome the watchdog reports for each witness program (`programClass`); and the narrow emitter's
 run of a witness row, which reports its status as its answer when `emitterAnswers`
 (`Concrete.CheckAnswer`). -/
@@ -2336,6 +2352,7 @@ structure Script where
   rowsExit : Option Nat := none
   rowsStop : Option String := none
   rowsOut : String := ""
+  witnessRefused : List String := []
   cliWitness : Run := ⟨.exited 0, ""⟩
   witnessAnswer : Option String := some "exit 0\n"
   emitterRun : Run := ⟨.exited 0, ""⟩
@@ -2395,15 +2412,18 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
       | id :: _ :: _ => if id.isEmpty then none else some id
       | _ => none
     let registered := site == "runner:rows"
+    let accepted := if registered then ids else ids.takeWhile (!script.witnessRefused.contains ·)
+    let refused := (ids.drop accepted.length).head?
     let rows := if script.library != 0 then ""
-      else String.join (ids.map (rowRecords ·)) ++
+      else String.join (accepted.map (rowRecords ·)) ++
+        (match refused with | some id => s!"{id}\texpect\truns\n{id}\temit\t19\n" | none => "") ++
         (if registered then rowRecords "fake_row" script.rowRuns else "")
     let extra := if registered then String.join (script.rowsExtra.map fun r => s!"{r.name}\t{r.step}\t{r.value}\n") else ""
     let (rows, fail, exit) := match script.rowsStop, registered with
       | some cls, true =>
         (rows ++ extra ++ s!"tests/slice0/lcb_value_limit.con [llvm]\tcli\t{cls}\n", script.rowsFail, (script.rowsExit.getD 1))
       | _, true => (rows ++ extra, script.rowsFail, script.rowsExit.getD (if script.library == 0 then 0 else 1))
-      | _, false => (rows, 0, if script.library == 0 then 0 else 1)
+      | _, false => (rows, 0, if script.library == 0 && refused.isNone then 0 else 1)
     let some records := envOf env "CONCRETE_TEST_OUTCOMES" | throw (IO.userError "fake: no records file")
     IO.FS.writeFile records (s!"library\tbuild\t{script.library}\n" ++ rows ++ s!"gate\tfail\t{fail}\ngate\texit\t{exit}\n")
     pure ⟨.exited exit.toUInt32, if registered then script.rowsOut else ""⟩
@@ -2795,6 +2815,23 @@ def killControls : IO Unit := do
     (·.verdict.startsWith "INCOMPLETE: tests.sh rows an unknown record step")
 
 #eval killControls
+
+/-- The witness passes, through the dispatch: a refused witness row stops its pass, and the rows after
+it are observed in a further one, so the verdict names every refused row and a row that fits its
+expectation is not among them. R2's witnesses, in their order. -/
+def witnessPassControls : IO Unit := do
+  let expect (refused : List String) (passes : Nat) (observed : List String) : IO Unit := do
+    let (v, calls) ← dispatch (subject [selfAdd, residualTrap]) { witnessRefused := refused } none
+    let ran := (calls.filter (· == "runner:witness-rows")).length
+    unless final v.verdict && ran == passes && v.observed.map (·.witness) == observed &&
+        v.verdict.startsWith "REFUSES A VALID PROGRAM" == !observed.isEmpty do
+      throw (IO.userError s!"witness passes, {refused} refused: `{v.verdict}` after {ran} passes: {v.witness}")
+  expect [] 1 []
+  expect ["wc_self_add"] 2 ["self_add"]
+  expect ["wc_residual_trap"] 1 ["residual_trap"]
+  expect ["wc_self_add", "wc_residual_trap"] 2 ["self_add", "residual_trap"]
+
+#eval witnessPassControls
 
 /-- The build guard, through the dispatch: a control whose default build fails is `CONTROL
 FAILED` and no later step runs (the CLI build, the rows, the witnesses). The same control with

@@ -69,8 +69,9 @@ def controls : List (String × FilePath × FilePath × When × String) := [
   ("a linker that overwrites an object, in the replay", "llvm.exe", "component.o", .replay, retained "component.o"),
   ("a linker that overwrites an object, in the build", "llvm.exe", "component.o", .build, retained "component.o")]
 
-/-- The arguments, the target and policy the environment names and the selection are not under check:
-a missing or unusable one is a tool's failure, never the check's verdict. -/
+/-- The arguments and the target and policy the environment names are not under check: a missing or
+unusable one is a tool's failure, never the check's verdict. The compiler's refusal of the source is
+the verdict (`CheckAnswer.accepted`). -/
 def main (args : List String) : IO UInt32 := do
   let [work, source] := args | throw (IO.userError "expected an absent work directory and the source")
   let work := FilePath.mk work
@@ -81,9 +82,10 @@ def main (args : List String) : IO UInt32 := do
     | throw (IO.userError "missing CONCRETE_NATIVE_POLICY")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← loadFromStore target policyPath
-  let selection ← IO.ofExcept ((← (selectBuild source none (pure target.lcb) (fun _ => pure ())
-    (fun _ => pure ())).run).mapError Refusal.render)
   CheckAnswer.check do
+    let selected ← (selectBuild source none (pure target.lcb) (fun _ => pure ()) (fun _ => pure ())).run
+    let selection ← CheckAnswer.accepted source Refusal.render selected
+      (tool := (·.code == "TOOL-FAILURE"))
     let plain ← outcome p (work / "plain") selection (runnerIO p)
     CheckAnswer.require (plain == "accepted") s!"the undisturbed build: {plain}"
     for ((name, image, file, when_, expected), i) in controls.zipIdx do

@@ -901,13 +901,36 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     fi
   done
   rc=0
-  "${emitter[@]}" control-comment-offsets "$target" || rc=$?
+  "${emitter[@]}" control-comment-offsets "$target" unchecked || rc=$?
   if [ "$rc" = 0 ]; then
     echo "ok   comment offsets: the moved trap origin leaves link inputs and runtime input unchanged; each BIR run gives the specified overflow observation and the slot-0 trap word"
   else
     echo "FAIL comment offsets control: expected status 0, got $rc"
     check_failed "comment offsets control"
   fi
+  # The compiler's refusal of a program a control needs accepted is that control's failed check, and
+  # its message names the program and the refusal; it is never a failure of the emitter (ISS-0195).
+  # Three of the controls, each on a program the checked route refuses.
+  refused_control() { # refused_control PROGRAM CONTROL ARGS...
+    local program=$1
+    shift
+    rc=0
+    "${emitter[@]}" "$@" >"$work/ctl/refused-$1.out" 2>"$work/ctl/refused-$1.err" || rc=$?
+    if [ "$rc" = 19 ] &&
+        has_match -F "the registered compiler refuses $program: CORE-CHECK: " <"$work/ctl/refused-$1.err"; then
+      echo "ok   $1: a refused program is a failed check that names the program and the refusal"
+    else
+      cat "$work/ctl/refused-$1.out" "$work/ctl/refused-$1.err"
+      echo "FAIL $1 on a refused program: expected status 19 naming $program and its refusal, got $rc"
+      check_failed "$1: refused program"
+    fi
+  }
+  overflowing=tests/slice0/two_site_second_trap.con
+  refused_control 'src/a.con (// x)' control-comment-offsets "$target" checked
+  refused_control "$overflowing" control-memory-oracle "$overflowing" \
+    "$fixture_dir/${overflowing#tests/}" "$target" 0
+  refused_control "$overflowing" control-bir-oracle "$overflowing" \
+    "$fixture_dir/${overflowing#tests/}" "$target" checked exit 0 -
   rc=0
   "${emitter[@]}" control-mixed-residual "$target" || rc=$?
   if [ "$rc" = 0 ]; then
@@ -2185,14 +2208,32 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   cp -- lean-toolchain "$replay_dir/lean-toolchain"
   build tests:replay-control-exe -c lake_class replay-control-exe "$work/replay-control-exe.log" \
     bounded 1800 lake -d "$replay_dir" build
+  replay_control() { # replay_control WORK SOURCE
+    bounded_tool -c bounded_answer_class tests:replay-control bounded 300 \
+      "$replay_dir/.lake/build/bin/replay-control" "$1" "$2"
+  }
   replay_rc=0
-  bounded_tool -c bounded_answer_class tests:replay-control bounded 300 \
-    "$replay_dir/.lake/build/bin/replay-control" "$work/replay-stages" tests/slice0/answer.con || replay_rc=$?
+  replay_control "$work/replay-stages" tests/slice0/answer.con || replay_rc=$?
   case "$replay_rc" in
     0) ;;
     1) echo "FAIL replay control"; check_failed "replay control" ;;
     *) exit "$replay_rc" ;;
   esac
+  # A source the compiler refuses is the control's failed check, not a tool failure (exit 3).
+  replay_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/ctl/replay-refused.log"
+    : >"$BOUNDED_GATE_LOG"
+    replay_control "$work/replay-refused" tests/slice0/two_site_second_trap.con
+  ) >"$work/ctl/replay-refused.out" 2>&1 || replay_rc=$?
+  if [ "$replay_rc" = 1 ] && has_match -F \
+      'the compiler refuses tests/slice0/two_site_second_trap.con: CORE-CHECK: ' <"$work/ctl/replay-refused.out"; then
+    echo "ok   replay control: a refused source is a failed check that names the source and the refusal"
+  else
+    cat "$work/ctl/replay-refused.out"
+    echo "FAIL replay control on a refused source: expected a failed check naming it, got status $replay_rc"
+    check_failed "replay control: refused source"
+  fi
 fi
 
 # The dual-route native process-run harness (checked and unchecked routes, LLVM and LCB, bound
