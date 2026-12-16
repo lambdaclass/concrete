@@ -15,6 +15,9 @@ and `Refusal.Site.renderIn_manifest` state that a citation prints exactly these 
 was read. `Refusal.Site.position_of_binds` states that they equal the line and column a span bound to
 its file carries.
 
-The CLIs render against the files they read (`FilesRead`). `Driver.selectBuild` takes a second
+The CLIs render against the files they read (`FilesRead`), `concrete verify` included. A position in
+a source file is looked up in the index the loaded file carries, which `positionInFile_eq` shows
+equal to the specification's position at every offset; one in `Concrete.toml` is computed from its
+bytes. `Driver.selectBuild` takes a second
 callback, `onManifest`, which the manifest's reader tells the bytes it read; the theorem-chain gate
 restates it. A refused `SOURCE` argument is still cited by bytes of the argument, which is not a file.

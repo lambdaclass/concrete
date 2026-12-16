@@ -164,6 +164,10 @@ on stdout:
 * a directory that is not the published inventory is refused before either
   layer runs.
 
+A source or `Concrete.toml` that `concrete build` refuses is refused before those
+checks, with the line and exit status `concrete build` gives it (a cited place is
+named `path:line:col`, below).
+
 A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
 bound, it cannot import the compiler's environment, or the kernel exceeds its
 budget.

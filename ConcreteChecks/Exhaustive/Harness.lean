@@ -1495,7 +1495,7 @@ def selftest (args : List String) : IO UInt32 := do
   -- Planted wrong answers on the expectation side.
   for (label, planted, o) in [("exit 43 for the accepted program", Expected.exit 43, oa),
       ("a refusal for the accepted program", .refuse additionFits 35 36 2 16, oa),
-      ("another span for the refused program", .refuse additionFits 31 34 2 12, or_),
+      ("another byte range for the refused program", .refuse additionFits 31 34 2 16, or_),
       ("another column for the refused program", .refuse additionFits 35 36 2 17, or_),
       ("another line for the refused program", .refuse additionFits 35 36 1 16, or_),
       ("another rule for the refused program", .refuse literalTyped 35 36 2 16, or_),
