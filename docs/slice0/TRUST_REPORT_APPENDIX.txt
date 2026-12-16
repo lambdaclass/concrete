@@ -96,7 +96,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [5653b65a97b1] (library
+- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [7811a8e8d7b4] (library
   Concrete)
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
@@ -202,7 +202,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
             (Concrete.Chain.routeSlots route) input output
 
-- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [48fd4f0f293e]
+- `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [371f61ad136a]
   (library Concrete)
   **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
   bundle at the LLVM production profile the manifest's resolution selects, every successful run of
@@ -690,7 +690,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
             ConcreteChecks.IndependentSpec.Agreement.Raw.ofExisting
               (ConcreteSpec.Slice0Source.run p)
 
-- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [86e3b72c4020] (library ConcreteChecks)
+- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [4de5d17c8958] (library ConcreteChecks)
   **Whole-file agreement on the fragment**, checked by the kernel: on every file of the fixed file
   list `fragment` (no other file) and on both routes, `Compare.verdict` is `.same`: both sides exit
   with the same status, both trap at the same site, or both refuse under the same rule at the same
@@ -966,7 +966,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [2096c7f59461], assumed
+- `P_build_orchestration` (implementation) [f18f9624fdfe], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -1121,7 +1121,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [5004e582e747], assumed
+- `P_lean_runtime` (environment) [db1c6fb7bf83], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1148,7 +1148,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [a3ea0f6cdaff], assumed
+- `P_output_directory_exclusive` (environment) [2fac1abaeecf], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1198,7 +1198,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [eeffc8ebbd46], assumed
+- `P_replay_identity` (environment) [6b660f65f9c9], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1328,10 +1328,10 @@ E. TESTED only (tests, never proofs)
   sites) is checked by `#guard`, both routes, on the 3731 entries of `buildCorpus`; the kernel
   proves whole-file agreement only on the 139 files of `fragment` (A, `fragment_agrees`). The guard
   and both definitions follow; every landing, CI "Lean build".
-  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [58d06cfebfaf]:
+  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [fb2c156b8f5b]:
     #guard ConcreteChecks.IndependentSpec.Compare.acceptedAgree
       ConcreteChecks.IndependentSpec.Compare.buildCorpus
-  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [2aa60eb4615f]: The equivalence the two
+  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [1e5d65a6ed6a]: The equivalence the two
   semantics should satisfy: on every file and route, both accept with the same exit status, both
   trap at the same `+`, or both refuse with the same decided rule at the same primary offset (and,
   for an unsupported file, the same `required` slice). It is not proved; it is false, and `explain`
@@ -1342,7 +1342,7 @@ E. TESTED only (tests, never proofs)
             (ConcreteChecks.IndependentSpec.Slice0.run route bytes)
             (ConcreteChecks.IndependentSpec.Compare.existing route bytes) =
           ConcreteChecks.IndependentSpec.Compare.Verdict.same
-  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [4c4606c481d5]: The weaker statement
+  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [b8a33d322048]: The weaker statement
   the enumeration supports with no exception: the two sides agree on which files are accepted and on
   the outcome of every accepted file (exit status or trap site).
     Prop :=

@@ -24,15 +24,17 @@ published inventory, and run `NativeImage.CertificateFile.verify`: the binding (
 the image's code shows, which the inventory must name, and the `checked` route), `check`, and the certificate's
 observation against the source semantics' observation of the source's program. With `--lcb` (an
 LLVM image reached by equivalence, the LCB image and its certificate) `verify` refuses: a transfer
-needs the equivalence proof of milestone 3 part B. A source the CLI cannot load is its refusal;
+needs the equivalence proof of milestone 3 part B. A source the CLI cannot load is its refusal,
+rendered against the manifest's bytes, which `onManifest` is told when they are read;
 otherwise the verifier's verdict. The executable evaluates `verify` as compiled code, so its
 verdict rests on `P_lean_compiler`. It is another command than `concrete verify`
 (`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4), which replays a whole
 publication's receipts in the kernel. -/
-def verifyImage (source image certificate inventory : FilePath) (lcb : Option (FilePath × FilePath)) :
+def verifyImage (onManifest : ByteArray → IO Unit) (source image certificate inventory : FilePath)
+    (lcb : Option (FilePath × FilePath)) :
     ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit) := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
-    BuildBytes.cliReadManifest BuildBytes.cliReadSource
+    (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   toolIO "read the image, its certificate and the inventory" do
     let read (file : FilePath) : IO ByteArray := IO.FS.readBinFile file
     let imageBytes ← read image
@@ -45,13 +47,14 @@ def verifyImage (source image certificate inventory : FilePath) (lcb : Option (F
     return (NativeImage.CertificateFile.verify (NativeImage.Elf64.LEBytes.ofByteArray imageBytes) claim
       lcbFiles text.data.toList).map fun _ => ()
 
-/-- The `verify-image` command an argument list names, if it names one. -/
-def verifyImageCommand :
+/-- The `verify-image` command an argument list names, if it names one. `onManifest` is
+`verifyImage`'s. -/
+def verifyImageCommand (onManifest : ByteArray → IO Unit) :
     List String → Option (ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit))
   | ["verify-image", source, image, certificate, inventory] =>
-    some (verifyImage source image certificate inventory none)
+    some (verifyImage onManifest source image certificate inventory none)
   | ["verify-image", source, image, certificate, inventory, "--lcb", lcbImage, lcbCertificate] =>
-    some (verifyImage source image certificate inventory (some (lcbImage, lcbCertificate)))
+    some (verifyImage onManifest source image certificate inventory (some (lcbImage, lcbCertificate)))
   | _ => none
 
 /-- Report the verifier's verdict: exit 0 and `verified` when it accepts; exit 1 and the reason

@@ -214,11 +214,11 @@ def lit255 : Witness :=
 
 def leadingZero : Witness :=
   .cli "leading_zero" "fn main() -> u8 { return 042; }\n"
-    "refused 1: SYNTAX: syntax error: leading zero in decimal integer at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 26..27]"
+    "refused 1: SYNTAX: syntax error: leading zero in decimal integer at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, tests/wrong_compiler/leading_zero.con:1:27, bytes 26..27]"
 
 def unreachable : Witness :=
   .cli "unreachable" "fn main() -> u8 { return 1; return 2; }\n"
-    "refused 1: CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..37 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, file 0, bytes 28..37]"
+    "refused 1: CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..37 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, tests/wrong_compiler/unreachable.con:1:29, bytes 28..37]"
 
 def chain : Witness :=
   .cli "chain" "fn main() -> u8 {\n    let a: u8 = 7;\n    let b: u8 = a + 1;\n    return b;\n}\n"
@@ -280,7 +280,7 @@ statically; the unchecked route would build it and trap, so the observation tell
 apart. -/
 def checkedOverflow : Witness :=
   .cli "checked_overflow" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 100;\n}\n"
-    "refused 1: CORE-CHECK: checker refusal: addition at 3:14 (byte 52) is not proved to fit u8 [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
+    "refused 1: CORE-CHECK: checker refusal: addition at 3:14 (byte 52) is not proved to fit u8 [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, tests/wrong_compiler/checked_overflow.con:3:14, bytes 52..53]"
 
 /-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
 than the LCB value limit `source_lcb_value_limit` reaches. -/

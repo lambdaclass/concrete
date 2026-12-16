@@ -33,6 +33,9 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   `lcb.image-receipt-refused`);
 * the inventory: an extra file; the image's certificate record removed; the image-validated receipt
   or its note removed;
+* the selection, before the publication is read: a source and a root manifest that `concrete build`
+  refuses, each with the diagnostic of `concrete build`, which names the place as `PATH:LINE:COL`
+  (`citedRefusal`), and the same manifest refused the same way by `concrete verify-image`;
 * both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
   for the backend checked before it;
 * the library snapshot (`snapshotControl`, in this process): a library file replaced after
@@ -179,6 +182,19 @@ def refusedWith (s : Setup) (what diagnostic : String) (dir : FilePath) (source 
     s!"{what}: expected exit 1 with 'verify refused: {diagnostic}', got exit {code}\nstdout: {out}\nstderr: {err}"
   say s!"ok   {what}: refused ({err.trimAscii})"
 
+/-- The project `dir` with the manifest `manifest` and the source `SOURCE` holding `text`: `concrete
+verify` of `publication` refuses `SOURCE` with exactly `diagnostic` on stderr, nothing on stdout and
+exit status 1. -/
+def citedRefusal (s : Setup) (what : String) (dir : FilePath) (manifest text diagnostic : String)
+    (publication : FilePath) : Check Unit := do
+  IO.FS.createDirAll ((dir / s.source).parent.getD dir)
+  IO.FS.writeFile (dir / "Concrete.toml") manifest
+  IO.FS.writeFile (dir / s.source) text
+  let (code, out, err) ← verify s publication (cwd := dir)
+  require (code == 1 && out.isEmpty && err == s!"{diagnostic}\n")
+    s!"{what}: expected exit 1 with '{diagnostic}', got exit {code}\nstdout: {out}\nstderr: {err}"
+  say s!"ok   {what}: refused ({err.trimAscii})"
+
 /-- Refused by the kernel's term of `backend`, naming `reason`. -/
 def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source : String := s.source)
     (cwd : FilePath := s.project) (exe : String := s.concrete) : Check Unit :=
@@ -298,6 +314,25 @@ def main (args : List String) : IO UInt32 := do
     let extra ← changed lcb (work / "lcb-extra") "lcb.receipt" id
     IO.FS.writeFile (extra / "extra.txt") "extra\n"
     refusedWith s "an extra file" s!"{extra} is not the published inventory of its receipts' backends" extra
+    -- The selection's refusals, rendered against the source and the manifest it read.
+    let pin := "language-rules-version = \"0.1\"\n"
+    citedRefusal s "a source the selection refuses" (work / "refused-source") pin
+      "fn main() -> u8 {\n  return missing;\n}\n"
+      s!"CORE-CHECK: checker refusal: unknown local 'missing' at byte 27 [rule ConcreteSpec.Core.Slice0Rules.LocalBound@1, {source}:2:10, bytes 27..34]"
+      lcb
+    citedRefusal s "a manifest the selection refuses" (work / "refused-manifest") (pin ++ "[nope]\n")
+      "fn main() -> u8 { return 42; }\n"
+      "MANIFEST-KEY: Concrete.toml has unknown table '[nope]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:2:2, bytes 32..36]"
+      lcb
+    -- `concrete verify-image` in the same project: the same manifest refusal, located the same way,
+    -- before it reads the image.
+    let refusedImage ← IO.Process.output
+      { cmd := s.concrete, args := #["verify-image", source, "absent", "absent", "absent"],
+        cwd := some (work / "refused-manifest") }
+    require (refusedImage.exitCode == 1 && refusedImage.stdout.isEmpty && refusedImage.stderr ==
+        "MANIFEST-KEY: Concrete.toml has unknown table '[nope]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:2:2, bytes 32..36]\n")
+      s!"verify-image of a project whose manifest is refused: exit {refusedImage.exitCode}\nstdout: {refusedImage.stdout}\nstderr: {refusedImage.stderr}"
+    say "ok   verify-image names the place of a manifest refusal"
     -- The inventory: one image record missing, refused before the kernel runs.
     let records := [← certificateNames lcb "lcb", ← receiptNames lcb]
     for (record, _) in records do

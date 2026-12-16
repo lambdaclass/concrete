@@ -39,11 +39,12 @@ private def installedPolicy : IO Policy := do
 /-- `concrete build`: the shared selection, then the typed plans through the runner with the
 anchored policy, verified before any native job starts. The source phase runs before the policy
 is loaded, so a source refusal wins over installation failures. -/
-private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+private def build (publish : Publish) (read : IO.Ref FilesRead)
     (source dir : FilePath) (backend : Option Interfaces.BackendKind) : ExceptT Refusal IO Unit := do
   let target ← liftExcept ((Target.decode nativePolicyTarget).mapError Refusal.internal)
   let selection ← Driver.selectBuild source backend (pure target.lcb)
-    (fun input => read.set (some input.stageSource))
+    (fun bytes => read.modify ({ · with manifest := some bytes }))
+    (fun input => read.modify ({ · with source := some input.stageSource }))
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   publish policy dir selection (← Native.executableEnvironment)
@@ -59,7 +60,7 @@ private def checkLoader : ExceptT Refusal IO Unit :=
         if (← IO.getEnv name).isSome then
           throw (IO.userError s!"loader override is present: {name}")
 
-private def dispatch (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
     (args : List String) : ExceptT Refusal IO Unit := do
   checkLoader
   let printLine (s : String) := Driver.writeOutput "stdout" IO.getStdout (s.push '\n')
@@ -76,21 +77,22 @@ private def dispatch (publish : Publish) (read : IO.Ref (Option ConcreteSpec.Sta
 
 /-- The installed CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
+  let read ← IO.mkRef {}
   -- `concrete verify-image` (`Native.verifyImage`), the development CLI's command.
-  if let some command := Native.verifyImageCommand args then
+  if let some command := Native.verifyImageCommand
+      (fun bytes => read.modify ({ · with manifest := some bytes })) args then
     let result ← try (do checkLoader; command).run catch e => pure (.error (.internal (toString e)))
     match result with
     | .ok verdict => return ← Native.reportVerdict verdict
     | .error refusal =>
-      match ← (Driver.writeOutput "stderr" IO.getStderr ((refusal.renderIn none).push '\n')).run with
+      match ← (Driver.writeOutput "stderr" IO.getStderr ((refusal.renderIn (← read.get)).push '\n')).run with
       | .ok () => return refusal.exitCode
       | .error outputFailure => return outputFailure.exitCode
-  let read ← IO.mkRef none
   let result ← try (dispatch publish read args).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok () => return 0
   | .error refusal =>
-    -- Rendered against the source `build` read, if it read one (`Refusal.renderIn`).
+    -- Rendered against the files `build` read (`Refusal.renderIn`).
     let rendered := refusal.renderIn (← read.get)
     match ← (Driver.writeOutput "stderr" IO.getStderr (rendered.push '\n')).run with
     | .ok () => return refusal.exitCode

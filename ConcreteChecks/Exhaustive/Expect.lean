@@ -57,8 +57,9 @@ inductive Expected where
   | exit (status : Nat)
   /-- The build succeeds; each image exits with `status`, empty stdout, and exactly `stderr`. -/
   | trap (status : Nat) (stderr : ByteArray)
-  /-- The build is refused with exit status 1, citing `rule` at bytes `[start, stop)`. -/
-  | refuse (rule : String) (start stop : Nat)
+  /-- The build is refused with exit status 1, citing `rule` at bytes `[start, stop)`, whose first
+  byte is at `line` and `col`. -/
+  | refuse (rule : String) (start stop line col : Nat)
   /-- The specification gives no comparable answer. -/
   | gap (reason : String)
 
@@ -66,7 +67,7 @@ instance : BEq Expected where
   beq
     | .exit a, .exit b => a == b
     | .trap a e, .trap b f => a == b && e.data == f.data
-    | .refuse r a b, .refuse s c d => r == s && a == c && b == d
+    | .refuse r a b l c, .refuse r' a' b' l' c' => r == r' && a == a' && b == b' && l == l' && c == c'
     | .gap a, .gap b => a == b
     | _, _ => false
 
@@ -76,10 +77,14 @@ def text (b : ByteArray) : String := (String.fromUTF8? b).getD s!"<{b.size} non-
 def Expected.render : Expected → String
   | .exit n => s!"exit {n}"
   | .trap n e => s!"trap {n} {(text e).quote}"
-  | .refuse r a b => s!"refuse {r} {a}..{b}"
+  | .refuse r a b line col => s!"refuse {r} {line}:{col} {a}..{b}"
   | .gap why => s!"gap {why}"
 
 def ruleText (r : RuleId) : String := s!"{r.name}@{r.rev}"
+
+/-- A refusal citing `rule` at `span`. -/
+def Expected.refusedAt (rule : RuleId) (span : FileSpan) : Expected :=
+  .refuse (ruleText rule) span.startOffset span.endOffset span.line span.col
 
 private def intTys : List ConcreteSpec.IntTy := [.i8, .i16, .i32, .i64, .u8, .u16, .u32, .u64]
 
@@ -159,19 +164,19 @@ def expect (c : Case) : Except String Expected := do
   match ((StageGrammar.sliceParser slice0).run ⟨source, tokens⟩).2 with
   | none => return .gap "parser exhausted"
   | some (.error (.invalidStream span _)) => throw s!"token span rejected at {span.startOffset}"
-  | some (.error r) => return .refuse (ruleText r.ruleId) r.span.startOffset r.span.endOffset
+  | some (.error r) => return .refusedAt r.ruleId r.span
   | some (.ok parsed) =>
     let .inl tree := parsed.tree | return .gap "parser extension"
     let some ast := StageGrammar.decodeSurface0 tree | return .gap "decodeSurface0 none"
     match SurfacePreparation.prepareSurface0 ast with
-    | .error c => return .refuse (ruleText c.rule) c.primary.startOffset c.primary.endOffset
+    | .error c => return .refusedAt c.rule c.primary
     | .ok prepared =>
       let input : CoreInput (sliceLanguage slice0) := CoreInput.ofPrepared project (.zero prepared) rfl
       let admitted := match c.route with
         | .checked => Admission.checkInput input |>.map fun _ => ()
         | .unchecked => input.checkStatic
       match admitted with
-      | .error (.refused c) => return .refuse (ruleText c.rule) c.primary.startOffset c.primary.endOffset
+      | .error (.refused c) => return .refusedAt c.rule c.primary
       | .error _ => return .gap "admission failure without a located refusal"
       | .ok _ =>
         if let .ok v := Slice0Source.eval ast then

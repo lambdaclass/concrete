@@ -35,10 +35,9 @@ private def requiredEnv (name : String) : IO String := do
     | throw (IO.userError s!"{name} is missing; run concrete in the Nix development shell")
   return value
 
-/-- Report a refusal, rendered against the source `build` read, if it read one. -/
-private def report (source : Option ConcreteSpec.StageInterface.Source) (refusal : Refusal) :
-    IO UInt32 := do
-  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn source).push '\n')).run with
+/-- Report a refusal, rendered against the files `build` read. -/
+private def report (read : FilesRead) (refusal : Refusal) : IO UInt32 := do
+  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn read).push '\n')).run with
   | .ok () => return refusal.exitCode
   | .error outputFailure => return outputFailure.exitCode
 
@@ -52,7 +51,7 @@ private def loadPolicy (target : Target) : ExceptT Refusal IO Policy :=
     verifyFiles policy
     return policy
 
-private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+private def build (publish : Publish) (read : IO.Ref FilesRead)
     (source dir : FilePath) (backend : Option String) : ExceptT Refusal IO Unit := do
   let kind : Option Interfaces.BackendKind := backend.bind fun
     | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
@@ -62,25 +61,27 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
       let target ← detectTarget
       selectedTarget.set (some target)
       return target.lcb)
-    (fun input => read.set (some input.stageSource))
+    (fun bytes => read.modify ({ · with manifest := some bytes }))
+    (fun input => read.modify ({ · with source := some input.stageSource }))
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
   let policy ← loadPolicy target
   publish policy dir selection (← Native.Library.environment)
 
 /-- `concrete verify DIR SOURCE` at the development shell's target and tool policy: the refusal, if
 the verifier refuses the publication. -/
-private def verify (read : IO.Ref (Option ConcreteSpec.StageInterface.Source)) (dir source : FilePath) :
+private def verify (read : IO.Ref FilesRead) (dir source : FilePath) :
     ExceptT Refusal IO (Option String) := do
   let target ← detectTarget
   Native.VerifyCommand.verify dir source target.lcb (← loadPolicy target)
-    (fun input => read.set (some input.stageSource))
+    (fun bytes => read.modify ({ · with manifest := some bytes }))
+    (fun input => read.modify ({ · with source := some input.stageSource }))
 
 /-- Run `concrete verify`: exit 0 when every backend passes both layers of
 `Native.VerifyCommand.verify` (the kernel's check of its declaration and the compiled reproduction),
 1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
 code otherwise. -/
 private def verifyMain (dir source : FilePath) : IO UInt32 := do
-  let read ← IO.mkRef none
+  let read ← IO.mkRef {}
   let result ← try (verify read dir source).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok none => return 0
@@ -92,13 +93,13 @@ private def verifyMain (dir source : FilePath) : IO UInt32 := do
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  if let some command := verifyImageCommand args then
+  let read ← IO.mkRef {}
+  if let some command := verifyImageCommand (fun bytes => read.modify ({ · with manifest := some bytes })) args then
     match ← (try command.run catch e => pure (.error (.internal (toString e)))) with
     | .ok verdict => return ← reportVerdict verdict
-    | .error e => return ← report none e
+    | .error e => return ← report (← read.get) e
   if let ["verify", dir, source] := args then
     return ← verifyMain dir source
-  let read ← IO.mkRef none
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run
