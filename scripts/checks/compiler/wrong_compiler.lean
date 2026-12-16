@@ -144,7 +144,9 @@ skips the mutant only when that row has the current commit, tree, host and tool 
 verdict is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`) (`reusable`); the
 controls, the pristine one included, always rerun (a row does not keep a witness's own
 observation, which a control's evidence is). `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
-the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
+the number of mutants built at once. Every Lean process runs with the caller's
+`LEAN_NUM_THREADS` when it is 1 to 4, else 4 (`leanThreads`), so `LEAN_NUM_THREADS=2` with two jobs
+keeps a run to 4 threads.
 `--tool-controls` runs, for each shell tool site (or those named), the gate entry that reaches it
 with its registered failure (`ToolSite.fault`) injected there, and requires exit 3 with the site's
 `tool-failed` record (`toolControls`); the runner's own sites are controlled when this file
@@ -598,11 +600,16 @@ def Run.incomplete (r : Run) : Bool := r.code.isNone
 def decimal (n : String) : Option Nat :=
   n.toNat?.bind fun k => if toString k == n then some k else none
 
+/-- The `LEAN_NUM_THREADS` of every step: the caller's when it is 1 to 4, else 4, the gates' bound
+(`scripts/checks/lib/limits.sh`). -/
+def leanThreads : IO String :=
+  return (← IO.getEnv "LEAN_NUM_THREADS").filter (["1", "2", "3", "4"].contains ·) |>.getD "4"
+
 /-- An unbounded shell step (git and file bookkeeping). -/
 def sh (cwd : FilePath) (script : String) (env : Array (String × Option String) := #[]) : IO Run := do
   let o ← IO.Process.output {
     cmd := "bash", args := #["-c", script ++ " 2>&1"], cwd := some cwd,
-    env := #[("LEAN_NUM_THREADS", some "4")] ++ env }
+    env := #[("LEAN_NUM_THREADS", some (← leanThreads))] ++ env }
   return ⟨.exited o.exitCode, o.stdout ++ o.stderr⟩
 
 def quote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
@@ -3137,8 +3144,10 @@ def main (args : List String) : IO UInt32 := do
       | none => false).map (·.id)
     -- The pristine control runs first and alone; the other controls run before the mutants, so
     -- a broken runner shows early.
-    let chosen := mutants.filter fun m =>
-      m.id != "pristine" && (ids.isEmpty || ids.contains m.id) && !keptIds.contains m.id
+    -- The named mutants run in the order named, all of them in the registry's.
+    let named := if ids.isEmpty then mutants
+      else ids.eraseDups.filterMap fun i => mutants.find? (·.id == i)
+    let chosen := named.filter fun m => m.id != "pristine" && !keptIds.contains m.id
     let chosen := chosen.filter (·.control.isSome) ++ chosen.filter (·.control.isNone)
     let slots := (List.range jobs).map fun k => dir / s!"slot{k + 1}"
     for slot in slots do worktree base slot key.commit
