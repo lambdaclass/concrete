@@ -1,0 +1,24 @@
+### Image-validated receipts from `concrete build`
+
+R-0754, slice 0. For an aarch64-linux LCB image, `concrete build` now publishes
+`lcb.image-receipt`, a receipt whose binding is image-validated by the digest of the image's detached
+certificate `lcb.cert`, or `lcb.image-receipt-refused` with the reason there is none.
+
+- The producer is `Concrete.NativeImage.Receipt.issue`. It runs the registered run of the selection on
+  its route, the native plan's check of the trace, the certificate's verifier on the exact text of
+  `lcb.cert`, the O-IW checks and the replay check. It replaces `Receipt.checkReceipt`, which took
+  the certificate as an argument and traced only the checked route.
+- `issue_image`: for every selection, trace and certificate file for which `issue` gives a file, the
+  source program corresponds with the traced image (`Chain.SourceImage`), without the LCB-path
+  premises of `Native.lcb_tracedImage` (assembler, linker, LCB lowering, runtime, trap rendering, image
+  decoding). `issue_bytes_image` states it from the bytes the build reads. The premises the claim keeps
+  are listed in the receipt (`openPremises_eq`); the loader and the image's stack budget are among them.
+- `issue_returnWords`: O-IW holds at the traced image, on either route. The premise catalog lists it as
+  the discharge of `RouteReturnWords`.
+- `lcb.receipt` is unchanged. `concrete verify` recomputes `lcb.image-receipt` in compiled code and
+  compares the bytes.
+- Witnesses: `tests/slice0/answer.con` on the checked route and `tests/slice0/trap.con` on the unchecked
+  route (`ImageReceipt.answer_accepted`, `trap_accepted`). The census runs the build's record functions
+  on both real builds.
+- `concrete facts` and the trust report say that every claim about an LLVM image is conditional on its
+  named premises and that the image is not independently checked.

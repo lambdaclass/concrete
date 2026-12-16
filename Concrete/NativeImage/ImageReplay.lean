@@ -20,7 +20,7 @@ profile:
 
 `replayCheck_sound` turns its acceptance into the replay, for every evidence reader that
 accepts what holds, through `Arm64Claim.imageClaim`. The receipt checker
-(`Concrete.NativeImage.Receipt.checkReceipt`) runs it on the image a traced build links.
+(`Concrete.NativeImage.Receipt.issue`) runs it on the image a traced build links.
 -/
 
 namespace Concrete.NativeImage.ImageReplay
@@ -147,21 +147,12 @@ theorem replayCheck_eq {profile : ImageTheorem.Profile} {input : Stages.Input} {
   simp only [hc, derived, read, aarch64, decide_true, Bool.true_and]
   exact hk
 
-/-- **An accepted replay check accepts the certificate the bytes determine**: the image's bytes
-determine a certificate (`certificateOf`) and `check` accepts it. -/
-theorem replayCheck_certificate {profile : ImageTheorem.Profile} {input : Stages.Input}
-    {file : ByteArray} (accepted : replayCheck profile input file = true) :
-    ∃ cert, certificateOf (LEBytes.ofByteArray file) = some cert ∧
-      check (LEBytes.ofByteArray file) cert = true := by
+/-- An accepted replay check is at an aarch64-linux profile. -/
+theorem replayCheck_target {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
+    (accepted : replayCheck profile input file = true) : profile.target = .aarch64Linux := by
   unfold replayCheck at accepted
   simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
-  obtain ⟨-, accepted⟩ := accepted
-  split at accepted
-  · next cert program derived read =>
-    unfold claimChecks at accepted
-    simp only [Bool.and_eq_true] at accepted
-    exact ⟨cert, derived, accepted.1.1.1⟩
-  · cases accepted
+  exact accepted.1
 
 /-- **The replay check is sound.** If `replayCheck` accepts the image for the input on a profile,
 the input's conditional-stack image-validated binding replays over the image through the verifier's

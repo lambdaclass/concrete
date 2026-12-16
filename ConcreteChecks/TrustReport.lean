@@ -123,10 +123,11 @@ def registeredClaims : List Claim :=
     fun (t, s) => ⟨t, some s⟩
 
 /-- Proved claims no statement registry pairs with a statement: the traced LCB source-to-image
-composition (the last of `Native.tracedLinks .lcb`), the refusal theorems (R-0759) and the proved
+composition (the last of `Native.tracedLinks .lcb`), the image step of a build with an
+image-validated receipt, the refusal theorems (R-0759) and the proved
 parts of the independent-semantics comparison (R-0758). -/
 def extraClaims : List Claim :=
-  [``Concrete.Native.lcb_tracedImage,
+  [``Concrete.Native.lcb_tracedImage, `Concrete.NativeImage.Receipt.issue_bytes_image,
    `Concrete.Driver.Refusals.refusal_sound, `Concrete.Driver.Refusals.refusal_complete,
    `Concrete.Driver.Refusals.forbids_unique, `Concrete.Driver.Refusals.unsupported_refusal_primary,
    `Concrete.Driver.Refusals.not_forbids_of_ok,
@@ -439,8 +440,10 @@ structure Gap where
   owner : String
 
 def notCovered : List Gap := [
-  ⟨"the files `concrete build` writes", "the files `concrete build` writes and their native images: no " ++
-    "registered image claim binds them", "ISS-0159, R-0754"⟩,
+  ⟨"LLVM images: conditional, not independently checked", "LLVM images: every claim about one is conditional on " ++
+    "its named premises, and the image is not independently checked (slice 1). An LCB image has a proved image " ++
+    "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux)",
+    "ISS-0159, R-0754"⟩,
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
@@ -476,7 +479,8 @@ structure Finding where
 def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
 
 def openIssues : List Finding := [
-  ⟨"B2", .confirmed, "no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open closure work)"⟩,
+  ⟨"B2", .confirmed, "no theorem binds the published `llvm.exe`, or an `lcb.exe` without an image-validated receipt, " ++
+    "to the specification except under named premises"⟩,
   ⟨"B3", .hardening, "receipts are now published (`Native.receiptRecords`); replay `check` requires the production " ++
     "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots` and image-stack bound, and the pins' " ++
     "invocations as the profile's tools, one per handoff role), so the first conjunct of `ToolPinsMatch` holds; that " ++
@@ -925,7 +929,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " (s!"Also proved ({s.claims.length} theorems, appendix A): " ++
+    wrap "" "  " ("Proved (appendix A): " ++
       ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
         some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map

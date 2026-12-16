@@ -57,9 +57,9 @@ step 4 (`returnsCheck_sound`) and `bodyWord_sound`.
 output's body satisfies O-IW at the image under the registered policy.
 
 **The route** (plan step 6). `wordsCheck output bytes` is the two checks together. The image-validated
-receipt checker (`Receipt.checkReceipt`) runs it on the image a traced build links against the output
-of the input's registered checked run, and its soundness (`Receipt.checkReceipt_sound`) supplies the
-two acceptances `imageReturnWords` takes (`Receipt.checkReceipt_returnWords`). `wordsCheck_of_agree`:
+receipt's producer (`Receipt.issue`) runs it on the image a traced build links against the output of
+the selection's registered run, on either route, and supplies the two acceptances `imageReturnWords`
+takes (`Receipt.issue_returnWords`). `wordsCheck_of_agree`:
 the checks read the bytes only through their length and reader.
 -/
 
@@ -776,8 +776,9 @@ whose bytes the O-IW check accepts against the output's runtime input (so the fi
 accepts it, `returnCheck_checked`) and the simulation check accepts against the output's body
 satisfies O-IW at the image under the registered aarch64-linux policy (`ImageReturnWords`): the call
 site, the table and the reach come from the O-IW check, and every return's simulation of the LCB
-body from the simulation check (`simulateCheck_sound`). The image-validated receipt checker supplies
-both acceptances for the image of every build it accepts (`Receipt.checkReceipt_sound`). -/
+body from the simulation check (`simulateCheck_sound`). The image-validated receipt's
+producer supplies both acceptances for the image of every build it gives a receipt
+(`Receipt.issue_returnWords`). -/
 theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
     (views : Models profile aarch64) (route : Route) {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
@@ -793,8 +794,8 @@ theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch6
 /-! ## The route's O-IW checks (plan step 6) -/
 
 /-- **The O-IW checks of an image against a registered output**: the O-IW check against the output's
-runtime input and the simulation check against its body. The image-validated receipt checker runs
-them on the image a traced build links (`Receipt.checkReceipt`). -/
+runtime input and the simulation check against its body. The image-validated receipt's producer runs
+them on the image a traced build links (`Receipt.issue`). -/
 def wordsCheck {p : Interfaces.Profile} (output : LCBInput p) (bytes : LEBytes) : Bool :=
   returnCheck output.runtimeInput bytes && simulateCheck output.body bytes
 

@@ -902,8 +902,8 @@ proposition under the exact replay hypothesis. Four separate facts bear on the l
   `platform.process` (`NativeModels.process`), not over the `loaded` view.
 - Registering a `TargetReference` supplies neither the loader refinement nor a
   proof that `platform.process` corresponds to real OS execution.
-- Only aarch64-linux registers a reference, and `concrete build` does not run
-  the image checker, so no production receipt is image-validated today.
+- Only aarch64-linux registers a reference, so only an aarch64-linux LCB build has an
+  image-validated receipt (`lcb.image-receipt`).
 
 The fidelity of `platform.process` to real OS execution is a catalog premise of
 its own, stated at `ImageTheorem.TargetReference.process`; the machine-model premise
@@ -2239,11 +2239,13 @@ What is missing, with estimates (Lean lines unless stated):
      * the receipt's tool pins, as role, invocation and the policy tool's digest;
      * the receipt and certificate bytes;
      * the image's detached certificate or the note of why it has none (`<backend>.cert`,
-       `<backend>.cert-refused`, R-0754).
+       `<backend>.cert-refused`, R-0754);
+     * on LCB, the image-validated receipt or the note of why it has none (`lcb.image-receipt`,
+       `lcb.image-receipt-refused`, R-0754).
 
-     The trace, the link inventory, `runtime-premises.txt` and the image certificate are compared
-     here only; the kernel is not given them. What passing establishes is `Reproduce.check_sound`,
-     `checkImageCertificate_sound`, `lcb_body` and `lcb_lowered`.
+     The trace, the link inventory, `runtime-premises.txt`, the image certificate and the
+     image-validated receipt are compared here only; the kernel is not given them. What passing establishes is `Reproduce.check_sound`,
+     `checkImageRecords_sound`, `lcb_body` and `lcb_lowered`.
 
    The verdict lines are printed only when every backend passes both layers.
 
@@ -2370,8 +2372,8 @@ What is missing, with estimates (Lean lines unless stated):
    `concrete verify`'s verdict rests on the receipt replay and that reproduction, under
    the Lean-compiler premise. The verdict makes no claim from the final-image checker
    ([R-0754](../../ROADMAP.md#r-0754)): on `aarch64-linux` the reproduction runs it in compiled code
-   only to compare the published `<backend>.cert` or note with the one the build writes
-   (`Reproduce.checkImageCertificate`). That checker is, for LCB images, a separate Slice 0 closure requirement
+   only to compare the published image records (`<backend>.cert`, `lcb.image-receipt` or their notes)
+   with the ones the build writes (`Reproduce.checkImageRecords`). That checker is, for LCB images, a separate Slice 0 closure requirement
    ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up (ISS-0189).
 8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt
@@ -2397,10 +2399,10 @@ What is missing, with estimates (Lean lines unless stated):
 10. **ISS-0157 items 2 and 3.** Item 2 is the image-validated replay. `ImageClaim.proposition` is
     stated over a source project and Surface0 program (the Slice 0 source semantics); the
     image-validated receipt checks (`Certificate.ValidatedReceiptChecks`, which add
-    `Certificate.ImageBindingReplays` to `RegistryReceiptChecks`) replay it, and the separate image
-    checker establishes the selected validated checks for the receipts it accepts
-    (`NativeImage.Receipt.checkReceipt_sound`). What stays open is that `concrete build` does not
-    issue the image-validated receipt. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
+    `Certificate.ImageBindingReplays` to `RegistryReceiptChecks`) replay it, and `concrete build`
+    publishes for an accepted aarch64-linux LCB image a receipt that passes them
+    (`NativeImage.Receipt.issue_sound`). The kernel does not replay that receipt: `concrete verify`
+    compares it with its compiled reproduction. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
     not consume the 7d.2 trace (`RegistryLLVMHandoffs`). Estimate 800–1,500 lines; image validation
     is R-0505.
 

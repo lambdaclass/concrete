@@ -540,6 +540,8 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    through the registry and exhibits the binding replay; its controls show the proved-stack claim
    unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
    admission refused, and no claim on a target without a reference.
+   (Receipt route below: as of rounds 3 to 5. The [production round](#production-image-claim-2026-12-16)
+   replaced `checkReceipt` and the evidence argument.)
    The production receipt producer `Receipt.issue` gives a traced build's receipt and its
    evidence, the certificate the linked image's bytes determine, whose digest the binding records;
    the checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`) consumes both and
@@ -857,6 +859,10 @@ Landed this round: step 4c and step 5. Step 6 remains, and no premise status cha
 
 #### Part A, round 5 (2026-12-14): step 6 on the receipt route
 
+(As of round 5. The [production round](#production-image-claim-2026-12-16) replaced
+`Receipt.checkReceipt` with the producer `Receipt.issue` and `checkReceipt_returnWords` with
+`issue_returnWords`, on either route.)
+
 **Finding A5 (step 6 wired at the receipt checker, not in the image claim).** The plan said to add
 O-IW as a conjunct of the image-validated claim's replay and to change an `ImagePremiseUse`. Neither
 fits the existing interfaces. `Certificate.ImageBindingReplays` and `ImageClaim.proposition` are
@@ -914,7 +920,7 @@ accepted input:
    through a register other than the stack pointer, and a `ret` whose target is not known).
 3. *Scope of the discharge.* Generic binding replay (`Certificate.ImageBindingReplays`) does not run
    the O-IW checks, and the replay check alone accepts `reentry` and `unnamed`. A consumer
-   that needs O-IW must use `Receipt.checkReceipt_returnWords`.
+   that needs O-IW must use `Receipt.issue_returnWords`.
 4. *Duplication.* `ReturnCheckControls.runtimeInput_of_lines` repeats the proof of
    `Receipt.registered_of`; `ReturnCheck.bodyRun` is a second evaluator beside the LCB library's
    `Source.evaluateFunction`; `Arm64Confine.mem_of_lookup` proves its lookup fact by its own
@@ -1008,7 +1014,7 @@ expected one. The reader splits text in tail position (`CertificateText.pieces`,
 equal to the `splitOn` form by `pieces_eq`), with no compiler substitution. Its repeated-address check is a list search, quadratic in the number
 of rows; a set would need its own membership lemmas in the round trip and is not used.
 
-**Driver and verify path.** `Native.certificateRecords` writes, beside each image
+**Driver and verify path.** `Native.certificateRecord` writes, beside each image
 (`<backend>.exe`), either `<backend>.cert`, the text `issue` writes for an aarch64-linux image
 with the loaded source, the project's manifest identity and the build's published inventory, or
 `<backend>.cert-refused`, a note `no certificate: <reason>`: on another target, `target not
@@ -1026,7 +1032,7 @@ does and runs `verify`; it takes no backend and no route.
 It is compiled code, so its verdict rests on `P_lean_compiler`. It is another command than
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` (the 2026-12-09 bar, item 4), which has the kernel
 replay a publication's receipts and reproduces its other files in compiled code, `<backend>.cert`
-or `<backend>.cert-refused` among them (`Native.Reproduce.checkImageCertificate`).
+or `<backend>.cert-refused` among them (`Native.Reproduce.checkImageRecords`).
 
 **Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, the real writer and
 verifier on the committed images): the four images' texts written by `issue` and accepted, each
@@ -1067,3 +1073,42 @@ input the verifier wrongly accepts:
   the production route, and prove that `issue` gives a genuine build's image the build's backend;
 - the `route` field is always `checked` and reuses `Interfaces.Route`, the compilation route, for
   another meaning, the image checker's verdict: give it its own name and type, or drop it.
+
+### Production image claim (2026-12-16)
+
+Scope ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): LCB images on both
+routes, and the stack bound and wording for LLVM images. Each done-when clause of R-0754's slice 0,
+before and after this round:
+
+| Clause | Before | Now |
+|---|---|---|
+| (1) an accepted image refines the source observation on every modeled launch; inhabited launch and readiness; safe prefixes; normal exit or trap | met | `Arm64Check.check_sound`, `ImageReplay.replayCheck_sound`; witnesses `ImageClaims.production_claims`, `CheckWitnesses.*_inhabited`, `ImageClaims.*_ready`; short writes `RunControls.trap_lcb_short_write_ready` |
+| (2) the image theorem discharges the image step of the end-to-end claim through `nativeReference`, `ImageClaim` and `imageValidated` receipts | gap: `concrete build` issued no such receipt, and no theorem composed one with the end-to-end claim | `Receipt.issue`, published by `Native.imageReceiptRecord`; `Receipt.issue_sound`, `Receipt.issue_image`, `Receipt.issue_bytes_image` |
+| (2) remaining premises classified and named | met | `ImagePremiseUse`, `PremiseCatalog`; an issued receipt lists its own (`Receipt.openPremises_eq`) |
+| (2) the stack bound of each image decoded from that image; the receipt states whether `P_image_stack` is discharged | LCB gap with the receipt above; LLVM: the bound only | LCB: `conditionalStack`, `P_image_stack` listed open. LLVM: `Arm64Check.stackDemand` reads the LLVM image, and an accepted `llvm.cert` records the bound as its window; its receipt lists `P_image_stack` open and no field carries the bound (finding P3) |
+| (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | met, with controls that did not isolate (ISS-0185, ISS-0186) | the refusals are in `CertificateFileControls` and `CheckWitnesses.planted_svc_refused`, `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused`. The certificate's `route` line is the checker's verdict, not the compilation route (ISS-0186); the image-validated receipt's claim identity binds the compilation route |
+| (4) checked-success and unchecked-trap witnesses, both checked directly | gap: the receipt route traced only checked runs | `ImageReceipt.answer_accepted`, `ImageReceipt.trap_accepted`; the census runs the record functions of `concrete build` on both real builds |
+| (5) LLVM claims say conditional and not independently checked | gap in the report and `concrete facts` | `Premises.imageObligation`, the trust report's gap list |
+
+**One producer for (2) and (4).** The route was a parameter everywhere except in the old receipt
+checker, so the producer takes the driver's `Selection`, on either route. The old checker
+(`checkReceipt`, its evidence argument and its theorems) is gone.
+
+**Finding P1 (a file of its own).** The image-validated receipt is `lcb.image-receipt`, beside the
+driver-attested `lcb.receipt`, not in its place. `concrete verify` has the kernel replay
+`lcb.receipt`; an image check there would cost the kernel a whole run of the image. `concrete verify`
+recomputes `lcb.image-receipt` in compiled code and compares the bytes (`Reproduce.checkImageRecords`),
+so its verdict on that file rests on `P_lean_compiler`. A refused image has
+`lcb.image-receipt-refused`, which gives the reason; its claim is the driver-attested receipt's, with
+the LCB-path premises.
+
+**Nothing assumes a check accepted.** `issue` runs `CertificateFile.verify` on the exact text of
+`lcb.cert` and the image checks on the traced image. `issue_image` has one premise, that `issue` gave
+the file. The assembler, linker, LCB lowering, runtime, trap rendering and image decoding premises
+(`Premises.RegistryLCBPremises`) are not premises of it. `P_loader` stays open, as item 5 of round 3
+says: the claim is over the specification's process, not the loader view.
+
+**Finding P2 (what ran where).** The certificate and receipt exist for aarch64-linux images only, and
+`concrete build` makes aarch64-linux images on an aarch64-linux host. On an x86_64 host the census
+cross-builds them and runs the same record functions. The command itself end to end, and the
+publication controls of `verify_controls.lean` on an issued receipt, need the aarch64 CI job.

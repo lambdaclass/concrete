@@ -1465,8 +1465,8 @@ theorem SelectedReceiptChecks.ssaPassCorrespondence
 (`RegistryReceiptChecks`) and, for an image-validated binding, the replay of its claim through the
 verifier's reference registry `references` under the selection's evidence reader
 (`ImageBindingReplays`; a driver-attested binding replays trivially). It gives the image step's
-source-to-image correspondence (`ValidatedReceiptChecks.sourceImageObservations`). The image
-checker's receipt (`Concrete.NativeImage.Receipt`) is checked against it. -/
+source-to-image correspondence (`ValidatedReceiptChecks.sourceImageObservations`). The
+image-validated receipt `concrete build` publishes passes it (`Concrete.NativeImage.Receipt.issue_sound`). -/
 def ValidatedReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
     (ctx : ReplayContext) (references : NativeReferenceRegistry)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)

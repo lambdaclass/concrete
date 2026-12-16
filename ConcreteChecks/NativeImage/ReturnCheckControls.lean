@@ -68,10 +68,10 @@ body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 25
   against the other source's registered body, whose word differs from the one the returns check
   accepts the image with.
 
-The route (plan step 6): `answer_wordsCheck`, the O-IW checks the receipt checker runs
-(`ReturnCheck.wordsCheck`) accept the `answer` image against its registered checked run. The route's
-controls, through `Receipt.checkReceipt`, are in `ImageReceipt` (`otherSource_refused`,
-`trapImage_refused`, `reentryImage_refused`, `unnamedImage_refused`).
+The route (plan step 6): `answer_wordsCheck`, `trap_wordsCheck`, the O-IW checks the receipt's
+producer runs (`ReturnCheck.wordsCheck`) accept the `answer` image against its registered checked run
+and the `trap` image against its registered unchecked run. The producer's controls
+(`Receipt.issue`) are in `ImageReceipt`.
 -/
 
 namespace ConcreteChecks.NativeImage.ReturnCheckControls
@@ -84,7 +84,7 @@ open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_t
 open ConcreteChecks.NativeImage.CheckWitnesses (answerLcbCert trapLcbCert answerLcb_derived trapLcb_derived
   answerLcb_checked trapLcb_checked)
 open Concrete.Backend.Runtime (qbeDiagnostics)
-open Concrete.NativeImage.Receipt (lcbProfile registered_of)
+open Concrete.NativeImage.Receipt (registered_of)
 open Concrete.NativeImage.Arm64Check (certificateOf check)
 open Concrete.NativeImage.Elf64 (LEBytes readLEFrom aarch64Linux)
 
@@ -98,11 +98,7 @@ theorem runtimeInput_of_lines {route : Interfaces.Route} {input : ConcreteSpec.S
     (lines : (c.output : Interfaces.LCBInput lcbProfile).sites.toList.mapM
       (·.diagnosticLine input.project) = some diagnostics) :
     (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics diagnostics).toUTF8 := by
-  have output : Driver.run (Driver.production lcbProfile) route input = .ok c.output := by
-    rw [← Driver.carriers_output, ran]; rfl
-  have erased := Driver.run_erase (Driver.production lcbProfile) route input
-  rw [output] at erased
-  obtain ⟨d, lines', rendered⟩ := Slice0EndToEnd.registered_runtimeMatches route erased.symm
+  obtain ⟨d, lines', rendered⟩ := Slice0EndToEnd.registered_runtimeMatches route (registered_of ran)
   rw [lines, Option.some.injEq] at lines'
   exact lines' ▸ rendered
 
@@ -165,7 +161,7 @@ theorem trapLcb_reached : reachCheck aarch64Linux_trap_lcb = true := by
 
 /-- **The `answer` LCB image returns from `concrete_body` into its site** under the registered
 policy, from the reach check (`reachCheck_sound`) at the call site its bytes determine. -/
-theorem answerLcb_site_reached (views : Models Receipt.productionProfile rfl) :
+theorem answerLcb_site_reached (views : Models productionProfile rfl) :
     Reaches (aarch64LinuxPolicy.models views) answerLcbFile answerLcbBody 2163356#64 := by
   obtain ⟨body, ret, site, reaches⟩ :=
     reachCheck_sound answerLcb_reached (file := answerLcbFile) (bytesOf_agree _) views
@@ -175,7 +171,7 @@ theorem answerLcb_site_reached (views : Models Receipt.productionProfile rfl) :
 
 /-- **The `trap` LCB image returns from `concrete_body` into its site** under the registered
 policy. -/
-theorem trapLcb_site_reached (views : Models Receipt.productionProfile rfl) :
+theorem trapLcb_site_reached (views : Models productionProfile rfl) :
     Reaches (aarch64LinuxPolicy.models views) trapLcbFile trapLcbBody 2164028#64 := by
   obtain ⟨body, ret, site, reaches⟩ :=
     reachCheck_sound trapLcb_reached (file := trapLcbFile) (bytesOf_agree _) views
@@ -433,7 +429,7 @@ theorem reentry_refused :
 under the registered aarch64-linux policy, from the two checks (`ReturnCheck.imageReturnWords`):
 the O-IW check (`answer_returnCheck`) and the simulation check, whose returns word (42,
 `answerLcb_returns`) is the registered LCB body's (`answerRun_input`). -/
-theorem answer_imageReturnWords (views : Models Receipt.productionProfile rfl) :
+theorem answer_imageReturnWords (views : Models productionProfile rfl) :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) answerLcbFile := by
   obtain ⟨c, ran, input, word⟩ := answerRun_input
@@ -447,7 +443,7 @@ theorem answer_imageReturnWords (views : Models Receipt.productionProfile rfl) :
 
 /-- **O-IW at the committed `trap` LCB image**, for the registered unchecked run of `trapInput`
 under the registered aarch64-linux policy: the returns word 257 is the registered LCB body's. -/
-theorem trap_imageReturnWords (views : Models Receipt.productionProfile rfl) :
+theorem trap_imageReturnWords (views : Models productionProfile rfl) :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
       ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) trapLcbFile := by
   obtain ⟨c, ran, input, word⟩ := trapRun_input
@@ -469,6 +465,16 @@ theorem answer_wordsCheck :
   refine ⟨c, ran, ?_⟩
   simp only [wordsCheck, returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached,
     simulateCheck_of answerLcb_returns word, Bool.and_self]
+
+/-- **The route's O-IW checks accept the committed `trap` LCB image** against the registered
+unchecked run of `trapInput`. -/
+theorem trap_wordsCheck :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
+      wordsCheck (c.output : Interfaces.LCBInput lcbProfile) aarch64Linux_trap_lcb = true := by
+  obtain ⟨c, ran, input, word⟩ := trapRun_input
+  refine ⟨c, ran, ?_⟩
+  simp only [wordsCheck, returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
+    simulateCheck_of trapLcb_returns word, Bool.and_self]
 
 /-- **The simulation check refuses the `answer` image against the `trap` source's registered
 body**: the returns check accepts the image with 42 (`answerLcb_returns`), and that body returns

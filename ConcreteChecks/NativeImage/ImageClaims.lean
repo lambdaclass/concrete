@@ -83,8 +83,15 @@ open Concrete.NativeImage.Arm64Svc (ofEntry)
 open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControls
 open ConcreteChecks.NativeImage.CheckWitnesses
 open Concrete.NativeImage.LaunchWitness (launchFor provisioned vdso0)
-open Concrete.NativeImage.Receipt (productionProfile)
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
+
+/-- The image profile `concrete build` runs an aarch64-linux selection at, with no tool pins: the one
+profile the controls of this directory are stated at. -/
+def productionProfile : ImageTheorem.Profile :=
+  ⟨.aarch64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+
+/-- The LCB profile of `productionProfile`, the one an aarch64-linux LCB run is at. -/
+abbrev lcbProfile : Interfaces.Profile := Premises.RegistryLCBProfile productionProfile
 
 /-- The registry's aarch64-linux entry: the aarch64-linux reference under the aarch64-linux policy. -/
 theorem registered : nativeReference .aarch64Linux = some ⟨_, aarch64LinuxReference .aarch64Linux rfl,

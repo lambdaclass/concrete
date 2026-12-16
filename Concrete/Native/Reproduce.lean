@@ -27,13 +27,14 @@ the policy and the native outputs, and compares bytes.
    of the receipt the producer makes of the trace (`Receipt.ofBackend`, whose pins are
    `Receipt.pinsOf` of the plan's invocations with the executables the run read); and the published
    receipt and certificate are the producer's files of that receipt (`Receipt.filesOf`).
-3. **Check the image's certificate record** (`checkImageCertificate`): the published `<backend>.cert`,
-   or `<backend>.cert-refused`, is the record the build's writer makes of the accepted trace
-   (`Native.certificateRecord`), under the name that record's outcome gives. On aarch64-linux the
-   writer runs the final-image checker, here in compiled code.
+3. **Check the image's records** (`checkImageRecords`): the published `<backend>.cert` or
+   `<backend>.cert-refused` and, on LCB, `lcb.image-receipt` or `lcb.image-receipt-refused`, are the
+   records the build's writer makes of the accepted trace (`Native.imageRecordsOf`), under the names
+   their outcomes give. On aarch64-linux the writer runs the final-image checker and the checks of
+   the image-validated receipt, here in compiled code.
 
 **What passing establishes**: `check_sound` (the files, the accepted trace, the records and the
-receipt), `checkImageCertificate_sound` (the image's certificate file or note), `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's lowering of the selected
+receipt), `checkImageRecords_sound` (the image's records), `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's lowering of the selected
 output's runtime input) and `lcb_body` (the published `lcb_body.s` is `EmitLCB.assemble` of the
 selected output, on every target).
 
@@ -166,19 +167,21 @@ theorem check_sound {snapshot : Snapshot} {env : Replay.Environment} {selection 
   exact ⟨firstDiffering_none files, accepted, Decidable.of_not_not inventory,
     Decidable.of_not_not rendered, Decidable.of_not_not premises, r, produced, firstDiffering_none receipt⟩
 
-/-- **The check of a build's image certificate record**: the file the build writes for the image, its
-detached certificate or the note of why it has none (`certificateRecords`), is published under its
-name with its bytes. -/
-def checkImageCertificate (snapshot : Snapshot) (selection : Selection) (build : AcceptedBuild) :
-    Except String Unit :=
-  match firstDiffering snapshot (certificateRecords selection [build]) with
-  | some (path, _) => .error s!"the published {path} is not the image certificate record the verifier derives"
+/-- **The check of a build's image records**: the files the build writes for the image
+(`imageRecordsOf`: its detached certificate or the note of why it has none and, on LCB, its
+image-validated receipt or the note of why it has none) are published under their names with their
+bytes. -/
+def checkImageRecords (snapshot : Snapshot) (env : Replay.Environment) (policy : Policy) (dir : FilePath)
+    (selection : Selection) (build : AcceptedBuild) : Except String Unit :=
+  match firstDiffering snapshot (imageRecordsOf env policy dir selection build) with
+  | some (path, _) => .error s!"the published {path} is not the image record the verifier derives"
   | none => .ok ()
 
-theorem checkImageCertificate_sound {snapshot : Snapshot} {selection : Selection} {build : AcceptedBuild}
-    (passed : checkImageCertificate snapshot selection build = .ok ()) :
-    ∀ e ∈ certificateRecords selection [build], lookupPath e.1 snapshot = some e.2 := by
-  unfold checkImageCertificate at passed
+theorem checkImageRecords_sound {snapshot : Snapshot} {env : Replay.Environment} {policy : Policy}
+    {dir : FilePath} {selection : Selection} {build : AcceptedBuild}
+    (passed : checkImageRecords snapshot env policy dir selection build = .ok ()) :
+    ∀ e ∈ imageRecordsOf env policy dir selection build, lookupPath e.1 snapshot = some e.2 := by
+  unfold checkImageRecords at passed
   split at passed
   · cases passed
   · rename_i same

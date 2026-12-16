@@ -439,7 +439,7 @@ example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
     let receipts ← liftExcept (receiptRecords env selection built.val)
-    let publication := prepared selection built.val
+    let publication := prepared env p stage selection built.val
     return { publication with records := publication.records ++ receipts }
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
@@ -559,36 +559,39 @@ private def dischargeMatches (key : ExternalPremise) (proposition theoremName : 
 open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 -- The O-IW discharge: per-program O-IW (`Arm64Claim.ImageReturnWords`) at the image of every traced
--- build the image-validated receipt checker accepts, for the output of the input's registered
--- checked run, under the registered aarch64-linux policy at the receipt's profile. `accepts` is
--- what the theorem may assume of the build; the contract takes the receipt checker's acceptance.
+-- build of a selection, on either route, for which the image-validated receipt's producer gives a
+-- file, for the output of the selection's registered run, under the registered aarch64-linux policy
+-- at the receipt's profile. `accepts` is what the theorem may assume of the build; the contract
+-- takes the producer's success.
 private def routeReturnWordsWith
-    (accepts : NativePolicy.Policy → System.FilePath → Stages.Input → Concrete.Native.Trace →
-      List UInt8 → Concrete.NativeImage.Arm64Check.Certificate → Prop) : Prop :=
-  ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
-    {trace : Concrete.Native.Trace} {file : List UInt8}
-    {evidence : Concrete.NativeImage.Arm64Check.Certificate},
-    accepts policy cwd input trace file evidence →
-    ∃ c, Concrete.Driver.carriers
-        (Concrete.Driver.production (Concrete.Premises.RegistryLCBProfile
-          Concrete.NativeImage.Receipt.productionProfile)) .checked input.stageSource = .ok c ∧
-      ∃ plan, Concrete.Native.lcbPlan policy cwd c.output = .ok plan ∧
-        Concrete.Native.check plan trace = .ok () ∧
-        ∀ views : Concrete.NativeImage.Arm64Claim.Models
-            (plan.profile Concrete.NativeImage.Receipt.productionProfile) rfl,
-          Concrete.NativeImage.Arm64Claim.ImageReturnWords views c.output trace.lcbBuild.image
+    (accepts : Concrete.Evidence.Replay.Environment → NativePolicy.Policy → System.FilePath →
+      Concrete.Driver.Selection → Concrete.Native.Trace → List UInt8 → List UInt8 → Prop) : Prop :=
+  ∀ {env : Concrete.Evidence.Replay.Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {s : Concrete.Driver.Selection} {trace : Concrete.Native.Trace} {text file : List UInt8},
+    accepts env policy cwd s trace text file →
+    ∃ c plan, Concrete.NativeImage.Receipt.traced policy cwd s trace = .ok (c, plan) ∧
+      ∃ aarch64 : (Concrete.Native.Receipt.profile s plan).target = .aarch64Linux,
+        ∀ views : Concrete.NativeImage.Arm64Claim.Models (Concrete.Native.Receipt.profile s plan) aarch64,
+          Concrete.NativeImage.Arm64Claim.ImageReturnWords views
+            (c.output : Concrete.Interfaces.LCBInput
+              (Concrete.Driver.productionProfile .lcb s.target s.ssaWork)) trace.lcbBuild.image
 
 private def routeReturnWordsContract : Prop :=
-  routeReturnWordsWith fun policy cwd input trace file evidence =>
-    Concrete.NativeImage.Receipt.checkReceipt policy cwd input trace file evidence = .ok ()
+  routeReturnWordsWith fun env policy cwd s trace text file =>
+    Concrete.NativeImage.Receipt.issue env policy cwd s trace text = .ok file
 
 -- A different proposition: O-IW from the replay check's acceptance alone, which does not run the
 -- O-IW checks.
 private def replayReturnWords : Prop :=
-  routeReturnWordsWith fun policy cwd input trace _ _ =>
-    ∃ c plan, Concrete.NativeImage.Receipt.traced policy cwd input trace = .ok (c, plan) ∧
-      Concrete.NativeImage.ImageReplay.replayCheck (plan.profile Concrete.NativeImage.Receipt.productionProfile)
-        input trace.lcbBuild.image = true
+  routeReturnWordsWith fun _ policy cwd s trace _ _ =>
+    ∃ c plan, Concrete.NativeImage.Receipt.traced policy cwd s trace = .ok (c, plan) ∧
+      Concrete.NativeImage.ImageReplay.replayCheck (Concrete.Native.Receipt.profile s plan)
+        s.input trace.lcbBuild.image = true
+
+-- Another: the checked route only.
+private def checkedReturnWords : Prop :=
+  routeReturnWordsWith fun env policy cwd s trace text file =>
+    s.route = .checked ∧ Concrete.NativeImage.Receipt.issue env policy cwd s trace text = .ok file
 
 private def sourceContractWith
     (post : ConcreteSpec.Core.SourcePathSpan.Project → ConcreteSpec.Surface0.Program →
@@ -1072,9 +1075,10 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let some (.defnInfo route) := env.find? words.proposition
     | throwError "{words.id}: {words.proposition} is not a definition"
   unless (← liftTermElabM <| matchesContract route.value (mkConst ``routeReturnWordsContract)) do
-    throwError "{words.id}: expected the independent O-IW contract over the receipt checker's acceptance"
-  if (← liftTermElabM <| matchesContract (mkConst ``replayReturnWords) (mkConst ``routeReturnWordsContract)) then
-    throwError "O-IW contract accepted control replayReturnWords"
+    throwError "{words.id}: expected the independent O-IW contract over the receipt producer's success, on either route"
+  for control in [``replayReturnWords, ``checkedReturnWords] do
+    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``routeReturnWordsContract)) then
+      throwError "O-IW contract accepted control {control}"
   if (← liftTermElabM <| stageDischargeMatches words.proposition
       ``Concrete.NativeImage.ReturnCheck.imageReturnWords) then
     throwError "discharge control accepted O-IW from acceptances the caller supplies"
@@ -1317,8 +1321,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         s!"premise {entry.id} discharged by {entry.theoremName}",
         s!"premise {entry.id} discharged by Concrete.registeredSlice0Frontend_refines", factsExpected),
       ("a rendered line only: a status word in the composed theorem's image text", "concrete facts", facts, composedLine,
-        composedLine.replace "at the image's stack demand, and"
-          "at the image's stack demand and discharges the decoded-process image premises, and", factsExpected),
+        composedLine.replace "at the image's stack demand without"
+          "at the image's stack demand, which discharges the decoded-process image premises, without", factsExpected),
       ("a rendered line only: a chain line naming a premise in a proved link", "concrete facts", facts, chainLine,
         chainLine.replace " from run conclusion" " from run conclusion, P_live", factsExpected)] do
     let changed := text.replace old new
@@ -1356,8 +1360,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let replaceText (prose : Prose) (old new : String) : Prose :=
     prose.map fun | .text s => .text (s.replace old new) | part => part
   let appended (extra : Prose) : ComposedTheorem := { lcb with image := lcb.image ++ extra }
-  let round9Image := replaceText lcb.image "at the image's stack demand, and"
-    "at the image's stack demand and discharges the decoded-process image premises, and"
+  let round9Image := replaceText lcb.image "at the image's stack demand without"
+    "at the image's stack demand, which discharges the decoded-process image premises, without"
   let round9 : ComposedTheorem := { lcb with image := round9Image }
   let codex := appended [.text "; the checked claim discharges P_loader"]
   let idOnly := appended [.text "; the checked claim concerns P_loader"]

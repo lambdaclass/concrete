@@ -28,8 +28,11 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
 * the reproduction: a wrong lowering, `lcb_rt.s` replaced by other assembly whose digest the
   receipt records; one tool pin's digest changed in the LLVM receipt; `runtime-premises.txt`
   emptied; the image's certificate record (`lcb.cert`, or `lcb.cert-refused` when the build wrote a
-  note) with a newline appended, and the same record under the other outcome's name;
-* the inventory: an extra file; the image's certificate record removed;
+  note) with a newline appended, and the same record under the other outcome's name; the same two
+  changes of the LCB image's image-validated receipt (`lcb.image-receipt`, or
+  `lcb.image-receipt-refused`);
+* the inventory: an extra file; the image's certificate record removed; the image-validated receipt
+  or its note removed;
 * both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
   for the backend checked before it;
 * the library snapshot (`snapshotControl`, in this process): a library file replaced after
@@ -42,7 +45,7 @@ published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4
 backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
 the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
 the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
-comparison, the extra file, the removed certificate record and the library snapshot. Every control runs on Linux. CI runs this file
+comparison, the extra file, the two removed image records and the library snapshot. Every control runs on Linux. CI runs this file
 on `x86_64-linux` and `aarch64-linux`, not on `aarch64-macos`, whose runners have 7 GB (R-0505 tracks
 that job).
 -/
@@ -105,6 +108,11 @@ of the other outcome. -/
 def certificateNames (dir : FilePath) (backend : String) : IO (String × String) := do
   let issued ← (dir / Native.certificateName backend true).pathExists
   return (Native.certificateName backend issued, Native.certificateName backend !issued)
+
+/-- The same two names for the LCB image's image-validated receipt. -/
+def receiptNames (dir : FilePath) : IO (String × String) := do
+  let issued ← (dir / Native.imageReceiptName true).pathExists
+  return (Native.imageReceiptName issued, Native.imageReceiptName !issued)
 
 /-- The LCB publication `dir` with its certificate changed by `change`. -/
 def recertified (dir dst : FilePath) (change : PreLinkCertificate → Check PreLinkCertificate) :
@@ -290,11 +298,12 @@ def main (args : List String) : IO UInt32 := do
     let extra ← changed lcb (work / "lcb-extra") "lcb.receipt" id
     IO.FS.writeFile (extra / "extra.txt") "extra\n"
     refusedWith s "an extra file" s!"{extra} is not the published inventory of its receipts' backends" extra
-    -- The inventory: no image certificate record, refused before the kernel runs.
-    let (record, otherRecord) ← certificateNames lcb "lcb"
-    let bare ← changed lcb (work / "lcb-no-record") record id
-    IO.FS.removeFile (bare / record)
-    refusedWith s s!"a missing {record}" s!"{bare} is not the published inventory of its receipts' backends" bare
+    -- The inventory: one image record missing, refused before the kernel runs.
+    let records := [← certificateNames lcb "lcb", ← receiptNames lcb]
+    for (record, _) in records do
+      let bare ← changed lcb (work / s!"lcb-no-{record}") record id
+      IO.FS.removeFile (bare / record)
+      refusedWith s s!"a missing {record}" s!"{bare} is not the published inventory of its receipts' backends" bare
     if full then
       accepted s "the LLVM publication" ["llvm"] llvm
       accepted s "both backends' publication" ["llvm", "lcb"] both
@@ -346,13 +355,14 @@ def main (args : List String) : IO UInt32 := do
       refusedWith s "an emptied runtime-premises.txt"
         "llvm: the published runtime-premises.txt is not the runtime premise receipt"
         (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
-      refusedWith s s!"a changed {record}"
-        s!"lcb: the published {record} is not the image certificate record the verifier derives"
-        (← changed lcb (work / "lcb-record") record appendNewline)
-      let renamed ← changed lcb (work / "lcb-record-name") record id
-      IO.FS.rename (renamed / record) (renamed / otherRecord)
-      refusedWith s s!"the {record} published as {otherRecord}"
-        s!"lcb: the published {record} is not the image certificate record the verifier derives" renamed
+      for (record, otherRecord) in records do
+        refusedWith s s!"a changed {record}"
+          s!"lcb: the published {record} is not the image record the verifier derives"
+          (← changed lcb (work / s!"lcb-changed-{record}") record appendNewline)
+        let renamed ← changed lcb (work / s!"lcb-renamed-{record}") record id
+        IO.FS.rename (renamed / record) (renamed / otherRecord)
+        refusedWith s s!"the {record} published as {otherRecord}"
+          s!"lcb: the published {record} is not the image record the verifier derives" renamed
       -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
       refused s "both backends' publication with a tampered lcb.exe" "lcb"
         "the published executable does not have the receipt's executable digest"

@@ -43,8 +43,8 @@ nothing is published. The receipt records digests of the exact source bytes and
 path, the project manifest, the route, the backend, the target, the profile and
 the native plan's tool pins, the carriers the compiler produced, the published
 assembly or modules, the native objects, the link inputs and the executable.
-The trace, the link inventory, `runtime-premises.txt` and the image certificate have no
-digest in the receipt: `concrete verify` compares them with its reproduction.
+The trace, the link inventory, `runtime-premises.txt`, the image certificate and the
+image-validated receipt have no digest in the receipt: `concrete verify` compares them with its reproduction.
 
 The image certificate is another file than the receipt's certificate. On aarch64
 Linux, `concrete build` writes `<backend>.cert`, the final-image checker's certificate
@@ -52,6 +52,14 @@ of the executable, or `<backend>.cert-refused`, a note of the reason there is no
 other targets it always writes the note. `concrete verify-image SOURCE.con IMAGE
 CERTIFICATE INVENTORY` checks one image against its certificate, in compiled code,
 without the receipt; `INVENTORY` is the build's `<backend>.link.sha256`.
+
+For the LCB image, `concrete build` also writes `lcb.image-receipt`, the image-validated
+receipt that rests on `lcb.cert`, or `lcb.image-receipt-refused`, a note of the reason
+there is none. A build with the note has only the conditional claim of `lcb.receipt`. The
+image-validated receipt is a separate file because `concrete verify`'s kernel check replays
+`lcb.receipt`, and checking an image in the kernel is too expensive for that command. An
+LLVM image has no image-validated receipt: every claim about it is conditional on its named
+premises, and it is not independently checked.
 
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline.
 Run it from the project root, in the development shell, with the `concrete`
@@ -90,7 +98,7 @@ layers, and the verdict is the conjunction of both:
    for byte with the record-file encoding of that certificate. It hashes
    neither the receipt nor the certificate file. It compares the receipt's
    build identity with the library identity. It is not given the trace, the
-   link inventory, `runtime-premises.txt` or the image certificate. From the compiled executable it
+   link inventory, `runtime-premises.txt`, the image certificate or the image-validated receipt. From the compiled executable it
    takes only the files' bytes, the digests of the native objects, link inputs
    and executable, and the library identity.
 2. **The reproduction.** It reruns the build's own plan over the files it read,
@@ -105,7 +113,9 @@ layers, and the verdict is the conjunction of both:
    * the receipt's tool pins: role, invocation and the policy tool's digest;
    * the receipt and certificate bytes;
    * the image's detached certificate (`<backend>.cert`) or the note of why it has none
-     (`<backend>.cert-refused`).
+     (`<backend>.cert-refused`);
+   * on LCB, the image-validated receipt (`lcb.image-receipt`) or the note of why it has none
+     (`lcb.image-receipt-refused`).
 
    This layer is compiled code (`Concrete.Native.Reproduce`), so it rests on
    the catalog's Lean-compiler premise.
@@ -136,7 +146,7 @@ The LLVM declaration gives the same three with `Replay.checkLLVM`
 (`llvm_check`, `llvm_reads`, `llvm_carriers`). There, the published
 `component.ll` and `launcher.ll` have the digests of the modules the run renders.
 The reproduction establishes `Concrete.Native.Reproduce.check_sound` and
-`checkImageCertificate_sound`. On LCB it
+`checkImageRecords_sound`. On LCB it
 also establishes `lcb_body` (the published `lcb_body.s` is the selected output's
 assembly) and `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's
 lowering of its runtime input).
@@ -286,8 +296,13 @@ and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-bu
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
 | LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
-No registered image claim binds a build's files to its native image on either
-backend. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
+On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-receipt`) has a
+proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes
+`concrete build` reads to the traced image, without the LCB premises below. The launch conditions are
+inside its conclusion, and the receipt lists the premises that stay open, the image's stack budget
+among them. That the trace records what the operating system ran is a premise of its own.
+
+Every other image claim is conditional. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
 linked image of every build whose handoff consumes the registered output exactly
 (`Concrete.Premises.RegistryLCBHandoffs`) refines that output (the `LCBInput`
 carrier, not the files `lcb_body.s` and `lcb_rt.ssa`) under the LCB premises
@@ -299,7 +314,7 @@ at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
 carrier or image to the files a build writes. The verifier's reference registry
 registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
 build instantiates the premises of either theorem with it.
-The planned conditional claim applies to the exact linked `lcb.exe` or
+The conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
 Slice 0 closes with that claim still conditional for LLVM images: they are not independently

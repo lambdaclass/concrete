@@ -1,7 +1,7 @@
 import Concrete.Native.Runner
 import Concrete.Native.Receipt
 import Concrete.Native.Publication
-import Concrete.NativeImage.CertificateFile
+import Concrete.NativeImage.Receipt
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -16,7 +16,13 @@ The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha
 the roots and job outputs, and, for each image, its detached certificate (`<backend>.cert`, another
 file than the pre-link certificate) or the note of why it has none
 (`<backend>.cert-refused`: the target is not aarch64-linux, or the reason the certificate's writer
-refuses; `certificateRecords`). The certificate's writer is given the build's published
+refuses; `certificateRecord`), and, for the LCB image, its image-validated receipt
+(`lcb.image-receipt`) or the note of why it has none (`lcb.image-receipt-refused`;
+`imageReceiptRecord`). The image-validated receipt is a file beside `lcb.receipt`, not a change of
+it: the kernel check of `concrete verify` replays `lcb.receipt`, and checking an image in the kernel is
+too expensive there, so the reproduction checks the image-validated receipt
+(`Reproduce.checkImageRecords`). `imageReceipt_issued`: a published one is what
+`NativeImage.Receipt.issue` gives for the build and its published certificate. The certificate's writer is given the build's published
 `sha256sum` inventory, which must name for the image the backend the image's code shows;
 `inventory_lists`: for every file of the run named as a backend's image whose SHA-256 the
 certificate's verifier computes (`CertificateFile.listedDigest` gives some digest: the file is
@@ -317,40 +323,151 @@ theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : Byt
   rw [← eq] at listed
   exact listed
 
-/-- The certificate file, or the note, of each built image. -/
-def certificateRecords (selection : Selection) (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
-  built.map fun build =>
-    let (issued, bytes) := certificateRecord selection build
-    (FilePath.mk (certificateName build.backend issued), bytes)
+/-- The name of the LCB image's image-validated receipt, `lcb.image-receipt`, or, when the build has
+none, of the note that says why, `lcb.image-receipt-refused`. -/
+def imageReceiptName (issued : Bool) : String :=
+  if issued then "lcb.image-receipt" else "lcb.image-receipt-refused"
+
+/-- The text of that note: the reason, and that the claim of the build's `lcb.receipt` stays
+conditional. -/
+def imageReceiptNote (reason : String) : ByteArray :=
+  s!"no image-validated receipt: {reason}; the claim of lcb.receipt stays conditional on its open premises\n".toUTF8
+
+/-- **The image-validated receipt of a built LCB image**, given its certificate record
+(`certificateRecord`), and whether it was issued: the receipt file `NativeImage.Receipt.issue`
+produces from the issued certificate; otherwise the note of why there is none: the image has no
+certificate, or the reason `issue` refuses. -/
+def imageReceiptRecord (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath)
+    (selection : Selection) (build : AcceptedBuild) (certificate : Bool × ByteArray) : Bool × ByteArray :=
+  if certificate.1 then
+    match NativeImage.Receipt.issue env p stage selection build.trace certificate.2.data.toList with
+    | .ok file => (true, ⟨file.toArray⟩)
+    | .error refusal => (false, imageReceiptNote refusal.render)
+  else (false, imageReceiptNote "the image has no certificate (lcb.cert-refused)")
+
+/-- The names of a built image's records, given whether its certificate and, on LCB, its
+image-validated receipt were issued. An LLVM image has no image-validated receipt. -/
+def imageNames (backend : String) (certified validated : Bool) : List String :=
+  certificateName backend certified :: if backend = "lcb" then [imageReceiptName validated] else []
+
+/-- A built image's records: its certificate file or note and, on LCB, its image-validated receipt
+or note. -/
+def imageRecordsOf (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath)
+    (selection : Selection) (build : AcceptedBuild) : List (FilePath × ByteArray) :=
+  let certificate := certificateRecord selection build
+  (FilePath.mk (certificateName build.backend certificate.1), certificate.2) ::
+    if build.backend = "lcb" then
+      let receipt := imageReceiptRecord env p stage selection build certificate
+      [(FilePath.mk (imageReceiptName receipt.1), receipt.2)]
+    else []
+
+/-- The records of every built image. -/
+def imageRecords (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath)
+    (selection : Selection) (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
+  built.flatMap (imageRecordsOf env p stage selection)
+
+/-- **What a published `lcb.image-receipt` is.** When an accepted build's records hold a file of that
+name, the build is the LCB one, its records hold the issued certificate `lcb.cert`, and the file is
+what `NativeImage.Receipt.issue` produces from that certificate's bytes; so `Receipt.issue_sound`,
+`issue_image`, `issue_bytes_image` and `issue_returnWords` apply to it. -/
+theorem imageReceipt_issued {env : Evidence.Replay.Environment} {p : Policy} {stage : FilePath}
+    {selection : Selection} {build : AcceptedBuild} {bytes : ByteArray}
+    (mem : (FilePath.mk "lcb.image-receipt", bytes) ∈ imageRecordsOf env p stage selection build) :
+    build.backend = "lcb" ∧ ∃ text,
+      (FilePath.mk "lcb.cert", text) ∈ imageRecordsOf env p stage selection build ∧
+        NativeImage.Receipt.issue env p stage selection build.trace text.data.toList =
+          .ok bytes.data.toList := by
+  obtain ⟨backend, plan, trace, accepted⟩ := build
+  unfold imageRecordsOf at mem ⊢
+  generalize certificateRecord selection ⟨backend, plan, trace, accepted⟩ = certificate at mem ⊢
+  obtain ⟨certified, text⟩ := certificate
+  by_cases lcb : backend = "lcb"
+  · subst lcb
+    refine ⟨rfl, text, ?_⟩
+    simp only [↓reduceIte, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at mem ⊢
+    rcases mem with ⟨name, -⟩ | ⟨name, same⟩
+    · cases certified <;> exact absurd (congrArg FilePath.toString name) (by decide)
+    · cases certified with
+      | false => exact absurd (congrArg FilePath.toString name : "lcb.image-receipt" = "lcb.image-receipt-refused") (by decide)
+      | true =>
+        unfold imageReceiptRecord at name same
+        simp only [↓reduceIte] at name same
+        split at same
+        · next file issued => exact ⟨.inl ⟨rfl, trivial⟩, by rw [same]; exact issued⟩
+        · next refused =>
+          rw [refused] at name
+          exact absurd (congrArg FilePath.toString name : "lcb.image-receipt" = "lcb.image-receipt-refused")
+            (by decide)
+  · simp only [lcb, ↓reduceIte, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at mem
+    exfalso
+    have name := congrArg FilePath.toString mem.1
+    change "lcb.image-receipt" = certificateName backend certified at name
+    have ends := congrArg (fun s => s.toList.reverse.take 8) name
+    have cert : (toString ".cert").toList = ['.', 'c', 'e', 'r', 't'] := rfl
+    have refused : (toString ".cert-refused").toList =
+        ['.', 'c', 'e', 'r', 't', '-', 'r', 'e', 'f', 'u', 's', 'e', 'd'] := rfl
+    cases certified <;> simp [certificateName, String.toList_append, cert, refused] at ends
+
+/-- **The published LCB image is the traced one**: among the files an accepted trace of an LCB plan
+publishes (`Trace.files`), `lcb.exe` is the image of the build the trace records. -/
+theorem lcb_image_published {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile} {plan : Plan} {trace : Trace}
+    (planned : lcbPlan p cwd output = .ok plan) (accepted : check plan trace = .ok ()) :
+    lookupPath "lcb.exe" (trace.files plan) = some trace.lcbBuild.image := by
+  obtain ⟨body, -, shape⟩ := lcbPlan_ok planned
+  subst shape
+  obtain ⟨records⟩ := trace
+  have acc := checkFrom_sound accepted
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0, _⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1, _⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2, _⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s3, b3, i3, o3, _, _, e3, _⟩, rest, rfl, a3, acc⟩ := acc.cons_inv
+  cases acc.nil_inv
+  cases a0.step; cases a1.step; cases a2.step; cases a3.step
+  obtain ⟨ob, rfl, -⟩ := a0.output (by
+    rw [Step.outputs_process, Policy.assemble_eq, Policy.codeJob_outputs])
+  obtain ⟨ra, rfl, -⟩ := a1.output (Step.outputs_lower _ _ _ _)
+  obtain ⟨orr, rfl, -⟩ := a2.output (by
+    rw [Step.outputs_process, Policy.assemble_eq, Policy.codeJob_outputs])
+  obtain ⟨img, rfl, -⟩ := a3.output (by rw [Step.outputs_process, Policy.link_outputs])
+  simp [Trace.files, Trace.lcbBuild, Trace.produced, Step.outputs_process, Step.outputs_lower,
+    Policy.assemble_eq, Policy.codeJob_outputs, Policy.link_outputs]
 
 /-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
-receipt, and each image's certificate file or note) and the records still to write, except the
+receipt, and each image's records, `imageRecords`) and the records still to write, except the
 evidence receipts and pre-link certificates (`receiptRecords`), which `publicationIO` adds. -/
-def prepared (selection : Selection) (built : List AcceptedBuild) : Publication.Prepared :=
-  let certificates := certificateRecords selection built
-  ⟨(artifactNames (built.map AcceptedBuild.planned)).toList ++ certificates.map (·.1.toString),
-    buildRecords built ++ certificates⟩
+def prepared (env : Evidence.Replay.Environment) (p : Policy) (stage : FilePath) (selection : Selection)
+    (built : List AcceptedBuild) : Publication.Prepared :=
+  let images := imageRecords env p stage selection built
+  ⟨(artifactNames (built.map AcceptedBuild.planned)).toList ++ images.map (·.1.toString),
+    buildRecords built ++ images⟩
 
 /-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
-and accepted build of its plans, whatever each certificate's outcome: the inventory `prepare` hands
-to publication (`prepared`) is of `Publication.SafeName`s, pairwise distinct: the two conjuncts
-of publication's validation (`Publication.validate`) on the expected names hold. Its conjuncts on
-the stage's listing (regular files, named exactly the expected names) are not covered. -/
-theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePath}
-    (built : PlannedBuilds selection p stage) :
-    (prepared selection built.val).inventory.all Publication.SafeName = true ∧
-      (prepared selection built.val).inventory.Nodup := by
+and accepted build of its plans, whatever the outcome of each image's certificate and receipt: the
+inventory `prepare` hands to publication (`prepared`) is of `Publication.SafeName`s, pairwise
+distinct: the two conjuncts of publication's validation (`Publication.validate`) on the expected
+names hold. Its conjuncts on the stage's listing (regular files, named exactly the expected names)
+are not covered. -/
+theorem prepared_names_safe {env : Evidence.Replay.Environment} {selection : Selection} {p : Policy}
+    {stage : FilePath} (built : PlannedBuilds selection p stage) :
+    (prepared env p stage selection built.val).inventory.all Publication.SafeName = true ∧
+      (prepared env p stage selection built.val).inventory.Nodup := by
   obtain ⟨built, planned⟩ := built
-  -- The inventory is a function of each build's plan and certificate outcome.
-  have names : (certificateRecords selection built).map (·.1.toString) =
-      (built.map fun b => (b.planned, (certificateRecord selection b).1)).map
-        fun q => certificateName q.1.1 q.2 := by
-    simp [certificateRecords, AcceptedBuild.planned]
+  -- The inventory is a function of each build's plan and its two outcomes.
+  let outcome (b : AcceptedBuild) : Bool × Bool :=
+    let certificate := certificateRecord selection b
+    (certificate.1, (imageReceiptRecord env p stage selection b certificate).1)
+  have names : (imageRecords env p stage selection built).map (·.1.toString) =
+      (built.map fun b => (b.planned, outcome b)).flatMap fun q => imageNames q.1.1 q.2.1 q.2.2 := by
+    simp only [imageRecords, List.map_flatMap, List.flatMap_map]
+    refine congrArg (List.flatMap · built) (funext fun b => ?_)
+    by_cases lcb : b.backend = "lcb" <;>
+      simp [imageRecordsOf, imageNames, outcome, AcceptedBuild.planned, lcb]
   have plans : built.map AcceptedBuild.planned =
-      (built.map fun b => (b.planned, (certificateRecord selection b).1)).map Prod.fst := by simp
+      (built.map fun b => (b.planned, outcome b)).map Prod.fst := by simp
   simp only [prepared, names]
   rw [plans] at planned ⊢
-  generalize built.map (fun b => (b.planned, (certificateRecord selection b).1)) = qs at planned ⊢
+  generalize built.map (fun b => (b.planned, outcome b)) = qs at planned ⊢
   unfold selectionPlans at planned
   rcases hl : selection.llvm with _ | output <;> rcases hc : selection.lcb with _ | ⟨output', body⟩ <;>
     simp only [hl, hc, bind, Except.bind, pure, Except.pure] at planned
@@ -362,20 +479,20 @@ theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePa
     · cases planned
     · rename_i plan lcb
       injection planned with planned
-      rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
+      rcases qs with _ | ⟨⟨k, x, y⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
         cases planned
       simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, lcbPlanSelected_names lcb]
-      cases x <;> decide
+      cases x <;> cases y <;> decide
   · split at planned
     · cases planned
     · rename_i plan llvm
       injection planned with planned
-      rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
+      rcases qs with _ | ⟨⟨k, x, y⟩, _ | ⟨q, rest⟩⟩ <;> simp only [List.map_cons, List.map_nil] at planned <;>
         cases planned
       simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, llvmPlan_names llvm]
-      cases x <;> decide
+      cases x <;> cases y <;> decide
   · split at planned
     · cases planned
     · rename_i plan llvm
@@ -383,11 +500,11 @@ theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePa
       · cases planned
       · rename_i plan' lcb
         injection planned with planned
-        rcases qs with _ | ⟨⟨k, x⟩, _ | ⟨⟨k', y⟩, _ | ⟨q, rest⟩⟩⟩ <;>
+        rcases qs with _ | ⟨⟨k, x, y⟩, _ | ⟨⟨k', x', y'⟩, _ | ⟨q, rest⟩⟩⟩ <;>
           simp only [List.map_cons, List.map_nil] at planned <;> cases planned
         simp only [artifactNames, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
           List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
-        cases x <;> cases y <;> decide
+        cases x <;> cases y <;> cases x' <;> cases y' <;> decide
 
 def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with
@@ -448,7 +565,7 @@ def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.En
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
     let receipts ← liftExcept (receiptRecords env selection built.val)
-    let publication := prepared selection built.val
+    let publication := prepared env p stage selection built.val
     return { publication with records := publication.records ++ receipts }
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do

@@ -47,7 +47,9 @@ not a current guarantee.
 **Status: early vertical slices.** `concrete build` runs the checked route of the registered
 Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
 `LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
-No registered image claim binds a build's files to its native image on either backend. For LCB,
+For an aarch64-linux LCB build with an image-validated receipt (`lcb.image-receipt`),
+`Concrete.NativeImage.Receipt.issue_bytes_image` proves the step from the bytes `concrete build`
+reads to the traced image, without the LCB-path premises. Every other image claim is conditional. For LCB,
 `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the image of every build whose
 handoff consumes the registered output exactly (`Concrete.Premises.RegistryLCBHandoffs`)
 refines that output under named LCB-path premises. For LLVM, `Concrete.Chain.llvm_sourceImage`
@@ -55,7 +57,7 @@ relates a source program's observations, not its traces, to the modeled process 
 image. It takes as hypotheses source safety, the source-to-module behavioral correspondence that
 no theorem proves yet (ISS-0156) and the named LLVM-path premises at an `LLVMInput` carrier. It
 takes no build handoff, so it does not tie that carrier or image to the files a build writes. No
-production native reference instantiates the premises of either theorem. The planned conditional claim
+production native reference instantiates the premises of either theorem. The conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
 under the named backend, toolchain and execution premises. In Slice 0 it stays conditional for LLVM
 images, which are not independently checked until
