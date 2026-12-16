@@ -30,8 +30,9 @@ needs the equivalence proof of milestone 3 part B. A source the CLI cannot load 
 rendered against the manifest's bytes, which `onManifest` is told when they are read;
 otherwise the verifier's verdict. The executable evaluates `verify` as compiled code, so its
 verdict rests on `P_lean_compiler`. It is another command than `concrete verify`
-(`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4), which replays a whole
-publication's receipts in the kernel. -/
+(`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4), which
+has the kernel replay a publication's driver-attested receipts (`<backend>.receipt`) and, in compiled
+code too, recomputes the image's certificate and image-validated receipt. -/
 def verifyImage (onManifest : ByteArray → IO Unit) (source image certificate inventory : FilePath)
     (lcb : Option (FilePath × FilePath)) (route : Interfaces.Route) :
     ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit) := do

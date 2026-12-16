@@ -442,7 +442,8 @@ structure Gap where
 def notCovered : List Gap := [
   ⟨"LLVM images: conditional, not independently checked", "LLVM images: every claim about one is conditional on " ++
     "its named premises, and the image is not independently checked (slice 1). An LCB image has a proved image " ++
-    "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux)",
+    "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux), whose " ++
+    "checks are made by code the Lean compiler built, not by the kernel",
     "ISS-0159, R-0754"⟩,
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
@@ -454,7 +455,9 @@ def notCovered : List Gap := [
     "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
     "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++
     "Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler built) and takes the native " ++
-    "object, link-input and executable digests from compiled hashing", "ISS-0160, R-0743 7d.4"⟩
+    "object, link-input and executable digests from compiled hashing; the image's detached certificate and " ++
+    "image-validated receipt (`lcb.cert`, `lcb.image-receipt`) are made by compiled code and recomputed by it in " ++
+    "`concrete verify` (`Native.Reproduce.checkImageRecords`), never by the kernel", "ISS-0160, R-0743 7d.4"⟩
 ]
 
 /-- An audit finding's standing after the coordinator's confirmation. -/

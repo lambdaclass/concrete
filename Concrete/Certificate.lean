@@ -387,7 +387,7 @@ def PayloadAdmitted (fields : SSAFields) : EdgeEvidence → Prop
 instance (fields : SSAFields) (e : EdgeEvidence) : Decidable (PayloadAdmitted fields e) :=
   match e with
   | .ssaPass _ => inferInstanceAs (Decidable (_ = _))
-  | .kernelChecked _ | .driverAttested | .openPremise _ => isFalse id
+  | .kernelChecked _ | .driverAttested | .openPremise _ | .compilerChecked _ => isFalse id
 
 /-- **Admission of SSA-pass nodes in one graph**, against the selected run's fields `fields`: every
 node whose obligation is the SSA passes or whose evidence is an SSA-pass payload has both, depends
@@ -492,10 +492,12 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
    | .imageValidated .. => [.frontend]) ++ (binding.openPremises path).map Obligation.external
 
 /-- The evidence the final-image node of a receipt with `binding` carries: driver attestation, or
-the image-validated claim's kernel-checked evidence. -/
+the image-validated claim's evidence, which compiled code checked: `concrete build` makes the image's
+checks (`NativeImage.Receipt.issue`) and `concrete verify` makes them again, and no kernel evaluates
+them for a published image. -/
 def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
   | .driverAttested => .driverAttested
-  | .imageValidated _ d => .kernelChecked d
+  | .imageValidated _ d => .compilerChecked d
 
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
 dependency list, which is never inferred from the receipt's declared premises.
@@ -1239,7 +1241,7 @@ theorem observes_of {project : ConcreteSpec.Core.SourcePathSpan.Project}
 
 /-- The replay of a receipt's image binding at the selection's slice: none for a driver-attested
 image (its correspondence is the handoff and the named premises of `Premises.Slice0LCBImage`); for
-an image-validated one, the selection is at Slice 0, and the binding's kernel-checked evidence
+an image-validated one, the selection is at Slice 0, and the binding's evidence
 replays its claim through the verifier's reference registry (`ImageClaim.Replays`) at the
 certificate's profile, over the published executable and the source project and program the
 registered frontend reads from the input. Image validation exists at Slice 0 only: its source

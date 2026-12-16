@@ -257,7 +257,7 @@ theorem certificateGraph_admitted (fields : SSAFields) : SSAPassAdmitted fields 
 def conditionalGraph (deps : List Nat) : List EvidenceNode :=
   testOpenNodes ++
     [⟨13, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
-     ⟨14, .finalImage, .kernelChecked testEvidence, deps⟩]
+     ⟨14, .finalImage, .compilerChecked testEvidence, deps⟩]
 
 /-- The conditional-stack receipt graph has no SSA-pass node, so it is admitted against every run's
 fields. -/

@@ -38,7 +38,7 @@ line holds the raw SHA-256 of the image's bytes:
 - `image`: the digest, in the `executable` domain, of the image's bytes (`imageDigest`; the bytes
   `Arm64Claim.bytesOf` gives of the `LEBytes` that `check` reads). For an image read from a file it
   is `Digest.sha .executable` of the file (`imageDigest_ofByteArray`), the executable digest the
-  receipt's native digests record (`Receipt.nativeDigests`);
+  receipt's native digests record (`Evidence.Replay.NativeDigests`);
 - `target`: the checked target; `profiles`: the page sizes of the profiles `check` runs under
   (`Elf64.arm64Profiles`);
 - `backend`: the backend the image's code shows (`ImageBackend.imageBackend`): the one backend

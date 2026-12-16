@@ -2087,10 +2087,11 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `7` (`Concrete/Evidence/Records.lean:52`). This
+5. **A fresh format number.** `Records.format` is `8` (`Concrete/Evidence/Records.lean:55`). This
    branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
-   format `5` as `6`; the merged library is `7`. The CLI's registration records format `0`
-   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1`, `3`, `4`, `5` and `6`
+   format `5` as `6`; the merged library was `7`. Format `8` (R-0754,
+   2026-12-16) adds the compiler-checked evidence of an image-validated receipt. The CLI's registration records format `0`
+   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `7`
    (`ConcreteChecks/Evidence/ReplayRefusal.lean:146`).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
    the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
@@ -2384,7 +2385,7 @@ What is missing, with estimates (Lean lines unless stated):
    three parts:
    * an envelope version ahead of the certificate;
    * a typed extension point for item 5's evidence;
-   * a new format number with refusal controls for format `7`.
+   * a new format number with refusal controls for format `8`.
 
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and
@@ -2402,7 +2403,8 @@ What is missing, with estimates (Lean lines unless stated):
     `Certificate.ImageBindingReplays` to `RegistryReceiptChecks`) replay it, and `concrete build`
     publishes for an accepted aarch64-linux LCB image a receipt that passes them
     (`NativeImage.Receipt.issue_sound`). The kernel does not replay that receipt: `concrete verify`
-    compares it with its compiled reproduction. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
+    compares it with its compiled reproduction, and its final-image node records compiler-checked evidence
+    (`EdgeEvidence.compilerChecked`). Item 3 is composing the LLVM receipt with its native tool handoff: replay does
     not consume the 7d.2 trace (`RegistryLLVMHandoffs`). Estimate 800–1,500 lines; image validation
     is R-0505.
 

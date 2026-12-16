@@ -16,7 +16,8 @@ policy (`selectionPlans`), and then:
    published inventory (`artifactNames`, and for each image its certificate `<backend>.cert` or the
    note `<backend>.cert-refused`, and for the LCB image its image-validated receipt
    `lcb.image-receipt` or the note `lcb.image-receipt-refused`, `expectedNames`), each a regular file no longer than its bound
-   (`recordBound` for receipts and certificates, refused beyond it, as the kernel term refuses a
+   (`recordBound` for evidence receipts, the image-validated receipt and pre-link certificates,
+   refused beyond it, as the kernel term refuses a
    longer receipt; `textBound` for the files the kernel or the comparison reads as bytes and
    `nativeBound` for objects and executables, incomplete beyond them). Every later check reads
    this snapshot, so it sees one state of the directory.
@@ -65,7 +66,9 @@ and the native objects, the link inputs and the executable as the verifier's dig
 `runtime-premises.txt`, the image's certificate or note and the image-validated receipt or note are not given to the kernel: the
 reproduction compares them byte for byte with the files it derives (`Reproduce.check`,
 `Reproduce.checkImageRecords`), as it compares `lcb_rt.s` and, on Linux,
-`lcb_body.s`, in compiled code under `P_lean_compiler`. The command's verdict is the conjunction of
+`lcb_body.s`, in compiled code under `P_lean_compiler`. So the kernel checks no image certificate
+and no image-validated receipt: the claim `lcb.image-receipt` makes of the image
+(`NativeImage.Receipt.issue_image`) rests on `P_lean_compiler`. The command's verdict is the conjunction of
 both layers.
 -/
 
@@ -89,12 +92,13 @@ def kernelRecDepth : Nat := 100000
 
 /-! ## Bounds -/
 
-/-- The longest receipt or certificate file the verifier reads: the magic and the record limit.
+/-- The longest evidence receipt, image-validated receipt or pre-link certificate
+(`<backend>.certificate`) the verifier reads: the magic and the record limit.
 The kernel term refuses every longer receipt (`Records.within`, `Tree.within_of_long`). -/
 def recordBound : Nat := Evidence.Codecs.magic.length + Evidence.Codecs.recordLimits.bytes
 
-/-- The longest assembly, module, runtime input, inventory, trace, premise receipt, image certificate
-or note the verifier reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
+/-- The longest assembly, module, runtime input, inventory, trace, premise receipt, detached image
+certificate (`<backend>.cert`) or note the verifier reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
 handed to it could not be decided within `kernelBudget`. -/
 def textBound : Nat := 2 ^ 20
 

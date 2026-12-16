@@ -22,7 +22,9 @@ refuses; `certificateRecord`), and, for the LCB image, its image-validated recei
 it: the kernel check of `concrete verify` replays `lcb.receipt`, and checking an image in the kernel is
 too expensive there, so the reproduction checks the image-validated receipt
 (`Reproduce.checkImageRecords`). `imageReceipt_issued`: a published one is what
-`NativeImage.Receipt.issue` gives for the build and its published certificate. The certificate's writer is given the build's published
+`NativeImage.Receipt.issue` gives for the build and its published certificate, and
+`lcb_exe_image`: the `lcb.exe` published with it is an image the source-to-image correspondence
+holds of. The certificate's writer is given the build's published
 `sha256sum` inventory, which must name for the image the backend the image's code shows;
 `inventory_lists`: for every file of the run named as a backend's image whose SHA-256 the
 certificate's verifier computes (`CertificateFile.listedDigest` gives some digest: the file is
@@ -139,6 +141,44 @@ where
       Except Refusal {plans : List (String × Plan) // selectionPlans selection p stage = .ok plans}
     | .ok plans, h => .ok ⟨plans, h⟩
     | .error e, _ => .error e
+
+/-- The plan a selection's plans name `lcb` is the LCB plan of an output at the selection's production
+profile. -/
+theorem selectionPlans_lcb {selection : Selection} {p : Policy} {stage : FilePath} {plans : List (String × Plan)}
+    {plan : Plan} (planned : selectionPlans selection p stage = .ok plans) (mem : ("lcb", plan) ∈ plans) :
+    ∃ output : Interfaces.LCBInput (productionProfile .lcb selection.target selection.ssaWork),
+      lcbPlan p stage output = .ok plan := by
+  obtain ⟨route, loaded, target, llvm, lcb⟩ := selection
+  unfold selectionPlans at planned
+  dsimp only at planned
+  rcases lcb with _ | ⟨output, body⟩
+  · rcases llvm with _ | llvm
+    · cases planned; cases mem
+    · cases hl : llvmPlan p stage llvm with
+      | error e => simp [hl, bind, Except.bind] at planned
+      | ok q =>
+        simp only [hl, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at planned
+        subst planned
+        simp at mem
+  · refine ⟨output, (lcbPlanSelected_eq p stage output body).symm.trans ?_⟩
+    cases hp : lcbPlanSelected p stage output body with
+    | error e =>
+      rcases llvm with _ | llvm
+      · simp [hp, bind, Except.bind, pure, Except.pure] at planned
+      · cases hl : llvmPlan p stage llvm <;> simp [hl, hp, bind, Except.bind, pure, Except.pure] at planned
+    | ok q =>
+      have only : plan = q := by
+        rcases llvm with _ | llvm
+        · simp only [hp, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at planned
+          subst planned
+          simpa using mem
+        · cases hl : llvmPlan p stage llvm with
+          | error e => simp [hl, bind, Except.bind] at planned
+          | ok l =>
+            simp only [hl, hp, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at planned
+            subst planned
+            simpa using mem
+      rw [only]
 
 /-- The planned and recorded build handed to publication and receipt generation. -/
 structure AcceptedBuild where
@@ -433,6 +473,27 @@ theorem lcb_image_published {p : Policy} {cwd : FilePath} {profile : Interfaces.
   delta Trace.files
   simp [Trace.lcbBuild, Trace.produced, Step.outputs_process, Step.outputs_lower,
     Policy.assemble_eq, Policy.codeJob_outputs, Policy.link_outputs]
+
+/-- **The published `lcb.exe` of a build with an image-validated receipt.** For a build of a
+selection's plans whose records hold `lcb.image-receipt`, the file `lcb.exe` among those the build
+publishes is an image whose source-to-image correspondence holds, as `NativeImage.Receipt.issue_image`
+states it. `issue` plans the selection again (`Receipt.traced`); the build's own plan and that one
+accept the same trace, whose image both give. That the file on disk has these bytes is
+`verifyRetained`'s run-time comparison and publication's. -/
+theorem lcb_exe_image {env : Evidence.Replay.Environment} {p : Policy} {stage : FilePath} {selection : Selection}
+    (built : PlannedBuilds selection p stage) {build : AcceptedBuild} (mem : build ∈ built.val) {bytes : ByteArray}
+    (receipt : (FilePath.mk "lcb.image-receipt", bytes) ∈ imageRecordsOf env p stage selection build) :
+    ∃ image, lookupPath "lcb.exe" (build.trace.files build.plan) = some image ∧
+      ∃ c plan, NativeImage.Receipt.traced p stage selection build.trace = .ok (c, plan) ∧
+        ∃ reg, ImageTheorem.nativeReference selection.target = some reg ∧
+          ∀ views : ImageTheorem.NativeModels reg.Env (Receipt.profile selection plan) reg.reference,
+            Chain.SourceImage (reg.policy.models views) (Driver.production (NativeImage.Receipt.lcbProfile selection))
+              selection.input.stageSource image := by
+  obtain ⟨lcb, _, -, issued⟩ := imageReceipt_issued receipt
+  have planned : ("lcb", build.plan) ∈ built.val.map AcceptedBuild.planned :=
+    List.mem_map.mpr ⟨build, mem, by rw [AcceptedBuild.planned, lcb]⟩
+  obtain ⟨_, own⟩ := selectionPlans_lcb built.property planned
+  exact ⟨_, lcb_image_published own build.accepted, NativeImage.Receipt.issue_image issued⟩
 
 /-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
 receipt, and each image's records, `imageRecords`) and the records still to write, except the

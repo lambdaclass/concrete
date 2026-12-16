@@ -96,11 +96,11 @@ theorem imageClaims_select (file : ByteArray) (claim : CertificateFile.Claim) (r
 
 /-- **The image-validated layer** of a receipt by the evidence `d`: the conditional-stack binding,
 its open premises on the certificate's lowering path, their graph with the final image
-kernel-checked by `d` (`Evidence.Produce.graphOf`, numbered after the certificate's nodes), and
+compiler-checked by `d`: `issue` is compiled code (`Evidence.Produce.graphOf`, numbered after the certificate's nodes), and
 the facts of the combined graph. -/
 def validated (d : Digest .evidence) (r : Receipt) : Receipt :=
   let premises := ImageClaim.openPremises r.certificate.loweringPath .conditionalStack
-  let graph := Evidence.Produce.graphOf r.certificate.evidenceGraph.length premises (.kernelChecked d)
+  let graph := Evidence.Produce.graphOf r.certificate.evidenceGraph.length premises (.compilerChecked d)
   { r with
     binding := .imageValidated .conditionalStack d
     evidenceGraph := graph
@@ -148,7 +148,7 @@ theorem validated_admission {key : Driver.InstanceKey} {inst : Driver.Executable
   · change SSAPassAdmitted _ r.certificate.evidenceGraph
     rw [empty]
     exact fun _ member => nomatch member
-  · change SSAPassAdmitted _ (Evidence.Produce.graphOf _ _ (.kernelChecked d))
+  · change SSAPassAdmitted _ (Evidence.Produce.graphOf _ _ (.compilerChecked d))
     exact Evidence.Produce.graphOf_admitted _ _ _ rfl
 
 

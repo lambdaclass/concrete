@@ -47,9 +47,12 @@ evidence `EdgeEvidence.ssaPass` and the fact judgment `.ssaPassCorrespondence`, 
 premises `stackProvision` and `processFidelity` (R-0754 milestone 2) among an image's open
 premises, which shifts the tags of the premises after `imageStack` and of those after `isa`. The
 merged library writes both changes and is format `7`, so a record of either format `6` (and of
-format `5`) is refused by its number. No earlier schema used `7` (the CLI's registration records
+format `5`) is refused by its number. Format `8` (2026-12-16) adds the evidence
+`EdgeEvidence.compilerChecked`, which the final-image node of an image-validated receipt carries;
+format `7` recorded `kernelChecked` there, though compiled code made the check. The addition changes
+the encoding of kernel-checked evidence. No earlier schema used `8` (the CLI's registration records
 `0`, `Driver.cliClaims`). -/
-def format : Nat := 7
+def format : Nat := 8
 
 /-! ## Components -/
 
@@ -86,13 +89,16 @@ instance : Canonical Obligation :=
          | .lcbProfile => .inl 4 | .toolHandoffs => .inl 5 | .finalImage => .inl 6 | .refusal => .inl 7
          | .ssaPasses => .inl 8 | .external p => .inr p)
     (fun o => by cases o <;> rfl)
-/-- Edge evidence: a kernel-checked evidence digest, driver attestation, an open premise's name, or
-an SSA-pass payload (its canonical tree, `Driver.Slice1Payload`). -/
+/-- Edge evidence: a kernel-checked or a compiler-checked evidence digest, driver attestation, an open
+premise's name, or an SSA-pass payload (its canonical tree, `Driver.Slice1Payload`). The two checked
+kinds share a summand, so the payload, the deepest one, nests no deeper (`receipt_depth`). -/
 instance : Canonical EdgeEvidence :=
-  ofEquiv (β := Digest .evidence ⊕ Unit ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa))
-    (fun | .inl d => .kernelChecked d | .inr (.inl ()) => .driverAttested
+  ofEquiv (β := (Digest .evidence ⊕ Digest .evidence) ⊕ Unit ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa))
+    (fun | .inl (.inl d) => .kernelChecked d | .inl (.inr d) => .compilerChecked d
+         | .inr (.inl ()) => .driverAttested
          | .inr (.inr (.inl n)) => .openPremise n | .inr (.inr (.inr p)) => .ssaPass p)
-    (fun | .kernelChecked d => .inl d | .driverAttested => .inr (.inl ())
+    (fun | .kernelChecked d => .inl (.inl d) | .compilerChecked d => .inl (.inr d)
+         | .driverAttested => .inr (.inl ())
          | .openPremise n => .inr (.inr (.inl n)) | .ssaPass p => .inr (.inr (.inr p)))
     (fun e => by cases e <;> rfl)
 instance : Canonical EvidenceNode :=

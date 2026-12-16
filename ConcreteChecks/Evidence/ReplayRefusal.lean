@@ -137,18 +137,19 @@ example : replay shared { sharedCertificate with evidenceGraph := [] } = false �
     replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
--- An earlier record format (`1`) is refused, and so are formats `3`, `4`, `5` and `6`, whose shared-stage
+-- An earlier record format (`1`) is refused, and so are formats `3`, `4`, `5`, `6` and `7`, whose shared-stage
 -- record has the current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages
 -- and pre-link certificates, format `5` changes the encoding of manifest values and schema refusals;
--- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image,
--- `Records.format`); every other field is the produced
+-- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image;
+-- format `8` adds the compiler-checked evidence of receipts, `Records.format`); every other field is the produced
 -- certificate's.
-example : Records.format = 7 ∧ sharedCertificate.schemaVersion = 7 ∧
+example : Records.format = 8 ∧ sharedCertificate.schemaVersion = 8 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 3 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 4 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 5 } = false ∧
-    replay shared { sharedCertificate with schemaVersion := 6 } = false := by
+    replay shared { sharedCertificate with schemaVersion := 6 } = false ∧
+    replay shared { sharedCertificate with schemaVersion := 7 } = false := by
   decide +kernel
 
 -- Replayed in single-file mode, the target-phase certificate of the project is refused: its
@@ -237,9 +238,9 @@ example : (positional unusedCertificate.refusal).isSome = true ∧
 
 -- **The format check.** The produced certificate at number `2` in the new shape decodes, is within the
 -- limits and replays; of its checks (`Replay.RefusalChecks`) the identity, the evidence graph, the
--- project and the stage selection hold, and only the format (`Records.format`, now `7`) fails, so
+-- project and the stage selection hold, and only the format (`Records.format`, now `8`) fails, so
 -- the checked term refuses it. The assertion reads no decoder refusal.
-example : Records.format = 7 ∧
+example : Records.format = 8 ∧
     (Records.refusalFile.read (Records.refusalFile.encode formatTwoCertificate)).isSome = true ∧
     Records.within (Records.refusalFile.encode formatTwoCertificate) = true ∧
     Replay.replayRefusal unused.input formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧

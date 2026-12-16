@@ -71,8 +71,9 @@ The command selects the source's build itself. The directory must hold exactly
 the files `concrete build` publishes for the backends whose receipts it holds.
 It reads each file once, within a bound:
 
-* a receipt or certificate longer than the record limits is refused;
-* a text file over 1 MiB, or an object or executable over 1 GiB, leaves the run
+* an evidence receipt (`<backend>.receipt`), an image-validated receipt (`lcb.image-receipt`) or a
+  pre-link certificate (`<backend>.certificate`) longer than the record limits is refused;
+* a text file over 1 MiB (an image's detached certificate, `<backend>.cert`, is one), or an object or executable over 1 GiB, leaves the run
   incomplete.
 
 It then copies and identifies its library. It reads each file the Lean
@@ -304,7 +305,9 @@ On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-recei
 proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes
 `concrete build` reads to the traced image, without the LCB premises below. The launch conditions are
 inside its conclusion, and the receipt lists the premises that stay open, the image's stack budget
-among them. That the trace records what the operating system ran is a premise of its own.
+among them. Compiled code makes the receipt's checks, in `concrete build` and again in
+`concrete verify`, and the kernel does not evaluate them, so a published receipt relies on
+the Lean compiler. That the trace records what the operating system ran is a premise of its own.
 
 Every other image claim is conditional. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
 linked image of every build whose handoff consumes the registered output exactly

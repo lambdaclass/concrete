@@ -59,14 +59,20 @@ inductive Obligation where
   | ssaPasses
   deriving DecidableEq
 
-/-- An evidence reference for one obligation in the artifact's dependency graph. -/
+/-- An evidence reference for one obligation in the artifact's dependency graph: what checked the
+obligation when the artifact was produced, and the digest of what it checked. -/
 inductive EdgeEvidence where
+  /-- A check the kernel evaluates. -/
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
   /-- The SSA-pass payload of a Slice 1 run (`Driver.Slice1.SSAPassPayload`): the digests of the
   two SSA carriers (`Digest .ssa`, of their canonical encodings) and the work beside each. -/
   | ssaPass (payload : Driver.Slice1.SSAPassPayload (Digest .ssa))
+  /-- A check compiled code evaluates and no kernel does, so the node rests on the Lean compiler and
+  runtime (`P_lean_compiler`, `P_lean_runtime`): the final image of an image-validated binding
+  (`Certificate.ImageBinding.finalEvidence`). -/
+  | compilerChecked (evidence : Digest .evidence)
   deriving DecidableEq
 
 /-- A dependency node names its obligation, the evidence used at production, and the exact

@@ -64,6 +64,9 @@ bytes issued for `answer` (their source digests differ, kernel-evaluated SHA-256
 verify` compares a published receipt with the bytes `issue` gives
 (`Native.Reproduce.checkImageRecords`).
 
+**Evidence.** `kernelLabel_refused`: a receipt that labels the image's check kernel-checked is refused;
+compiled code makes it.
+
 **One project.** `single_file_absent`: no selection names a manifest it does not hold.
 `otherProject_refused`: for a build in single-file mode, the build's own certificate with a present
 manifest's digest in its `project` line is refused at that line.
@@ -480,6 +483,27 @@ theorem otherProject_refused {env : Evidence.Replay.Environment} {policy : Nativ
   have project : b.project = .absent :=
     (CertificateFile.bindingOf_project bound).1.trans (single_file_absent single)
   simp [CertificateFile.mismatch, project, CertificateFileControls.otherProject_admitted.2.symm]
+
+/-- **The final-image node says what checked it.** The image-validated layer with its final image
+labelled kernel-checked, and the facts of that graph, fails the graph checks, which the layer itself
+passes (`Receipt.validated_graph`): the binding's evidence is compiler-checked. -/
+theorem kernelLabel_refused (d : Evidence.Digest .evidence) {r : Receipt}
+    (empty : r.certificate.evidenceGraph = []) (path : r.certificate.loweringPath = lcbPath .aarch64Linux) :
+    let graph := Evidence.Produce.graphOf 0 (ImageClaim.openPremises (lcbPath .aarch64Linux) .conditionalStack)
+      (.kernelChecked d)
+    ReceiptGraphChecks (validated d r) ∧
+      ¬ ReceiptGraphChecks { validated d r with evidenceGraph := graph, facts := factsFromEvidence graph } := by
+  intro graph
+  refine ⟨validated_graph d empty path, fun checks => ?_⟩
+  obtain ⟨-, -, -, -, -, -, -, node, member, final, evidence⟩ := checks
+  change node ∈ graph at member
+  change node.evidence = .compilerChecked d at evidence
+  rcases List.mem_append.mp member with premise | last
+  · obtain ⟨⟨_, _⟩, -, rfl⟩ := List.mem_map.mp premise
+    cases evidence
+  · rw [List.mem_singleton] at last
+    subst last
+    cases evidence
 
 /-! ## The binding's replay -/
 

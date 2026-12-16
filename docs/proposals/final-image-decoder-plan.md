@@ -1085,9 +1085,9 @@ before and after this round:
 | Clause | Before | Now |
 |---|---|---|
 | (1) an accepted image refines the source observation on every modeled launch; inhabited launch and readiness; safe prefixes; normal exit or trap | met | `Arm64Check.check_sound`, `ImageReplay.replayCheck_sound`; witnesses `ImageClaims.production_claims`, `CheckWitnesses.*_inhabited`, `ImageClaims.*_ready`; short writes `RunControls.trap_lcb_short_write_ready` |
-| (2) the image theorem discharges the image step of the end-to-end claim through `nativeReference`, `ImageClaim` and `imageValidated` receipts | gap: `concrete build` issued no such receipt, and no theorem composed one with the end-to-end claim | `Receipt.issue`, published by `Native.imageReceiptRecord`; `Receipt.issue_sound`, `Receipt.issue_image`, `Receipt.issue_bytes_image` |
+| (2) the image theorem discharges the image step of the end-to-end claim through `nativeReference`, `ImageClaim` and `imageValidated` receipts | gap: `concrete build` issued no such receipt, and no theorem composed one with the end-to-end claim | `Receipt.issue`, published by `Native.imageReceiptRecord`; `Receipt.issue_sound`, `Receipt.issue_image`, `Receipt.issue_bytes_image`, and for the published `lcb.exe` `Native.lcb_exe_image` |
 | (2) remaining premises classified and named | met | `ImagePremiseUse`, `PremiseCatalog`; an issued receipt lists its own (`Receipt.openPremises_eq`) |
-| (2) the stack bound of each image decoded from that image; the receipt states whether `P_image_stack` is discharged | LCB gap with the receipt above; LLVM: the bound only | LCB: `conditionalStack`, `P_image_stack` listed open (`Receipt.issue_stackStatus`). LLVM: `Arm64Check.stackDemand` reads the LLVM image, and an accepted `llvm.cert` records the bound as its window; its receipt lists `P_image_stack` open and no field carries the bound (finding P3) |
+| (2) the stack bound of each image decoded from that image; the receipt states whether `P_image_stack` is discharged | LCB gap with the receipt above; LLVM: the bound only | LCB: `conditionalStack`, `P_image_stack` listed open (`Receipt.issue_stackStatus`). LLVM: `Arm64Check.stackDemand` reads the LLVM image, and an accepted `llvm.cert` records the bound as its window; its receipt lists `P_image_stack` open and no field carries the bound (slice 1, finding P3) |
 | (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | gap: the certificate did not bind the compilation route, and the planted-call and altered-runtime controls ran on LLVM images (ISS-0185, ISS-0186) | met: the certificate's `route` line is the compilation route (format version 2), and an issued receipt and its certificate name one project, source and route (`Receipt.issue_agrees`). Substituted image `CertificateFileControls.flipped_digest_refused`; another source, project, route, backend or target `CertificateFileControls.other_*_refused`, `unchecked_as_checked_refused`; on LCB images, a planted system call `ImageReceipt.plantedSvc_refused` and altered runtime bytes `ImageReceipt.alteredRuntime_refused`; `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused` |
 | (4) checked-success and unchecked-trap witnesses, both checked directly | gap: the receipt route traced only checked runs | `ImageReceipt.answer_accepted`, `ImageReceipt.trap_accepted`; the census runs the record functions of `concrete build` on both real builds |
 | (5) LLVM claims say conditional and not independently checked | gap in the report and `concrete facts` | `Premises.imageObligation`, the trust report's gap list |
@@ -1104,8 +1104,21 @@ so its verdict on that file rests on `P_lean_compiler`. A refused image has
 `lcb.image-receipt-refused`, which gives the reason; its claim is the driver-attested receipt's, with
 the LCB-path premises.
 
+**One build, one project, one route (round 2, 2026-12-16).** A selection holds its loaded build with
+the proof that its resolution is the resolver's of the manifest bytes it holds
+(`Driver.Loaded.resolved`), so the certificate's claim, the receipt's identity, the profile's limits
+and the registered run read one project. `issue_agrees` states that the issued receipt and the
+certificate file name the same project, source and route, and `issue_bytes_image` keeps the manifest's
+resolution and the run on the bytes read. The certificate is the one the image's bytes determine
+(`Arm64Check.certificateOf`), not only one `verify` accepts.
+
+**What the receipt records (record format 8).** The final-image node of an image-validated receipt
+carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the image's checks and no
+kernel evaluates them for a published image. Format 7 said `kernelChecked` there.
+
 **Nothing assumes a check accepted.** `issue` runs `CertificateFile.verify` on the exact text of
-`lcb.cert` and the image checks on the traced image. `issue_image` has one premise, that `issue` gave
+`lcb.cert`, compares its certificate with the one the image determines, and runs the image checks on
+the traced image. `issue_image` has one premise, that `issue` gave
 the file. The assembler, linker, LCB lowering, runtime, trap rendering and image decoding premises
 (`Premises.RegistryLCBPremises`) are not premises of it. `P_loader` stays open, as item 5 of round 3
 says: the claim is over the specification's process, not the loader view.
@@ -1113,9 +1126,13 @@ says: the claim is over the specification's process, not the loader view.
 **Finding P2 (what ran where).** The certificate and receipt exist for aarch64-linux images only, and
 `concrete build` makes aarch64-linux images on an aarch64-linux host. On an x86_64 host the census
 cross-builds them and runs the same record functions. The command itself end to end, and the
-publication controls of `verify_controls.lean` on an issued receipt, need the aarch64 CI job.
+publication controls of `verify_controls.lean` on an issued receipt, need the aarch64 CI job. There the
+controls require that `lcb.cert` and `lcb.image-receipt` are issued: a note in their place fails the job.
 
-**Finding P3 (the LLVM stack status; a proposal, not decided).** Both image claims,
+**Finding P3 (the LLVM stack status; slice 1).** An LLVM receipt's stack status belongs to slice 1, with
+the LLVM image check it needs
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)). Slice 0 builds nothing for
+it. The proposal below is kept for that work. Both image claims,
 `conditionalStack` and `provedStack`, include `ImageCorrect`, which slice 0 does not claim of an LLVM
 image. So an LLVM receipt can record neither, and today its stack status is only `P_image_stack` in the
 driver-attested receipt's open premises, without the number. The proposal is a claim about the stack
@@ -1140,8 +1157,8 @@ def ImageStackClaim.proposition {Env : Type} {profile : ImageTheorem.Profile}
 It says nothing about the program the image runs. On aarch64-linux only `stated` is available for an
 image with a positive demand, since some admitted launch provisions less
 (`ImageClaims.provedStack_unavailable` for the `answer` LCB image). It changes the receipt format, so it
-needs the owner's decision. LLVM receipts are unchanged.
+needs its own format number. LLVM receipts are unchanged.
 
-**What remains of slice 0's clauses.** The owner's answer on P3; the first run of the publication end to
+**What remains of slice 0's clauses.** The first run of the publication end to
 end on the aarch64 CI job (P2); and `[policy] max-stack-bytes`, which the driver still refuses instead of
 comparing it with the decoded demand (`Premises.stackBudgetStatus`).

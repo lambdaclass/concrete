@@ -31,6 +31,8 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   note) with a newline appended, and the same record under the other outcome's name; the same two
   changes of the LCB image's image-validated receipt (`lcb.image-receipt`, or
   `lcb.image-receipt-refused`);
+* on `aarch64-linux`, the build itself: `lcb.cert` and `lcb.image-receipt` must be issued, for both
+  selections that build the LCB image, and the note of a refusal in their place fails the run;
 * the inventory: an extra file; the image's certificate record removed; the image-validated receipt
   or its note removed;
 * the selection, before the publication is read: a source and a root manifest that `concrete build`
@@ -297,12 +299,21 @@ def main (args : List String) : IO UInt32 := do
     let lcb := work / "lcb"
     let llvm := work / "llvm"
     let both := work / "both"
+    let target := (← IO.getEnv "CONCRETE_NATIVE_TARGET").getD ""
+    -- On aarch64-linux the checks of an LCB image must accept it: a note in a record's place fails.
+    if target == "aarch64-linux" then
+      for dir in [lcb, both] do
+        for (record, note) in [(Native.certificateName "lcb" true, Native.certificateName "lcb" false),
+            (Native.imageReceiptName true, Native.imageReceiptName false)] do
+          unless ← (dir / record).pathExists do
+            let reason ← if ← (dir / note).pathExists then IO.FS.readFile (dir / note) else pure "no record of either outcome"
+            fail s!"concrete build on aarch64-linux issued no {record} in {dir}: {reason}"
+      say "ok   aarch64-linux: lcb.cert and lcb.image-receipt issued"
     snapshotControl work
     -- On aarch64-macos (a peak of about 8.4 GB per `concrete verify` on x86-64) only the subset
     -- whose outcome depends on the target runs: the LCB publication, whose body the kernel assembles
     -- there, the substituted body, and the inventory and library-snapshot controls, which do not run
     -- the kernel. Every control runs on Linux.
-    let target := (← IO.getEnv "CONCRETE_NATIVE_TARGET").getD ""
     let full := target != "aarch64-darwin"
     accepted s "the LCB publication" ["lcb"] lcb
     -- The body: the kernel assembles it on aarch64-macos only (`Replay.kernelBody`).

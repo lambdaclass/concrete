@@ -2941,10 +2941,12 @@ open TheoremChain in
   mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
     ``TheoremChainControls.fixedArgument
   -- A selection's outputs are at the SSA work limit of the project it holds (`Selection.lcb`), so a
-  -- selection at another limit is not a term: the kernel refuses the copy.
+  -- selection at another limit is not a term: the kernel refuses the copy (checked synchronously, so
+  -- that the refusal is thrown here instead of logged).
   expectFailure "a CLI selection whose SSA work limit ignores the manifest (Codex's probe)"
     "type mismatch" (← try
-        mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
+        withOptions (Elab.async.set · false) do
+          mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
         pure (.ok ())
       catch e => pure (.error (← e.toMessageData.toString)))
   -- The production code with another function as its compiled code.
