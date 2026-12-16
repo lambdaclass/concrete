@@ -30,8 +30,9 @@
 #
 # Time. The builders job builds the compiler and the harness from scratch (Lake caches are off); a
 # build of every library took about 16 minutes on concrete-ci-2 (CI run 48356346424, "Lean build"),
-# and these targets are a subset. Each shard then builds only the harness library (`lean --run`
-# needs its imports), a smaller subset whose time is not measured here. The cases: a local run of
+# and these targets are a subset. Each shard then builds the harness library (`lean --run` needs its
+# imports) and `Concrete.Native.Verify`, the library `concrete build` reads beside its executable
+# (Concrete/Native/Library.lean), a subset whose time is not measured here. The cases: a local run of
 # bound 3 before repeated texts were dropped (33,980 cases, 3,843 accepted builds; now 32,790 and
 # 3,753) took 1,895 s with 8 jobs at
 # nice 19 on a shared 30-core machine (load about 15). Bound 4 has 7.4 times its accepted builds
@@ -139,8 +140,8 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Build the harness
-        run: nix develop --command env LEAN_NUM_THREADS=4 lake build ConcreteChecks.Exhaustive.Harness
+      - name: Build the harness and the library `concrete build` hashes into its receipt
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build Concrete.Native.Verify ConcreteChecks.Exhaustive.Harness
 
       - name: Download the bundle
         uses: actions/download-artifact@v4

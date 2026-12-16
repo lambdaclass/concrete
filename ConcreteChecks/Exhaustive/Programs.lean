@@ -1,7 +1,7 @@
 import Std.Data.HashSet
 
 /-!
-# Exhaustive Slice 0 programs: the enumerated space
+# Exhaustive Slice 0 programs: the hand-chosen families
 
 A program is a list of token spellings. The rendering in `Program.text` separates
 them with one space, or with a line break after `{` and `;`, so no two spellings
@@ -10,7 +10,9 @@ merge. The expected outcome is computed from these spellings by `Exhaustive.Expe
 A case is a program and one of the two registered routes of slice 0: the checked route, which
 `concrete build` runs, and the unchecked route (`Exhaustive.Unchecked`), which keeps a runtime
 check at every addition instead of refusing a possible overflow, so its overflowing programs are
-built and trap. The programs are the union of four families. Their number is fixed by one bound,
+built and trap. The programs of this module are the union of four families, chosen by hand and
+described by no theorem; the enumeration of the slice-0 grammar, with its theorem, is
+`Exhaustive.Grammar`. Their number is fixed by one bound,
 `atoms`, the total number of expression leaves in a family-A program. Every family is enumerated
 in a fixed order. A case id is the index in the concatenation of every program (A, G, S, T) on the
 checked route, then every program on the unchecked route, so an id names the same case for the
@@ -56,24 +58,27 @@ with its own generator model rather than the specification.
 
 namespace Exhaustive
 
-/-- One enumerated case. `family` is `A`, `G`, `S` or `T`. -/
+/-- One enumerated program. `family` is `A`, `G`, `S` or `T`, or `E` for a program of the grammar's
+enumeration (`Grammar.Program.spelled`). -/
 structure Program where
   family : Char
   tokens : Array String
 
+/-- What `layout` writes before the spelling `next`, given the spelling before it. -/
+def separator (prev : Option String) (next : String) : String :=
+  match prev with
+  | none => ""
+  | some r"{" | some ";" => if next == "}" then "\n" else "\n    "
+  | some _ => " "
+
+/-- The spellings, each after its separator, and a final line break. -/
+def layout (prev : Option String) : List String → String
+  | [] => "\n"
+  | t :: ts => separator prev t ++ (t ++ layout (some t) ts)
+
 /-- The bytes given to the compiler. A line break follows `{` and `;`, and the
 statements are indented by four spaces. Every other separator is one space. -/
-def Program.text (p : Program) : String := Id.run do
-  let mut out := ""
-  let mut prev : Option String := none
-  for t in p.tokens do
-    out := out ++ match prev with
-      | none => ""
-      | some r"{" | some ";" => if t == "}" then "\n" else "\n    "
-      | some _ => " "
-    out := out ++ t
-    prev := some t
-  return out ++ "\n"
+def Program.text (p : Program) : String := layout none p.tokens.toList
 
 /-- Literals of family A: the `u8` boundaries, an ordinary value and the first
 value outside `u8`. -/
@@ -227,10 +232,9 @@ structure Case where
   route : Route
   program : Program
 
-/-- The whole space for a bound, in id order: every program on the checked route, then every
-program on the unchecked route. -/
-def enumerate (atoms : Nat) : Array Case :=
-  let ps := programs atoms
-  ps.map (⟨.checked, ·⟩) ++ ps.map (⟨.unchecked, ·⟩)
-
 end Exhaustive
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Exhaustive.Program.text.eq_1
+#guard_msgs (drop info) in #print axioms Exhaustive.layout.eq_1
+#guard_msgs (drop info) in #print axioms Exhaustive.layout.eq_def
