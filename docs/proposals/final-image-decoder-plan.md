@@ -700,7 +700,8 @@ route (a).
    reads the linked table from the bytes, decodes each line as UTF-8 and compares their rendering
    with the runtime input. `tableCheck_sound` gives the call site and `TableLinked` for every table
    the runtime input renders.
-3. *Step 3.* `ReturnCheck.reachCheck` accepts an image when the final-image checker accepts the
+3. *Step 3* (as of that round; since 2026-12-16 the reach is proved from the other checks and
+   `reachCheck` is removed, see [Follow-up](#part-a-follow-up)). `ReturnCheck.reachCheck` accepts an image when the final-image checker accepts the
    certificate its bytes determine and the reference launch (`ImageReplay.referenceLaunch`) is
    admissible and provisions the certificate's window. It also requires that the reference run, from
    the reference state with that window, return from the image's `concrete_body` into its call site
@@ -908,13 +909,16 @@ and only the checked route's runs are traced. The receipt checker therefore disc
 images of checked-route builds. The committed `trap` image, from the unchecked route, has O-IW only
 through `ReturnCheckControls.trap_imageReturnWords`.
 
-**Follow-up (ISS-0185).** None of these affects the soundness theorems, which quantify over every
+<a id="part-a-follow-up"></a>**Follow-up (ISS-0185).** None of these affects the soundness theorems, which quantify over every
 accepted input:
 
 1. *Isolating controls.* Done on 2026-12-16 for the table and simulation checks
-   (`ImageReceipt.wrongTable_refused`, `unconfinedImages_refused`). No image isolates the reach check.
-2. *Missing negative controls.* Done on 2026-12-16: the reach check
-   (`ImageReceipt.unreturnedImage_refused`, which the table and simulation checks refuse too), the
+   (`ImageReceipt.wrongTable_refused`, `unconfinedImages_refused`). No image can isolate the reach
+   check: an image that the returns check accepts, and whose certificate's window the reference launch
+   provisions (the replay check requires it), has the reach (`ReturnCheck.returnsCheck_reaches`). So
+   the check is removed, and `imageReturnWords` takes the provisioning in its place.
+2. *Missing negative controls.* Done on 2026-12-16: a body that never returns
+   (`ImageReceipt.unreturnedImage_refused`, refused by the table and simulation checks), the
    freshness check (`Arm64AnyLaunch.freshOk`) on a load through a register other than the stack pointer
    (`unfreshImage_refused`), and the two confinement refusals (a store through a register other than
    the stack pointer, and a `ret` whose target is not known; `unconfinedImages_refused`).
@@ -923,11 +927,9 @@ accepted input:
    that needs O-IW must use `Receipt.issue_returnWords`.
 4. *Duplication.* `ReturnCheck.bodyRun` is a second evaluator beside the LCB library's
    `Source.evaluateFunction`; `Arm64Confine.mem_of_lookup` proves its lookup fact by its own
-   induction; `reachCheck` and `returnsCheck` each check the certificate; and the reach run and the
-   returns run are separate.
+   induction. The reach check's second certificate check and second run are gone with it.
 
-Landed this round: step 6. Part A of milestone 3 is complete. Optionally, the reach run and the
-returns run can still be merged (round 4, item 2).
+Landed this round: step 6. Part A of milestone 3 is complete.
 
 ### Milestone 3, part C (2026-12-14): the detached certificate
 

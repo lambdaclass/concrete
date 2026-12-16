@@ -64,9 +64,10 @@ symbol and return site (`answerLcb_callSite` and the three others) and, for the 
 diagnostic table their return handler dispatches (`answerLcb_linkedTable`, none;
 `trapLcb_linkedTable`, its four lines) from their bytes. For those two images, whose O-IW
 milestone 3 proves, the reachability conjunct (`Arm64Claim.Reaches`, a return from the body into
-the site) holds under the registered policy, from the O-IW check
-(`ReturnCheckControls.answerLcb_site_reached`, `trapLcb_site_reached`). It is false under a model that admits no launch (`suppressed_unreached`) and for an image without a
-stack demand (`undemanded_unreached`); the invariant `Arm64Claim.ReturnWords` fails for a table too
+the site) holds under the registered policy, from the returns check and the provisioned reference
+launch (`ReturnCheck.returnsCheck_reaches`; `ReturnCheckControls.answerLcb_site_reached`,
+`trapLcb_site_reached`). It is false under a model that admits no launch (`suppressed_unreached`) and
+for an image without a stack demand (`undemanded_unreached`); the invariant `Arm64Claim.ReturnWords` fails for a table too
 short for a word the `trap` image returns (`trapLcb_returnWords_tight`). The table's refusals are
 `ConcreteChecks.NativeImage.TableControls`.
 -/
@@ -490,8 +491,9 @@ call, which must call the image's placed `concrete_body` symbol, and the address
 run-ready at the image's demand, under the launch premise (`Arm64Run.runTo_ready` on the
 kernel-evaluated run) reaches a running state at which the executor's step is a return from
 `concrete_body` into the site (`Arm64Claim.bodyReturnAt`, `bodyReturn_of`) whose next state
-satisfies a given test. For every image the O-IW check accepts, the reachability conjunct
-(`Arm64Claim.Reaches`) holds from the check itself (`ReturnCheck.reachCheck_sound`). A model that
+satisfies a given test. For every image the returns check accepts whose window the
+reference launch provisions, the reachability conjunct (`Arm64Claim.Reaches`) holds
+(`ReturnCheck.returnsCheck_reaches`). A model that
 admits no launch, and an image without a stack demand, have no run-ready launch, so the
 conjunct is false for them. `Arm64Claim.ReturnWords` is about the returns executions make: the
 `trap` LCB image returns `257` there, so a one-line table refutes it. -/

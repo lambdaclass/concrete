@@ -3,9 +3,9 @@ import ConcreteChecks.NativeImage.TableControls
 import Concrete.NativeImage.ReturnCheck
 
 /-!
-# Controls of the O-IW check (R-0754, milestone 3, part A)
+# Controls of the O-IW checks (R-0754, milestone 3, part A)
 
-`ReturnCheck.returnCheck` is run against the runtime input of the registered LCB run of each Slice 0
+`ReturnCheck.tableCheckWith` is run against the runtime input of the registered LCB run of each Slice 0
 test source (`Driver.carriers` at the production profile, kernel-evaluated: the checked route for
 `answer`, the unchecked route for `trap`, whose committed image is the unchecked-trap image), and
 the committed LCB image of that source. The kernel evaluates
@@ -13,17 +13,11 @@ each run's trap-site lines (`TrapEntry.diagnosticLine`), and the producer's
 `Slice0EndToEnd.registered_runtimeMatches` gives the runtime input as their rendering
 (`runtimeInput_of_lines`), so the kernel never renders the runtime text:
 
-- `answer_returnCheck`, `trap_returnCheck`: each image is accepted against its own source's runtime
-  input. `ReturnCheck.returnCheck_sound` then gives, for each, `Arm64Claim.TableLinked` at the
-  registered output, the image's call site and `Arm64Claim.Reaches` under the registered policy
-  (`answer_linked`, `trap_linked`);
-- `answer_trapInput_refused`, `trap_answerInput_refused`: each image is refused against the other
-  source's runtime input. The reach check accepts the image (`answerLcb_reached`,
-  `trapLcb_reached`), so the refusal is the table's: the image dispatches its own table, not the
-  other output's;
-- `answerLcb_site_reached`, `trapLcb_site_reached`: the reach check gives `Arm64Claim.Reaches` at
-  the call site each image's bytes determine (`ImageClaims.answerLcb_callSite`,
-  `trapLcb_callSite`);
+- `answer_trapInput_refused`, `trap_answerInput_refused`: the table check refuses each image against the
+  other source's runtime input: the image dispatches its own table, not the other output's;
+- `answerLcb_site_reached`, `trapLcb_site_reached`: `ReturnCheck.returnsCheck_reaches` gives
+  `Arm64Claim.Reaches` at the call site each image's bytes determine (`ImageClaims.answerLcb_callSite`,
+  `trapLcb_callSite`), from the returns check and the reference launch's provisioning;
 - `overwritten_refused`: the `trap` image whose return handler zeroes the first word of `site1`
   before writing it (`TableControls.overwritten`, whose file bytes of `.data` are the committed
   image's) is refused against the `trap` source's runtime input, by the table check: the table the
@@ -42,14 +36,12 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   `trapLcb_returnWords`);
 - `unstored_refused`: the `answer` image with the body's `str w9, [sp]` replaced by `nop`
   (`unstored`), so the body's next instruction loads a stack slot the run never stored. The final-image
-  checker and the reach check accept it (`unstored_checked`, `unstored_reached`): from the zero
-  reference window the load reads 0. The returns check refuses it: from the lazy reference window,
+  checker accepts it (`unstored_checked`): from the zero reference window the load reads 0. The returns check refuses it: from the lazy reference window,
   `ReturnCheck.looseStop` refuses the state at that load, before `Arm64Check.follow` executes it.
   Below an unprovisioned launch's stack mapping that slot may be the vDSO's or a segment's byte;
 - `reentry_refused`: the `answer` image whose `main` tests a slot of its frame that nothing stores
   (`ldr w9, [sp, #0x10]`) and whose trap block sets `w0` to 7 and branches to the body's `ret`
-  (`reentry`). The final-image checker and the reach check accept it (`reentry_checked`,
-  `reentry_reached`): from the zero reference window the slot reads 0 and the run exits as
+  (`reentry`). The final-image checker accepts it (`reentry_checked`): from the zero reference window the slot reads 0 and the run exits as
   `answer`'s does. `reentry_unconfined` isolates the returns check's refusal: the return site lies
   outside the body, and under every arm64 profile the returns run returns 42 and only the confinement check (plan
   step 4c, `Arm64Confine.confineCheck`) refuses. Beyond the `answer` image, which it accepts, the
@@ -59,22 +51,23 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   simulation check; the next four do;
 - `reenterable_refused`, `strayStore_refused`, `blindRet_refused`: the `answer` image with one or two
   words of `main`'s trap block changed, which the reference run does not visit. The final-image checker
-  accepts the `answer` certificate, the table is the `answer` image's and the reach check accepts; the
+  accepts the `answer` certificate and the table is the `answer` image's; the
   returns run returns 42, and only the confinement check refuses (`onlyUnconfined`), at a branch into
   the body, a store through a register other than the stack pointer and a `ret` of unknown target;
 - `dataLoad_refused`: the `answer` image whose body loads its word from a writable page through another
-  register. The checker, the table and the reach check accept it, and only the freshness check
+  register. The checker and the table check accept it, and only the freshness check
   (`Arm64AnyLaunch.freshOk`) refuses it: without it the returns run returns 42 and the confinement check
   accepts (`dataLoad_unfresh`);
-- `unreturned_refused`: the reach check refuses the `answer` image whose body leaves for `_start`'s exit
-  instead of returning, which the final-image checker accepts.
+- `unreturned_refused`: the returns check refuses the `answer` image whose body leaves for `_start`'s
+  exit instead of returning, which the final-image checker accepts: no return, so no reach.
 
 The body run (plan step 5, `ReturnCheck.bodyWord`), kernel-evaluated on each registered run's LCB
 body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 257):
 
 - `answer_imageReturnWords`, `trap_imageReturnWords`: O-IW at the committed `answer` and `trap` LCB
   images (`Arm64Claim.ImageReturnWords`) for their registered runs under the registered aarch64-linux
-  policy, from `ReturnCheck.imageReturnWords` with both checks' acceptance;
+  policy, from `ReturnCheck.imageReturnWords` with both checks' acceptance and the reference launch's
+  provisioning;
 - `answer_trapBody_refused`, `trap_answerBody_refused`: the simulation check refuses each image
   against the other source's registered body, whose word differs from the one the returns check
   accepts the image with.
@@ -148,7 +141,7 @@ theorem trapRun_input :
   have ⟨lines, word⟩ := of_decide_eq_true test
   ⟨c, ran, runtimeInput_of_lines ran lines, word⟩
 
-/-! ## The reach -/
+/-! ## The reference launch -/
 
 /-- The reference launch provisions the committed `answer` LCB image's window. -/
 theorem answerLcb_provisioned :
@@ -159,36 +152,6 @@ theorem answerLcb_provisioned :
 theorem trapLcb_provisioned :
     LaunchWitness.provisioned Elf64.aarch64Linux aarch64Linux_trap_lcb trapLcbCert referenceLaunch =
       true := by decide +kernel
-
-/-- The reach check accepts the committed `answer` LCB image. -/
-theorem answerLcb_reached : reachCheck aarch64Linux_answer_lcb = true := by
-  rw [reachCheck_eq answerLcb_derived answerLcb_checked answerLcb_provisioned]
-  decide +kernel
-
-/-- The reach check accepts the committed `trap` LCB image. -/
-theorem trapLcb_reached : reachCheck aarch64Linux_trap_lcb = true := by
-  rw [reachCheck_eq trapLcb_derived trapLcb_checked trapLcb_provisioned]
-  decide +kernel
-
-/-- **The `answer` LCB image returns from `concrete_body` into its site** under the registered
-policy, from the reach check (`reachCheck_sound`) at the call site its bytes determine. -/
-theorem answerLcb_site_reached (views : Models productionProfile rfl) :
-    Reaches (aarch64LinuxPolicy.models views) answerLcbFile answerLcbBody 2163356#64 := by
-  obtain ⟨body, ret, site, reaches⟩ :=
-    reachCheck_sound answerLcb_reached (file := answerLcbFile) (bytesOf_agree _) views
-  rw [answerLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
-  obtain ⟨rfl, rfl⟩ := site
-  exact reaches
-
-/-- **The `trap` LCB image returns from `concrete_body` into its site** under the registered
-policy. -/
-theorem trapLcb_site_reached (views : Models productionProfile rfl) :
-    Reaches (aarch64LinuxPolicy.models views) trapLcbFile trapLcbBody 2164028#64 := by
-  obtain ⟨body, ret, site, reaches⟩ :=
-    reachCheck_sound trapLcb_reached (file := trapLcbFile) (bytesOf_agree _) views
-  rw [trapLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
-  obtain ⟨rfl, rfl⟩ := site
-  exact reaches
 
 /-! ## The table -/
 
@@ -205,51 +168,6 @@ theorem trapLcb_table :
 theorem trap_lineTexts : (tableLines trapDiagnostics).mapM lineText = some trapDiagnostics := by
   decide +kernel
 
-/-! ## The producer route -/
-
-/-- **The `answer` LCB image passes the O-IW check against its registered output.** -/
-theorem answer_returnCheck :
-    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
-      returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb = true := by
-  obtain ⟨c, ran, input, -⟩ := answerRun_input
-  refine ⟨c, ran, ?_⟩
-  simp only [returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached, Bool.and_self]
-
-/-- **The `trap` LCB image passes the O-IW check against its registered output.** -/
-theorem trap_returnCheck :
-    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
-      returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb = true := by
-  obtain ⟨c, ran, input, -⟩ := trapRun_input
-  refine ⟨c, ran, ?_⟩
-  simp only [returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
-    Bool.and_self]
-
-/-- **What the check gives for the `answer` image**: the table linked into it is the one the
-registered output's runtime input renders, and its call site is reached under the registered
-policy. -/
-theorem answer_linked {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
-    (views : Models profile aarch64) :
-    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
-      ∀ output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile),
-        output.runtimeInput = (c.output : Interfaces.LCBInput lcbProfile).runtimeInput →
-        TableLinked output answerLcbFile ∧ ∃ body ret, callSite answerLcbFile = some (body, ret) ∧
-          Reaches (aarch64LinuxPolicy.models views) answerLcbFile body ret := by
-  obtain ⟨c, ran, accepted⟩ := answer_returnCheck
-  exact ⟨c, ran, fun output same =>
-    returnCheck_sound (output := output) (same ▸ accepted) (bytesOf_agree _) views⟩
-
-/-- **What the check gives for the `trap` image.** -/
-theorem trap_linked {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
-    (views : Models profile aarch64) :
-    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
-      ∀ output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile),
-        output.runtimeInput = (c.output : Interfaces.LCBInput lcbProfile).runtimeInput →
-        TableLinked output trapLcbFile ∧ ∃ body ret, callSite trapLcbFile = some (body, ret) ∧
-          Reaches (aarch64LinuxPolicy.models views) trapLcbFile body ret := by
-  obtain ⟨c, ran, accepted⟩ := trap_returnCheck
-  exact ⟨c, ran, fun output same =>
-    returnCheck_sound (output := output) (same ▸ accepted) (bytesOf_agree _) views⟩
-
 /-! ## Refusals
 
 Each refusal goes through `ReturnCheck.tableCheck_sound`: an accepted table check would make the
@@ -260,29 +178,27 @@ The kernel evaluates no rendering here. -/
 theorem trap_tableLines_ne : tableLines trapDiagnostics ≠ [] :=
   List.cons_ne_nil _ _
 
-/-- **The `answer` image is refused against the `trap` source's registered runtime input**, at the
-table: its reach check accepts it (`answerLcb_reached`). -/
+/-- **The table check refuses the `answer` image against the `trap` source's registered runtime
+input.** -/
 theorem answer_trapInput_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
-      returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb = false ∧
-      reachCheck aarch64Linux_answer_lcb = true := by
+      tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb.length
+        aarch64Linux_answer_lcb.get = false := by
   obtain ⟨c, ran, input, -⟩ := trapRun_input
-  refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_, answerLcb_reached⟩
-  simp only [returnCheck, Bool.and_eq_true] at accepted
-  have linked := (tableCheck_sound accepted.1).2 trapDiagnostics input
+  refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_⟩
+  have linked := (tableCheck_sound accepted).2 trapDiagnostics input
   rw [answerLcb_table, Option.some.injEq] at linked
   exact trap_tableLines_ne linked.symm
 
-/-- **The `trap` image is refused against the `answer` source's registered runtime input**, at the
-table: its reach check accepts it (`trapLcb_reached`). -/
+/-- **The table check refuses the `trap` image against the `answer` source's registered runtime
+input.** -/
 theorem trap_answerInput_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
-      returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb = false ∧
-      reachCheck aarch64Linux_trap_lcb = true := by
+      tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb.length
+        aarch64Linux_trap_lcb.get = false := by
   obtain ⟨c, ran, input, -⟩ := answerRun_input
-  refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_, trapLcb_reached⟩
-  simp only [returnCheck, Bool.and_eq_true] at accepted
-  have linked := (tableCheck_sound accepted.1).2 [] input
+  refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_⟩
+  have linked := (tableCheck_sound accepted).2 [] input
   rw [trapLcb_table, Option.some.injEq] at linked
   exact trap_tableLines_ne linked
 
@@ -334,6 +250,26 @@ theorem trapLcb_returnWords :
   obtain ⟨rfl, rfl⟩ := site
   exact words
 
+/-- **The `answer` LCB image returns from `concrete_body` into its site** under the registered
+policy (`ReturnCheck.returnsCheck_reaches`), at the call site its bytes determine. -/
+theorem answerLcb_site_reached (views : Models productionProfile rfl) :
+    Reaches (aarch64LinuxPolicy.models views) answerLcbFile answerLcbBody 2163356#64 := by
+  obtain ⟨body, ret, site, reaches⟩ := returnsCheck_reaches answerLcb_returns answerLcb_derived
+    answerLcb_provisioned (file := answerLcbFile) (bytesOf_agree _) views
+  rw [answerLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
+  obtain ⟨rfl, rfl⟩ := site
+  exact reaches
+
+/-- **The `trap` LCB image returns from `concrete_body` into its site** under the registered
+policy (`ReturnCheck.returnsCheck_reaches`), at the call site its bytes determine. -/
+theorem trapLcb_site_reached (views : Models productionProfile rfl) :
+    Reaches (aarch64LinuxPolicy.models views) trapLcbFile trapLcbBody 2164028#64 := by
+  obtain ⟨body, ret, site, reaches⟩ := returnsCheck_reaches trapLcb_returns trapLcb_derived
+    trapLcb_provisioned (file := trapLcbFile) (bytesOf_agree _) views
+  rw [trapLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
+  obtain ⟨rfl, rfl⟩ := site
+  exact reaches
+
 /-- The word `unstored` replaces: the body's `str w9, [sp]`. -/
 theorem unstored_field : readLEFrom aarch64Linux_answer_lcb.get 0x16c 4 = 0xb90003e9 := by
   decide +kernel
@@ -350,21 +286,11 @@ def unstoredCert : Arm64Check.Certificate :=
 
 theorem unstored_derived : certificateOf unstored = some unstoredCert := by decide +kernel
 theorem unstored_checked : check unstored unstoredCert = true := by decide +kernel
-theorem unstored_provisioned :
-    LaunchWitness.provisioned aarch64Linux unstored unstoredCert referenceLaunch = true := by
-  decide +kernel
-
-/-- The reach check accepts `unstored`: from the zero reference window, the load reads 0. -/
-theorem unstored_reached : reachCheck unstored = true := by
-  rw [reachCheck_eq unstored_derived unstored_checked unstored_provisioned]
-  decide +kernel
-
 /-- **The returns check refuses `unstored`**: from the lazy reference window, `looseStop` refuses the
-state at the load of the unstored slot, before `follow` executes it. The final-image checker and the
-reach check accept the image. -/
-theorem unstored_refused :
-    check unstored unstoredCert = true ∧ reachCheck unstored = true ∧ returnsCheck unstored = none := by
-  refine ⟨unstored_checked, unstored_reached, ?_⟩
+state at the load of the unstored slot, before `follow` executes it. The final-image checker accepts
+the image. -/
+theorem unstored_refused : check unstored unstoredCert = true ∧ returnsCheck unstored = none := by
+  refine ⟨unstored_checked, ?_⟩
   rw [returnsCheck_eq unstored_derived unstored_checked]
   decide +kernel
 
@@ -402,11 +328,6 @@ theorem reentry_provisioned :
     LaunchWitness.provisioned aarch64Linux reentry reentryCert referenceLaunch = true := by
   decide +kernel
 
-/-- The reach check accepts `reentry`. -/
-theorem reentry_reached : reachCheck reentry = true := by
-  rw [reachCheck_eq reentry_derived reentry_checked reentry_provisioned]
-  decide +kernel
-
 /-- Of the returns check's parts, only the confinement check refuses the bytes at the certificate's
 window: the return site lies outside the body, and under every arm64 profile the returns run reaches
 a return from the body into the site that returns 42, and the confinement check
@@ -429,10 +350,9 @@ def onlyUnconfined (bytes : LEBytes) (window : Nat) : Bool :=
 /-- **Of the returns check's parts, only the confinement check refuses `reentry`.** -/
 theorem reentry_unconfined : onlyUnconfined reentry reentryCert.window = true := by decide +kernel
 
-/-- **The returns check refuses `reentry`**; the final-image checker and the reach check accept it. -/
-theorem reentry_refused :
-    check reentry reentryCert = true ∧ reachCheck reentry = true ∧ returnsCheck reentry = none := by
-  refine ⟨reentry_checked, reentry_reached, ?_⟩
+/-- **The returns check refuses `reentry`**; the final-image checker accepts it. -/
+theorem reentry_refused : check reentry reentryCert = true ∧ returnsCheck reentry = none := by
+  refine ⟨reentry_checked, ?_⟩
   rw [returnsCheck_eq reentry_derived reentry_checked]
   decide +kernel
 
@@ -469,13 +389,12 @@ Each image below changes one or two words of the `answer` LCB image. The first t
 image's, and only the confinement check refuses them, each at another of its refusals. The fourth
 changes the body's store and load: only the freshness check refuses it. -/
 
-/-- What the final-image checker, the table and the reach check say of an image with the certificate
+/-- What the final-image checker and the table check say of an image with the certificate
 `cert` and the `answer` image's table, and the returns check's refusal. -/
 structure OnlyReturns (bytes : LEBytes) (cert : Arm64Check.Certificate) : Prop where
   derived : certificateOf bytes = some cert
   checked : check bytes cert = true
   provisioned : LaunchWitness.provisioned aarch64Linux bytes cert referenceLaunch = true
-  reached : reachCheck bytes = true
   table : linkedTableWith bytes.length bytes.get = some []
   refused : returnsCheck bytes = none
 
@@ -516,7 +435,6 @@ theorem reenterable_refused : OnlyReturns reenterable answerLcbCert :=
   have provisioned : LaunchWitness.provisioned aarch64Linux reenterable answerLcbCert referenceLaunch = true := by
     decide +kernel
   { derived, checked, provisioned
-    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
     table := by decide +kernel
     refused := returns_of_unconfined derived checked reenterable_unconfined }
 
@@ -528,7 +446,6 @@ theorem strayStore_refused : OnlyReturns strayStore answerLcbCert :=
   have provisioned : LaunchWitness.provisioned aarch64Linux strayStore answerLcbCert referenceLaunch = true := by
     decide +kernel
   { derived, checked, provisioned
-    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
     table := by decide +kernel
     refused := returns_of_unconfined derived checked strayStore_unconfined }
 
@@ -539,7 +456,6 @@ theorem blindRet_refused : OnlyReturns blindRet answerLcbCert :=
   have provisioned : LaunchWitness.provisioned aarch64Linux blindRet answerLcbCert referenceLaunch = true := by
     decide +kernel
   { derived, checked, provisioned
-    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
     table := by decide +kernel
     refused := returns_of_unconfined derived checked blindRet_unconfined }
 
@@ -592,11 +508,10 @@ theorem dataLoad_refused : OnlyReturns dataLoad dataLoadCert :=
   have provisioned : LaunchWitness.provisioned aarch64Linux dataLoad dataLoadCert referenceLaunch = true := by
     decide +kernel
   { derived, checked, provisioned
-    reached := by rw [reachCheck_eq derived checked provisioned]; decide +kernel
     table := by decide +kernel
     refused := by rw [returnsCheck_eq derived checked]; decide +kernel }
 
-/-! ### Refused by the reach check -/
+/-! ### A body that never returns -/
 
 /-- The word `unreturned` replaces: the body's `ret`. -/
 theorem unreturned_field : readLEFrom aarch64Linux_answer_lcb.get 0x1a8 4 = 0xd65f03c0 := by decide +kernel
@@ -619,28 +534,26 @@ theorem unreturned_provisioned :
     LaunchWitness.provisioned aarch64Linux unreturned unreturnedCert referenceLaunch = true := by
   decide +kernel
 
-/-- **The reach check refuses `unreturned`**, which the final-image checker accepts. -/
-theorem unreturned_refused : reachCheck unreturned = false := by
-  rw [reachCheck_eq unreturned_derived unreturned_checked unreturned_provisioned]
+/-- **The returns check refuses `unreturned`**, which the final-image checker accepts. -/
+theorem unreturned_refused : returnsCheck unreturned = none := by
+  rw [returnsCheck_eq unreturned_derived unreturned_checked]
   decide +kernel
 
 /-! ## The body run (plan step 5) -/
 
 /-- **O-IW at the committed `answer` LCB image**, for the registered checked run of `answerInput`
-under the registered aarch64-linux policy, from the two checks (`ReturnCheck.imageReturnWords`):
-the O-IW check (`answer_returnCheck`) and the simulation check, whose returns word (42,
-`answerLcb_returns`) is the registered LCB body's (`answerRun_input`). -/
+under the registered aarch64-linux policy (`ReturnCheck.imageReturnWords`): the table check, the
+simulation check, whose returns word (42, `answerLcb_returns`) is the registered LCB body's
+(`answerRun_input`), and the reference launch's provisioning. -/
 theorem answer_imageReturnWords (views : Models productionProfile rfl) :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) answerLcbFile := by
   obtain ⟨c, ran, input, word⟩ := answerRun_input
-  have accepted : returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
-      aarch64Linux_answer_lcb = true := by
-    simp only [returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached, Bool.and_self]
   have simulated : simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body
       aarch64Linux_answer_lcb = true :=
     simulateCheck_of answerLcb_returns word
-  exact ⟨c, ran, imageReturnWords views .checked (registered_of ran) accepted simulated (bytesOf_agree _)⟩
+  exact ⟨c, ran, imageReturnWords views .checked (registered_of ran)
+    (tableCheck_of answerLcb_table rfl input) simulated answerLcb_derived answerLcb_provisioned (bytesOf_agree _)⟩
 
 /-- **O-IW at the committed `trap` LCB image**, for the registered unchecked run of `trapInput`
 under the registered aarch64-linux policy: the returns word 257 is the registered LCB body's. -/
@@ -648,23 +561,20 @@ theorem trap_imageReturnWords (views : Models productionProfile rfl) :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
       ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) trapLcbFile := by
   obtain ⟨c, ran, input, word⟩ := trapRun_input
-  have accepted : returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
-      aarch64Linux_trap_lcb = true := by
-    simp only [returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
-      Bool.and_self]
   have simulated : simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body
       aarch64Linux_trap_lcb = true :=
     simulateCheck_of trapLcb_returns word
-  exact ⟨c, ran, imageReturnWords views .unchecked (registered_of ran) accepted simulated (bytesOf_agree _)⟩
+  exact ⟨c, ran, imageReturnWords views .unchecked (registered_of ran)
+    (tableCheck_of trapLcb_table trap_lineTexts input) simulated trapLcb_derived trapLcb_provisioned (bytesOf_agree _)⟩
 
 /-- **The route's O-IW checks accept the committed `answer` LCB image** against the registered
-checked run of `answerInput` (`ReturnCheck.wordsCheck`: the O-IW check and the simulation check). -/
+checked run of `answerInput` (`ReturnCheck.wordsCheck`: the table check and the simulation check). -/
 theorem answer_wordsCheck :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       wordsCheck (c.output : Interfaces.LCBInput lcbProfile) aarch64Linux_answer_lcb = true := by
   obtain ⟨c, ran, input, word⟩ := answerRun_input
   refine ⟨c, ran, ?_⟩
-  simp only [wordsCheck, returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached,
+  simp only [wordsCheck, tableCheck_of answerLcb_table rfl input,
     simulateCheck_of answerLcb_returns word, Bool.and_self]
 
 /-- **The route's O-IW checks accept the committed `trap` LCB image** against the registered
@@ -674,7 +584,7 @@ theorem trap_wordsCheck :
       wordsCheck (c.output : Interfaces.LCBInput lcbProfile) aarch64Linux_trap_lcb = true := by
   obtain ⟨c, ran, input, word⟩ := trapRun_input
   refine ⟨c, ran, ?_⟩
-  simp only [wordsCheck, returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
+  simp only [wordsCheck, tableCheck_of trapLcb_table trap_lineTexts input,
     simulateCheck_of trapLcb_returns word, Bool.and_self]
 
 /-- **The simulation check refuses the `answer` image against the `trap` source's registered

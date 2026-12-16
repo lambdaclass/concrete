@@ -154,6 +154,21 @@ theorem replayCheck_target {profile : ImageTheorem.Profile} {input : Stages.Inpu
   simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
   exact accepted.1
 
+/-- An accepted replay check is of an image whose bytes determine a certificate whose window the
+reference launch provisions. -/
+theorem replayCheck_provisioned {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
+    (accepted : replayCheck profile input file = true) :
+    ∃ cert, certificateOf (LEBytes.ofByteArray file) = some cert ∧
+      provisioned aarch64Linux (LEBytes.ofByteArray file) cert referenceLaunch = true := by
+  unfold replayCheck at accepted
+  simp only [Bool.and_eq_true] at accepted
+  replace accepted := accepted.2
+  split at accepted
+  · next cert _ derived _ =>
+    simp only [claimChecks, Bool.and_eq_true] at accepted
+    exact ⟨cert, derived, accepted.2⟩
+  · cases accepted
+
 /-- **The replay check is sound.** If `replayCheck` accepts the image for the input on a profile,
 the input's conditional-stack image-validated binding replays over the image through the verifier's
 reference registry, under every evidence reader that accepts what holds. -/

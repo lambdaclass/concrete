@@ -505,14 +505,15 @@ abbrev RouteReturnWords : Prop :=
             trace.lcbBuild.image
 
 /-- **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`): the
-producer's own O-IW checks give `ReturnCheck.imageReturnWords` its two acceptances. -/
+producer's own O-IW checks and replay check give `ReturnCheck.imageReturnWords` its premises. -/
 theorem issue_returnWords : RouteReturnWords := by
   intro env policy cwd s trace text file issued
   obtain ⟨c, plan, ht, -, checked, -⟩ := issue_ok issued
   obtain ⟨words, replayed⟩ := imageChecks_ok.mp checked
   simp only [ReturnCheck.wordsCheck, Bool.and_eq_true] at words
+  obtain ⟨cert, derived, launch⟩ := ImageReplay.replayCheck_provisioned replayed
   exact ⟨c, plan, ht, ImageReplay.replayCheck_target replayed, fun views =>
-    ReturnCheck.imageReturnWords views s.route (registered_of (traced_ok ht).1) words.1 words.2
+    ReturnCheck.imageReturnWords views s.route (registered_of (traced_ok ht).1) words.1 words.2 derived launch
       fun i => (Elf64.LEBytes.get_ofByteArray trace.lcbBuild.image i).symm⟩
 
 end Concrete.NativeImage.Receipt

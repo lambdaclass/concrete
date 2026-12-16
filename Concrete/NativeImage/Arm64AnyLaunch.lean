@@ -361,13 +361,14 @@ theorem ldr_loose (F : Fits img lo top d) (hS : Loose img lo top d s t) {h : Sta
     first | exact hS.setStatus _ | exact (hS.writeReg _ _ _).advancePC
 
 /-- **A store through the stack pointer**: the launch's memory accepts it and the successors are
-related, or refuses it and the launch's successor is stopped at the same program counter. -/
+related, or refuses it and the launch's successor is stopped in an exception at the same program
+counter. -/
 theorem str_loose (F : Fits img lo top d) (hS : Loose img lo top d s t) {h : State → State}
     {sz : MemWidth} {rt : GReg} {off : BitVec 64}
     (hok : accessOk img lo top .sp off sz.bytes s = true) :
     Loose img lo top d (execInstWithSvc h (Form.str sz rt .sp off).toInstr s)
         (execInstWithSvc h (Form.str sz rt .sp off).toInstr t) ∨
-      ((execInstWithSvc h (Form.str sz rt .sp off).toInstr t).status ≠ .Running ∧
+      ((∃ msg, (execInstWithSvc h (Form.str sz rt .sp off).toInstr t).status = .Exception msg) ∧
         (execInstWithSvc h (Form.str sz rt .sp off).toInstr t).pc = t.pc) := by
   obtain ⟨hE, hal⟩ := hS.base F .sp off
   have hw : ∀ j < sz.bytes, inWin lo top (s.readReg64 Base.sp.toReg + off + BitVec.ofNat 64 j) = true :=
@@ -395,7 +396,7 @@ theorem str_loose (F : Fits img lo top d) (hS : Loose img lo top d s t) {h : Sta
         exact hS.mem.writeSized F hw ht _
     · refine .inr ?_
       simp only [ha, ht, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
-      exact ⟨by simp [State.setStatus], rfl⟩
+      exact ⟨⟨_, rfl⟩, rfl⟩
   · refine .inl ?_
     simp only [ha, Bool.not_false, ↓reduceIte]
     exact hS.setStatus _
@@ -422,11 +423,12 @@ theorem exec_loose (F : Fits img lo top d) (hS : Loose img lo top d s t) {h : St
     · rw [e0]; exact hS.mem
 
 /-- **Every step of a launch's related state**: the reference state has a step with a related
-successor, or the launch's successor is stopped at the same program counter (a store its memory
-refuses). -/
+successor, or the launch's successor is stopped in an exception at the same program counter (a store
+its memory refuses). -/
 theorem step_loose {page : Nat} (F : Fits img lo top d) (hS : Loose img lo top d s t)
     (hok : looseOk img lo top s = true) {t' : State} (ht : Step page t t') :
-    (∃ s', Step page s s' ∧ Loose img lo top d s' t') ∨ (t'.status ≠ .Running ∧ t'.pc = t.pc) := by
+    (∃ s', Step page s s' ∧ Loose img lo top d s' t') ∨
+      ((∃ msg, t'.status = .Exception msg) ∧ t'.pc = t.pc) := by
   have run_eq : t.status = s.status := hS.status
   cases ht with
   | svc run hf hu hd hsvc =>
