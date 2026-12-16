@@ -1158,6 +1158,8 @@ theorem StaticFacts.buildsSSAWith {m : Mem slice profile} {s : Reg slice profile
 #guard_msgs (drop info) in #print axioms checkDefined.eq_1
 #guard_msgs (drop info) in #print axioms checkFrameCompat.eq_1
 #guard_msgs (drop info) in #print axioms checkStatic.eq_1
+#guard_msgs (drop info) in #print axioms sourceOrdinaryPlan._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms SourceAdd.plain.congr_simp
 
 end SSAChecker
 

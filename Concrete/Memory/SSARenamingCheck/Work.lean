@@ -1279,5 +1279,6 @@ theorem spends_meteredFoldl (site : Occurrence) (f : β → α → β)
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.findArrayFrom.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredContains.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.CheckRule.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.meteredBEq.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

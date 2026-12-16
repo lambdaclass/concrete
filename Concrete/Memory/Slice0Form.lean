@@ -961,4 +961,7 @@ theorem buildSSA_segment {profile : Profile} {core : CoreInput (sliceLanguage sl
   all_goals first | cases built | skip
   all_goals exact ⟨rfl, rfl⟩
 
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.ssaBlocks.eq_1
+
 end Concrete.Memory.Slice0Shape
