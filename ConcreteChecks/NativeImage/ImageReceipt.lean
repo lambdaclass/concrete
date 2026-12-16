@@ -128,7 +128,8 @@ theorem accepted_of {route : Interfaces.Route} {input : Stages.Input} {image : B
     recorded digest within => ?_⟩
   have checks := (imageChecks_builds builds ran ht image).trans checked
   subst linked
-  simp only [issue, ht, verified, checks, recorded, digest, within, ↓reduceIte]
+  delta issue
+  simp only [ht, verified, checks, recorded, digest, within, ↓reduceIte]
 
 /-- The O-IW checks refuse `image` against the registered run of `input` on `route`, and the producer
 gives no receipt of a build that links it (header). -/
@@ -146,7 +147,8 @@ theorem refused_of {route : Interfaces.Route} {input : Stages.Input} {bytes : El
     Refused route input (bytesOf bytes) := by
   have checks : imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile)
       (bytesOf bytes) = .error .returnWords := by
-    simp only [imageChecks, (wordsCheck_of_agree (bytesOf_agree _)).trans words, ↓reduceIte]
+    delta imageChecks
+    simp only [(wordsCheck_of_agree (bytesOf_agree _)).trans words, ↓reduceIte]
   refine ⟨c, ran, checks, fun builds linked issued => ?_⟩
   obtain ⟨c', plan, ht, -, checked, -⟩ := issue_ok issued
   rw [linked, imageChecks_builds builds ran ht, checks] at checked

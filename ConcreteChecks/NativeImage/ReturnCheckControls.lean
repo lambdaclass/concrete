@@ -458,7 +458,8 @@ theorem returns_of_unconfined {bytes : LEBytes} {cert : Arm64Check.Certificate}
           simp only [run, first.2, Bool.false_eq_true, ↓reduceIte]
         · cases first
       · cases first
-    simp only [unconfined.1, ↓reduceIte, Elf64.arm64Profiles, List.map_cons, none]
+    delta Elf64.arm64Profiles
+    simp only [unconfined.1, ↓reduceIte, List.map_cons, none]
   · cases unconfined
 
 /-! ### Refused by one part of the returns check

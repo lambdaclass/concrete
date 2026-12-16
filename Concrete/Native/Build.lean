@@ -430,7 +430,8 @@ theorem lcb_image_published {p : Policy} {cwd : FilePath} {profile : Interfaces.
   obtain ⟨orr, rfl, -⟩ := a2.output (by
     rw [Step.outputs_process, Policy.assemble_eq, Policy.codeJob_outputs])
   obtain ⟨img, rfl, -⟩ := a3.output (by rw [Step.outputs_process, Policy.link_outputs])
-  simp [Trace.files, Trace.lcbBuild, Trace.produced, Step.outputs_process, Step.outputs_lower,
+  delta Trace.files
+  simp [Trace.lcbBuild, Trace.produced, Step.outputs_process, Step.outputs_lower,
     Policy.assemble_eq, Policy.codeJob_outputs, Policy.link_outputs]
 
 /-- **What `prepare` hands to publication**: the inventory (the plans' outputs, the shared premise
