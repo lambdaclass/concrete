@@ -249,5 +249,6 @@ reseal under one ISS-XXXX, with new SHA-256 rows for exactly the listed files in
    `brk`, `hlt`, `svc #imm` with `imm ≠ 0`, hint such as `WFI`, barrier, `MRS`/`MSR` or `DC ZVA`);
    the machine has no step there, so the checker's safety clause refuses such an image.
 3. The invalid-word arm is unreachable: obligation O-IW of the
-   [decoder plan](final-image-decoder-plan.md), on both backends.
+   [decoder plan](final-image-decoder-plan.md), on LCB in slice 0 and on LLVM in slice 1
+   ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)).
 4. The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
