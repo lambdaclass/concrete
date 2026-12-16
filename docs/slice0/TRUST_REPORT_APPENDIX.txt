@@ -1204,12 +1204,18 @@ E. TESTED only (tests, never proofs)
   a backend-limit row (expectation `llvm ...`) builds and runs the LLVM executable and checks the
   LCB refusal; a `cli:` row checks the CLI's diagnostic; every landing, CI "Tests (x86-64, rows)",
   "Tests (aarch64-macos, rows)".
-- R-0756: every enumerated slice-0 program up to a leaf bound, both backends and routes, against the
-  specification; no run result is recorded; on demand (`.github/workflows/slice0-exhaustive.yml`).
+- R-0756: slice-0 programs up to a bound, on both backends and routes, against the specification:
+  every program of the slice-0 grammar with at most N tokens whose names and literals are the
+  representatives of `Exhaustive.Grammar.slice0Alphabet` (`--tokens N`;
+  `Exhaustive.Grammar.enumeration_correct`), or four hand-chosen families (`--atoms N`); at 14
+  tokens every landing; larger bounds nightly and on demand in
+  `.github/workflows/slice0-exhaustive.yml`, with no run result recorded here; every landing, CI
+  "Slice 0 exhaustive (x86-64, 14 tokens)".
 - R-0757: 41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at
   `b25c56ad3` and not re-measured since (round 9 changed how a theorem-build kill is attributed, so
   they are not current verdicts): 21 stopped by the theorem build; 1 survivor, V6 (the LLVM trap
-  word saturates at slot 1: a miscompile every check passes); 6 not stopped with no witness change;
+  word saturates at slot 1: a miscompile every check of the catalogue passes; the R-0756 enumeration
+  catches it at 17 tokens or more, a test and not a proof); 6 not stopped with no witness change;
   the rest stopped by the seal, fixtures or rows; on demand
   (`scripts/checks/compiler/wrong_compiler.lean`).
 - R-0758: `ConcreteChecks.IndependentSpec.Compare.Equivalent` is not proved: the corpus check finds

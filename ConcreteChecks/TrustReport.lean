@@ -373,15 +373,22 @@ def tests : List Test := [
      ⟨"scripts/checks/compiler/tests.sh", "\"llvm \"*) check_backend_limit \"$program\" \"$d\" \"$expect\" ;;"⟩,
      ⟨"scripts/checks/compiler/tests.sh", "check_cli_case \"$name\" \"$program\" \"$d\" \"$expect\""⟩,
      ⟨"tests/manifest.tsv", "# Programs are bir:NAME, con:tests/PATH.con, or a known cli: case."⟩], [], []⟩,
-  ⟨"R-0756", "every enumerated program up to a leaf bound, against the specification",
-    fun _ => "every enumerated slice-0 program up to a leaf bound, both backends and routes, " ++
-    "against the specification; no run result is recorded", .onDemand ".github/workflows/slice0-exhaustive.yml", [], [],
+  ⟨"R-0756", "enumerated programs up to a size bound, against the specification",
+    fun _ => "slice-0 programs up to a bound, on both backends and routes, against the specification: every " ++
+    "program of the slice-0 grammar with at most N tokens whose names and literals are the representatives of " ++
+    "`Exhaustive.Grammar.slice0Alphabet` (`--tokens N`; `Exhaustive.Grammar.enumeration_correct`), or four " ++
+    "hand-chosen families (`--atoms N`); at 14 tokens every landing; larger bounds nightly and on demand in " ++
+    "`.github/workflows/slice0-exhaustive.yml`, with no run result recorded here",
+    .landing ["Slice 0 exhaustive (x86-64, 14 tokens)"],
+    [⟨".github/workflows/lean_action_ci.yml", "--shard 0/1 --tokens 14 --jobs 4"⟩,
+     ⟨".github/workflows/slice0-exhaustive.yml", "  schedule:\n"⟩], [],
     []⟩,
   ⟨"R-0757", "41 compiler mutants, measured in round 8; 1 survivor (V6)",
     fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at `b25c56ad3` " ++
     "and not re-measured since (round 9 changed how a theorem-build kill is attributed, so they are not current " ++
     "verdicts): 21 stopped by the theorem build; 1 survivor, V6 (the LLVM trap word saturates at slot 1: a " ++
-    "miscompile every check passes); 6 not stopped with no witness change; the rest stopped by the seal, " ++
+    "miscompile every check of the catalogue passes; the R-0756 enumeration catches it at 17 tokens or more, " ++
+    "a test and not a proof); 6 not stopped with no witness change; the rest stopped by the seal, " ++
     "fixtures or rows",
     .onDemand "scripts/checks/compiler/wrong_compiler.lean",
     [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants"⟩,
