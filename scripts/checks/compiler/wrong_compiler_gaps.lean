@@ -73,7 +73,7 @@ theorem defaultBudgetIsDecided : DefaultBudgetIsDecided := fun _ => rfl
 640,000), so it does not hold whatever the compiler's constant is. -/
 theorem budgetCut_not_decided :
     ¬ BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
-  fun h => absurd (h ⟨none, none⟩) (by decide)
+  fun h => absurd (h ConcreteSpec.Project.Manifest.Settings.standalone) (by decide)
 
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under
 `P_digest_binding`). The `sha256sum` inventory of a run lists the SHA-256 of exactly the

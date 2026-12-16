@@ -254,9 +254,11 @@ def residualFits : Witness :=
     ("trap arithmeticOverflow 2 " ++
       "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f726573696475616c5f666974732e636f6e3a343a31342028736974652032290a")
 
-/-! Round 2: witnesses for shapes no accepted source row has (`row_coverage.lean`). -/
+/-! Round 2: witnesses for shapes no accepted source row had then (`row_coverage.lean`). Since round
+12 the registered rows `source_exit_200` and `source_twelve_site_last_trap` have two of them: an exit
+status in 128..254 and a trap at slot 2 or later. -/
 
-/-- An exit status in 128..254, which no accepted source row returns (the literal no row uses). -/
+/-- An exit status in 128..254, given by a literal no row uses (C1's plant). -/
 def lit177 : Witness :=
   .cli "lit177" "fn main() -> u8 { return 177; }\n" "lcb exit 177 stderr 0; llvm exit 177 stderr 0"
 
@@ -270,7 +272,7 @@ def digitBinder : Witness :=
   .cli "digit_binder" "fn main() -> u8 {\n    let x1: u8 = 5;\n    return x1;\n}\n"
     "lcb exit 5 stderr 0; llvm exit 5 stderr 0"
 
-/-- A trap at slot 2 on the unchecked route; no accepted source row traps after slot 1. -/
+/-- A trap at slot 2 on the unchecked route. -/
 def trapSlot2 : Witness :=
   .row "trap_slot2" "fn main() -> u8 {\n    let a: u8 = 1 + 1;\n    let b: u8 = a + 1;\n    return b + 254;\n}\n"
     ("trap arithmeticOverflow 2 " ++
@@ -532,7 +534,7 @@ def mutants : List Mutant := [
   { id := "V6-llvm-trap-word-saturates", stage := "LLVM", intent := "the LLVM component's trap word saturates at slot 1"
     patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (256 + min slot.index 1))"⟩]
     witnesses := [trapSlot2]
-    expected := "nothing proved (P_print); no row traps after slot 1" },
+    expected := "nothing proved (P_print); the source_twelve_site_last_trap row" },
   -- Publication: the replay comparison and the retained-file check, alone and combined.
   { id := "P5-replay-dropped-and-differs", stage := "publication", intent := "P4 and the planted replay difference together"
     patches := [replayComparisonDropped, replayDiffers]
@@ -2943,6 +2945,14 @@ def rangesControl (base : FilePath) : IO (Option String) := do
 
 /-! ## Driver -/
 
+/-- The catalogue's two other files, which no gate runs: `--check` runs both, so a change to the
+definitions they read fails here instead of leaving them unusable. -/
+def companions : List (String × String) := [
+  ("the missing theorems' statements elaborate",
+    "lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean && echo wrong_compiler_gaps.lean"),
+  ("the coverage of the accepted language",
+    "lake env lean --run scripts/checks/compiler/row_coverage.lean")]
+
 def check (base : FilePath) : IO UInt32 := do
   let mut bad := 0
   for p in plants do
@@ -2973,6 +2983,10 @@ def check (base : FilePath) : IO UInt32 := do
     IO.println "ok   the tool identity changes with the CLI's environment inputs and the policy's contents"
   else
     IO.eprintln "the tool identity does not change with the CLI's environment inputs"; bad := bad + 1
+  for (label, command) in companions do
+    let r ← sh base command
+    if r.code == some 0 then IO.println s!"ok   {label}: {tailLines 1 r.out}"
+    else IO.eprintln s!"{label} fails:\n{tailLines 20 r.out}"; bad := bad + 1
   return if bad == 0 then 0 else 1
 
 /-- The fault controls of the shell sites: for each site (all, or those named), its entry runs

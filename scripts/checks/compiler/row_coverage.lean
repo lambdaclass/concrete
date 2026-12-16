@@ -236,13 +236,20 @@ def trapKindName : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
 
+/-- Whether a finished run returned the exit code `n` (`slice0_bir.lean`'s `returnsCode`; a script
+cannot import another script, so it is repeated here). -/
+def returnsCode (o : ConcreteSpec.Outcome) (n : Nat) : Bool :=
+  match o with
+  | .done (.returned code) => code.val == n
+  | _ => false
+
 /-- An exit status against the Core evaluator on the admitted program (as `slice0_bir.lean`
 checks it). -/
 def verifyExit (src : Source) (status : Nat) : Except String Unit := do
   let .ok ast := Concrete.Parse.parseForDriver src | throw "the parser refuses it"
   let .ok core := Concrete.Admission.prepareParsed .admission ast | throw "admission refuses it"
   let p := Concrete.Core.toCore core.program
-  unless Concrete.Core.run p (p.body.length + 1) == .exit status do
+  unless returnsCode (Concrete.Core.run p (p.body.length + 1)) status do
     throw s!"the Core evaluator does not exit with {status}"
 
 /-- Check an accepted row's claim against the registered compiler: an exit status against the
