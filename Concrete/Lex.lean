@@ -306,7 +306,7 @@ termination_by input.length
 decreasing_by simpa only [_hinput] using s.shorter
 
 /-- Each successful scalar consumes at least one byte, so one unit of fuel per byte suffices. -/
-private def decodeFuel (source : Bool) :
+def decodeFuel (source : Bool) :
     Nat → Nat → List UInt8 → List Nat → Except DecodeError (List Nat)
   | _, _, [], acc => .ok acc.reverse
   | 0, off, _ :: _, _ => .error ⟨off, .truncated⟩
@@ -1629,7 +1629,7 @@ theorem decodeSuffix_complete {suffix : List Nat} {typeSuffix : Option ConcreteS
 
 export ConcreteSpec.StageInterface (IntegerError)
 
-private def finishIntegerDigits (radix : Radix) (digitOut : List Nat × List Nat) :
+def finishIntegerDigits (radix : Radix) (digitOut : List Nat × List Nat) :
     Except IntegerError (Option IntegerToken) :=
   let suffixOut := scanIdentBody digitOut.2
   match digitOut.1 with
@@ -2034,7 +2034,7 @@ the first excess valid digit precedes any malformed suffix. Whole-source decodin
 def integerDigitLimit : Nat := 1024
 
 /-- Stop at the first excess valid digit. No magnitude or suffix is computed here. -/
-private def boundedDigits (radix : Radix) : Nat → List Nat → Option (List Nat × List Nat)
+def boundedDigits (radix : Radix) : Nat → List Nat → Option (List Nat × List Nat)
   | _, [] => some ([], [])
   | budget, c :: cs =>
     if BaseDigit radix c then
@@ -2063,7 +2063,7 @@ private theorem boundedDigits_spec (radix : Radix) (budget : Nat) (input : List 
           · simp [hn]
     · cases budget <;> simp [boundedDigits, scanDigits, hc]
 
-private theorem boundedDigits_eq {radix : Radix} {budget : Nat} {input : List Nat}
+theorem boundedDigits_eq {radix : Radix} {budget : Nat} {input : List Nat}
     {result : List Nat × List Nat} (h : boundedDigits radix budget input = some result) :
     scanDigits radix input = result := by
   rw [boundedDigits_spec] at h
@@ -2100,11 +2100,11 @@ def Piece.parserToken : Piece → Option Token
   | .token value span => some ⟨value.parserValue, span⟩
   | _ => none
 
-private def recordSpace (fileId : ConcreteSpec.Core.FileId) (start stop : Position) : List Piece → List Piece
+def recordSpace (fileId : ConcreteSpec.Core.FileId) (start stop : Position) : List Piece → List Piece
   | .whitespace span :: rest => .whitespace { span with stop := stop.byte } :: rest
   | pieces => .whitespace (start.span stop fileId) :: pieces
 
-private def extendComment (fileId : ConcreteSpec.Core.FileId) (start stop : Position) : List Piece → List Piece
+def extendComment (fileId : ConcreteSpec.Core.FileId) (start stop : Position) : List Piece → List Piece
   | .lineComment span :: rest => .lineComment { span with stop := stop.byte } :: rest
   | pieces => .lineComment (start.span stop fileId) :: pieces
 
@@ -2122,7 +2122,7 @@ private theorem extendComment_view (fileId : ConcreteSpec.Core.FileId) (start st
   | nil => rfl
   | cons piece rest => cases piece <;> simp [extendComment, List.filterMap_cons, Piece.parserToken]
 
-private def punctuationToken (input : List Nat) : Option (TokenValue × List Nat × List Nat) := do
+def punctuationToken (input : List Nat) : Option (TokenValue × List Nat × List Nat) := do
   let (lexeme, rest) ← longestMatch punctuationScalars input
   let entry ← punctuation.attach.find? fun e => e.val.1 == scalarText lexeme
   return (.fixed entry.val.2 (punctuation_fixed entry.property), lexeme, rest)
@@ -2160,24 +2160,24 @@ theorem punctuationToken_complete {input spelling rest value}
   | byte => exact False.elim ((by decide : Terminal.byteLiteral ∉ punctuation.map Prod.snd) kind)
   | label => exact False.elim ((by decide : Terminal.label ∉ punctuation.map Prod.snd) kind)
 
-private def punct (input : List Nat) : Option (LosslessValue × List Nat × List Nat) :=
+def punct (input : List Nat) : Option (LosslessValue × List Nat × List Nat) :=
   (punctuationToken input).map fun (value, spelling, rest) => (.parsed value, spelling, rest)
 
-private def lexFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+def lexFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
     (issue : ConcreteSpec.StageInterface.LexIssue) : Refusal :=
   let stop := (input.head?.map pos.advance).getD pos
   .source (.lexical issue (pos.span stop fileId))
 
 /-- Select a range of source scalars, preserving UTF-8 byte and line coordinates.
 A missing scalar at EOF has an empty range. -/
-private def literalFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+def literalFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
     (offset width : Nat) (issue : ConcreteSpec.StageInterface.LexIssue) : Refusal :=
   let (before, rest) := input.splitAt offset
   let start := before.foldl Position.advance pos
   let stop := (rest.take width).foldl Position.advance start
   .source (.lexical issue (start.span stop fileId))
 
-private def integerFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+def integerFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
     (radix : Radix) (digits : List Nat) (reason : IntegerError) : Refusal :=
   let (offset, width) := match reason with
     | .missingDigits _ => (radix.basePrefix.length, 1)
@@ -2187,13 +2187,13 @@ private def integerFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) 
 
 /-- On overflow the first two digits are already available. A decimal leading
 zero fails at the second digit, before a later resource boundary. -/
-private def digitRunFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+def digitRunFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
     (radix : Radix) (digitInput : List Nat) (limit : Nat) : Refusal :=
   if 1 < limit ∧ ¬ DigitsAccepted radix (digitInput.take 2) then
     integerFailure fileId pos input radix [] .leadingZero
   else literalFailure fileId pos input (radix.basePrefix.length + limit) 1 (.digitLimit limit)
 
-private def byteFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
+def byteFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat)
     (reason : ByteError) : Refusal :=
   let offset := match reason with
     | .invalidRaw _ => 1
@@ -2203,7 +2203,7 @@ private def byteFailure (fileId : ConcreteSpec.Core.FileId) (pos : Position) (in
 
 /-- Once label recognition has also failed, a quote still commits the scanner
 to a byte literal. A valid raw byte leaves only the closing quote to check. -/
-private def unrecognizedToken (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat) : Refusal :=
+def unrecognizedToken (fileId : ConcreteSpec.Core.FileId) (pos : Position) (input : List Nat) : Refusal :=
   match input with
   | 39 :: c :: _ =>
     if ByteRaw c then literalFailure fileId pos input 2 1 (.byte .unterminated)
@@ -2214,17 +2214,17 @@ private def unrecognizedToken (fileId : ConcreteSpec.Core.FileId) (pos : Positio
 /-- The bytes an encoding refusal covers: the whole scalar for a refused U+FEFF (`EF BB BF`, the
 same three bytes the manifest's syntax refusal cites for a byte-order mark), otherwise the byte the
 decoder stopped at. -/
-private def encodingWidth : DecodeReason → Nat
+def encodingWidth : DecodeReason → Nat
   | .bom => 3
   | _ => 1
 
-private def encodingFailure (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) : Refusal :=
+def encodingFailure (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) : Refusal :=
   let pos : Position := (src.data.toList.take error.offset).foldl (fun p b => p.advanceByte b.toNat) {}
   let stop := ((src.data.toList.drop error.offset).take (encodingWidth error.reason)).foldl
     (fun p b => p.advanceByte b.toNat) pos
   .source (.lexical (.encoding error.reason) (pos.span stop fileId))
 
-private def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (pos : Position) :
+def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (pos : Position) :
     Except Refusal (LosslessValue × List Nat × List Nat) := do
   if let some (name, rest) := identifier input then
     return (.parsed (wordValue (scalarText name)), name, rest)
@@ -2248,7 +2248,7 @@ private def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (po
       else throw (unrecognizedToken fileId pos input)
 
 -- The budget is one step per input scalar. Every successful step consumes at least one.
-private def tokens (fileId : ConcreteSpec.Core.FileId) : Nat → List Nat → Position → Bool → List Piece → Except Refusal (List Piece)
+def tokens (fileId : ConcreteSpec.Core.FileId) : Nat → List Nat → Position → Bool → List Piece → Except Refusal (List Piece)
   | _, [], _, _, acc => .ok acc.reverse
   | 0, _, _, _, _ => .error (.internal "lexer exhausted its progress bound")
   | fuel + 1, input@(c :: cs), pos, comment, acc => do
@@ -2309,7 +2309,7 @@ private theorem punct_sound {input lexeme rest : List Nat} {value : LosslessValu
           entry.2 ≠ .stringLiteral ∧ entry.2 ≠ .byteLiteral ∧ entry.2 ≠ .label := by decide
       exact allowed _ hmemb
 
-private theorem stringBody_suffix {input : List Nat} {out : List Nat × List Nat}
+theorem stringBody_suffix {input : List Nat} {out : List Nat × List Nat}
     (h : StringBody input out) : ∃ taken, input = taken ++ out.2 := by
   induction h with
   | close rest => exact ⟨[34], rfl⟩
@@ -2382,7 +2382,7 @@ private theorem nextToken_payload {fileId} {input lexeme rest : List Nat} {pos :
                 simp at hb
               · contradiction
 
-private theorem nextToken_sound {fileId} {input lexeme rest : List Nat} {pos : Position}
+theorem nextToken_sound {fileId} {input lexeme rest : List Nat} {pos : Position}
     {value : LosslessValue} (h : nextToken fileId input pos = .ok (value, lexeme, rest)) :
     Tokenizes input lexeme rest value.parserValue :=
   (nextToken_payload h).1
@@ -2428,7 +2428,7 @@ private theorem identBody_split {input body rest : List Nat} (h : IdentBody inpu
   | stop => rfl
   | cons _ _ ih => simp [ih]
 
-private theorem token_split {input spelling rest : List Nat} {value : TokenValue}
+theorem token_split {input spelling rest : List Nat} {value : TokenValue}
     (h : Tokenizes input spelling rest value) : input = spelling ++ rest ∧ spelling ≠ [] := by
   cases h with
   | word h =>
@@ -2680,16 +2680,27 @@ theorem LosslessStream.reconstruct_eq (stream : LosslessStream) :
   simpa only [LosslessStream.reconstruct, List.reverse_nil, List.nil_append] using
     stream.meaning.choose_spec.replay_eq []
 
+/-- The stream of a successful decode and scan. -/
+def LosslessStream.ofScan {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {cs : List Nat}
+    {pieces : List Piece} (decoded : checkSource src.data.toList = .ok cs)
+    (scanned : tokens fileId cs.length cs {} false [] = .ok pieces) : LosslessStream :=
+  ⟨src, fileId, pieces, by
+    have scan := tokens_scanned fileId cs.length cs [] {} false [] pieces scanned .nil
+    refine ⟨cs, ?_⟩
+    simpa using scan.close rfl (checkSource_sound decoded).1 (.nil (pos := cs.foldl Position.advance {}))⟩
+
+@[simp] theorem LosslessStream.ofScan_pieces {src : ByteArray} {fileId : ConcreteSpec.Core.FileId}
+    {cs : List Nat} {pieces : List Piece} (decoded : checkSource src.data.toList = .ok cs)
+    (scanned : tokens fileId cs.length cs {} false [] = .ok pieces) :
+    (LosslessStream.ofScan decoded scanned).pieces = pieces := rfl
+
 def lexLossless (src : ByteArray) (fileId : ConcreteSpec.Core.FileId := ⟨0⟩) : Except Refusal LosslessStream :=
   match hs : checkSource src.data.toList with
   | .error e => .error (encodingFailure src fileId e)
   | .ok cs =>
     match ht : tokens fileId cs.length cs {} false [] with
     | .error e => .error e
-    | .ok pieces => .ok ⟨src, fileId, pieces, by
-        have scan := tokens_scanned fileId cs.length cs [] {} false [] pieces ht .nil
-        refine ⟨cs, ?_⟩
-        simpa using scan.close rfl (checkSource_sound hs).1 (.nil (pos := cs.foldl Position.advance {}))⟩
+    | .ok _ => .ok (.ofScan hs ht)
 
 def lex (src : ByteArray) (fileId : ConcreteSpec.Core.FileId := ⟨0⟩) : Except Refusal (List Token) :=
   (lexLossless src fileId).map LosslessStream.parserView
@@ -3027,7 +3038,7 @@ theorem lex_projection (src : ByteArray) (fileId : ConcreteSpec.Core.FileId := �
     · rename_i error ht
       simpa only [ht, Except.map, List.filterMap_nil] using h
     · rename_i pieces ht
-      simpa only [ht, Except.map, List.filterMap_nil, LosslessStream.parserView] using h
+      simpa only [ht, Except.map, List.filterMap_nil, LosslessStream.parserView, LosslessStream.ofScan_pieces] using h
 
 /-! These controls reduce the production entry points in the kernel. -/
 
@@ -3712,24 +3723,24 @@ certifies that the source has no lexical derivation (`lexLossless_refuses_not_le
 def DigitLimitRefusal {α : Type} (result : Except Refusal α) : Prop :=
   ∃ limit span, result = .error (.source (.lexical (.digitLimit limit) span))
 
-private theorem identifier_of_not_start {c : Nat} {cs : List Nat} (h : ¬ IdentStart c) :
+theorem identifier_of_not_start {c : Nat} {cs : List Nat} (h : ¬ IdentStart c) :
     identifier (c :: cs) = none := by
   simp [identifier, h]
 
-private theorem splitRadix_of_not_zero {c : Nat} {cs : List Nat} (h : c ≠ 48) :
+theorem splitRadix_of_not_zero {c : Nat} {cs : List Nat} (h : c ≠ 48) :
     splitRadix (c :: cs) = (.decimal, c :: cs) := by
   unfold splitRadix
   split <;> simp_all
 
-private theorem boundedDigits_of_not_digit {c : Nat} {cs : List Nat} (h : ¬ BaseDigit .decimal c)
+theorem boundedDigits_of_not_digit {c : Nat} {cs : List Nat} (h : ¬ BaseDigit .decimal c)
     (budget : Nat) : boundedDigits .decimal budget (c :: cs) = some ([], c :: cs) := by
   cases budget <;> simp [boundedDigits, h]
 
-private theorem finishIntegerDigits_nil (rest : List Nat) :
+theorem finishIntegerDigits_nil (rest : List Nat) :
     finishIntegerDigits .decimal ([], rest) = .ok none := by
   simp [finishIntegerDigits]
 
-private theorem punctuationToken_of_head {c : Nat} {cs : List Nat}
+theorem punctuationToken_of_head {c : Nat} {cs : List Nat}
     (h : ∀ token ∈ punctuationScalars, token.head? ≠ some c) : punctuationToken (c :: cs) = none := by
   have none : longestMatch punctuationScalars (c :: cs) = none := by
     refine longestMatch_complete (.none fun token member nonempty rest same => ?_)
@@ -3740,7 +3751,7 @@ private theorem punctuationToken_of_head {c : Nat} {cs : List Nat}
       exact h _ member rfl
   simp [punctuationToken, none]
 
-private theorem punct_of_head {c : Nat} {cs : List Nat}
+theorem punct_of_head {c : Nat} {cs : List Nat}
     (h : ∀ token ∈ punctuationScalars, token.head? ≠ some c) : punct (c :: cs) = none := by
   simp [punct, punctuationToken_of_head h]
 
@@ -3755,7 +3766,7 @@ private theorem punctuation_heads :
   rcases listed with h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
     decide
 
-private theorem quote_not_punct :
+theorem quote_not_punct :
     (∀ token ∈ punctuationScalars, token.head? ≠ some 34) ∧
       ∀ token ∈ punctuationScalars, token.head? ≠ some 39 := by
   constructor <;> intro token member same <;> cases token with
@@ -5100,6 +5111,16 @@ def retain (source : Source) (stream : LosslessStream) : ConcreteSpec.StageInter
 
 end Bridge
 
+/-- A scanner failure as the registered lexer's refusal: always a typed lexical cause. -/
+def stageRefusal {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {e : Refusal}
+    (h : lexLossless src fileId = .error e) : Concrete.Interfaces.LexRefusal :=
+  have hf := lexLossless_failure h
+  match e with
+  | .source cause@(.lexical ..) => .source cause
+  | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
+  | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
+  | .sourceLimit .. | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
+
 /-- Resolve the exact project file and retain the scanner's located pieces in
 the registered representation. Scanner refusals retain their typed lexical cause. -/
 def lexStream (source : ConcreteSpec.StageInterface.Source) :
@@ -5109,13 +5130,7 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
   | some file =>
     match h : lexLossless ⟨file.source.toBytes.toArray⟩ source.entryFile with
     | .ok stream => .ok (Bridge.retain source stream)
-    | .error e =>
-      have hf := lexLossless_failure h
-      match e with
-      | .source cause@(.lexical ..) => .error (.source cause)
-      | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
-      | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
-      | .sourceLimit .. | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
+    | .error _ => .error (stageRefusal h)
 
 end Concrete.Lex
 

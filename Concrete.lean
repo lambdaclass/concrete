@@ -37,6 +37,8 @@ import Concrete.Native.VerifyCommand
 import Concrete.Native.DevCli
 import Concrete.Native.PublicationControl
 import Concrete.Lex
+import Concrete.LexWork
+import Concrete.LexWorkBound
 import Concrete.Refusal
 import Concrete.CheckAnswer
 import Concrete.Profile
