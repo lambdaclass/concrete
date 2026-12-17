@@ -481,26 +481,6 @@ private theorem Builds.start {In : Type} {input : In} {action : Action In Syntax
   change treeWeight (action.eval input).2 ≤ (action.eval input).1 + 1 + total
   omega
 
-/-- Close `Builds input action ?w` for an action of the grammar. -/
-local macro "builds" : tactic => `(tactic|
-  repeat first
-    | exact BuildsAll.nil _
-    | apply BuildsAll.cons
-    | exact Builds.leaf _ _
-    | apply Builds.node (made := rfl)
-    | exact Builds.child _ _)
-
-/-- Close `w ≤ w'` when the parts of `w` are parts of `w'` in the same order. -/
-local macro "parts" : tactic => `(tactic|
-  ((try simp only [Nat.add_assoc])
-   repeat first
-    | exact Nat.le_refl _
-    | exact Nat.zero_le _
-    | exact Nat.le_add_right _ _
-    | refine Nat.le_trans (Nat.le_of_eq (Nat.zero_add _)) ?_
-    | refine Nat.add_le_add (Nat.le_refl _) ?_
-    | refine Nat.le_trans ?_ (Nat.le_add_left _ _)))
-
 set_option maxHeartbeats 1000000 in
 /-- No production's action builds more than it counts and what it was given. -/
 theorem action_weight (id : GrammarData.ProductionId) (args : ActionArgs earlyValue (earlyRhs id)) :
@@ -511,18 +491,28 @@ theorem action_weight (id : GrammarData.ProductionId) (args : ActionArgs earlyVa
   all_goals
     dsimp only [earlyAction, GrammarData.ProductionId.row, earlyRhs, List.map, argsWeight, List.foldr, ActionArgs]
     intro args
-  case program =>
-    apply Builds.start
-    apply Exists.intro
-    constructor
-    · builds
-    · parts
   all_goals
-    apply Builds.within (action := _)
+    first
+      | apply Builds.start
+      | apply Builds.within (action := _)
     apply Exists.intro
     constructor
-    · builds
-    · parts
+    -- Build the tree, which finds its weight: the parts of the production that carry one.
+    · repeat first
+        | exact BuildsAll.nil _
+        | apply BuildsAll.cons
+        | exact Builds.leaf _ _
+        | apply Builds.node (made := rfl)
+        | exact Builds.child _ _
+    -- Those parts are among the production's arguments, in the same order.
+    · try simp only [Nat.add_assoc]
+      repeat first
+        | exact Nat.le_refl _
+        | exact Nat.zero_le _
+        | exact Nat.le_add_right _ _
+        | refine Nat.le_trans (Nat.le_of_eq (Nat.zero_add _)) ?_
+        | refine Nat.add_le_add (Nat.le_refl _) ?_
+        | refine Nat.le_trans ?_ (Nat.le_add_left _ _)
 
 /-- A derivation's tree weighs at most its steps and the payloads of its tokens, at every slice. -/
 theorem derives_weight {slice : Slice} {n : Fin GrammarData.Nonterminal.count} {tokens : List SurfaceToken}

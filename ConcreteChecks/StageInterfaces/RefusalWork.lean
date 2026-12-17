@@ -37,14 +37,14 @@ private def charges (route : Route) (source : Source) : Option (FrontStage × Li
 private def refusesAt (source : Source) (stage : FrontStage) (units : List Nat) : Bool :=
   charges .checked source == some (stage, units) && charges .unchecked source == some (stage, units)
 
-#guard refusesAt (sourceOf "fn main() -> u8 { return \"\"@; }") .lexer [1254]
-#guard refusesAt (sourceOf "fn main() -> u8 { return ; }") .parser [1421, 265]
+#guard refusesAt (sourceOf r#"fn main() -> u8 { return ""@; }"#) .lexer [1254]
+#guard refusesAt (sourceOf r"fn main() -> u8 { return ; }") .parser [1421, 265]
 -- The elaborator refuses a source of another slice; its other refusal needs a tree the parser does not build.
-#guard refusesAt { sourceOf "fn main() -> u8 { return 1; }" with slice := sliceOne } .elaborator [1498, 399, 3]
-#guard refusesAt (sourceOf "fn main() -> u8 { let Option: u8 = 1; return Option; }") .preparation [2988, 708, 139, 1181]
-#guard refusesAt (sourceOf "fn main() -> u8 { return 256; }") .coreChecker [1538, 407, 83, 7, 50]
-#guard (frontEndWork .checked (sourceOf "fn main() -> u8 { return 1; }")).isNone
-#guard (frontEndWork .unchecked (sourceOf "fn main() -> u8 { return 1; }")).isNone
+#guard refusesAt { sourceOf r"fn main() -> u8 { return 1; }" with slice := sliceOne } .elaborator [1498, 399, 3]
+#guard refusesAt (sourceOf r"fn main() -> u8 { let Option: u8 = 1; return Option; }") .preparation [2988, 708, 139, 1181]
+#guard refusesAt (sourceOf r"fn main() -> u8 { return 256; }") .coreChecker [1538, 407, 83, 7, 50]
+#guard (frontEndWork .checked (sourceOf r"fn main() -> u8 { return 1; }")).isNone
+#guard (frontEndWork .unchecked (sourceOf r"fn main() -> u8 { return 1; }")).isNone
 
 /-! ## Families of growing files -/
 
@@ -52,9 +52,9 @@ private def refusesAt (source : Source) (stage : FrontStage) (units : List Nat) 
 private def zeros (n : Nat) : String := "0" ++ String.join (List.replicate n "+0")
 
 private def strings (n : Nat) : Source := sourceOf (String.join (List.replicate n "\"\"") ++ "@")
-private def unclosed (n : Nat) : Source := sourceOf s!"fn main() -> u8 \{ return {zeros n}"
-private def unbound (n : Nat) : Source := sourceOf s!"fn main() -> u8 \{ return {zeros n}+x; }"
-private def tooWide (n : Nat) : Source := sourceOf s!"fn main() -> u8 \{ let x: u8 = {zeros n}; return 256; }"
+private def unclosed (n : Nat) : Source := sourceOf (r"fn main() -> u8 { return " ++ zeros n)
+private def unbound (n : Nat) : Source := sourceOf (r"fn main() -> u8 { return " ++ zeros n ++ r"+x; }")
+private def tooWide (n : Nat) : Source := sourceOf (r"fn main() -> u8 { let x: u8 = " ++ zeros n ++ r"; return 256; }")
 
 /-- The total charge of a refusal at this stage, within its bound. -/
 private def total (stage : FrontStage) (route : Route) (source : Source) : Option Nat := do
