@@ -172,11 +172,17 @@ structure ScannerCutoff where
   limit : Nat
   place : Place
 
-/-- The resource limit at which the LCB backend stops, on both routes, for a program it would accept. -/
+/-- The resource limit at which the LCB backend stops for a program the front end accepts. -/
 structure BackendCutoff where
+  /-- The backend's name of the resource; `ssa-work-ticks` is the budget of the manifest key. -/
   resource : String
   measured : Nat
   limit : Nat
+
+/-- The route's limit. The unchecked program has a check at every addition, so it can meet another one. -/
+structure BackendCutoffs where
+  checked : BackendCutoff
+  unchecked : BackendCutoff
 
 structure Fixture where
   /-- The path of the program under `tests/slice0`. -/
@@ -186,7 +192,7 @@ structure Fixture where
   /-- The open questions whose ruling can change this row; it records today's behavior. -/
   pending : List String
   scanner : Option ScannerCutoff
-  lcb : Option BackendCutoff
+  lcb : Option BackendCutoffs
 
 def Fixture.outcome (f : Fixture) : Route → Exhaustive.Outcome
   | .checked => f.checked
@@ -226,8 +232,11 @@ private def fixture (name : String) (value : Json) : Except String Fixture := do
       return ⟨← rule what (← string what (field "rule")), ← nat what (field "limit"), ← place what field⟩
     lcb := ← optional "lcb" fun value => do
       let what := s!"{name}: lcb"
-      let field ← object what ["resource", "measured", "limit"] [] value
-      return ⟨← string what (field "resource"), ← nat what (field "measured"), ← nat what (field "limit")⟩ }
+      let routes ← object what ["checked", "unchecked"] [] value
+      let cutoff (value : Json) : Except String BackendCutoff := do
+        let field ← object what ["resource", "measured", "limit"] [] value
+        return ⟨← string what (field "resource"), ← nat what (field "measured"), ← nat what (field "limit")⟩
+      return ⟨← cutoff (routes "checked"), ← cutoff (routes "unchecked")⟩ }
 
 /-- Read the inventory. This checks its form only; `check` compares it with the source files. -/
 def parse (text : String) : Except String Inventory := do
@@ -237,6 +246,17 @@ def parse (text : String) : Except String Inventory := do
   return ⟨← string "spec_revision" (field "spec_revision"),
     ← rulings.toList.mapM fun (name, question) => return (name, ← string name question),
     ← rows.toList.mapM fun (name, row) => fixture name row⟩
+
+/-- `value` with the member at `path` replaced by `change` of it (`none`: removed). Controls plant
+errors in the inventory's text with it, so that a planted row is read as a written one. -/
+def edit (path : List String) (change : Json → Option Json) (value : Json) : Json :=
+  match path, value with
+  | [key], .obj fields =>
+    .obj (match change (value.getObjValD key) with
+      | some new => fields.insert key new
+      | none => fields.erase key)
+  | key :: rest, .obj fields => .obj (fields.insert key (edit rest change (value.getObjValD key)))
+  | _, _ => value
 
 /-! ## Agreement with the source files -/
 

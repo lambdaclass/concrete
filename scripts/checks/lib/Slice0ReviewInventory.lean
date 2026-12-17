@@ -35,7 +35,7 @@ private def agrees (path expect : String) (f : Inventory.Fixture) : Bool :=
   match expect.splitOn " ", f.checked, f.unchecked with
   | ["exit", status, "-"], .returns _ exit, _ => status == toString exit && f.lcb.isNone
   | ["llvm", "exit", status, "lcb", "resource", resource, limit, measured], .returns _ exit, _ =>
-    status == toString exit && f.lcb.any fun cutoff =>
+    status == toString exit && f.lcb.any fun ⟨cutoff, _⟩ =>
       resource == cutoff.resource && limit == toString cutoff.limit && measured == toString cutoff.measured
   | ["trap", kind, _, stderr], _, .traps _ trap =>
     kind == trap.kind && hexBytes stderr.toList == some (trap.line path).toUTF8.toList
@@ -58,16 +58,6 @@ private def check (root : System.FilePath) (text : String) (manifest : List Stri
       s!"{name}: the expectation disagrees with the test manifest"
   return inventory.fixtures.length
 
-/-- `value` with the member at `path` replaced by `change` of it (`none`: removed). -/
-private def edit (path : List String) (change : Json → Option Json) (value : Json) : Json :=
-  match path, value with
-  | [key], .obj fields =>
-    .obj (match change (value.getObjValD key) with
-      | some new => fields.insert key new
-      | none => fields.erase key)
-  | key :: rest, .obj fields => .obj (fields.insert key (edit rest change (value.getObjValD key)))
-  | _, _ => value
-
 private def controls (root : System.FilePath) (text : String) (manifest : List String) :
     ExceptT String IO Unit := do
   let rejects (planted diagnostic : String) : ExceptT String IO Unit := do
@@ -76,8 +66,8 @@ private def controls (root : System.FilePath) (text : String) (manifest : List S
     | .error error => require ((error.splitOn diagnostic).length > 1) s!"control expected {diagnostic}, got {error}"
     | .ok _ => throw s!"control accepted a mutation targeting {diagnostic}"
   let data ← Json.parse text
-  let plant (path : List String) (new : Json) := (edit path (fun _ => some new) data).compress
-  let remove (path : List String) := (edit path (fun _ => none) data).compress
+  let plant (path : List String) (new : Json) := (Inventory.edit path (fun _ => some new) data).compress
+  let remove (path : List String) := (Inventory.edit path (fun _ => none) data).compress
   -- The reader.
   rejects ("{\"fixtures\": {}," ++ (text.trimAsciiStart.drop 1).toString) "duplicate JSON key"
   rejects (plant ["extra"] .null) "unexpected key \"extra\""
@@ -117,7 +107,7 @@ private def controls (root : System.FilePath) (text : String) (manifest : List S
       ("after_return.con", ["checked", "refuses", "rule"], .str "Returns@1"),
       ("after_return.con", ["checked", "refuses", "stop"], 36),
       ("syntax_error.con", ["checked", "refuses", "stage"], .str "surface"),
-      ("lcb_value_limit.con", ["lcb", "measured"], 1925),
+      ("lcb_value_limit.con", ["lcb", "checked", "measured"], 1925),
       ("zero.con", ["checked"], json% {"returns": 1, "exit": 1})] do
     rejects (plant (["fixtures", name] ++ path) new) s!"{name}: {drift}"
   rejects (remove ["fixtures", "lcb_value_limit.con", "lcb"]) s!"lcb_value_limit.con: {drift}"

@@ -795,7 +795,9 @@ jobs:
   # and both backends, against the specification, after the harness's controls. Larger bounds run
   # nightly, on aarch64 too (slice0-exhaustive.yml). Measured: on ubuntu-24.04-arm (4 vCPUs) the build took 5 min and the
   # controls 12 min (CI run 48657135889); on a 30-core x86-64 machine the run took 86 s at 6 jobs, 14
-  # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183); the limit is twice it.
+  # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183), before the fixture inventory
+  # step: the expected result of every program under tests/slice0 (docs/grammar/slice0-fixtures.json).
+  # That step took 5 min at 4 jobs on the development server, most of it one build (ISS-0195).
   exhaustive-small:
     name: Slice 0 exhaustive (x86-64, 14 tokens)
     runs-on: ubuntu-latest
@@ -821,6 +823,8 @@ jobs:
           sudo sysctl -w kernel.core_pattern=core
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
+      - name: Every program of the fixture inventory against the specification and both builders
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean inventory --jobs 4
       - name: Every program of at most 14 tokens, on both routes and both backends
         run: |
           nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \

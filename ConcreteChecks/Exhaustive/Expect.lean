@@ -215,11 +215,15 @@ def expect (c : Case) : Except String Expected := do
   let (bytes, tokens) ← lex c.program
   return (← evaluate mainSourcePath bytes tokens c.route).expected
 
+/-- The slice-0 source whose one file is `bytes` at the project-relative `path`. -/
+def sourceOf (path : String) (bytes : ByteArray) : Except String (SourcePath × Source) := do
+  let .ok path := SourcePath.parse (.ofBytes path.toUTF8.data.toList) | throw s!"not a source path: {path.quote}"
+  return (path, ⟨Project.singleton path (.ofBytes bytes.data.toList), ⟨0⟩, slice0⟩)
+
 /-- The specification's answer for the bytes of a file at the project-relative `path`. An error is a
 path the specification refuses, or a file `lexical` cannot decide. -/
 def specification (path : String) (bytes : ByteArray) (route : Route) : Except String Answer := do
-  let .ok path := SourcePath.parse (.ofBytes path.toUTF8.data.toList) | throw s!"not a source path: {path.quote}"
-  let source : Source := ⟨Project.singleton path (.ofBytes bytes.data.toList), ⟨0⟩, slice0⟩
+  let (path, source) ← sourceOf path bytes
   match lexical source with
   | .undetermined => throw "the lexical stage is undetermined (ConcreteChecks/Exhaustive/Lexical.lean, Limits)"
   | .refused encoding span =>
