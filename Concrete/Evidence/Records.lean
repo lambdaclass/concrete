@@ -64,7 +64,8 @@ optional number and a text there, which are another encoding of `Refusal.stackBu
 project's image stack budget in the profile (`Profile.maxImageStackBytes`), where the image claim reads it,
 and not a second time beside it: formats `4` to `9` recorded the 8 MiB default in the profile and the budget
 as a field of its own in the pre-link certificate and the target-phase stage, so their certificates do not
-decode in format `10`. -/
+decode in format `10`. A `shared` stage may record a refusal of the source limits or the `.con` rule
+(`Driver.sourceStage`), which replay in format `9` did not reach. -/
 def format : Nat := 10
 
 /-! ## Components -/

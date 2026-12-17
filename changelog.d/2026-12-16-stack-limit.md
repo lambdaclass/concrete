@@ -10,12 +10,18 @@ linked image, computed by the final-image checker from the exact bytes it would 
   checker (x86_64-linux, aarch64-macos) refuse a manifest that sets the limit before any native job.
 - Without the key, every established demand is within the 8 MiB default
   (`Driver.imageStackDemand_le_default`); an image without one is built and reported `notEstablished`.
+- The limit is the profile's image stack budget in every certificate and in the aarch64-linux image
+  claim, so `concrete verify`'s kernel check of the image also requires the demand to be within it.
 - The refusal cites the key in `Concrete.toml` as `path:line:col` (closes ISS-0191).
 - New published file `<backend>.stack-fact`: the bound, its status and premises, its scope, the budget
-  and the verdict. `concrete facts` lists the status per backend and target, and `concrete verify`
-  recomputes the file. The LLVM image gets no receipt form.
-- Record format 10: a stack-policy refusal records the refused image's digest, the profile, the limit
-  and the manifest identity, and replays from the image's bytes. Records of format 9 are refused.
+  and the verdict. `concrete facts` takes no source, so it prints the status, premises and scope per
+  backend and target and no build's bound or verdict (the owner has not yet answered whether it
+  should). `concrete verify` recomputes the file. The LLVM image gets no receipt form.
+- Record format 10: a certificate of a stack-policy refusal holds the refused image's digest, the
+  profile with the limit, and the manifest identity, and replays from the image's bytes, in
+  `concrete build`'s order of checks: an earlier refusal, the source limits' included, wins. The
+  evidence producer can record one (`Evidence.Produce.refusal`); the CLI does not, so a refused build
+  leaves no file. Records of format 9 are refused.
 - No slice-0 source within the source limits reaches the production BIR-slot bound of 2^32
   (`Driver.NoOverRefusal.frameSlots_unreached`, ISS-0155); the value is unchanged.
 - CI compares the stack depth measured on aarch64-linux hardware with the published bound.

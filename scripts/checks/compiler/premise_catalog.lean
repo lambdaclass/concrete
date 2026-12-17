@@ -286,21 +286,28 @@ private def removeTree (stage : FilePath) (before : World) : World :=
 
 private def error : IO.Error := IO.userError "producer refused"
 
+/-- The file the model's producer leaves in the stage. -/
+private def image : FilePath × ByteArray := ("lcb.exe", ⟨#[127, 69, 76, 70]⟩)
+
+/-- `files` added to the directory `stage`. -/
+private def leave (stage : FilePath) (files : List (FilePath × ByteArray)) (before : World) : World :=
+  let children := files.map fun (path, bytes) => (path.toString, Node.file bytes)
+  let present := match before.fs stage with
+    | some (.directory present) => present
+    | _ => []
+  {before with fs := fun path =>
+    if path = stage then some (.directory (present ++ children)) else before.fs path}
+
 -- Both executions use the production candidate generator and retry the same exclusive mkdir.
--- The producer outcome selects either cleanup or publication.
+-- In both the producer leaves `image` in the stage; its outcome selects either cleanup or publication.
 private def ops (accept : Bool) : Ops (StateM World) IO.Error where
-  admitted _ prepared := prepared.files = []
+  admitted _ prepared := prepared.files = [image]
   occupied path _ := fun before => (.ok (before.fs path).isSome, {before with time := before.time + 1})
   allocate _ := createFirstSibling mkdir candidates
-  prepare _ := pure (if accept then .ok ⟨⟨(artifactNames []).toList, buildRecords [], []⟩, rfl⟩
-    else .error error)
-  write stage records := fun before =>
-    let children := records.map fun (path, bytes) => (path.toString, Node.file bytes)
-    let present := match before.fs stage with
-      | some (.directory present) => present
-      | _ => []
-    (.ok (), {before with fs := fun path =>
-      if path = stage then some (.directory (present ++ children)) else before.fs path})
+  prepare stage := fun before =>
+    (if accept then .ok ⟨⟨image.1.toString :: (artifactNames []).toList, buildRecords [], [image]⟩, rfl⟩
+      else .error error, leave stage [image] before)
+  write stage records := fun before => (.ok (), leave stage records before)
   inspect stage := fun before =>
     (match before.fs stage with
       | some (.directory children) => .ok (entries children)
@@ -332,10 +339,11 @@ private theorem laws (accept : Bool) : Contracts (ops accept) World.fs active Wo
     obtain ⟨apart, fresh, created, owned⟩ := effect.2 stage found
     exact ⟨apart, fresh, created, owned⟩
   · intro stage before apart ready
-    obtain ⟨children, listing⟩ := ready.2.1
-    refine ⟨ready, fun prepared _ => ⟨children, listing, ?_⟩⟩
-    have none : prepared.val.files = [] := prepared.property
-    simp [none]
+    have different : destination ≠ stage := fun h => apart.1 (h ▸ List.prefix_rfl)
+    refine ⟨⟨(ite_eq_right different).trans ready.1, ⟨_, ite_eq_left rfl⟩, ready.2.2⟩, fun prepared _ => ?_⟩
+    have left : prepared.val.files = [image] := prepared.property
+    rw [left]
+    exact ⟨_, ite_eq_left rfl, fun file mem => List.mem_append_right _ (List.mem_map_of_mem mem)⟩
   · intro stage records before apart ready
     have different : destination ≠ stage := fun h => apart.1 (h ▸ List.prefix_rfl)
     refine ⟨⟨(ite_eq_right different).trans ready.1, ⟨_, ite_eq_left rfl⟩, ready.2.2⟩, ?_⟩
@@ -383,6 +391,26 @@ private def resolved : World := {initial with time := 1}
 private def stale : World := (((ops false).allocate destination).run resolved).2
 private def withStale : World := {stale with time := stale.time + 1, stage := none}
 
+/-- The validation with the two sorts replaced by the permutation test, which the kernel reduces. -/
+private theorem validate_perm (expected : Inventory) (actual : List Entry) :
+    validate expected actual = (expected.all SafeName && decide expected.Nodup && actual.all (·.regular) &&
+      expected.isPerm (actual.map (·.name))) := by
+  unfold validate
+  congr 1
+  rw [Bool.eq_iff_iff, beq_iff_eq, List.isPerm_iff]
+  constructor
+  · intro same
+    exact (List.mergeSort_perm _ _).symm.trans (same ▸ List.mergeSort_perm (actual.map Entry.name) _)
+  · intro perm
+    have trans (a b c : String) : decide (a ≤ b) = true → decide (b ≤ c) = true → decide (a ≤ c) = true := by
+      simpa using String.le_trans
+    have total (a b : String) : (decide (a ≤ b) || decide (b ≤ a)) = true := by simpa using String.le_total a b
+    refine List.Perm.eq_of_pairwise (le := fun a b => decide (a ≤ b) = true) ?_
+      (List.pairwise_mergeSort trans total _) (List.pairwise_mergeSort trans total _)
+      (((List.mergeSort_perm _ _).trans perm).trans (List.mergeSort_perm _ _).symm)
+    intro a b _ _ ab ba
+    exact String.le_antisymm (by simpa using ab) (by simpa using ba)
+
 private def window (accept : Bool) (start ready : World) : Window :=
   executionWindow (ops accept) (fun _ _ => False) World.time World.created error error destination start ready
 
@@ -399,10 +427,12 @@ example : ((window false stale withStale).resolveStart, (window false stale with
 
 example (accept : Bool) : (window accept stale withStale).Exclusive destination := by
   refine ⟨?_, ?_, fun _ _ _ _ changed => changed.elim⟩
-  · cases accept <;> decide +kernel
+  · simp only [window, executionWindow, transaction, commit, validate_perm]
+    cases accept <;> decide +kernel
   · intro owned mem
     rw [retryAcquisition] at mem
     obtain rfl : owned = (next, 6) := by simpa using mem.symm
+    simp only [window, executionWindow, transaction, commit, validate_perm]
     cases accept <;> decide +kernel
 
 private def retryResult := (transaction (ops false) error error destination).run withStale
@@ -425,12 +455,16 @@ example : TransactionPost (ops true).admitted destination withStale.fs published
 example :
     (match published.1 with
       | .published inventory => inventory
-      | .refused .. => []) = ["runtime-premises.txt"] ∧
+      | .refused .. => []) = ["lcb.exe", "runtime-premises.txt"] ∧
     (match published.2.fs destination with
       | some (.directory children) => (entries children).map (·.name)
-      | _ => []) = ["runtime-premises.txt"] ∧
+      | _ => []) = ["lcb.exe", "runtime-premises.txt"] ∧
+    (match published.2.fs destination with
+      | some (.directory (("lcb.exe", .file bytes) :: _)) => bytes.data.toList
+      | _ => []) = image.2.data.toList ∧
     (published.2.fs first).isSome = true ∧ (published.2.fs next).isNone = true ∧
     published.2.time = 9 := by
+  simp only [published, transaction, commit, validate_perm]
   decide +kernel
 
 end PublicationRetryControl
@@ -450,11 +484,7 @@ example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
-    let built ← buildSelection p stage selection
-    let ⟨_, within⟩ ← liftExcept (admitStack selection built.val)
-    let receipts ← liftExcept (receiptRecords env selection built.val)
-    let publication := prepared env p stage selection built.val
-    return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩
+    liftExcept (prepareBuilds p selection env stage (← buildSelection p stage selection))
     : ExceptT Refusal IO {prepared // StackAdmitted env p selection stage prepared}).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
@@ -469,6 +499,14 @@ example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
   rename stage dir := publicationResult <| (toolIO "publish the build" (IO.FS.rename stage dir)).run
   remove stage := publicationResult <| (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
   } := rfl
+
+example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) (stage : System.FilePath)
+    (built : PlannedBuilds selection p stage) :
+    prepareBuilds p selection env stage built = (do
+      let ⟨_, within⟩ ← admitStack selection built.val
+      let receipts ← receiptRecords env selection built.val
+      let publication := prepared env p stage selection built.val
+      return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩) := rfl
 
 example (stage : System.FilePath) (cleanup : Refusal) :
     reportCleanup stage cleanup =
@@ -891,7 +929,7 @@ private def expectedStackFacts : List String :=
     ["LLVM", "LCB"].map fun backend =>
       s!"stack bound {backend} {target}: " ++
         if checked then
-          "conditional on P_launch, P_stack_provision, P_isa, P_isa_aarch64, P_process_fidelity, P_build_orchestration, P_lean_compiler, P_lean_runtime for every image the final-image checker accepts, else notEstablished; compared with [policy] max-stack-bytes after linking"
+          "conditional on P_launch, P_stack_provision, P_isa, P_isa_aarch64, P_process_fidelity, P_build_orchestration, P_output_directory_exclusive, P_lean_compiler, P_lean_runtime for every image the final-image checker accepts, else notEstablished; compared with [policy] max-stack-bytes after linking"
         else
           s!"notEstablished (no final-image checker for {target}); a manifest that sets [policy] max-stack-bytes is refused"
 

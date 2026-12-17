@@ -177,13 +177,31 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     *) exit "$verify_rc" ;;
   esac
   # The bound of the stack fact `concrete build` publishes, against a run on aarch64-linux hardware (the
-  # one target with a final-image checker): the stack pointer, stepped from the process's first
-  # instruction to its exit (lib/stack_step.py), must go below its first value, and by at most the bound.
-  # `deep.con` has a larger frame on LCB than the answer program.
+  # one target with a final-image checker): stepped from the process's first instruction to its exit
+  # under gdb (lib/stack_measure.py, a whole run), the stack pointer and every byte addressed must
+  # reach below the first stack pointer, and by at most the bound. `deep.con` has a larger frame on LCB
+  # than the answer program. The control stores 48 bytes below a stack pointer it never moves.
   if [ "$CONCRETE_NATIVE_TARGET" = aarch64-linux ]; then
     { printf 'fn main() -> u8 {\n  let a0: u8 = 0;\n'
       for i in $(seq 1 40); do printf '  let a%s: u8 = a%s + 1;\n' "$i" "$((i - 1))"; done
       printf '  return a40;\n}\n'; } >"$verify_project/deep.con"
+    whole_run() { # EXE EXPECTED-STATUS
+      STACK_EXPECT=$2 STACK_LIB="$root/scripts/checks/lib" \
+        bounded 300 "${CONCRETE_SLICE0_GDB:?the Linux shell pins gdb}" -batch -nx \
+        -x "$root/scripts/checks/lib/stack_measure.py" "$1" 2>&1 | tail -n 5 | cap_out || true
+    }
+    printf '%s\n' '.globl _start' '_start:' 'str x0, [sp, #-48]' 'mov x0, #7' 'mov x8, #93' 'svc #0' \
+      >"$work/below-sp.s"
+    build tests:below-sp below-sp "$work/below-sp.log" bounded 60 \
+      "$CONCRETE_SLICE0_CLANG" -nostdlib -static -o "$work/below-sp.exe" "$work/below-sp.s"
+    run=$(whole_run "$work/below-sp.exe" 7)
+    count=$((${count:-0} + 1))
+    if has_match -Fx 'measured 48' <<<"$run"; then
+      echo "ok   control: an access 48 bytes below an unmoved stack pointer is measured"
+    else
+      echo "FAIL control: an access 48 bytes below an unmoved stack pointer: $run"
+      check_failed "stack measurement below the stack pointer"
+    fi
     for stack_case in answer:42 deep:40; do
       IFS=: read -r name expect <<<"$stack_case"
       out="$verify_project/stack-$name"
@@ -192,7 +210,7 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
         "$verify_project" "$root/.lake/build/bin/concrete" "$name.con" "stack-$name" >"$out.log" 2>&1
       for backend in llvm lcb; do
         bound=$(awk '$1 == "bound:" {print $2}' "$out/$backend.stack-fact")
-        run=$(bounded 300 python3 -I scripts/checks/lib/stack_step.py "$out/$backend.exe" "$expect" | cap_out) || true
+        run=$(whole_run "$out/$backend.exe" "$expect")
         measured=$(awk '$1 == "measured" {print $2}' <<<"$run")
         count=$((${count:-0} + 1))
         if [ -n "$bound" ] && [ -n "$measured" ] && [ "$measured" -gt 0 ] && [ "$measured" -le "$bound" ]; then
@@ -266,10 +284,10 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   cp -- lean-toolchain "$census_dir/lean-toolchain"
   build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
     bounded 1800 lake -d "$census_dir" build
-  build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
+  build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 600 \
     "$census_dir/.lake/build/bin/native-image-census"
   # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
-  # kernelControls): two accepted images and seven refusals, about 5 min and 6 GB on x86-64. A host
+  # kernelControls): three accepted images and eight refusals, about 6 min and 6 GB on x86-64. A host
   # that builds no aarch64-linux image skips it.
   build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
     "$census_dir/.lake/build/bin/native-image-census" --kernel
@@ -1250,6 +1268,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   }
   stack_rule='ConcreteSpec.Project.ClauseAccepted@1'
   stack_source=answer.con
+  # The compiler names its target; CONCRETE_NATIVE_TARGET is the Nix system.
+  target_name=${CONCRETE_NATIVE_TARGET/%-darwin/-macos}
   if [ "$CONCRETE_NATIVE_TARGET" != aarch64-linux ]; then
     for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
       form=${stack_case%%:*}
@@ -1262,8 +1282,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       for backend in llvm lcb; do
         display=LLVM
         [ "$backend" = lcb ] && display=LCB
-        stack_build "$stack_case [$backend, $CONCRETE_NATIVE_TARGET] is refused: no final-image checker" \
-          "$backend" output 1 "POLICY: $display backend: static stack bound not established (no final-image checker for $CONCRETE_NATIVE_TARGET) against \`policy.max-stack-bytes\` = $(grouped "$limit") bytes [rule $stack_rule, Concrete.toml:$at]
+        stack_build "$stack_case [$backend, $target_name] is refused: no final-image checker" \
+          "$backend" output 1 "POLICY: $display backend: static stack bound not established (no final-image checker for $target_name) against \`policy.max-stack-bytes\` = $(grouped "$limit") bytes [rule $stack_rule, Concrete.toml:$at]
 "
       done
     done

@@ -71,8 +71,7 @@ Paths are relative to `scripts/`.
 - `checks/lib/slice0_sources.sh` Identifies the source inputs for repeatable Slice 0 checks.
 - `checks/lib/stack_access.py` Evaluates stack addresses so measurements include accesses below the stack pointer.
 - `checks/lib/stack_bound.py` Computes a stack bound from the machine instructions.
-- `checks/lib/stack_step.py` Measures a whole run's stack depth by single-stepping it, to check the published stack fact on aarch64-linux hardware.
-- `checks/lib/stack_measure.py` Measures stack use with GDB to check the Linux bound.
+- `checks/lib/stack_measure.py` Measures stack use with GDB: the Concrete-owned code's on x86-64 Linux, and a whole run's on aarch64-linux, against the published stack fact.
 - `checks/lib/stack_measure_lldb.py` Measures stack use with LLDB to check the macOS bound.
 - `checks/lib/test_manifest.py` Validates test records and coverage so fixtures cannot go unnoticed.
 - `checks/test_manifest.sh` Checks that every fixture is covered by the test manifest.

@@ -2130,18 +2130,19 @@ largest control module takes 63 s and 4.7 GB. `SSAPass/OtherBundle.lean` takes 2
 #### The production profile in both checked terms
 
 Both checked terms now require the certificate to record the production profile with its tool pins
-(`ProductionProfile`, `Concrete/Certificate.lean:93`), in `Checks`
-(`Concrete/Evidence/Replay.lean:296`, at `lcbRoles`) and `LLVMChecks` (`:708`, at `llvmRoles`). It
-has four parts:
+(`ProductionProfile`, `Concrete/Certificate.lean`), in `Checks`
+(`Concrete/Evidence/Replay.lean`, at `lcbRoles`) and `LLVMChecks` (at `llvmRoles`). It
+has three parts:
 * the BIR slot bound is `Driver.productionBIRSlots`;
-* the image stack bound is `Driver.productionImageStackBytes`;
 * the profile lists exactly the pinned invocations, in order;
 * the listed invocations' roles are exactly the backend plan's handoff roles, in order:
   `lcbRoles` (`Certificate.lean:77`: body assembler, runtime lowering, runtime assembler, linker)
   and `llvmRoles` (`:81`: component object, launcher object, linker).
 
-Each part is decided by the receipt alone. The terms already bind the target to the verifier's and
-the SSA work limit to the project's. With those two, `ProductionProfile` fixes the whole profile
+Each part is decided by the receipt alone. The terms also bind the target to the verifier's, and
+the SSA work limit and the image stack bound to the project's (`ProjectMatches`: the manifest's
+`[policy] max-stack-bytes`, or `Driver.productionImageStackBytes` without the key). With those three,
+`ProductionProfile` fixes the whole profile
 (`ProductionProfile.iff`, `:105`). `sound` (`Replay.lean:606`) and `soundLLVM` (`:921`) conclude it.
 `ToolPinsMatch.iff_pinned` (`Certificate.lean:186`) reduces the pin check under it to resolving
 each pin. Each plan's roles are distinct, so no two pins name one invocation and no invocation is
@@ -2164,7 +2165,7 @@ differ from the production profile with the plan's fixture pins (`lcbPins`, `llv
 `ProductionProfile`'s. On both LCB and LLVM:
 * the production profile with the plan's pins is accepted;
 * the slot bound one past production is refused;
-* the stack bound one past production is refused;
+* the stack bound one past production is refused, by `ProjectMatches`;
 * a pin whose invocation the profile does not list is refused;
 * a listed invocation with no pin is refused;
 * contradictory pins (a second pin of the first pin's invocation, with another digest, the profile

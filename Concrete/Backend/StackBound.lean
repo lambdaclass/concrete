@@ -10,7 +10,8 @@ Concrete follows the owner rules of **no hidden traps** and **compile-time bound
 (SPARK style): a program's worst-case stack demand must be statically bounded and checked against
 the project's `[policy] max-stack-bytes` budget (default `8 MiB`,
 `Driver.productionImageStackBytes`; Amendment 2026-12-06, ROADMAP R-0575, R-0581, R-0508,
-R-0754, R-0505, R-0704) once the bound is derived from each backend's final linked binary.
+R-0754, R-0505, R-0704). `concrete build` checks the bound of each linked image
+(`Concrete.Driver.StackPolicy`).
 
 ### 1. Frame sizes are backend-parametric
 
@@ -36,9 +37,10 @@ and any `sourcePremises : List PremiseId`:
   and 4, which stand:
   - `lcbPlanFrameSource` is kept strictly as an internal body-frame fact, never compared against
     the user's `[policy] max-stack-bytes` budget as if it were the linked image's stack;
-  - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) remains anchored to the target
-    profile's fixed 8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`) and is
-    **never** instantiated with the user's `[policy] max-stack-bytes` budget.
+  - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) is about the linked image's demand, never
+    about the numbers of this module. Its bound is the profile's, which is the project's limit or the
+    8 MiB default (docs/decisions.md#interim-2026-12-11-stack-budget, item 3, which replaces the fixed
+    allowance of item 4 of the 2026-12-09 ruling).
 
 ### 2. SCC call-graph analysis and OD82 one-measure-per-component recursion
 

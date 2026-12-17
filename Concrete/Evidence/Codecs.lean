@@ -101,7 +101,7 @@ Inside `Replay.check`, in order:
    identity (`IdentityChecks`: the entry file's digest and path, and the environment's compiler
    and specification digests); the project (`ProjectMatches` against the manifest bytes); the
    production profile with its tool pins (`Certificate.ProductionProfile` at the LCB plan's roles,
-   `Certificate.lcbRoles`: the production BIR slot and image stack bounds, the profile's invocations
+   `Certificate.lcbRoles`: the production BIR slot bound, the profile's invocations
    exactly the pins', in order, and their roles exactly the plan's handoff roles, in order); the
    recorded target, which must be the verifier's; the lowering path of that target; the BIR digest
    of the run's carrier; the LCB inputs
@@ -119,11 +119,14 @@ Inside `Replay.check`, in order:
 modules the run renders, `LLVMInput.bytesAt`, by digest, and `ProductionProfile` at the LLVM plan's
 roles, `Certificate.llvmRoles`). `Replay.checkRefusal` decodes
 `Records.refusalFile`, replays the refusal at its recorded stage and profile
-(`Replay.replayRefusal`, through `Driver.KernelEval.phasesSparse`), and checks `RefusalChecks`:
+(`Replay.replayRefusal`, through `Driver.KernelEval.phasesSparse`, which makes `concrete build`'s
+checks in its order: the source limits, the source phase, the target phase, LCB's body assembly; a
+stack-policy refusal also from the manifest and the refused image's bytes, `RefusalInputs.image`), and
+checks `RefusalChecks`:
 the record format, the identity, an evidence graph that is exactly the one kernel-checked node of
 the replayed refusal (`Replay.refusalGraph` of `Replay.refusalEvidence`), the project, and that the
-recorded stage is shared or is the target stage the verifier's backend and target select at the
-project's effective SSA work limit (`Replay.StageSelected`).
+recorded stage is shared or is at the profile the verifier's backend and target select at the
+project's effective SSA work limit and image stack budget (`Replay.StageSelected`).
 
 **What passing establishes, exactly.**
 
@@ -145,10 +148,14 @@ project's effective SSA work limit (`Replay.StageSelected`).
   graphs at the selected run (`ReceiptSSAPassAdmission`), and `RegistryLLVMPreLinkChecks` whenever
   the certificate's tool pins pass `ToolPinsMatch`.
 * `Replay.soundRefusal`: the decoded certificate, `RegistryRefusalAt` at its recorded stage and
-  refusal, that refusal as the result of `Driver.build` at the verifier's backend and target and
-  the project's effective SSA work limit, its graph is `refusalGraph d` for its refusal evidence
-  digest `d`, and at every context with `IdentityOf`, `RegistryRefusalChecks` for every evidence
-  reader that reads `d` as that replayed refusal.
+  refusal, on the verifier's input, manifest and image; `Certificate.BuildRefuses` of that refusal at
+  the verifier's backend and target and the project's effective SSA work limit and image stack budget
+  (it is what `concrete build` refuses before the stack policy, `Driver.buildRefusal`, or that is
+  nothing and it is the stack policy's refusal of the verifier's image); its graph is `refusalGraph d`
+  for its refusal evidence digest `d`, and at every context with `IdentityOf`, `RegistryRefusalChecks`
+  for every evidence reader that reads `d` as that replayed refusal. The image is an input of the
+  verifier (`none` for a refusal before the native jobs), compared with the recorded digest only: that
+  the build's native jobs succeeded and linked that image is not part of the conclusion.
 
 These are statements about the registered run, not about the source program. The source-level
 theorems are `Driver.run_refines` (LCB) and `Driver.run_realizes_llvm` (LLVM). Both are stated for
@@ -186,7 +193,8 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
 * The loaded project's files other than the entry file (above).
 
 Every other field is checked: the profile's target against the verifier's and by the lowering path,
-its SSA work limit and the identity's manifest and language rules by `ProjectMatches`, the
+its SSA work limit and image stack bound and the identity's manifest and language rules by
+`ProjectMatches`, the
 binding and the certificate graph by `Attested`, the receipt's graph, facts and open premises by
 `ReceiptGraphChecks`, the claim by selection, the certificate digest by the envelope.
 

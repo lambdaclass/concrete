@@ -78,7 +78,7 @@ bound, a finding recorded each run (`runKnownSSA`).
    default 4, for each of the fixed prefix's sources, its manifests and the seeded tail; so no
    category is starved by an earlier one) plus every size case. The CLI's verdict is the checked
    route's, except for the refusals `concrete build` adds to the registered chain (`cliRefusal`:
-   the source limits before the source phase, the interim stack policy after an acceptance). On a
+   the source limits before the source phase, the stack policy after an acceptance). On a
    refused input `PATH build main.con -o out` exits with the refusal's exit code, writes exactly
    its diagnostic rendered against the files read (`Refusal.renderIn`, as the CLI renders it;
    without a source when loading refused) on stderr and nothing on stdout, and writes no output; on an

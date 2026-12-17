@@ -1273,17 +1273,23 @@ Written by the writer of R-0743's stack-limit step; it changes no ruling above. 
    built and its fact says `notEstablished`. That last part is the writer's reading: item 2 of the
    2026-12-11 ruling gives its reason (refusing every build would stop the compiler), which still
    holds on the two targets without a checker, but no record rules on it after the decoder.
-4. **Facts.** Each build publishes `<backend>.stack-fact` beside the image (bound, status, premises,
-   scope, budget, verdict), and `concrete facts` lists the status per backend and target. They replace
+4. **Facts.** Each build publishes `<backend>.stack-fact` beside the image: the bound and the verdict,
+   with the status, premises, scope and budget. `concrete facts` reads no source, so it prints the
+   status, premises and scope per backend and target, and neither the bound nor the verdict of a build.
+   Whether that split satisfies item 4 of the amendment waits for the owner's answer. The two replace
    `Driver.lcbStackFact` and `Driver.llvmStackFact`. The file is a report: no replay reads it, and
    `concrete verify` recomputes it.
-5. **Replay.** A stack-policy refusal is recorded with the refused image's digest, the profile, the
-   limit and the manifest identity, and replays from the image's bytes (record format 10). Replay does
-   not show that the build's jobs link that image.
-6. **Profile.** The limit stays in `policyMaxStackBytes`, apart from
-   `ImageTheorem.Profile.maxImageStackBytes` (item 4 of the 2026-12-09 ruling, which left open whether
-   this round restores item 5 of the amendment). Nothing needs it in the profile: the published theorem
-   and the refusal's replay both take it from the manifest.
+5. **Replay.** A certificate of a stack-policy refusal holds the refused image's digest, the profile
+   with the limit, and the manifest identity, and replays from the image's bytes (record format 10).
+   Replay makes `concrete build`'s checks in its order (`Certificate.BuildRefuses`), so a source the
+   token or nesting limits refuse has no stack-policy certificate. It does not show that the build's
+   jobs link that image. The evidence producer can record such a certificate
+   (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build leaves nothing.
+6. **Profile.** The limit is `ImageTheorem.Profile.maxImageStackBytes`: the manifest's, or the 8 MiB
+   default. Item 3 of the 2026-12-11 ruling asks for this in the image claim, and it restores item 5 of
+   the amendment, which item 4 of the 2026-12-09 ruling had suspended until this round. The separate
+   field `policyMaxStackBytes` is gone. Both replay terms and the kernel check of the published image
+   (`Native.Verify.lcbImage`) take the limit from the manifest.
 7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No
    program the CLI accepts is known to link an image the checker refuses, so that control takes a real
    build with its linked image damaged (`scripts/checks/compiler/native_image_census.lean`).

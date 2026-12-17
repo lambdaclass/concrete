@@ -373,10 +373,12 @@ def buildRoute : Prose :=
 
 /-- The premises an image's stack fact rests on: the launch is admitted and provides the bound, the
 processor and the operating system behave as the checker's models say, the image is the one the build's
-jobs wrote, and the compiled checker computes what its Lean definition does. -/
+jobs wrote, no other process changes the output directory while the build publishes it (so the published
+file holds the bytes the bound is computed from, `Native.published_images_within`), and the compiled
+checker computes what its Lean definition does. -/
 def stackFactPremises : List Key :=
   [.image .launch, .image .stackProvision, .image .isa, .isaAarch64, .image .processFidelity,
-    .image .buildOrchestration, .leanCompiler, .leanRuntime]
+    .image .buildOrchestration, .outputDirectoryExclusive, .leanCompiler, .leanRuntime]
 
 /-- What an image's stack bound covers. -/
 def stackFactScope : String :=
@@ -398,7 +400,7 @@ def stackFactLines : List String :=
     [.llvm, .lcb].map (stackFactLine target)
 
 def stackBudgetStatus : Prose :=
-  ["stack budget: after linking and before publication, concrete build compares [policy] max-stack-bytes with the stack demand of each linked image, computed from its exact bytes (", .decl `Concrete.Driver.imageStackDemand, "), and refuses (POLICY, exit 1) an image whose demand is above the limit and an image the final-image checker does not accept; on a target without a final-image checker it refuses such a manifest before any native job (", .decl `Concrete.Driver.targetStackRefusal, "). Without the key the limit is 8 MiB: every established demand is within it (", .decl `Concrete.Driver.imageStackDemand_le_default, "), and an image without an established demand is built and its stack fact says notEstablished. The bound covers ", .text stackFactScope, ". It is a number about the image's bytes under the checker's models, not a claim that the image is correct for the source. ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the image's stack demand by the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
+  ["stack budget: after linking and before publication, concrete build compares [policy] max-stack-bytes with the stack demand of each linked image, computed from its exact bytes (", .decl `Concrete.Driver.imageStackDemand, "), and refuses (POLICY, exit 1) an image whose demand is above the limit and an image the final-image checker does not accept; on a target without a final-image checker it refuses such a manifest before any native job (", .decl `Concrete.Driver.targetStackRefusal, "). Without the key the limit is 8 MiB: every established demand is within it (", .decl `Concrete.Driver.imageStackDemand_le_default, "), and an image without an established demand is built and its stack fact says notEstablished. The bound covers ", .text stackFactScope, ". It is a number about the image's bytes under the checker's models, not a claim that the image is correct for the source. ", .decl `Concrete.ImageTheorem.ImageStackAdequate, " bounds the demand by the same limit: the profile of an image claim carries the manifest's limit, or 8 MiB without the key"]
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=

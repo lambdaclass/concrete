@@ -875,6 +875,16 @@ def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Ex
   | .ok result => pure result
   | .error error => pure (.error (.internal (toString error)))
 
+/-- **The preparation of a selection's builds**, its images linked and nothing published: the stack policy
+admits every image (`admitStack`), or the publication is refused; then the records. -/
+def prepareBuilds (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) (stage : FilePath)
+    (built : PlannedBuilds selection p stage) :
+    Except Refusal {prepared // StackAdmitted env p selection stage prepared} := do
+  let ⟨_, within⟩ ← admitStack selection built.val
+  let receipts ← receiptRecords env selection built.val
+  let publication := prepared env p stage selection built.val
+  return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩
+
 /-- The concrete operations interpreted by `LeanRuntimePublication`, under the catalog's
 output-directory exclusivity premise. -/
 def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
@@ -885,12 +895,7 @@ def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.En
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
-    let built ← buildSelection p stage selection
-    -- The images are linked and nothing is published: the stack policy is checked here.
-    let ⟨_, within⟩ ← liftExcept (admitStack selection built.val)
-    let receipts ← liftExcept (receiptRecords env selection built.val)
-    let publication := prepared env p stage selection built.val
-    return ⟨{ publication with records := publication.records ++ receipts }, built, rfl, rfl, within⟩
+    liftExcept (prepareBuilds p selection env stage (← buildSelection p stage selection))
     : ExceptT Refusal IO {prepared // StackAdmitted env p selection stage prepared}).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
