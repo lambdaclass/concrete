@@ -481,7 +481,8 @@ private theorem Builds.start {In : Type} {input : In} {action : Action In Syntax
   change treeWeight (action.eval input).2 ≤ (action.eval input).1 + 1 + total
   omega
 
-set_option maxHeartbeats 1000000 in
+-- Unification below matches these by name; unfolding them at each failed alternative is most of the cost.
+attribute [local irreducible] Builds BuildsAll treeWeight tokenPayload in
 /-- No production's action builds more than it counts and what it was given. -/
 theorem action_weight (id : GrammarData.ProductionId) (args : ActionArgs earlyValue (earlyRhs id)) :
     valueWeight _ ((earlyAction id).eval args).2 ≤
