@@ -111,6 +111,19 @@ Not settled by the answer: how many hours "one night" is, and on which hosts. Th
 records both. The figures in `.github/workflows/slice0-exhaustive.yml` are extrapolations, not that
 measurement.
 
+Note, 2026-12-17 (a status note; the decision above stands as written): two full runs at 19 tokens are
+measured, each with two of its eight shards at a time. Each covers 410,222 programs on both routes
+(820,444 cases), and every case passed.
+
+| Target | Run and commit | Host | Longest shard | Whole run |
+|---|---|---|---|---|
+| aarch64-linux | 49806893732, `d9bbc55dbcbb784323af051886eb25521b3e0488` | GitHub `ubuntu-24.04-arm`, 4 jobs a shard | 2 h 24 min | 9 h 38 min |
+| x86_64-linux | 49931517281, `8b081a3fc8f3f8fefa3db49df0a26853b77d7561` | `concrete-ci-2`, 6 jobs a shard | 1 h 06 min | 4 h 38 min |
+
+How many hours one night is, and on which hosts, is still not settled, so this note does not say that 19
+is the bound the rule gives. 19 was chosen from estimates for 8 hours; the aarch64-linux run took longer.
+No run at 20 tokens (1,200,944 programs) is measured.
+
 <a id="decided-2026-12-16-heavy-runs"></a>
 ## Decided 2026-12-16 — Up to four heavy runs at once on the development server
 

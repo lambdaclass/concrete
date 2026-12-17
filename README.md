@@ -6,14 +6,15 @@
 **The goal: Concrete is a fully proven systems programming language with no garbage collector,
 where you can know everything a program does: what it does, what it may touch, whether it can fail
 or stop, and what is proved about it.** The goal also requires every unproven step to be named as
-an explicit assumption, never silently trusted; some are not named yet, such as real OS fidelity.
+an explicit assumption, never silently trusted.
 This states the project's goal: each guarantee holds only as its evidence lands, compiler
 correctness and program correctness need separate proofs, and native claims remain conditional on
 their named assumptions ([decision](docs/decisions.md#decided-project-core-statement)).
 
 Concrete’s design requires explicit ownership, authority, failure handling and termination evidence.
 R-0575 owns the per-function report of these facts, their evidence and any unresolved obligations.
-The current CLI supports build, facts and help; `concrete facts` prints the compiler's theorem
+The current CLI supports `build`, `verify`, `verify-image`, `facts` and `help` (the installed one has
+no `verify`); `concrete facts` prints the compiler's theorem
 coverage and premises. Per-function facts, stack reporting and project-budget
 enforcement are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
 [No hidden traps](docs/decisions.md#decided-project-no-hidden-traps).
@@ -46,7 +47,7 @@ not a current guarantee.
 
 **Status: early vertical slices.** `concrete build` runs the checked route of the registered
 Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
-`LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
+`LCBInput` from the bytes `concrete build` reads and gives no guarantee about runtime resource exhaustion.
 For an aarch64-linux LCB build with an image-validated receipt (`lcb.image-receipt`),
 `Concrete.NativeImage.Receipt.issue_bytes_image` proves the step from the bytes `concrete build`
 reads to the traced image, without the LCB-path premises. Compiled code produces that receipt; for a

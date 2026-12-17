@@ -2,8 +2,8 @@
 
 Nix is the supported installation route for `x86_64-linux`, `aarch64-linux`, and
 `aarch64-darwin`. Install with `nix profile add .#concrete` or run
-`nix run .#concrete -- help`. The package provides `build`, `help`, `facts`,
-`--version`, and `check-native-policy`. The app starts the Lean executable directly, and
+`nix run .#concrete -- help`. The package provides `build`, `verify-image`, `help`,
+`facts`, `--version`, and `check-native-policy`. The app starts the Lean executable directly, and
 `concrete build` runs no shell or Python: it selects the registered outputs, verifies the
 anchored policy, and runs the typed build plan through the Lean runner.
 
@@ -70,8 +70,8 @@ module supplies the compiled-in target. A policy cannot supply its own anchor.
 Schema 2 uses Lean's compact JSON with sorted keys and a final LF. Its file
 and NAR digests are lowercase hexadecimal SHA-256. A file entry binds the
 declared path, fully resolved path, and bytes. A tool entry adds its pinned
-LLVM revision. The decoder selects a typed platform with Linux musl inputs or
-the macOS SDK input. The policy records the Nix reference graph's NAR hashes
+LLVM revision. The decoder selects a typed platform: x86_64 Linux with musl inputs,
+aarch64 Linux with Concrete's entry object and no libc, or macOS with the SDK input. The policy records the Nix reference graph's NAR hashes
 and the individual shared library identities. The Darwin policy binds the
 environment launcher's declared path, resolved target and bytes, and the SDK
 library stubs reached through reexports in linker traversal order.
@@ -82,8 +82,8 @@ policy for build and replay. The pure policy types, decoder and job constructors
 [Concrete/Native/Process.lean](../Concrete/Native/Process.lean), shared by the policy tools and
 the runner. The immutable Nix store provides stable path
 resolution and bytes between verification and use. The Linux CLI is a static
-PIE linked with pinned Nix glibc and has no ELF interpreter. Its generated Linux
-programs use static musl. The pinned Lean archives depend on glibc-specific
+PIE linked with pinned Nix glibc and has no ELF interpreter. The programs it
+builds are static too: with pinned musl on x86_64 Linux, with no libc on aarch64 Linux. The pinned Lean archives depend on glibc-specific
 symbols including `__fprintf_chk` and `gnu_get_libc_version`.
 
 The **trusted macOS process startup** assumption covers dyld and Apple system
@@ -117,14 +117,16 @@ returns a `Job` with these fields.
 | `outputs` | Ordered output paths relative to the stage |
 | `orderedInputs` | Typed sequence of stage paths and pinned file identities in consumption order |
 
-Linux link order is `crt1.o`, `crti.o`, the supplied objects, `libc.a`,
-`crtn.o`. All four pinned inputs come from musl's runtime output.
+The x86_64 Linux link order is `crt1.o`, `crti.o`, the supplied objects, `libc.a`,
+`crtn.o`. All four pinned inputs come from musl's runtime output. On aarch64 Linux the link is
+`-nostdlib`: the supplied objects, then Concrete's entry object, entered at its `_start`.
 Darwin links the supplied objects and the SDK's `libSystem.tbd`. The trace also records
 the SDK reexports read implicitly by the linker, in traversal order. The linked
 Mach-O uses the host's `/usr/lib/dyld` and `/usr/lib/libSystem.B.dylib`.
 The typed link job records these inputs. The image theorems still take the named
-platform premises, including the loader and runtime premises. Replay of the image
-receipt belongs to 7d.4.
+platform premises, including the loader and runtime premises. On aarch64
+Linux, `concrete verify` in a development checkout re-checks the LCB image and its image-validated
+receipt, and has the Lean kernel check the image.
 
 The trace records the LLVM component and launcher, the LCB body and runtime SSA
 input, the in-process lowering of that runtime input to assembly, and their

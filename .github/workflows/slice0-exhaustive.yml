@@ -13,10 +13,12 @@
 #
 # Spaces. `tokens`: the programs of the slice-0 grammar with at most `bound` tokens over a fixed set of
 # names and literals (`Grammar.enumeration_correct` states which). `atoms`: four hand-chosen families.
-# The nightly run is `tokens` at 19, one run for each architecture. 19 is the largest bound whose
-# estimated run fits 8 hours on both runners (changelog.d/2026-12-16-slice0-enumeration-theorem.md).
-# The owner's rule is the largest size whose full run fits in one night
-# (docs/decisions.md#decided-2026-12-16-exhaustive-bound); 19 stays an estimate until a full run is measured.
+# The nightly run is `tokens` at 19, one run for each architecture: 410,222 programs, each on both
+# routes. A full run passed on each architecture ("Time" below). The owner's rule is the largest size
+# whose full run fits in one night (docs/decisions.md#decided-2026-12-16-exhaustive-bound); how many hours
+# a night is, and on which hosts, is not decided. 19 was chosen from estimates for a night of 8 hours
+# (changelog.d/2026-12-16-slice0-enumeration-theorem.md); the aarch64 run took longer than that. No
+# run at 20 is measured.
 #
 # Planted bugs. On x86-64 the `planted` job checks that a bug planted in each backend and one in the
 # specification's evaluator are each caught by a named program of the enumeration.
@@ -40,11 +42,15 @@
 #
 # Time. Measured on this workflow's bound-4 runs of `atoms` (572,790 cases, 28,623 of them built),
 # before builds hashed the library: the builders' job took 9 min on concrete-ci-2 (CI run 48800076313)
-# and 18 min on ubuntu-24.04-arm (48657135889), a shard of 8 at most 54 min and 110 min. `tokens` at 19
-# (820,444 cases, 17,065 of them built) is estimated at 48 min and 94 min a shard, plus its build. The
-# limits below hold about twice the longest measured job. Measured for `tokens` at 19 on aarch64 (run
-# 49806893732, d9bbc55db, all 8 shards passed): builders 12 min, longest shard 143 min, whole run
-# 9 h 38 min with two shards at once. No x86-64 `tokens` run at 19 is measured yet.
+# and 18 min on ubuntu-24.04-arm (48657135889), a shard of 8 at most 54 min and 110 min.
+# Measured for `tokens` at 19, two shards at once; in each run all 820,444 cases passed:
+# - aarch64, ubuntu-24.04-arm, 4 jobs a shard (run 49806893732, commit d9bbc55db): builders 12 min,
+#   longest shard 2 h 24 min, whole run 9 h 38 min.
+# - x86-64, concrete-ci-2, 6 jobs a shard (run 49931517281, commit 8b081a3fc): builders 10 min, longest
+#   shard 1 h 06 min, 4 h 38 min from the start of the builders to the end of the last shard. The
+#   planted-bug job failed in attempt 1 (a stale worktree registration, since repaired) and passed in
+#   attempt 2 in 7 min; attempt 2 ran no shard again.
+# Both runs predate harness version v6. The shard limit below is about 1.5 times the longest measured shard.
 name: slice0-exhaustive
 
 on:
