@@ -201,7 +201,7 @@ theorem lexical_correct (source : Source) : (lexical source).Correct source := b
   split
   · rename_i stream lexed
     have lexes := lexesTo_of_lexStream lexed
-    simpa [Lexical.Correct, Concrete.Parse.surfaceTokens] using lexes
+    exact lexes
   · split
     · trivial
     · rename_i bytes read
