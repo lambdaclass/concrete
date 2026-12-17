@@ -17,5 +17,5 @@ The specification's lexical rules have no evaluator of their own. The check read
 compiler's scanner through its correctness theorem (`Exhaustive.lexical_correct`).
 
 The review record `docs/grammar/slice0-spec-review.md` is current with main and holds both independent
-reviews of `6fd5ff4c`, each REJECT. ISS-0150 and ISS-0152 are closed. ISS-0195 is new: the unchecked
+reviews of `6fd5ff4c`, each REJECT. ISS-0150 and ISS-0152 are closed. ISS-0196 is new: the unchecked
 build of `lcb_value_limit.con` takes about four minutes to reach its limit.

@@ -797,7 +797,7 @@ jobs:
   # controls 12 min (CI run 48657135889); on a 30-core x86-64 machine the run took 86 s at 6 jobs, 14
   # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183), before the fixture inventory
   # step: the expected result of every program under tests/slice0 (docs/grammar/slice0-fixtures.json).
-  # That step took 5 min at 4 jobs on the development server, most of it one build (ISS-0195).
+  # That step took 5 min at 4 jobs on the development server, most of it one build (ISS-0196).
   exhaustive-small:
     name: Slice 0 exhaustive (x86-64, 14 tokens)
     runs-on: ubuntu-latest

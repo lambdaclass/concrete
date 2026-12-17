@@ -2279,7 +2279,7 @@ def inventory (args : List String) : IO UInt32 := do
   let work ← IO.FS.createTempDir
   let start ← IO.monoMsNow
   -- A build that meets a backend limit is by far the longest (minutes on the unchecked route,
-  -- ISS-0195), so it starts first and has a longer deadline than a case of the enumeration.
+  -- ISS-0196), so it starts first and has a longer deadline than a case of the enumeration.
   let (long, short) := rows.partition (·.1.lcb.isSome)
   let todo := ((long ++ short).flatMap fun (f, source) => [Route.checked, .unchecked].map (f, source, ·)).toArray
   let cfg := { staged.config with buildTimeoutMs := 1200000 }
