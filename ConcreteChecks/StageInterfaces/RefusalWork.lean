@@ -19,7 +19,7 @@ namespace ConcreteChecks.StageInterfaces.RefusalWork
 open Concrete Concrete.Interfaces Concrete.Driver Concrete.Driver.RefusalWork
 open ConcreteSpec.StageInterface
 
-private def profile : Profile := productionProfile .lcb .x86_64Linux productionSSAWork
+private def profile : Profile := productionProfile .lcb .x86_64Linux productionSSAWork productionImageStackBytes
 
 private def sourceOf (text : String) : Source := Parse.sourceOfBytes text.toUTF8
 
