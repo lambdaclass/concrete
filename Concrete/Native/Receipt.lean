@@ -186,13 +186,14 @@ def lcbReceipt (env : Replay.Environment) (s : Driver.Selection) (plan : Plan) (
             .error "the published lcb_rt.ssa does not have the receipt's runtime-input digest"
           else .ok r
 
-/-- **A published LCB receipt passes the LCB replay term** on the run's inputs, the published body
-and its own file. -/
-theorem lcbReceipt_check {env : Replay.Environment} {s : Driver.Selection} {plan : Plan} {t : Trace}
+/-- **What a published LCB receipt records**: the native digests of the traced build, the tool pins
+the trace resolves, and the producer's publication (`Produce.lcbPublish`) of the selection's run with
+them, whose body is the traced body assembly. -/
+theorem lcbReceipt_spec {env : Replay.Environment} {s : Driver.Selection} {plan : Plan} {t : Trace}
     {r : Receipt} (published : lcbReceipt env s plan t = .ok r) :
-    ∃ native, lcbNative t.lcbBuild = some native ∧
-      Replay.check registry
-        ⟨⟨lcbRun env s t.lcbBuild native, t.lcbBuild.bodyAssembly⟩, Records.receiptFile.encode r⟩ = true := by
+    ∃ native tools, lcbNative t.lcbBuild = some native ∧ pinsOf plan.pins t.resolve = some tools ∧
+      Produce.lcbPublish registry (claim .lcb s.route) (profile s plan) tools
+        (lcbRun env s t.lcbBuild native) = some (t.lcbBuild.bodyAssembly, r) := by
   unfold lcbReceipt at published
   cases hnative : lcbNative t.lcbBuild with
   | none => rw [hnative] at published; cases published
@@ -217,9 +218,18 @@ theorem lcbReceipt_check {env : Replay.Environment} {s : Driver.Selection} {plan
             · cases published
             · cases published
               have body_eq : body = t.lcbBuild.bodyAssembly := ByteArray.ext (Array.toList_inj.mp same)
-              subst body_eq
-              exact ⟨native, rfl, Produce.lcbPublish_check produced⟩
+              exact ⟨native, tools, rfl, rfl, body_eq ▸ produced⟩
         · simp only [same, ne_eq, not_false_eq_true, ↓reduceIte] at published; cases published
+
+/-- **A published LCB receipt passes the LCB replay term** on the run's inputs, the published body
+and its own file. -/
+theorem lcbReceipt_check {env : Replay.Environment} {s : Driver.Selection} {plan : Plan} {t : Trace}
+    {r : Receipt} (published : lcbReceipt env s plan t = .ok r) :
+    ∃ native, lcbNative t.lcbBuild = some native ∧
+      Replay.check registry
+        ⟨⟨lcbRun env s t.lcbBuild native, t.lcbBuild.bodyAssembly⟩, Records.receiptFile.encode r⟩ = true :=
+  have ⟨native, _, computed, _, produced⟩ := lcbReceipt_spec published
+  ⟨native, computed, Produce.lcbPublish_check produced⟩
 
 /-! ## LLVM -/
 

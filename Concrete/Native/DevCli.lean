@@ -10,8 +10,8 @@ parameter: `Main.lean` passes `Native.buildInto`, and the publication qualificat
 (`scripts/checks/compiler/publication_control.lean`) passes `Native.buildIntoControlled`. Both entry points therefore
 select, build and verify a program by the same code and differ only in the qualification barrier.
 The publication step records receipts against the development replay environment
-(`Native.Library.environment`). `concrete verify` (`Native.VerifyCommand.verify`) exists in this CLI
-only.
+(`Native.Library.environment`). `concrete verify` (`Native.VerifyCommand.verify`) and the kernel's check in
+`concrete verify-image` (`Native.VerifyCommand.imageVerdict`) exist in this CLI only.
 -/
 
 open System
@@ -76,8 +76,8 @@ private def verify (read : IO.Ref FilesRead) (dir source : FilePath) :
     (fun bytes => read.modify ({ · with manifest := some bytes }))
     (fun input => read.modify ({ · with source := some input.stageSource }))
 
-/-- Run `concrete verify`: exit 0 when every backend passes both layers of
-`Native.VerifyCommand.verify` (the kernel's check of its declaration and the compiled reproduction),
+/-- Run `concrete verify`: exit 0 when every backend passes every layer of
+`Native.VerifyCommand.verify` (the kernel's checks and the compiled reproduction),
 1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
 code otherwise. -/
 private def verifyMain (dir source : FilePath) : IO UInt32 := do
@@ -94,7 +94,8 @@ private def verifyMain (dir source : FilePath) : IO UInt32 := do
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
   let read ← IO.mkRef {}
-  if let some command := verifyImageCommand (fun bytes => read.modify ({ · with manifest := some bytes })) args then
+  if let some command := verifyImageCommand (fun bytes => read.modify ({ · with manifest := some bytes }))
+      VerifyCommand.imageVerdict args then
     match ← (try command.run catch e => pure (.error (.internal (toString e)))) with
     | .ok verdict => return ← reportVerdict verdict
     | .error e => return ← report (← read.get) e

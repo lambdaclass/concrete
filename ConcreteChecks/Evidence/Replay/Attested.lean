@@ -84,30 +84,34 @@ example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = s
 
 /-! ## The record format -/
 
-/-- The claim the registration records for the checked key, in format `2` (the format before a
-positional admission refusal recorded its locus, `Records.format`). -/
-private def claimTwo : Driver.ClaimId := { claim with format := 2 }
+/-- The claim the registration records for the checked key, in format `n`. -/
+private def claimAt (n : Nat) : Driver.ClaimId := { claim with format := n }
+
+/-- The earlier formats controlled here (`Records.format`): `2`, before a positional admission refusal
+recorded its locus, and `8`, the one before this library's, without compiler-checked evidence. -/
+private def earlier : List Nat := [2, 8]
 
 /-- The producer's receipt (`Produce.lcbRecord`) of the registered checked run, with the published
-body, recorded for the claim in format `2`: the producer computes from that claim and that run every
+body, recorded for the claim in format `n`: the producer computes from that claim and that run every
 digest the checks recompute, the claim's evidence digests (`Replay.claimEvidence`) and the
 certificate digest among them, and copies the native object and link-input digests from the
 verifier's native inputs. -/
-private def oldFormat : Option Receipt :=
+private def oldFormat (n : Nat) : Option Receipt :=
   withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir c.output
+    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) (claimAt n) (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir c.output
       none
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
-private def oldFormatChecks : Option Bool :=
+private def oldFormatChecks (n : Nat) : Option Bool :=
   withRun .aarch64Macos none fun c =>
-    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir
+    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) (claimAt n) (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir
       c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `8`, the registered claim's is too, and the old-format receipt is
+/-- The library's format is `9`, the registered claim's is too, and the old-format receipts are
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 8 ∧ claim.format = 8 ∧ oldFormat.isSome = true := by
+private theorem oldFormat_recorded : Records.format = 9 ∧ claim.format = 9 ∧
+    ∀ n ∈ earlier, (oldFormat n).isSome = true := by
   decide +kernel
 
 /-- Whether the registration refuses to select claim `c` at the checked key and the LCB profile
@@ -115,11 +119,11 @@ private theorem oldFormat_recorded : Records.format = 8 ∧ claim.format = 8 ∧
 private def unselected (p : ImageTheorem.Profile) (c : Driver.ClaimId) : Bool :=
   Driver.selectClaim registry (key .checked) ⟨Premises.RegistryLCBProfile p, rfl⟩ c matches .error _
 
-/-- The registration selects no claim in format `2` at the checked key. -/
-private theorem oldFormat_unselected : unselected (profile .aarch64Macos) claimTwo = true := by
+/-- The registration selects no claim in an earlier format at the checked key. -/
+private theorem oldFormat_unselected : ∀ n ∈ earlier, unselected (profile .aarch64Macos) (claimAt n) = true := by
   decide +kernel
 
--- The old format has two boundaries, each refusing it on its own; one assertion each, each stating its
+-- An earlier number has two boundaries, each refusing it on its own; one assertion each, each stating its
 -- own boundary's decision on the producer's old-format receipt, so removing one check falsifies its own
 -- assertion and leaves the other true.
 
@@ -127,9 +131,11 @@ private theorem oldFormat_unselected : unselected (profile .aarch64Macos) claimT
 -- the checked key and its recorded profile (it admits only the registered claim, which is in the
 -- library's format), so the checked term refuses the receipt (`Replay.check_unselected`). The
 -- assertion reads no check of `Replay.Checks`.
-example : (oldFormat.map fun r => unselected r.certificate.profile r.certificate.claim) = some true ∧
-    (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
-  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp oldFormat_recorded.2.2
+example : ∀ n ∈ earlier,
+    ((oldFormat n).map fun r => unselected r.certificate.profile r.certificate.claim) = some true ∧
+      ((oldFormat n).map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+  intro n old
+  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp (oldFormat_recorded.2.2 n old)
   obtain ⟨_, _, c, _, eval⟩ := withRun_eval (withRun_some recorded)
   have produced := recorded
   unfold oldFormat at produced
@@ -138,15 +144,23 @@ example : (oldFormat.map fun r => unselected r.certificate.profile r.certificate
   rw [recorded]
   simp only [Option.map_some, Option.some.injEq]
   rw [profiled, claimed]
-  exact ⟨oldFormat_unselected, Replay.check_unselected profiled claimed oldFormat_unselected⟩
+  have refused := oldFormat_unselected n old
+  refine ⟨refused, ?_⟩
+  -- Each number in turn: the two statements of the selection agree by evaluation at a numeral.
+  rcases List.mem_cons.mp old with rfl | old
+  · exact Replay.check_unselected profiled claimed refused
+  · cases List.mem_singleton.mp old
+    exact Replay.check_unselected profiled claimed refused
 
 -- **Receipt envelope.** At the run the receipt was recorded from, the checks (`Replay.Checks`) decide
 -- it exactly as its envelope's do (`Produce.lcbRecord_checks`: every other check holds of it, its
 -- claim-dependent evidence digests and its production profile included), and the envelope refuses it at its format check
 -- (`Replay.EnvelopeChecks`: the claim's format is the library's). The assertion reads no selection.
-example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) ∧
-    (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) = some false := by
-  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp oldFormat_recorded.2.2
+example : ∀ n ∈ earlier,
+    oldFormatChecks n = ((oldFormat n).map fun r => decide (Replay.EnvelopeChecks env native.executable r)) ∧
+      ((oldFormat n).map fun r => decide (Replay.EnvelopeChecks env native.executable r)) = some false := by
+  intro n old
+  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp (oldFormat_recorded.2.2 n old)
   obtain ⟨_, _, c, _, eval⟩ := withRun_eval (withRun_some recorded)
   have produced := recorded
   unfold oldFormat at produced
@@ -158,11 +172,37 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by
     have format : r.certificate.claim.format = Records.format := envelope.1
     rw [(Produce.lcbRecord_certificate produced).1, oldFormat_recorded.1] at format
-    exact absurd format (by decide)
+    change n = 9 at format
+    subst format
+    exact absurd old (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
   exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl, rfl⟩))),
     congrArg some (decide_eq_false refused)⟩
+
+/-- Format `8`'s layout of edge evidence: no compiler-checked kind (`Records.format`). -/
+private abbrev FormatEightEvidence :=
+  Digest .evidence ⊕ Unit ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa)
+
+/-- The produced receipt's tree with each driver-attested node of its own graph in format `8`'s shape, and
+nothing else changed. -/
+private def formatEightTree : Wire.Tree :=
+  receipt.evidenceGraph.foldl (init := Wire.Canonical.toTree receipt) fun t n =>
+    if n.evidence = .driverAttested then
+      swap (Wire.Canonical.toTree n)
+        (Wire.Canonical.toTree (n.id, n.obligation, (.inr (.inl ()) : FormatEightEvidence), n.dependencies)) t
+    else t
+
+/-- Its record file. -/
+private def formatEightFile : List UInt8 := (Records.file Wire.Tree.codec).encode formatEightTree
+
+-- **The decoder.** The produced receipt at the current number, with its driver attestation in format
+-- `8`'s shape, differs from the produced file, is within the record limits and does not decode, so the
+-- checked term refuses it whatever its number. The assertion reads no check of `Replay.Checks`.
+example : formatEightFile ≠ Records.receiptFile.encode receipt ∧ Records.within formatEightFile = true ∧
+    (Records.receiptFile.read formatEightFile).isNone = true ∧
+    Replay.check registry ⟨build .checked .aarch64Macos bodyFile, formatEightFile⟩ = false := by
+  decide +kernel
 
 /-! ## The replay environment -/
 

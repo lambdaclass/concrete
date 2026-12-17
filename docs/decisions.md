@@ -154,7 +154,7 @@ milestone 3, go with your recommendations")
 
 1. The fuzzing part of [R-0760](../ROADMAP.md#r-0760) moves to after slice 0.
 2. The source-byte roots stay in slice 0 and are done: `Concrete.Driver.bytes_refines`,
-   `Concrete.Driver.bytes_realizes_llvm`, the front end's verdict on every input
+   `Concrete.Driver.bytes_realizes_llvm` (since 2026-12-16 `bytes_refines_llvm`), the front end's verdict on every input
    (`BuildBytes.front_total`) and the fallback check (`ConcreteChecks.FrontendFallback`) are on
    main at `c20038ae3`, with the premises and the one exception their
    [changelog entry](../changelog.d/2026-12-11-r0760-source-byte-roots.md) states.
@@ -873,6 +873,13 @@ no catalog premise today (`P_isa` covers only the machine model); any real-execu
 its own typed fidelity obligation under R-0505. 7d.2 and 7d.3 extend the gate as their links land;
 no gap may appear or widen silently, and when a gap is proved the gate requires the proof in the
 chain.
+
+Note, 2026-12-16 (a status note; the plan above stands as written): ISS-0156's gap on this list is
+proved, so the list no longer needs it. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes
+both LLVM routes from the source to the exact module pair under `P_registered_print`, with the safety
+and event permission of the matched source prefix in its conclusion. The generated chain has no gap on
+LLVM: its inventory of gaps (`Concrete.Chain.continuation .llvm`) is empty, the gate refuses any
+registered one, and the module and image endpoints are proved links under named premises.
 
 **7d.2** A typed Lean build plan and process runner (each job's role, exact executable identity,
 literal argv, environment, working directory and ordered inputs and outputs), with proofs that an

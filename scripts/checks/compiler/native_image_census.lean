@@ -1,8 +1,10 @@
 import Concrete.NativeImage.Census
 import ConcreteChecks.NativeImage.Corpus
-import Concrete.Native.Build
+import Concrete.Native.Reproduce
+import Concrete.Native.VerifyImage
+import Concrete.Native.LcbImageCommand
+import Concrete.Native.Library
 import Concrete.NativeImage.Arm64Svc
-import Concrete.NativeImage.Receipt
 import Concrete.CheckAnswer
 
 /-!
@@ -17,6 +19,8 @@ the repository), which takes seconds where `lake env lean --run` on this file ta
     cp scripts/checks/compiler/native_image_census.toml $D/lakefile.toml
     lake -d $D build && $D/.lake/build/bin/native-image-census            # check
     $D/.lake/build/bin/native-image-census --update                        # regenerate
+    $D/.lake/build/bin/native-image-census --kernel                        # the kernel-path controls
+    $D/.lake/build/bin/native-image-census --kernel bindings unchecked     # one image's kernel cost
 
 For each committed slice-0 fixture image under `tests/golden/native_image/<target>/` it parses the
 image with the proved ELF64 reader (`Concrete.NativeImage.Elf64.parse`), renders its program
@@ -41,15 +45,41 @@ must be the freestanding policy; `builtTargets`), and requires them byte-identic
 writes the rebuilt images first. A target's images this host does not rebuild are compared with a
 fresh native build by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
 
-**The production receipt checker runs on the real builds** (`receiptControls`). On a host that
-rebuilds the aarch64-linux images, the check also builds `tests/slice0/zero.con` (checked
-route), requires each accepted LCB trace to record the image its build wrote, issues the receipt
-file and evidence of each accepted trace (`Receipt.issue`) and checks them (`Receipt.checkReceipt`): it
-must accept the `answer` and `zero` builds; refuse the `answer` build at the receipt with the `zero`
-build's receipt (stale) and at the evidence with its evidence's bound changed (corrupted); and
-refuse at the return words (the O-IW checks) the `zero` trace with its linker output replaced by
-the `answer` image (wrong source) and the `answer` trace with the `trap` LCB image (wrong image). The plan's trace check
-accepts both replacements: the linker is an opaque tool (`P_build_orchestration`).
+**The production image records on the real builds** (`receiptControls`). On a host that rebuilds the
+aarch64-linux images, the check also builds `tests/slice0/zero.con` (checked route), requires each
+accepted LCB trace to record the image its build wrote, and runs the functions `concrete build` and
+`concrete verify` run for a built image: the records (`Native.imageRecordsOf`: the detached
+certificate and the image-validated receipt, or the note of why there is none), and their
+comparison with a publication (`Native.Reproduce.checkImageRecords`). It requires:
+
+- a certificate and an image-validated receipt for `answer`, `zero` and, on the unchecked route,
+  `trap`; and the compiled `verify-image` (`Native.ImageFiles.verify`) to accept each certificate with the build's own
+  inventory and route, and to refuse it at the route where the other route is claimed;
+- the records of `answer` to be refused with the receipt of `zero` (stale), and with one byte of the
+  receipt, or of the certificate, changed;
+- no receipt, with the reason, for a trace whose linker output is replaced. The plan's trace check
+  accepts each replacement: the linker is an opaque tool (`P_build_orchestration`). `zero` linking the
+  `answer` image and `answer` linking the `trap` image have no certificate (their observation is
+  another program's). `answer` linking its image with `concrete_body`'s symbol renamed, or with a
+  branch back into the body, has a certificate, and the O-IW checks alone refuse it.
+
+**The kernel's check of the production images** (`--kernel`, `kernelControls`). On a host that rebuilds the
+aarch64-linux images, the kernel checks `Native.Verify.lcbImage` of real builds through the function
+`concrete verify` calls (`Native.LcbImageCommand.check`), in the library that command imports. It requires
+the kernel to check the published images of `answer` (checked route) and `trap` (unchecked route), and to
+refuse, naming the piece, the `answer` image:
+
+- with LLVM's `write_all` in the place of LCB's, which the run does not reach, an inventory that names it
+  `llvm.exe` and the certificate `CertificateFile.issue` writes for it: every other part of the term
+  accepts it (`termParts`, in compiled code), so the backend alone refuses it;
+- with a planted system call (no certificate is determined), with altered runtime bytes off the executed
+  path (the checker refuses it) and without a `concrete_body` symbol (no call site), each with a
+  certificate file and an inventory written for the altered image, so no digest is wrong;
+- for `zero.con` as the source, with a certificate file that names that source: the observation differs;
+- with its own certificate's bound, or window, enlarged, which the checker accepts: the certificate is not
+  the one the bytes determine;
+- with altered runtime bytes and every value compiled code computed for the accepted build (its certificate,
+  digests, call site, word and table): the compiled path's acceptance does not make the kernel's.
 
 **The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
 LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler).
@@ -95,10 +125,10 @@ def policyTarget : Target → NativePolicy.Target
   | .x86_64Linux => .x86Linux
   | .aarch64Linux => .armLinux
 
-/-- One program built in its stage directory: its loaded input, its two images and the LCB build
-the runner accepted (its plan and trace). -/
+/-- One program built in its stage directory: the selection `concrete build` makes of it on its
+route, its two images and the LCB build the runner accepted (its plan and trace). -/
 structure Built where
-  input : Stages.Input
+  selection : Driver.Selection
   stage : FilePath
   images : List (String × ByteArray)
   lcb : Native.AcceptedBuild
@@ -110,21 +140,26 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
   let path := s!"tests/slice0/{program}.con"
   let bytes ← IO.FS.readBinFile path
   let target := (policyTarget t).lcb
-  let work := Driver.productionSSAWork
   let built {α : Type} (result : Except Concrete.Refusal α) : CheckAnswer.Check α :=
     CheckAnswer.accepted path Concrete.Refusal.render result (tool := (·.code == "TOOL-FAILURE"))
-  let llvm ← built (Driver.loadRun .llvm
-    (Driver.production (Driver.productionProfile .llvm target work)) route path bytes)
-  let lcb ← built (Driver.loadRun .lcb
-    (Driver.production (Driver.productionProfile .lcb target work)) route path bytes)
+  let loaded ← built (Driver.BuildBytes.load ⟨path.toUTF8, none, bytes⟩)
+  let output (backend : Interfaces.BackendKind) :=
+    built ((Driver.run (Driver.production (Driver.productionProfile backend target
+      (Driver.ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError
+        (Driver.Failure.toRefusal backend))
+  let llvm ← output .llvm
+  let lcb ← output .lcb
   let llvmPlan ← built (Native.llvmPlan policy stage llvm)
   let lcbPlan ← built (Native.lcbPlan policy stage lcb)
   let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
   IO.FS.createDirAll stage
   let accepted ← built (← (Native.runAccepted policy stage plans).run)
   let some lcbBuild := accepted.find? (·.backend == "lcb") | fail s!"{path}: no LCB build"
-  let input ← built (Stages.Input.load path bytes)
-  return ⟨input, stage, [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
+  let body ← match h : Backend.EmitLCB.assemble lcb with
+    | .ok body => pure (⟨body, h⟩ : {body : String // Backend.EmitLCB.assemble lcb = .ok body})
+    | .error _ => fail s!"{path}: the LCB body does not assemble"
+  let selection : Driver.Selection := ⟨route, loaded, target, some llvm, some ⟨lcb, body⟩⟩
+  return ⟨selection, stage, [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
     ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))], lcbBuild⟩
 
 /-- The pinned policy in environment variable `var` for census target `t`: decoded for `t`, its files verified. -/
@@ -154,95 +189,276 @@ def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
     else pure []
   return x86 ++ arm
 
-/-- The trace with the linker's output replaced by `image`. The plan's trace check
-(`Native.check`) accepts it as it accepts the original: what the linker wrote is the build's
-(`P_build_orchestration`), so the receipt checker must refuse a wrong image by its own checks of
-the image. -/
-def relinked (trace : Native.Trace) (image : ByteArray) : Native.Trace :=
-  ⟨trace.records.map fun r => if r.step.role == .handoff .linker then { r with outputs := [image] } else r⟩
+/-- The build with the linker's output replaced by `image`. The plan's trace check (`Native.check`)
+accepts it as it accepts the original: what the linker wrote is the build's
+(`P_build_orchestration`), so the producer must refuse a wrong image by its own checks of it. -/
+def relinked (build : Native.AcceptedBuild) (image : ByteArray) : IO Native.AcceptedBuild := do
+  let trace : Native.Trace := ⟨build.trace.records.map fun r =>
+    if r.step.role == .handoff .linker then { r with outputs := [image] } else r⟩
+  match accepted : Native.check build.plan trace with
+  | .ok () => return { build with trace, accepted }
+  | .error reason => fail s!"the plan refuses the relinked trace: {reason.render}"
 
-/-- A refusal of the receipt producer or checker, as the census prints it. -/
-def refusalText : NativeImage.Receipt.Refusal → String
-  | .run => "run"
-  | .plan => "plan"
-  | .trace reason => s!"trace ({reason.render})"
-  | .evidence => "evidence"
-  | .returnWords => "return words"
-  | .replay => "replay"
-  | .digest => "digest"
-  | .receipt => "receipt"
-  | .limits => "limits"
+/-- `image` with the little-endian 32-bit word at `offset`, which must be `old`, replaced by `new`. -/
+def patchWord (image : ByteArray) (offset old new : Nat) : IO ByteArray := do
+  let word (n : Nat) : ByteArray := ⟨#[n.toUInt8, (n >>> 8).toUInt8, (n >>> 16).toUInt8, (n >>> 24).toUInt8]⟩
+  unless image.extract offset (offset + 4) == word old do
+    fail s!"the answer image does not hold the expected word at {offset}"
+  return image.extract 0 offset ++ word new ++ image.extract (offset + 4) image.size
 
-/-- The receipt file and evidence the production producer (`Receipt.issue`) issues for `input`'s
-traced build. -/
-def issued (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
-    (trace : Native.Trace) : Except String (List UInt8 × NativeImage.Arm64Check.Certificate) :=
-  (NativeImage.Receipt.issue policy stage input trace).mapError fun r => s!"not issued: {refusalText r}"
+/-- The records a build publishes for its image, as its names and texts: a note is its text, a
+certificate or receipt only its name. -/
+def recordsText (records : List (FilePath × ByteArray)) : String :=
+  "; ".intercalate <| records.map fun (path, bytes) =>
+    if path.toString.endsWith "-refused" then s!"{path}: {(String.fromUTF8! bytes).trimAsciiEnd}" else path.toString
 
-/-- The verdict of the production receipt checker (`Receipt.checkReceipt`) on `input`'s traced
-build, the receipt file `file` and the evidence `evidence`. -/
-def receiptVerdict (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
-    (trace : Native.Trace) (file : List UInt8) (evidence : NativeImage.Arm64Check.Certificate) :
-    String :=
-  match NativeImage.Receipt.checkReceipt policy stage input trace file evidence with
-  | .ok () => "accepted"
-  | .error e => s!"refused: {refusalText e}"
-
-/-- The verdict of the checker on what the producer issues for the build, with `alter` applied to
-the receipt file and evidence first. -/
-def issuedVerdict (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
-    (trace : Native.Trace)
-    (alter : List UInt8 × NativeImage.Arm64Check.Certificate →
-      List UInt8 × NativeImage.Arm64Check.Certificate := id) : String :=
-  match issued policy stage input trace with
-  | .error e => e
-  | .ok issue => let (r, evidence) := alter issue; receiptVerdict policy stage input trace r evidence
-
-/-- **The receipt controls on the real aarch64-linux builds** (the production receipt end to end,
-`Receipt.checkReceipt_sound`): the image each accepted LCB trace records is the file the build
-wrote; the checker accepts the receipt file and evidence the producer issues for the traced builds of
-`answer.con` and of `zero.con` (a second program whose checked run succeeds); it refuses the
-`answer` build with the `zero` build's receipt file (a stale receipt) at the receipt, and with its
-evidence's bound changed (corrupted evidence) at the evidence; and, with only the linked image
-changed, it refuses at the return words (the O-IW checks, `ReturnCheck.wordsCheck`) what the
-producer issues for the `zero` build linking the `answer` image (wrong source: its body does not
-simulate the `zero` body) and the `answer` build linking the `trap` LCB image (wrong image: it
-dispatches another table). -/
+/-- **The image-record controls on the real aarch64-linux builds** (header). -/
 def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : IO Bool := do
+  let env ← match ← Native.executableEnvironment.run with
+    | .ok env => pure env
+    | .error e => fail e.render
   let image (b : Built) := (b.images.lookup "lcb").getD .empty
-  let recorded := [answer, trap, zero].all fun b => b.lcb.trace.lcbBuild.image == image b
-  let stale : Except String (List UInt8) :=
-    (issued policy zero.stage zero.input zero.lcb.trace).map (·.1)
-  let cases := [
-    ("answer.con's traced build", issuedVerdict policy answer.stage answer.input answer.lcb.trace,
-      "accepted"),
-    ("zero.con's traced build", issuedVerdict policy zero.stage zero.input zero.lcb.trace,
-      "accepted"),
-    ("answer.con's build with zero.con's receipt (stale receipt)",
-      match stale with
-      | .error e => e
-      | .ok old => issuedVerdict policy answer.stage answer.input answer.lcb.trace
-          fun (_, evidence) => (old, evidence),
-      "refused: receipt"),
-    ("answer.con's build with its evidence's bound changed (corrupted evidence)",
-      issuedVerdict policy answer.stage answer.input answer.lcb.trace
-        fun (r, evidence) => (r, { evidence with bound := evidence.bound + 1 }),
-      "refused: evidence"),
-    ("zero.con's build linking the answer image",
-      issuedVerdict policy zero.stage zero.input (relinked zero.lcb.trace (image answer)),
-      "refused: return words"),
-    ("answer.con's build linking the trap LCB image",
-      issuedVerdict policy answer.stage answer.input (relinked answer.lcb.trace (image trap)),
-      "refused: return words")]
-  let mut ok := recorded
-  if recorded then IO.println "ok   receipt: each accepted LCB trace records the image its build wrote"
-  else IO.eprintln "FAIL receipt: an accepted LCB trace records another image than its build wrote"
+  let recordsOf (b : Built) (build : Native.AcceptedBuild := b.lcb) :=
+    Native.imageRecordsOf env policy b.stage b.selection build
+  let published (b : Built) (records : List (FilePath × ByteArray)) : String :=
+    match Native.Reproduce.checkImageRecords records env policy b.stage b.selection b.lcb with
+    | .ok () => "accepted"
+    | .error reason => reason
+  let replace (records : List (FilePath × ByteArray)) (name : String) (change : ByteArray → ByteArray) :=
+    records.map fun (path, bytes) => (path, if path.toString == name then change bytes else bytes)
+  let flip (bytes : ByteArray) := bytes.set! (bytes.size / 2) (bytes.get! (bytes.size / 2) ^^^ 1)
+  let mut ok := true
+  let mut cases : List (String × String × String) := []
+  if [answer, trap, zero].all fun b => b.lcb.trace.lcbBuild.image == image b then
+    IO.println "ok   receipt: each accepted LCB trace records the image its build wrote"
+  else
+    IO.eprintln "FAIL receipt: an accepted LCB trace records another image than its build wrote"
+    ok := false
+  for (name, b) in [("answer", answer), ("trap", trap), ("zero", zero)] do
+    let records := recordsOf b
+    let certificate := b.stage / "lcb.cert"
+    let inventory := b.stage / "lcb.link.sha256"
+    IO.FS.writeBinFile certificate ((records.lookup (FilePath.mk "lcb.cert")).getD .empty)
+    IO.FS.writeBinFile inventory b.lcb.inventory
+    let verify (route : Interfaces.Route) : IO String := do
+      match ← (Native.readImageFiles (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate
+        inventory none route).run with
+      | .ok files => return match files.verify with
+        | .ok () => "verified"
+        | .error refusal => refusal.render
+      | .error e => return e.render
+    let otherRoute : Interfaces.Route := if b.selection.route = .checked then .unchecked else .checked
+    cases := cases ++ [
+      (s!"{name}.con's build ({if b.selection.route = .checked then "checked" else "unchecked"} route)", recordsText records, "lcb.cert; lcb.image-receipt"),
+      (s!"{name}.con's published records", published b records, "accepted"),
+      (s!"{name}.con's certificate with the build's inventory and route", ← verify b.selection.route, "verified"),
+      (s!"{name}.con's certificate where the other route is claimed", ← verify otherRoute,
+        NativeImage.CertificateFile.Refusal.render (.binding .route))]
+  let stale := ((recordsOf zero).lookup (FilePath.mk "lcb.image-receipt")).getD .empty
+  let differs (name : String) := s!"the published {name} is not the image record the verifier derives"
+  let relinkedRecords (b : Built) (bytes : ByteArray) : IO String :=
+    return recordsText (recordsOf b (← relinked b.lcb bytes))
+  let noCertificate := "lcb.cert-refused: no certificate: " ++ NativeImage.CertificateFile.Refusal.observation.render ++
+    "; lcb.image-receipt-refused: no image-validated receipt: the image has no certificate (lcb.cert-refused)" ++
+    "; the claim of lcb.receipt stays conditional on its open premises"
+  let returnWords := "lcb.cert; lcb.image-receipt-refused: no image-validated receipt: " ++
+    NativeImage.Receipt.Refusal.returnWords.render ++ "; the claim of lcb.receipt stays conditional on its open premises"
+  -- `ConcreteChecks.NativeImage.ImageReceipt.unnamed` and `ReturnCheckControls`' `reentry`,
+  -- `reenterable` and `dataLoad`, on the bytes this build linked.
+  let unnamed ← patchWord (image answer) 0x578 0x1fe 0x1ff
+  let reentry ← patchWord (← patchWord (← patchWord (image answer) 0x2a4 0xb94003e9 0xb94013e9)
+    0x2d8 0xb94003e9 0x528000e0) 0x2dc 0x5280200a 0x17ffffb3
+  let reenterable ← patchWord (image answer) 0x2ec 0xd503201f 0x35fff5e9
+  let dataLoad ← patchWord (← patchWord (image answer) 0x16c 0xb90003e9 0x100844ea) 0x170 0xb94003e9 0x39400149
+  cases := cases ++ [
+    ("answer.con's records with zero.con's receipt (stale)",
+      published answer (replace (recordsOf answer) "lcb.image-receipt" fun _ => stale), differs "lcb.image-receipt"),
+    ("answer.con's records with one byte of the receipt changed",
+      published answer (replace (recordsOf answer) "lcb.image-receipt" flip), differs "lcb.image-receipt"),
+    ("answer.con's records with one byte of the certificate changed",
+      published answer (replace (recordsOf answer) "lcb.cert" flip), differs "lcb.cert"),
+    ("zero.con's build linking the answer image", ← relinkedRecords zero (image answer), noCertificate),
+    ("answer.con's build linking the trap LCB image", ← relinkedRecords answer (image trap), noCertificate),
+    ("answer.con's build linking its image without a concrete_body symbol", ← relinkedRecords answer unnamed, returnWords),
+    ("answer.con's build linking its image with a branch into the body", ← relinkedRecords answer reentry, returnWords),
+    ("answer.con's build linking its image with a branch into the body that only the confinement check refuses",
+      ← relinkedRecords answer reenterable, returnWords),
+    ("answer.con's build linking its image with a load only the freshness check refuses",
+      ← relinkedRecords answer dataLoad, returnWords)]
   for (label, verdict, expected) in cases do
     if verdict == expected then IO.println s!"ok   receipt: {label}: {verdict}"
     else
       IO.eprintln s!"FAIL receipt: {label}: {verdict}, expected {expected}"
       ok := false
   return ok
+
+/-! ## The kernel's check of a published image -/
+
+/-- The library `concrete verify` imports (`Library.root`), from the repository's build, its
+`lean-compiler-backend` package and the toolchain, copied and imported as that command does
+(`Library.snapshot`, `Library.importSnapshot`). -/
+def importLibrary : IO Lean.Environment := do
+  let lake : FilePath := ".lake"
+  let path := [lake / "build" / "lib" / "lean",
+    lake / "packages" / "lean-compiler-backend" / ".lake" / "build" / "lib" / "lean",
+    (← Native.Library.sysroot) / "lib" / "lean"]
+  let copy ← Native.Library.snapshot path
+  try Native.Library.importSnapshot copy
+  finally discard (IO.FS.removeDirAll copy.dir |>.toBaseIO)
+
+/-- The published files of a build's LCB image as `concrete verify` reads them
+(`VerifyCommand.readLCBImage`): its image, the certificate the build writes and the build's inventory. -/
+def readOf (b : Built) : IO Native.Verify.LCBImageRead := do
+  let (true, certificate) := Native.certificateRecord b.selection b.lcb
+    | fail s!"{b.selection.input.path}: the build has no certificate"
+  return {
+    target := b.selection.target, route := b.selection.route
+    sourcePath := .of b.selection.input.path.toUTF8.data.toList
+    source := .of b.selection.input.source.data.toList
+    manifest := b.selection.manifestBytes.map (.of ·.data.toList)
+    inventory := .of b.lcb.inventory.data.toList
+    certificate := .of certificate.data.toList
+    image := .ofByteArray b.lcb.trace.lcbBuild.image }
+
+/-- `p` with the image `image`, or its own, and the certificate `change` gives of the published one, under
+the binding the writer gives that image for `p`'s source: the inventory lists the image, and every digest
+the certificate file records is right. So nothing but the image and the certificate can be refused. -/
+def rebound (p : Native.Verify.LCBImageRead) (image : ByteArray := NativeImage.Arm64Claim.bytesOf p.image)
+    (change : NativeImage.Arm64Check.Certificate → NativeImage.Arm64Check.Certificate := id) :
+    IO Native.Verify.LCBImageRead := do
+  let published ← IO.ofExcept ((NativeImage.CertificateFile.parse p.certificate.bytes).mapError (·.render))
+  let inventory := (NativePolicy.inventoryLine (sha256 image) "lcb.exe").toUTF8.data.toList
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let p := { p with image := .ofByteArray image, inventory := .of inventory }
+  let binding ← IO.ofExcept ((NativeImage.CertificateFile.bindingOf p.image (p.claim loaded)).mapError (·.render))
+  return { p with certificate := .of (NativeImage.CertificateFile.write ⟨binding, change published.certificate⟩) }
+
+/-- `p`'s image with the LCB `write_all`, which its run does not reach, replaced by the LLVM image's
+(`0xd8` bytes at file offset `0x1b4` of it, with the `write` stub; the bytes
+`CertificateFileControls.bothBodies` adds), its inventory, which names it `llvm.exe`, and the certificate
+the producer writes for it. -/
+def llvmShown (p : Native.Verify.LCBImageRead) (llvm : ByteArray) : IO Native.Verify.LCBImageRead := do
+  let own := NativeImage.Arm64Claim.bytesOf p.image
+  let image := own.extract 0 0x1ac ++ llvm.extract 0x1b4 (0x1b4 + 0xd8) ++ own.extract (0x1ac + 0xd8) own.size
+  let p := { p with
+    image := .ofByteArray image
+    inventory := .of (NativePolicy.inventoryLine (sha256 image) "llvm.exe").toUTF8.data.toList }
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let text ← IO.ofExcept ((NativeImage.CertificateFile.issue p.image (p.claim loaded)).mapError (·.render))
+  return { p with certificate := .of text }
+
+/-- The parts of `Native.Verify.lcbImage p`, in its order, and its value, as compiled code computes them. -/
+def termParts (p : Native.Verify.LCBImageRead) : IO String := do
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let issued := match NativeImage.CertificateFile.issue p.image (p.claim loaded) with
+    | .ok text => text == p.certificate.bytes
+    | .error _ => false
+  let lcb := NativeImage.ImageBackend.imageBackend p.image == some .lcb
+  let checked ← match Driver.carriers (Driver.production (Native.Verify.lcbProfileOf p.target loaded)) p.route
+      loaded.input.stageSource with
+    | .error _ => fail "the registered run fails"
+    | .ok c => pure (NativeImage.Receipt.imageChecks (Native.Verify.imageProfileOf p.target loaded [])
+        loaded.input (c.output : Interfaces.LCBInput (Native.Verify.lcbProfileOf p.target loaded))
+        (NativeImage.Arm64Claim.bytesOf p.image)).isOk
+  return s!"certificate {issued}, LCB backend {lcb}, image checks {checked}: {Native.Verify.lcbImage p}"
+
+/-- The peak resident memory of this process so far, in MB. -/
+def peakMB : IO Nat := do
+  for line in (← IO.FS.readFile "/proc/self/status").splitOn "\n" do
+    if line.startsWith "VmHWM:" then
+      return ((line.splitOn " ").filterMap String.toNat?).headD 0 / 1024
+  return 0
+
+/-- Have the kernel check the published image `p` with the hints `h`, as `concrete verify` does
+(`VerifyCommand.kernelVerifyImage`), printing each piece's cost: the verdict, and for a refusal the piece
+and the compiled reason. -/
+def kernelVerdict (env : Lean.Environment) (p : Native.Verify.LCBImageRead) (h : Native.Verify.LCBImageHints) :
+    IO String := do
+  let verdict ← Native.LcbImageCommand.check env p h fun piece cost => do
+    IO.println s!"       {piece}: {cost.milliseconds} ms, {cost.heartbeats} heartbeats ({← peakMB} MB peak)"
+    (← IO.getStdout).flush
+  match verdict with
+  | .checked cost =>
+    IO.println s!"     kernel: checked in {cost.milliseconds} ms, {cost.heartbeats} heartbeats ({← peakMB} MB peak)"
+    return "checked"
+  | .refused piece => return s!"refused {piece.components.getLast!}: {Native.LcbImageCommand.reason p}"
+  | .undecided reason => return s!"undecided: {reason}"
+
+/-- **The kernel-path controls on the real aarch64-linux builds** (header). -/
+def kernelControls (env : Lean.Environment) (answer trap zero : Built) : IO Bool := do
+  let own (p : Native.Verify.LCBImageRead) := kernelVerdict env p (Native.LcbImageCommand.hintsOf p)
+  let built ← readOf answer
+  let image := answer.lcb.trace.lcbBuild.image
+  let certificate (reason : NativeImage.CertificateFile.Refusal) :=
+    NativeImage.Receipt.Refusal.render (.certificate reason)
+  -- The offsets of `ConcreteChecks.NativeImage.CheckWitnesses.lcbSvcImage` and `lcbUdfAltered`, and of
+  -- `ImageReceipt.unnamed`.
+  let svc ← patchWord image 0x15c 0x14000001 0xd4000001
+  let runtime ← patchWord image 0x334 0 1
+  let unnamed ← patchWord image 0x578 0x1fe 0x1ff
+  let other := { built with
+    source := .of zero.selection.input.source.data.toList
+    sourcePath := .of zero.selection.input.path.toUTF8.data.toList }
+  let altered ← rebound built runtime
+  let some llvm := answer.images.lookup "llvm" | fail "answer.con: no LLVM image"
+  let llvmShown ← llvmShown built llvm
+  let cases : List (String × IO String × String) := [
+    ("answer.con's published image (checked route)", own built, "checked"),
+    ("trap.con's published image (unchecked route)", do own (← readOf trap), "checked"),
+    ("the parts of the term for answer.con's published image", termParts built,
+      "certificate true, LCB backend true, image checks true: true"),
+    -- The backend alone refuses an image with LLVM's `write_all` that the producer certified.
+    ("the parts of the term for the image with LLVM's write_all, certified as llvm.exe", termParts llvmShown,
+      "certificate true, LCB backend false, image checks true: false"),
+    ("the image with LLVM's write_all, certified as llvm.exe", own llvmShown,
+      "refused imageShown: " ++ Native.LcbImageCommand.notLcb),
+    ("a planted system call, certified for the altered image", do own (← rebound built svc),
+      "refused imageDerived: " ++ certificate .uncertified),
+    ("altered runtime bytes, certified for the altered image", own altered,
+      "refused imageChecked: " ++ certificate .check),
+    ("zero.con as the source, certified for it", do own (← rebound other),
+      "refused imageClaimed: " ++ certificate .observation),
+    ("a certificate with a larger bound", do own (← rebound built (change := fun c => { c with bound := c.bound + 1 })),
+      "refused imageDerived: " ++ NativeImage.Receipt.Refusal.undetermined.render),
+    ("a certificate with a larger window", do own (← rebound built (change := fun c => { c with window := c.window + 16 })),
+      "refused imageDerived: " ++ NativeImage.Receipt.Refusal.undetermined.render),
+    ("the image without a concrete_body symbol", do own (← rebound built unnamed),
+      "refused imageSite: " ++ NativeImage.Receipt.Refusal.returnWords.render),
+    -- The compiled path accepted `answer`'s build: every value it computed for it, handed to the kernel
+    -- with the altered image in the place of that build's.
+    ("the altered image with every value compiled code computed for the accepted build",
+      kernelVerdict env { built with image := .ofByteArray runtime } (Native.LcbImageCommand.hintsOf built),
+      "refused imageChecked: " ++ certificate .inventory)]
+  let mut ok := true
+  for (label, run, expected) in cases do
+    let verdict ← run
+    if verdict == expected then IO.println s!"ok   kernel: {label}: {verdict}"
+    else
+      IO.eprintln s!"FAIL kernel: {label}: {verdict}, expected {expected}"
+      ok := false
+  return ok
+
+/-- The kernel-path controls on fresh builds, or with `program` only the kernel's check of that program's
+published image on that route, for its cost. They need the aarch64-linux policy, as the fresh build of
+those images does. -/
+def kernelMode (program : Option (String × Interfaces.Route)) : CheckAnswer.Check Bool := do
+  let some (t, policy) := (← builtTargets).find? (·.1 == .aarch64Linux)
+    | IO.println "skip kernel: this host builds no aarch64-linux image"
+      return true
+  let env ← importLibrary
+  IO.println s!"     kernel: library imported ({← peakMB} MB peak)"
+  let work ← IO.FS.createTempDir
+  let build (name : String) (route : Interfaces.Route) := buildProgram t policy name route (work / name)
+  try
+    match program with
+    | some (name, route) =>
+      let p ← readOf (← build name route)
+      let verdict ← kernelVerdict env p (Native.LcbImageCommand.hintsOf p)
+      IO.println s!"     kernel: {name}.con's published image, {p.image.length} bytes: {verdict}"
+      return verdict == "checked"
+    | none =>
+      kernelControls env (← build "answer" .checked) (← build "trap" .unchecked) (← build "zero" .checked)
+  finally IO.FS.removeDirAll work
 
 /-- Rebuild the images of every target this host builds and compare them with (or, under
 `--update`, write them over) the committed ones. -/
@@ -740,10 +956,21 @@ def imageControls (t : Target) : IO Bool := do
   return false
 
 def main (args : List String) : IO UInt32 := do
+  let kernel (program : Option (String × Interfaces.Route)) : IO UInt32 := do
+    match ← (kernelMode program).run with
+    | .ok passed => Concrete.CheckAnswer.report (if passed then 0 else 1)
+    | .error why =>
+      IO.eprintln s!"FAIL kernel: {why}"
+      Concrete.CheckAnswer.report 1
+  match args with
+  | ["--kernel"] => return ← kernel none
+  | ["--kernel", program, "checked"] => return ← kernel (some (program, .checked))
+  | ["--kernel", program, "unchecked"] => return ← kernel (some (program, .unchecked))
+  | _ => pure ()
   let update ← match args with
     | [] => pure false
     | ["--update"] => pure true
-    | _ => fail "usage: native_image_census.lean [--update]"
+    | _ => fail "usage: native_image_census.lean [--update | --kernel [PROGRAM checked|unchecked]]"
   let mut ok := true
   for (label, passed) in decoderControls do
     if passed then IO.println s!"ok   decoder control: {label}"

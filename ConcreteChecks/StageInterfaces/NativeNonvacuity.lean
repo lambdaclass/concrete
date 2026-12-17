@@ -1,3 +1,4 @@
+import Concrete.Certificate
 import ConcreteChecks.StageInterfaces.Slice0EndToEnd
 
 /-!
@@ -10,30 +11,41 @@ under the named LCB-path premises (`Premises.RegistryLCBPremises`, with
 `ImageTheorem.LaunchReady` and `RunReady`. If any of those were uninhabited (an impossible field
 in `ImagePremises`, a suppressed launch admission), the conclusion would hold vacuously.
 
-`answer_native_antecedent` exhibits the antecedent, launch and run conditions included, for a
-concrete production run: the registered checked run of `fn main() -> u8 { return 20 + 22; }`
-through the reference bundle (`answerRan`, evaluated by the kernel on the producer route, with
-the parse from the certified sparse engine as in `Slice0EndToEnd`), whose body the in-process
-LCB assembler accepts. Its target is not one with a registered native reference (R-0754 registers
-aarch64-linux, `ConcreteChecks.NativeImage.ImageClaims`; R-0505 the others), so the native models are
-a test reference: every view is the registered output's own LCB execution, which the run's
-refinement theorem (`Slice0EndToEnd.registered_refines`) shows is never stuck and never
-diverges, so each premise is a reflexive refinement and liveness holds.
+Two production runs of the registered bundle exhibit it, evaluated by the kernel on the producer
+route with the parse from the certified sparse engine as in `Slice0EndToEnd`, each with a body the
+in-process LCB assembler accepts:
+
+* `answer_native_antecedent`: the checked run of `fn main() -> u8 { return 20 + 22; }`, with the
+  antecedent, launch and run conditions included;
+* `trap_witness`: the unchecked run of `fn main() -> u8 { return 200 + 100; }`, which traps on
+  overflow with status 134. The output observes exactly that trap, and so does the image of some
+  build that satisfies the handoff and the premises, on a run-ready launch (`Witnesses`).
+
+Both are instances of `witnesses`: the output's observation comes from
+`Slice0EndToEnd.registered_refines`, and the image's from the registered output-to-image link
+(`registered_lcb_image`, which is `Chain.lcb_outputImage`, the composer's LCB link) with
+`Chain.lcb_sourceImage`. The profile's target is not one with a registered native reference (R-0754
+registers aarch64-linux, `ConcreteChecks.NativeImage.ImageClaims`; R-0505 the others), so the native
+models are a test reference: every view is the registered output's own LCB execution, which the
+refinement theorem shows is never stuck and never diverges, so each premise is a reflexive
+refinement and liveness holds.
 
 `suppressed_launch_uninhabited` is the semantic control: with launch admission suppressed, no
-environment satisfies the run conditions, so the witness's `RunReady` conjunct is exactly what
+environment satisfies the run conditions, so the witnesses' `RunReady` conjunct is exactly what
 launch admission controls.
 
-The LLVM antecedent has no such witness: `P_llvm_module_semantics`
-(`Premises.RegistryLLVMModuleBehaviors`) requires an interpreted behavior of the opaque
-`llvmBehaviors` for every finite module execution, and an opaque predicate has no provable
-instance. That witness stays with ISS-0159, which no longer covers an LCB image gap: the LCB
-output-to-image link is proved (`Concrete.Chain.lcb_outputImage`).
+The LLVM claim's witnesses are in `LLVMNonvacuity`, at a reference interpretation of the emitted
+bytes: no behavior of the registered one, the opaque `llvmBehaviors`, is provable until LLVM IR has a
+defined semantics (R-0755).
 -/
 
 namespace ConcreteChecks.StageInterfaces.NativeNonvacuity
 
-open Concrete Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.ImageTheorem
+open Concrete Concrete.Contracts ConcreteSpec.Transition Concrete.ImageTheorem
+open Concrete.Interfaces hiding Observation
+open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
+open ConcreteSpec.StageGrammar
+open Concrete.Chain (SourceProgram)
 open ConcreteChecks.StageInterfaces.Slice0EndToEnd (source)
 
 /-- A tool invocation of `role` in the test profile. -/
@@ -45,35 +57,53 @@ def imageProfile : ImageTheorem.Profile :=
   ⟨.aarch64Macos, 8, 4096, 1000000,
     [pin .runtimeLowering, pin .bodyAssembler, pin .runtimeAssembler, pin .linker]⟩
 
-/-! ## The registered run of the answer source
+/-! ## What a run's source program observes
 
-The registered parser is impractical to evaluate in the kernel, so, as in `Slice0EndToEnd`, the
-parse comes from the certified sparse engine (`Parse.KernelEval.parserEntry_run_of_sparse`) and
-the kernel evaluates the rest of the run (`Driver.afterParse`) and the in-process assembler on its
-output. `Driver.run_erase` identifies that run with the registered pipeline's (`answerRan`). The
-generic lemmas below keep every conversion syntactic, so the kernel never evaluates the parser. -/
+Source facts of a registered run, at every profile: the LLVM witnesses use them too. The registered
+parser is impractical to evaluate in the kernel, so, as in `Slice0EndToEnd`, the parse comes from the
+certified sparse engine (`Parse.KernelEval.parserEntry_run_of_sparse`) and the kernel evaluates the
+rest of the run (`Driver.afterParse`); `Driver.run_erase` identifies that run with the registered
+pipeline's. The generic lemmas keep every conversion syntactic, so the kernel never evaluates the
+parser. -/
 
-universe u v in
-private theorem ok_of_isSome {ε : Type u} {α : Type v} {x : Except ε α} (h : x.toOption.isSome = true) :
-    x = .ok (x.toOption.get h) := by
-  cases x with
-  | error _ => cases h
-  | ok _ => rfl
+abbrev sourceExecution := ConcreteSpec.Slice0Source.Execution
 
-private theorem some_ok_of_isSome {ε α : Type} {x : Option (Except ε α)}
-    (h : (x.bind (·.toOption)).isSome = true) :
-    x = some (.ok ((x.bind (·.toOption)).get h)) := by
-  cases x with
-  | none => cases h
-  | some result =>
-    cases result with
-    | error _ => cases h
-    | ok _ => rfl
+/-- The source program the registered front end reads from `input` observes exactly `o`. -/
+def Observes {profile : Interfaces.Profile} (passes : Passes slice0 profile)
+    (input : Source) (o : Observation) : Prop :=
+  ∀ {claim : ConcreteSpec.Surface0.Program → Prop}, SourceProgram passes input claim →
+    ∃ program, claim program ∧ ∀ o', sourceExecution.observes (input.project, program) o' ↔ o' = o
+
+/-- What the source semantics observes of a parse tree's program. -/
+def observationOf (input : Source)
+    (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) : Option Observation :=
+  match cast (sliceGrammarStartShape slice0) ast.tree with
+  | .inl tree => (Concrete.Elab.surfaceProgram tree).bind (Certificate.sourceObservation input.project)
+  | .inr _ => none
+
+/-- A source whose parse observes `o` has `o` as its program's only observation. -/
+theorem observes_of_parse {profile : Interfaces.Profile} {passes : Passes slice0 profile}
+    {input : Source} {stream : TokenStream}
+    {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)} {o : Observation}
+    (lexed : (registry passes).lexer.run input = .ok stream)
+    (parsed : (registry passes).parser.run stream = .ok ast) (evaluated : observationOf input ast = some o) :
+    Observes passes input o := by
+  rintro claim ⟨stream', ast', tree, program, lexed', _, parsed', _, shape, decoded, holds⟩
+  cases Except.ok.inj (lexed'.symm.trans lexed)
+  cases Except.ok.inj (parsed'.symm.trans parsed)
+  refine ⟨program, holds, fun o' => ConcreteSpec.Slice0Source.observes_iff.trans ?_⟩
+  unfold observationOf at evaluated
+  rw [shape] at evaluated
+  dsimp only at evaluated
+  rw [decoded] at evaluated
+  change Certificate.sourceObservation input.project program = some o' ↔ o' = o
+  rw [show Certificate.sourceObservation input.project program = some o from evaluated]
+  exact ⟨fun same => (Option.some.inj same).symm, fun same => same ▸ rfl⟩
 
 /-- A registered run whose lexer and parser runs are given is its run after the parse. -/
-private theorem pipeline_ran {slice : ConcreteSpec.StageInterface.Slice} {profile : Interfaces.Profile}
-    {passes : Passes slice profile} {route : Route} {input : ConcreteSpec.StageInterface.Source}
-    {stream : ConcreteSpec.StageInterface.TokenStream}
+theorem pipeline_ran {slice : Slice} {profile : Interfaces.Profile}
+    {passes : Passes slice profile} {route : Route} {input : Source}
+    {stream : TokenStream}
     {ast : ConcreteSpec.StageInterface.Parsed
       ((ConcreteSpec.StageGrammar.sliceGrammar slice).value (ConcreteSpec.StageGrammar.sliceGrammar slice).start)}
     {out : BackendOutput profile}
@@ -84,39 +114,72 @@ private theorem pipeline_ran {slice : ConcreteSpec.StageInterface.Slice} {profil
   rw [← Driver.run_erase]
   simp only [Driver.run, lexed, parsed, after, Except.mapError, bind, Except.bind]
 
-private abbrev bundle := Concrete.Slice0EndToEnd.passes Slice0EndToEnd.profile
+/-! ### The checked program that exits -/
 
-private theorem lexRun : (registry bundle).lexer.run source = .ok Slice0EndToEnd.stream :=
-  ok_of_isSome (by decide +kernel)
+theorem answerLexRun (profile : Interfaces.Profile) :
+    (registry (Concrete.Slice0EndToEnd.passes profile)).lexer.run source = .ok Slice0EndToEnd.stream :=
+  ConcreteChecks.except_ok_of_isSome (x := Concrete.Lex.lexStream source) (by decide +kernel)
 
-private theorem parseRun : (registry bundle).parser.run Slice0EndToEnd.stream = .ok Slice0EndToEnd.ast :=
-  Concrete.Parse.KernelEval.parserEntry_run_of_sparse (some_ok_of_isSome (by decide +kernel))
+theorem answerParseRun (profile : Interfaces.Profile) :
+    (registry (Concrete.Slice0EndToEnd.passes profile)).parser.run Slice0EndToEnd.stream =
+      .ok Slice0EndToEnd.ast :=
+  Concrete.Parse.KernelEval.parserEntry_run_of_sparse (ConcreteChecks.option_ok_of_isSome (by decide +kernel))
 
-set_option maxRecDepth 100000 in
-private theorem afterOk : (Driver.afterParse bundle .checked Slice0EndToEnd.ast).toOption.isSome = true := by
+private theorem answerEvaluated :
+    observationOf source Slice0EndToEnd.ast = some (.returned 42 ByteArray.empty) := by
+  kernel_rfl
+
+theorem answer_observes (profile : Interfaces.Profile) :
+    Observes (Concrete.Slice0EndToEnd.passes profile) source (.returned 42 ByteArray.empty) :=
+  observes_of_parse (answerLexRun profile) (answerParseRun profile) answerEvaluated
+
+/-! ### The unchecked program that traps -/
+
+def trapSource : Source :=
+  ⟨Project.singleton mainSourcePath
+    (SourceText.ofBytes "fn main() -> u8 { return 200 + 100; }".toUTF8.toList), ⟨0⟩, slice0⟩
+
+private theorem trapLexed : (Concrete.Lex.lexStream trapSource).toOption.isSome = true := by
   decide +kernel
 
-/-- The registered output of the checked run of the answer source. -/
-def answerOutput : LCBInput (Premises.RegistryLCBProfile imageProfile) :=
-  (Driver.afterParse bundle .checked Slice0EndToEnd.ast).toOption.get afterOk
+def trapStream : TokenStream := (Concrete.Lex.lexStream trapSource).toOption.get trapLexed
 
-/-- The registered pipeline's run of the answer source writes `answerOutput`. -/
-theorem answerRan :
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (Premises.nativeProfile .lcb imageProfile)) .checked).run
-      source = .ok answerOutput :=
-  pipeline_ran lexRun parseRun (ok_of_isSome afterOk)
-
-/-- The registered checked run of the answer source at the test profile. -/
-def answerRun : Premises.NativeRun .lcb Concrete.Slice0EndToEnd.passes .checked imageProfile :=
-  ⟨source, answerOutput, answerRan⟩
-
-set_option maxRecDepth 100000 in
-private theorem assembleOk : (Backend.EmitLCB.assemble answerOutput).toOption.isSome = true := by
+private theorem trapSparse :
+    ((Concrete.Parse.KernelEval.runEarlySparse trapStream.parserView).2.bind (·.toOption)).isSome = true := by
   decide +kernel
 
-/-- The registered output's body assembles in process (`EmitLCB.assemble`). -/
-private theorem assembled : ∃ assembly, Backend.EmitLCB.assemble answerRun.lcb = .ok assembly :=
-  ⟨_, ok_of_isSome assembleOk⟩
+def trapAst : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start) :=
+  ((Concrete.Parse.KernelEval.runEarlySparse trapStream.parserView).2.bind (·.toOption)).get trapSparse
+
+theorem trapLexRun (profile : Interfaces.Profile) :
+    (registry (Concrete.Slice0EndToEnd.passes profile)).lexer.run trapSource = .ok trapStream :=
+  ConcreteChecks.except_ok_of_isSome trapLexed
+
+theorem trapParseRun (profile : Interfaces.Profile) :
+    (registry (Concrete.Slice0EndToEnd.passes profile)).parser.run trapStream = .ok trapAst :=
+  Concrete.Parse.KernelEval.parserEntry_run_of_sparse (ConcreteChecks.option_ok_of_isSome trapSparse)
+
+private theorem trapObserved : (observationOf trapSource trapAst).isSome = true := by
+  decide +kernel
+
+/-- The source's observation, as the source semantics evaluates it. -/
+def trapObservation : Observation := (observationOf trapSource trapAst).get trapObserved
+
+/-- The observation is the overflow trap, with status 134 and a diagnostic. -/
+theorem trapObservation_overflow :
+    ∃ site stderr, trapObservation = .trapped 134 .overflow site stderr ∧ stderr ≠ ByteArray.empty := by
+  have shape : (match trapObservation with
+      | .trapped 134 .overflow _ stderr => !stderr.isEmpty
+      | _ => false) = true := by
+    decide +kernel
+  split at shape
+  · rename_i site stderr same
+    exact ⟨site, stderr, same, fun empty => by subst empty; cases shape⟩
+  · cases shape
+
+theorem trap_observes (profile : Interfaces.Profile) :
+    Observes (Concrete.Slice0EndToEnd.passes profile) trapSource trapObservation :=
+  observes_of_parse (trapLexRun profile) (trapParseRun profile) (Option.some_get trapObserved).symm
 
 /-! ## A test reference at one execution point
 
@@ -217,16 +280,40 @@ def build (assembly : String) : Premises.RegistryLCBBuild :=
     LeanCompilerBackend.Verified.compilerBuildIdentity, assembly.toUTF8, ByteArray.empty,
     ByteArray.empty, ByteArray.empty, [], ByteArray.empty⟩
 
-/-! ## The registered output's execution -/
+/-- Some launch of `image` is ready to run, and on it the image's process observes exactly `o`. -/
+def Exhibits {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (image : ByteArray) (o : Observation) : Prop :=
+  ∃ env, RunReady n image env ∧ ∀ o', n.process.observes (image, env) o' ↔ o' = o
 
-/-- The LCB execution in the source's project. -/
-abbrev execution : Semantics (LCBInput (Premises.RegistryLCBProfile imageProfile)) Empty :=
-  LCBInput.Execution Empty source.project
+/-- An image that corresponds with a source program whose only observation is `o` exhibits `o` on
+every run-ready launch. -/
+theorem exhibits_of_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform} {image : ByteArray}
+    {project : Project} {program : ConcreteSpec.Surface0.Program} {o : Observation} {env : Env}
+    (corresponds : Premises.SourceImageObservations n project program image)
+    (only : ∀ o', sourceExecution.observes (project, program) o' ↔ o' = o) (ready : RunReady n image env) :
+    Exhibits n image o := by
+  have only' : ∀ {o'}, n.process.observes (image, env) o' → o' = o :=
+    fun ⟨q, finite, result⟩ => (only _).mp (corresponds.2.2.1 env ready q _ finite result)
+  refine ⟨env, ready, fun o' => ⟨only', fun same => ?_⟩⟩
+  obtain ⟨seen, observes⟩ := corresponds.2.2.2.2 ⟨o, (only o).mpr rfl⟩ env ready
+  exact same ▸ only' observes ▸ observes
+
+/-! ## The witness of one LCB run -/
+
+/-- A run of the registered bundle on `route` at the test profile. -/
+abbrev Run (route : Route) : Type :=
+  Premises.NativeRun .lcb Concrete.Slice0EndToEnd.passes route imageProfile
+
+/-- The LCB execution in a source's project. -/
+abbrev execution (project : Project) : Semantics (LCBInput (Premises.RegistryLCBProfile imageProfile)) Empty :=
+  LCBInput.Execution Empty project
 
 /-- LCB execution is never stuck at a point where it is program-safe; its finite states are
 then safe, and its events are runtime events, all permitted. -/
-theorem lcbStateSafe {output : LCBInput (Premises.RegistryLCBProfile imageProfile)}
-    (safe : ProgramSafe execution output) : ∀ q, execution.finite output q → execution.safe output q :=
+theorem lcbStateSafe {project : Project} {output : LCBInput (Premises.RegistryLCBProfile imageProfile)}
+    (safe : ProgramSafe (execution project) output) :
+    ∀ q, (execution project).finite output q → (execution project).safe output q :=
   stateSafe safe fun q _ notSafe =>
     ⟨fun next step => notSafe (.inl ⟨next, step⟩), fun o result => notSafe (.inr (by
       change Backend.lcbTerminalFor _ _ _ q = some o at result
@@ -234,27 +321,88 @@ theorem lcbStateSafe {output : LCBInput (Premises.RegistryLCBProfile imageProfil
       rw [result]
       rfl))⟩
 
-theorem lcbPermitted (output : LCBInput (Premises.RegistryLCBProfile imageProfile)) :
-    ∀ q, execution.finite output q → ∀ e ∈ execution.trace output q, execution.permitted output e := by
+theorem lcbPermitted (project : Project) (output : LCBInput (Premises.RegistryLCBProfile imageProfile)) :
+    ∀ q, (execution project).finite output q →
+      ∀ e ∈ (execution project).trace output q, (execution project).permitted output e := by
   intro _ _ e _
   cases e with
   | stderr _ => trivial
   | effect e => exact e.elim
 
-/-- The run's refinement theorem: the output's execution is never stuck and never diverges. -/
-theorem facts : ProgramSafe execution answerRun.lcb ∧
-    ∀ run, ¬ execution.diverges answerRun.lcb run := by
-  obtain ⟨_, _, _, program, _, _, _, _, _, _, safe, refinement⟩ :=
-    Concrete.Slice0EndToEnd.registered_refines .checked answerRan
-  obtain ⟨_, divergent, targetSafe⟩ := refinement safe
-  refine ⟨targetSafe, fun run diverges => ?_⟩
-  obtain ⟨matching, sourceDiverges, _⟩ := divergent run diverges
-  exact ConcreteSpec.Slice0Source.not_diverges _ matching sourceDiverges
-
-/-! ## The witness -/
+/-- An output that refines a source program is never stuck and never diverges. -/
+theorem lcb_total {project : Project} {program : ConcreteSpec.Surface0.Program}
+    {output : LCBInput (Premises.RegistryLCBProfile imageProfile)}
+    (refines : Concrete.Slice0EndToEnd.SourceLCBRefines project program output) :
+    ProgramSafe (execution project) output ∧ ∀ run, ¬ (execution project).diverges output run :=
+  have ⟨_, divergent, safe⟩ := refines.2 refines.1
+  ⟨safe, fun run diverges =>
+    have ⟨_, source, _⟩ := divergent run diverges
+    ConcreteSpec.Slice0Source.not_diverges _ _ source⟩
 
 private theorem pinnedRevision : pinnedLCBRevision = some (build "").revision := by
   unfold pinnedLCBRevision; rfl
+
+/-- The claim of the LCB chain about `run` is not vacuous, with observation `o`: the output observes
+exactly `o` in the input's project, and some build whose pinned handoff consumes it satisfies the
+named LCB-path premises and has an image that exhibits exactly `o`. -/
+def Witnesses {route : Route} (run : Run route) (o : Observation) : Prop :=
+  (∀ o', (execution run.input.project).observes run.lcb o' ↔ o' = o) ∧
+  ∃ (build : Premises.RegistryLCBBuild) (Env : Type) (platform : TargetReference Env imageProfile.target)
+    (n : NativeModels Env imageProfile platform) (tools : NativeTools) (resolve : ToolResolver),
+    Premises.RegistryLCBHandoffs imageProfile tools resolve run.lcb build ∧
+    Premises.RegistryLCBPremises n run.input.project run.lcb build ∧
+    Exhibits n build.image o
+
+/-- Every run whose source program observes exactly `o` and whose body assembles in process is a
+witness with `o`. -/
+theorem witnesses {route : Route} (run : Run route) {o : Observation}
+    (assembled : (Backend.EmitLCB.assemble run.lcb).toOption.isSome = true)
+    (observed : Observes (Concrete.Slice0EndToEnd.passes (Premises.nativeProfile .lcb imageProfile)) run.input o) :
+    Witnesses run o := by
+  obtain ⟨program, refines, only⟩ := observed (Concrete.Slice0EndToEnd.registered_refines route run.ran)
+  obtain ⟨safe, total⟩ := lcb_total refines
+  have stateSafe := lcbStateSafe safe
+  have permitted := lcbPermitted run.input.project run.lcb
+  have observes := Concrete.Chain.observes_of_safe_of_not_diverges _ _ safe total
+  have only' : ∀ {o'}, (execution run.input.project).observes run.lcb o' → o' = o :=
+    fun ⟨q, finite, result⟩ =>
+      have ⟨p, reached, finished, _⟩ := (refines.2 refines.1).1 q _ finite result
+      (only _).mp ⟨p, reached, finished⟩
+  have refl := fun {B C : Type} (b : B) (c : C) => viewRefines safe stateSafe permitted b c
+  have point := fun {C : Type} (c : C) => pointRefines safe stateSafe permitted c
+  let n := models (execution run.input.project) run.lcb imageProfile
+  let built := build ((Backend.EmitLCB.assemble run.lcb).toOption.get assembled)
+  have handoffs : Premises.RegistryLCBHandoffs imageProfile tools resolve run.lcb built :=
+    ⟨pinnedRevision, rfl, ⟨_, ConcreteChecks.except_ok_of_isSome assembled, rfl⟩,
+      ⟨pin .runtimeLowering, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
+      ⟨pin .bodyAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
+      ⟨pin .runtimeAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
+      ⟨pin .linker, _, by unfold Profile.invocation; decide, rfl, trivial⟩⟩
+  have premises : Premises.RegistryLCBPremises n run.input.project run.lcb built :=
+    ⟨fun _ _ => point _, fun _ _ => point _, refl _ _, refl _ _, refl _ _,
+      imagePremises safe stateSafe permitted observes _ _ _⟩
+  obtain ⟨launch, maximal, progress⟩ :=
+    Concrete.Slice0EndToEnd.registered_lcb_image route imageProfile run n tools resolve built handoffs premises
+  refine ⟨fun o' => ⟨only', fun same => ?_⟩, built, Unit, _, n, tools, resolve, handoffs, premises,
+    exhibits_of_sourceImage (Chain.lcb_sourceImage refines launch maximal progress) only
+      (env := ()) ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩⟩
+  obtain ⟨seen, shown⟩ := observes
+  exact same ▸ only' shown ▸ shown
+
+/-! ## The two production runs -/
+
+set_option maxRecDepth 100000 in
+private theorem answerAfter : (Driver.afterParse (Concrete.Slice0EndToEnd.passes
+    (Premises.nativeProfile .lcb imageProfile)) .checked Slice0EndToEnd.ast).toOption.isSome = true := by
+  decide +kernel
+
+/-- The registered checked run of the answer source at the test profile. -/
+def answerRun : Run .checked :=
+  ⟨source, _, pipeline_ran (answerLexRun _) (answerParseRun _) (ConcreteChecks.except_ok_of_isSome answerAfter)⟩
+
+set_option maxRecDepth 100000 in
+private theorem answerAssembles : (Backend.EmitLCB.assemble answerRun.lcb).toOption.isSome = true := by
+  decide +kernel
 
 /-- **The LCB native antecedent is inhabited for a concrete production run**: some build whose
 pinned handoff consumes the run's exact output satisfies the named LCB-path premises, and some
@@ -264,28 +412,36 @@ theorem answer_native_antecedent :
       (n : NativeModels Env imageProfile platform) (tools : NativeTools) (resolve : ToolResolver) (env : Env),
       Premises.RegistryLCBHandoffs imageProfile tools resolve answerRun.lcb build ∧
       Premises.RegistryLCBPremises n answerRun.input.project answerRun.lcb build ∧
-      RunReady n build.image env := by
-  obtain ⟨assembly, assembledOk⟩ := assembled
-  obtain ⟨safe, total⟩ := facts
-  have stateSafe := lcbStateSafe safe
-  have permitted := lcbPermitted answerRun.lcb
-  have observes := Concrete.Chain.observes_of_safe_of_not_diverges _ _ safe total
-  have refl := fun {B C : Type} (b : B) (c : C) => viewRefines safe stateSafe permitted b c
-  refine ⟨build assembly, Unit, reference execution answerRun.lcb imageProfile.target,
-    models execution answerRun.lcb imageProfile, tools, resolve, (), ?_, ?_,
-    ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩⟩
-  · exact ⟨pinnedRevision, rfl, ⟨assembly, assembledOk, rfl⟩, ⟨pin .runtimeLowering, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
-      ⟨pin .bodyAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩, ⟨pin .runtimeAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
-      ⟨pin .linker, _, by unfold Profile.invocation; decide, rfl, trivial⟩⟩
-  · have point := fun {C : Type} (c : C) => pointRefines safe stateSafe permitted c
-    exact ⟨fun _ _ => point _, fun _ _ => point _, refl _ _, refl _ _,
-      refl _ _, imagePremises safe stateSafe permitted observes _ _ _⟩
+      RunReady n build.image env :=
+  have ⟨_, build, Env, platform, n, tools, resolve, handoffs, premises, env, ready, _⟩ :=
+    witnesses answerRun answerAssembles (answer_observes _)
+  ⟨build, Env, platform, n, tools, resolve, env, handoffs, premises, ready⟩
+
+set_option maxRecDepth 100000 in
+private theorem trapAfter : (Driver.afterParse (Concrete.Slice0EndToEnd.passes
+    (Premises.nativeProfile .lcb imageProfile)) .unchecked trapAst).toOption.isSome = true := by
+  decide +kernel
+
+/-- The registered unchecked run of the overflowing source at the test profile. -/
+def trapRun : Run .unchecked :=
+  ⟨trapSource, _, pipeline_ran (trapLexRun _) (trapParseRun _) (ConcreteChecks.except_ok_of_isSome trapAfter)⟩
+
+set_option maxRecDepth 100000 in
+private theorem trapAssembles : (Backend.EmitLCB.assemble trapRun.lcb).toOption.isSome = true := by
+  decide +kernel
+
+/-- **An unchecked LCB program that traps.** -/
+theorem trap_witness : ∃ site stderr, Witnesses trapRun (.trapped 134 .overflow site stderr) := by
+  obtain ⟨site, stderr, same, _⟩ := trapObservation_overflow
+  exact ⟨site, stderr, same ▸ witnesses trapRun trapAssembles (trap_observes _)⟩
 
 /-- **Suppressed launch** (semantic control): with launch admission suppressed, no environment
 satisfies the run conditions of the test models at any image. -/
 theorem suppressed_launch_uninhabited (image : ByteArray) (env : Unit) :
-    ¬ RunReady (profile := imageProfile) (platform := reference execution answerRun.lcb imageProfile.target)
-      { models execution answerRun.lcb imageProfile with launchAdmitted := fun _ _ => False } image env :=
+    ¬ RunReady (profile := imageProfile)
+      (platform := reference (execution answerRun.input.project) answerRun.lcb imageProfile.target)
+      { models (execution answerRun.input.project) answerRun.lcb imageProfile with
+        launchAdmitted := fun _ _ => False } image env :=
   fun ⟨⟨_, _, _, never⟩, _⟩ => never
 
 end ConcreteChecks.StageInterfaces.NativeNonvacuity

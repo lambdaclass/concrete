@@ -20,7 +20,7 @@ profile:
 
 `replayCheck_sound` turns its acceptance into the replay, for every evidence reader that
 accepts what holds, through `Arm64Claim.imageClaim`. The receipt checker
-(`Concrete.NativeImage.Receipt.checkReceipt`) runs it on the image a traced build links.
+(`Concrete.NativeImage.Receipt.issue`) runs it on the image a traced build links.
 -/
 
 namespace Concrete.NativeImage.ImageReplay
@@ -105,15 +105,18 @@ theorem claimChecks_eq {budget : Nat} {input : Stages.Input} {bytes : LEBytes} {
       decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o) := by
   simp [claimChecks, sourceReads, ok, window, observed, launch]
 
-/-- **Decide the conditional-stack replay** of the image `file` for `input`'s program on
+/-- **Decide the conditional-stack replay** of the image with bytes `bytes` for `input`'s program on
 `profile`: an aarch64-linux profile, the certificate the bytes determine, the program the
 registered frontend reads, and `claimChecks`. -/
-def replayCheck (profile : ImageTheorem.Profile) (input : Stages.Input) (file : ByteArray) : Bool :=
-  let bytes := LEBytes.ofByteArray file
+def replayCheckOn (profile : ImageTheorem.Profile) (input : Stages.Input) (bytes : LEBytes) : Bool :=
   decide (profile.target = .aarch64Linux) &&
     match certificateOf bytes, frontend input with
     | some cert, some program => claimChecks profile.maxImageStackBytes input bytes cert program
     | _, _ => false
+
+/-- The replay check of an image file (`replayCheckOn`). -/
+def replayCheck (profile : ImageTheorem.Profile) (input : Stages.Input) (file : ByteArray) : Bool :=
+  replayCheckOn profile input (LEBytes.ofByteArray file)
 
 /-- The image of a file whose bytes agree with `bytes` has their length and reader. -/
 theorem ofByteArray_of_agree {file : ByteArray} {bytes : LEBytes}
@@ -143,24 +146,59 @@ theorem replayCheck_eq {profile : ImageTheorem.Profile} {input : Stages.Input} {
       claimChecks profile.maxImageStackBytes input bytes cert program := by
     unfold claimChecks check provisioned
     rw [hlen, hget]
-  unfold replayCheck
+  unfold replayCheck replayCheckOn
   simp only [hc, derived, read, aarch64, decide_true, Bool.true_and]
   exact hk
 
-/-- **An accepted replay check accepts the certificate the bytes determine**: the image's bytes
-determine a certificate (`certificateOf`) and `check` accepts it. -/
-theorem replayCheck_certificate {profile : ImageTheorem.Profile} {input : Stages.Input}
-    {file : ByteArray} (accepted : replayCheck profile input file = true) :
-    ∃ cert, certificateOf (LEBytes.ofByteArray file) = some cert ∧
-      check (LEBytes.ofByteArray file) cert = true := by
-  unfold replayCheck at accepted
+/-- An accepted replay check is at an aarch64-linux profile. -/
+theorem replayCheck_target {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
+    (accepted : replayCheck profile input file = true) : profile.target = .aarch64Linux := by
+  unfold replayCheck replayCheckOn at accepted
   simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
-  obtain ⟨-, accepted⟩ := accepted
+  exact accepted.1
+
+/-- An accepted replay check is of an image whose bytes determine a certificate whose window the
+reference launch provisions. -/
+theorem replayCheck_provisioned {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
+    (accepted : replayCheck profile input file = true) :
+    ∃ cert, certificateOf (LEBytes.ofByteArray file) = some cert ∧
+      provisioned aarch64Linux (LEBytes.ofByteArray file) cert referenceLaunch = true := by
+  unfold replayCheck replayCheckOn at accepted
+  simp only [Bool.and_eq_true] at accepted
+  replace accepted := accepted.2
+  split at accepted
+  · next cert _ derived _ =>
+    simp only [claimChecks, Bool.and_eq_true] at accepted
+    exact ⟨cert, derived, accepted.2⟩
+  · cases accepted
+
+/-- **The claim replays where the replay check accepts**: the registered frontend reads a source program
+of the input, and the conditional-stack claim of the image for it replays through the verifier's
+reference registry. -/
+theorem replayCheck_replays {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
+    (accepted : replayCheck profile input file = true) :
+    ∃ program, SourceProgram input program ∧
+      ImageClaim.conditionalStack.Replays nativeReference profile input.project program file := by
+  have agree : ∀ i, file.data[i]? = (LEBytes.ofByteArray file).get i :=
+    fun i => (LEBytes.get_ofByteArray file i).symm
+  unfold replayCheck replayCheckOn at accepted
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
+  obtain ⟨aarch64, accepted⟩ := accepted
   split at accepted
   · next cert program derived read =>
     unfold claimChecks at accepted
-    simp only [Bool.and_eq_true] at accepted
-    exact ⟨cert, derived, accepted.1.1.1⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
+    obtain ⟨⟨⟨ok, window⟩, observed⟩, ready⟩ := accepted
+    obtain ⟨o, -, obs, observed⟩ := sourceReads_sound observed
+    have claim : ∀ views : Models profile aarch64,
+        ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) input.project
+          program file := fun views =>
+      imageClaim derived ok agree views window obs observed
+        ⟨_, ready_of_provisioned agree (List.mem_cons_self ..) ready views⟩
+    refine ⟨program, sourceProgram_of_frontend read, ?_⟩
+    obtain ⟨target, slots, stack, work, tools⟩ := profile
+    cases aarch64
+    exact ⟨_, rfl, claim⟩
   · cases accepted
 
 /-- **The replay check is sound.** If `replayCheck` accepts the image for the input on a profile,
@@ -170,31 +208,8 @@ theorem replayCheck_sound {profile : ImageTheorem.Profile} {input : Stages.Input
     (accepted : replayCheck profile input file = true) {read : Evidence.Digest .evidence → Prop → Prop}
     {d : Evidence.Digest .evidence} (reader : ∀ p : Prop, p → read d p) :
     ImageBindingReplays read nativeReference ConcreteSpec.StageInterface.slice0 input profile file
-      (.imageValidated .conditionalStack d) := by
-  have agree : ∀ i, file.data[i]? = (LEBytes.ofByteArray file).get i :=
-    fun i => (LEBytes.get_ofByteArray file i).symm
-  unfold replayCheck at accepted
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
-  obtain ⟨aarch64, accepted⟩ := accepted
-  split at accepted
-  · next cert program derived read =>
-    unfold claimChecks at accepted
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
-    obtain ⟨⟨⟨ok, window⟩, observed⟩, ready⟩ := accepted
-    obtain ⟨o, -, obs, observed⟩ := sourceReads_sound observed
-    have source := sourceProgram_of_frontend read
-    have claim : ∀ views : Models profile aarch64,
-        ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) input.project
-          program file := fun views =>
-      imageClaim derived ok agree views window obs observed
-        ⟨_, ready_of_provisioned agree (List.mem_cons_self ..) ready views⟩
-    refine ⟨rfl, program, source, ?_⟩
-    have replays : ImageClaim.conditionalStack.Replays nativeReference profile input.project program
-        file := by
-      obtain ⟨target, slots, stack, work, tools⟩ := profile
-      cases aarch64
-      exact ⟨_, rfl, claim⟩
-    exact ⟨replays, reader _ replays⟩
-  · cases accepted
+      (.imageValidated .conditionalStack d) :=
+  have ⟨program, source, replays⟩ := replayCheck_replays accepted
+  ⟨rfl, program, source, replays, reader _ replays⟩
 
 end Concrete.NativeImage.ImageReplay

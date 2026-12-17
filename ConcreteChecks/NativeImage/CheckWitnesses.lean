@@ -41,6 +41,11 @@ pair the kernel shows accepted:
   certificate listing `svc`;
 - `runtime_udf_altered_refused`, `runtime_altered_refused`: `_exit`'s `udf #0` or its
   `movz x8, #94` changed (`RunControls.trapPatched`), with the original certificate;
+- the same on the `answer` LCB image, whose `b #4` is at `0x21015c`: `lcb_planted_svc_refused` beside
+  the accepted `nop` there (`lcbNop_checked`); `lcb_runtime_altered_refused`: `_exit`'s `udf #0` or its
+  `movz x8, #94` changed. The run ends at `_start`'s own exit and never reaches `_exit`, so the changed
+  images determine the original certificate (`lcb_runtime_altered_derived`) and only the check of the
+  entry object's words refuses them;
 - `other_program_refused`: the `answer` LLVM certificate with the `trap` program's observation;
 - `wrong_ending_refused`, `unused_row_refused`, `conflicting_row_refused`, `missing_row_refused`,
   `window_refused`, `short_bound_refused`: the certificate's ending, rows, window or bound changed.
@@ -505,6 +510,76 @@ theorem runtime_udf_altered_refused : check (trapPatched (exitMovzOffset + 8) 1)
 
 theorem runtime_altered_refused :
     check (trapPatched exitMovzOffset (Concrete.NativeEntry.movzX8 93)) trapLlvmCert = false := by
+  decide +kernel
+
+/-! The same changes on the `answer` LCB image. -/
+
+/-- The `answer` LCB image with the 32-bit word at file offset `off` replaced. -/
+def answerPatched (off w : Nat) : LEBytes := ElfControls.patch aarch64Linux_answer_lcb off 4 w
+
+/-- The `b #4` at `0x21015c` on the `answer` LCB image's executed path: address and file offset. -/
+def lcbPlantAddr : Nat := 0x21015c
+def lcbPlantOffset : Nat := 0x15c
+
+theorem lcbPlant_word :
+    readLEFrom aarch64Linux_answer_lcb.get lcbPlantOffset 4 = 0x14000001 ∧
+      answerLcbCert.code.lookup lcbPlantAddr = some (.b 4#64) := by
+  decide +kernel
+
+/-- The `answer` LCB image with that `b #4` replaced by `nop`, and the certificate its bytes determine:
+`answerLcbCert` but for the row at `lcbPlantAddr`. -/
+def lcbNopImage : LEBytes := answerPatched lcbPlantOffset nopWord
+def lcbNopCert : Certificate :=
+  { answerLcbCert with code := answerLcbCert.code.map fun e => if e.1 = lcbPlantAddr then (e.1, .nop) else e }
+
+theorem lcbNop_derived : certificateOf lcbNopImage = some lcbNopCert := by decide +kernel
+theorem lcbNop_checked : check lcbNopImage lcbNopCert = true := by decide +kernel
+
+/-- **A planted system call in an LCB image**: `svc #0` in place of that `b #4`. -/
+def lcbSvcImage : LEBytes := answerPatched lcbPlantOffset Concrete.NativeEntry.svc0
+
+/-- `certify`'s certificate for `lcbSvcImage`: its run stops at the planted call. -/
+def lcbSvcCert : Certificate := ⟨answerObs, 64, 6, answerLcbCode.take 5 ++ [(lcbPlantAddr, .svc)], .stop⟩
+
+theorem lcbSvc_certified : certify lcbSvcImage answerObs .stop probe certFuel = some lcbSvcCert := by
+  decide +kernel
+
+theorem lcb_planted_svc_refused : check lcbSvcImage lcbSvcCert = false := by decide +kernel
+
+/-- The planted-`svc` LCB image's bytes determine no certificate, so it has no stack demand. -/
+theorem lcbSvc_underived : certificateOf lcbSvcImage = none := by decide +kernel
+theorem lcbSvc_no_demand : demand lcbSvcImage = none := by
+  unfold demand; rw [lcbSvc_underived]
+
+/-- The file offset of the `movz x8, #94` of the `answer` LCB image's `_exit` (`0x21032c`). -/
+def lcbExitMovzOffset : Nat := 0x32c
+
+theorem lcbExit_words :
+    readLEFrom aarch64Linux_answer_lcb.get lcbExitMovzOffset 4 = Concrete.NativeEntry.movzX8 94 ∧
+      readLEFrom aarch64Linux_answer_lcb.get (lcbExitMovzOffset + 8) 4 = Concrete.NativeEntry.udf0 := by
+  decide +kernel
+
+/-- `_exit`'s `udf #0` replaced by `udf #1`, and its `movz x8, #94` by `movz x8, #93`. -/
+def lcbUdfAltered : LEBytes := answerPatched (lcbExitMovzOffset + 8) 1
+def lcbExitAltered : LEBytes := answerPatched lcbExitMovzOffset (Concrete.NativeEntry.movzX8 93)
+
+/-- The altered images determine the original certificate: the run does not reach `_exit`. -/
+theorem lcb_runtime_altered_derived :
+    certificateOf lcbUdfAltered = some answerLcbCert ∧ certificateOf lcbExitAltered = some answerLcbCert := by
+  decide +kernel
+
+/-- **Altered runtime bytes in an LCB image** are refused with that certificate, which `check` accepts
+for the unaltered image (`answerLcb_checked`). -/
+theorem lcb_runtime_altered_refused :
+    check lcbUdfAltered answerLcbCert = false ∧ check lcbExitAltered answerLcbCert = false := by
+  decide +kernel
+
+/-- **A larger bound, a larger window**: `check` accepts the `answer` LCB image with its certificate's
+bound 41 raised to 42, and with its window 64 raised to 80. Only the comparison with the certificate
+the bytes determine (`certificateOf`) refuses them (`ImageReceipt.widerCertificate_refused`). -/
+theorem wider_checked :
+    check aarch64Linux_answer_lcb { answerLcbCert with bound := 42 } = true ∧
+      check aarch64Linux_answer_lcb { answerLcbCert with window := 80 } = true := by
   decide +kernel
 
 /-- **Another program's observation**: the `answer` LLVM image with its certificate but the `trap`

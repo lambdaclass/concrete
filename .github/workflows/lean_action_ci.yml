@@ -48,7 +48,7 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Build the Slice 0 inventory imports
-        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteSpec.Spec.Rules
+        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteChecks.Exhaustive.Inventory
       - name: Root checks (scripts/checks/run.sh)
         run: LEAN_NUM_THREADS=4 nix develop --command bash scripts/checks/run.sh
 
@@ -713,7 +713,9 @@ jobs:
   nix-package:
     name: Nix package (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    # The aarch64-linux row also builds the development CLI and runs the kernel on the installed
+    # compiler's publication; it took 13 min without them (run 49918359778).
+    timeout-minutes: ${{ matrix.system == 'aarch64-linux' && 70 || 35 }}
     strategy:
       fail-fast: false
       matrix:
@@ -730,12 +732,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-nix
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
       - name: Build package and qualify the installed policy and native images
         env:
           CONCRETE_NIX_SYSTEM: ${{ matrix.system }}
         run: |
           nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
             ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
+      # R-0754 clause (3): the kernel checks an image the installed compiler published, with the
+      # development CLI of this checkout (verify_controls.lean, installedControls). Only
+      # aarch64-linux images have a certificate.
+      - name: Kernel check of an image the installed compiler published
+        if: matrix.system == 'aarch64-linux'
+        run: |
+          installed=$(nix build --no-link --print-out-paths ".#packages.aarch64-linux.concrete^out")
+          project=$(mktemp -d)
+          printf 'language-rules-version = "0.1"\n' >"$project/Concrete.toml"
+          printf 'fn main() -> u8 { return 42; }\n' >"$project/answer.con"
+          controls=scripts/checks/compiler/verify_controls.lean
+          nix develop --command timeout 2400 bash -ec 'lake build concrete; exec lake lean "$1" -- --run "$1" "${@:2}"' _ \
+            "$controls" --installed "$installed/bin/concrete" "$PWD/.lake/build/bin/concrete" \
+            "$project" answer.con "$project/work"
 
   # R-0746 slice-0 hardware increment (premise P_isa_aarch64): the vendored DeepMind AArch64 model
   # against this runner's processor. scripts/checks/compiler/isa_conformance.lean `hardware` runs
@@ -795,7 +813,9 @@ jobs:
   # and both backends, against the specification, after the harness's controls. Larger bounds run
   # nightly, on aarch64 too (slice0-exhaustive.yml). Measured: on ubuntu-24.04-arm (4 vCPUs) the build took 5 min and the
   # controls 12 min (CI run 48657135889); on a 30-core x86-64 machine the run took 86 s at 6 jobs, 14
-  # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183); the limit is twice it.
+  # CPU-minutes. On ubuntu-latest the job took 24 min (CI run 49722580183), before the fixture inventory
+  # step: the expected result of every program under tests/slice0 (docs/grammar/slice0-fixtures.json).
+  # That step took 5 min at 4 jobs on the development server, most of it one build (ISS-0196).
   exhaustive-small:
     name: Slice 0 exhaustive (x86-64, 14 tokens)
     runs-on: ubuntu-latest
@@ -823,6 +843,8 @@ jobs:
           fi
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
+      - name: Every program of the fixture inventory against the specification and both builders
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean inventory --jobs 4
       - name: Every program of at most 14 tokens, on both routes and both backends
         run: |
           nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \

@@ -347,8 +347,8 @@ theorem llvm_rejects_mismatch (input : Stages.Input) (p : Driver.ProfileFor .llv
   fun run' => differs (run.unique run').2
 
 /-- Under the printer premise, every successful run of the selected LLVM instance on either
-route is realized by that route's LLVM witness. -/
-theorem llvm_realized {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+route is source-safe and refined by the exact module bytes it returns. -/
+theorem llvm_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)}
     (print : Premises.P_registered_print
@@ -356,10 +356,10 @@ theorem llvm_realized {target : Backend.LCB.Target} {maxSlots maxStack maxWork :
     (ran : (Driver.runFor (Driver.slice0Instance .llvm route)
       ⟨Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork, rfl⟩ input).mapError
       Driver.Failure.erase = .ok output) :
-    (routeSlots route).Realizes
-      (registry (Concrete.Slice0EndToEnd.passes (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
+    SourceToLLVM
+      (Concrete.Slice0EndToEnd.passes (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))
       input output :=
-  Concrete.Slice0EndToEnd.registered_realizes_llvm route print ((Driver.run_erase _ _ _).symm.trans ran)
+  Concrete.Slice0EndToEnd.registered_refines_llvm route print ((Driver.run_erase _ _ _).symm.trans ran)
 
 /-! ## A distinct slice -/
 

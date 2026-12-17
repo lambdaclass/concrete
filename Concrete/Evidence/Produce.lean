@@ -91,7 +91,7 @@ theorem ssaGraph_admitted (fields : SSAFields) : SSAPassAdmitted fields (ssaGrap
     exact ⟨rfl, rfl, rfl⟩
 
 /-- A receipt graph whose final evidence is not an SSA-pass payload (a driver-attested image, or
-one kernel-checked by an image evidence digest) has no SSA-pass node, so it is admitted against
+one compiler-checked by an image evidence digest) has no SSA-pass node, so it is admitted against
 every run's fields. -/
 theorem graphOf_admitted (fields : SSAFields) (base : Nat) (premises : List ExternalPremise)
     {final : EdgeEvidence} (notSSA : final.isSSAPass = false) :

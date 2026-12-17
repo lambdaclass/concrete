@@ -3,7 +3,7 @@ Generated from Lean by `scripts/checks/compiler/trust_report.lean`; do not edit.
 `leanprover/lean4:v4.35.0`, nixpkgs `aca4d95fce4914b3892661bcb80b8087293536c6`.
 
 END THEOREM, checked by the Lean kernel (axioms: propext, Classical.choice, Quot.sound)
-`Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [0f2484ba6de9]
+`Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [70dcc7d77c60]
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
   SSA work limit the manifest's resolution selects, admitted the `SOURCE` argument's bytes as
@@ -18,11 +18,11 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [0f1f1941b6f8]. Hyp
   `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
   inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
   Carried by its arguments: run.ran (=).
-Also proved (22 theorems, appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm,
-  bytes_realizes_llvm, registeredSlice0Parsed_refines, registeredMemorySSA_refines,
-  checkReceipt_returnWords, lcb_tracedImage, refusal_sound, refusal_complete, forbids_unique,
-  forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused,
-  defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees.
+Proved (25, appendix A): run_refines, registeredSlice0Parsed_refines, registeredMemorySSA_refines,
+  issue_returnWords, lcb_tracedImage, issue_bytes_image, lcbImage_sound, refusal_sound,
+  refusal_complete, forbids_unique, forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped,
+  decodeManifest_refused, defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees; given
+  the printer: registered_refines_llvm, run_refines_llvm, bytes_refines_llvm, registered_llvm_image.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
@@ -48,9 +48,9 @@ TESTED ONLY (tests, never proofs; appendix E)
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
 NEITHER PROVED NOR TESTED (appendix F)
-the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156);
-run-time resource exhaustion (R-0754); refusals outside the production run (R-0759); some primary
-spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
+LLVM images: conditional, not independently checked (ISS-0159, R-0754); what emitted LLVM modules
+mean (R-0755); run-time exhaustion (R-0754); refusals outside the production run (R-0759); some
+primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B2 confirmed; B3, B4, B6, B8 confirmed within a documented scope.

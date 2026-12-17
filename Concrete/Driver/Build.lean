@@ -49,27 +49,47 @@ def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String
     stream.putStr text
     stream.flush
 
-/-- The registered outputs one `concrete build` selects, at the target and effective SSA work limit
-of the project's manifest. `policyMaxStackBytes` carries the resolved `[policy] max-stack-bytes`
-budget (`Driver.imageStackBytesOf`) separately from `productionProfile.maxImageStackBytes` (fixed
-at the 8 MiB OS-provisioning allowance for `P_image_stack`). An LCB output carries the body
-assembly `EmitLCB.assemble` produces from it, so assembly refusals precede publication.
-`route` is the registered route the outputs were run on (`concrete build` selects `.checked`).
-`manifestBytes` is the root manifest's exact bytes (`none` in single-file mode), the bytes the
-selection resolved (`Driver.Project.resolve`) and the bytes a receipt binds
-(`Concrete.Native.Receipt`). -/
+/-- The registered outputs one `concrete build` selects for what it loaded, at the target and the
+effective SSA work limit of the loaded manifest. An LCB output carries the body assembly
+`EmitLCB.assemble` produces from it, so assembly refusals precede publication. `route` is the
+registered route the outputs were run on (`concrete build` selects `.checked`).
+
+`loaded` is the selection's one project: the input, the manifest's bytes, its identity, its
+language-rules version, its SSA work limit and its policy budget are all read from it (the
+definitions below), and `Loaded.resolved` ties the last four to those bytes. So the project a
+receipt binds (`manifestBytes`, `Concrete.Native.Receipt`), the project a certificate names
+(`manifest`) and the profile the outputs were run at (`ssaWork`) are one project's
+(`Selection.identity`). -/
 structure Selection where
   route : Interfaces.Route
-  version : ConcreteSpec.Project.LanguageRulesVersion
+  loaded : Loaded
   target : LCB.Target
-  ssaWork : Nat
-  policyMaxStackBytes : Nat
-  llvm : Option (Interfaces.LLVMInput (productionProfile .llvm target ssaWork))
-  lcb : Option ((output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
+  llvm : Option (Interfaces.LLVMInput (productionProfile .llvm target (ssaWorkOf loaded.resolution.settings)))
+  lcb : Option ((output : Interfaces.LCBInput (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))) ×
     {body : String // EmitLCB.assemble output = .ok body})
-  input : Stages.Input
-  manifest : Project.ManifestIdentity
-  manifestBytes : Option ByteArray
+
+namespace Selection
+
+/-- The loaded input. -/
+abbrev input (s : Selection) : Stages.Input := s.loaded.input
+/-- The root manifest's exact bytes, `none` in single-file mode. -/
+abbrev manifestBytes (s : Selection) : Option ByteArray := s.loaded.manifest
+/-- The identity of those bytes (`Selection.identity`). -/
+abbrev manifest (s : Selection) : Project.ManifestIdentity := s.loaded.resolution.identity
+/-- The language-rules version those bytes select. -/
+abbrev version (s : Selection) : ConcreteSpec.Project.LanguageRulesVersion := s.loaded.resolution.version
+/-- The SSA work limit those bytes select. -/
+abbrev ssaWork (s : Selection) : Nat := ssaWorkOf s.loaded.resolution.settings
+/-- The `[policy] max-stack-bytes` budget those bytes select, kept separate from
+`productionProfile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning allowance for
+`P_image_stack`; interim ruling of 2026-12-09, item 4). -/
+abbrev policyMaxStackBytes (s : Selection) : Nat := imageStackBytesOf s.loaded.resolution.settings
+
+/-- **The project a selection names is the one whose bytes it holds.** -/
+theorem identity (s : Selection) : Project.ManifestIdentity.of? s.manifestBytes = some s.manifest :=
+  s.loaded.identity
+
+end Selection
 
 /-- Why the stack policy cannot be checked yet: the reason `stackPolicyRefusal` reports. -/
 def stackBoundPending : String :=
@@ -125,12 +145,9 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- the source file's bytes as the project's only file.
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
-  let manifestBytes := loaded.manifest
-  let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := Driver.ssaWorkOf resolution.settings
-  let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
+  let ssaWork := Driver.ssaWorkOf loaded.resolution.settings
   -- Token count and delimiter nesting are resource limits checked before the parser runs, whose
   -- stack grows with both (`Driver.sourceLimitRefusal`, `Slice0Rules.WithinLimit@1`, exit 2).
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
@@ -164,9 +181,8 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
   -- Source and target refusals precede the stack policy, which precedes every native job.
-  if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 /-! ## Per-backend stack-bound facts (2026-12-09 interim ruling: `notEstablished` on both backends) -/
 

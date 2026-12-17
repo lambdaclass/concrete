@@ -120,7 +120,7 @@ example (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (stack : N
   intro valid
   obtain ⟨_, _, _, _, _, _, deps, _⟩ := valid
   have missing : 13 ∈ ([0, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat) :=
-    (deps ⟨14, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]⟩
+    (deps ⟨14, .finalImage, .compilerChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq]) rfl
       ⟨13, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq])).mpr

@@ -78,9 +78,9 @@ private def dispatch (publish : Publish) (read : IO.Ref FilesRead)
 /-- The installed CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
   let read ← IO.mkRef {}
-  -- `concrete verify-image` (`Native.verifyImage`), the development CLI's command.
+  -- `concrete verify-image` in compiled code alone: the kernel's check is the development CLI's.
   if let some command := Native.verifyImageCommand
-      (fun bytes => read.modify ({ · with manifest := some bytes })) args then
+      (fun bytes => read.modify ({ · with manifest := some bytes })) Native.compiledVerdict args then
     let result ← try (do checkLoader; command).run catch e => pure (.error (.internal (toString e)))
     match result with
     | .ok verdict => return ← Native.reportVerdict verdict

@@ -1,4 +1,5 @@
 import Concrete.Evidence.Schema
+import Concrete.Evidence.Tree
 import Concrete.Native.Plan
 
 /-!
@@ -13,11 +14,13 @@ backend's plan (`Native.lcbSteps`, `Native.llvmSteps`, the jobs `concrete build`
 `Native.Plan.pins`), for a fixture native tool policy of the target (`policyFor`), each with a
 fixture binary digest (the tools themselves are not in the controls). Their roles are the plan's
 handoff roles in order, which the production profile requires (`Certificate.ProductionProfile`).
+
+`swap` rewrites a subtree of a record's tree: how a control writes a record in an earlier format's shape.
 -/
 
 namespace ConcreteChecks.Evidence
 
-open Concrete.Evidence (Digest DigestDomain)
+open Concrete.Evidence (Digest DigestDomain Wire.Tree)
 open Concrete.Certificate (PinnedInvocation)
 open Concrete.NativePolicy
 
@@ -60,5 +63,16 @@ def lcbPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
 link. -/
 def llvmPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
   pinsOf (Concrete.Native.llvmSteps (policyFor target) ".")
+
+mutual
+/-- `t` with every subtree written as `old` replaced by `new`. -/
+def swap (old new : Wire.Tree) : Wire.Tree → Wire.Tree
+  | .node tag children =>
+    if (Wire.Tree.node tag children).encode == old.encode then new else .node tag (swapAll old new children)
+  | t => if t.encode == old.encode then new else t
+def swapAll (old new : Wire.Tree) : List Wire.Tree → List Wire.Tree
+  | [] => []
+  | t :: ts => swap old new t :: swapAll old new ts
+end
 
 end ConcreteChecks.Evidence

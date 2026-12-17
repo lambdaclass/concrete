@@ -22,7 +22,7 @@
 # specification's evaluator are each caught by a named program of the enumeration.
 #
 # Builders. One `builders` job per run (so per target and candidate) builds `concrete` and the
-# unchecked builder, runs the harness controls, and writes a bundle (the harness's `bundle`
+# unchecked builder, runs the harness controls and the fixture inventory, and writes a bundle (the harness's `bundle`
 # subcommand): both executables, the dynamic loader the native tool policy pins with every library
 # it maps for them (their runtime closure), and a manifest (the identity declaration and the
 # SHA-256 of every file). Every shard downloads that one bundle and runs with `--builders`: the
@@ -131,6 +131,9 @@ jobs:
 
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
+
+      - name: Every program of the fixture inventory against the specification and both builders
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean inventory --jobs 4
 
       - name: Bundle both builders with their runtime closure and a digest manifest
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean bundle --out "$RUNNER_TEMP/builders"

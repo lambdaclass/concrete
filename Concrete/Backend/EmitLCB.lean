@@ -3021,3 +3021,4 @@ end Concrete.Backend.EmitLCB
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.normalizeTerm.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.regIds.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.valueCount.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.collectSplitEdges.eq_1

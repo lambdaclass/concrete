@@ -63,8 +63,10 @@ theorem cliRouteKey_inert (b : BackendKind) (p : Driver.ProfileFor b) :
 (name, bytes) pairs `Trace.files` gives, which `verifyRetained` compares with the files on disk.
 Today this holds by the definition of `Trace.inventory`, and no theorem states it:
 `Native.Trace.inventory_lines` (R-0754) proves only that every file's line is listed, which stops
-P2. A change that only adds lines is caught only by two checks of the dual-route harness on the CLI's published files,
-`sha256sum -c` of the inventory and `native_trace_check.lean`'s comparison of each trace record's
+P2. A change that only adds lines is caught only by two checks of the dual-route harness on the CLI's
+published files: `bounded_inventory_holds` (`scripts/checks/lib/bounded.sh`), which compares the
+inventory byte for byte with the digests it recomputes from the files, and `native_trace_check.lean`'s
+comparison of each trace record's
 ordered output digests with the inventory's rows (which it also compares with the plan's roots and
 the files on disk). It says nothing about the
 bytes on disk, which `verifyRetained` checks at run time under `P_build_orchestration` until

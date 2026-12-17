@@ -178,16 +178,13 @@ theorem BuildBytes.front_total (profile : Profile) (bytes : BuildBytes) :
         · simp [con, pure, Except.pure] at admitted
     | ok path =>
       rw [admitted] at loaded
-      cases resolved : (Project.resolve bytes.manifest).mapError Refusal.manifest with
+      cases resolved : resolveManifest bytes.manifest with
       | error e =>
         rw [resolved] at loaded; cases loaded
-        cases r : Project.resolve bytes.manifest with
-        | error m =>
-          rw [r] at resolved; cases resolved
-          refine .inr ?_
-          change (m.reference.map _).isSome = true
-          rw [Option.isSome_map]; exact resolve_error_cited r
-        | ok _ => rw [r] at resolved; cases resolved
+        obtain ⟨m, r, rfl⟩ := resolveManifest_error resolved
+        refine .inr ?_
+        change (m.reference.map _).isSome = true
+        rw [Option.isSome_map]; exact resolve_error_cited r
       | ok resolution =>
         rw [resolved] at loaded
         dsimp only at loaded

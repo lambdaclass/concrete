@@ -51,9 +51,14 @@ format `5`) is refused by its number. Format `8` records a malformed bare manife
 error (`Manifest.Error.badValue`, before `depth`; R-0759), which format `7` recorded as `malformed`.
 That shifts the tags of `depth` and `redefined`: format `7`'s encoding of a depth error is format
 `8`'s of a malformed bare value, so only the number tells the two apart, and a record of format `7`
-is refused by it (`ConcreteChecks.Evidence.ReplayRefusal`). No earlier schema used `8` (the CLI's
-registration records `0`, `Driver.cliClaims`). -/
-def format : Nat := 8
+is refused by it (`ConcreteChecks.Evidence.ReplayRefusal`). Format `9` (R-0754) adds the evidence
+`EdgeEvidence.compilerChecked`, which the final-image node of an image-validated receipt carries;
+no earlier format has a name for a check compiled code made. The addition changes the encoding of driver
+attestation (`.driverAttested`), which every driver-attested receipt carries, and no other: format `8`'s
+does not decode in format `9` (`ConcreteChecks.Evidence.Replay`), and kernel-checked evidence keeps its
+encoding. No earlier schema used `9` (the CLI's registration records
+`0`, `Driver.cliClaims`). -/
+def format : Nat := 9
 
 /-! ## Components -/
 
@@ -90,13 +95,17 @@ instance : Canonical Obligation :=
          | .lcbProfile => .inl 4 | .toolHandoffs => .inl 5 | .finalImage => .inl 6 | .refusal => .inl 7
          | .ssaPasses => .inl 8 | .external p => .inr p)
     (fun o => by cases o <;> rfl)
-/-- Edge evidence: a kernel-checked evidence digest, driver attestation, an open premise's name, or
-an SSA-pass payload (its canonical tree, `Driver.Slice1Payload`). -/
+/-- Edge evidence: a kernel-checked evidence digest; driver attestation, or a compiler-checked evidence
+digest; an open premise's name; or an SSA-pass payload (its canonical tree, `Driver.Slice1Payload`). The
+two kinds that rest on compiled code share a summand, so the payload, the deepest one, nests no deeper
+(`receipt_depth`), and kernel-checked evidence keeps format `8`'s encoding. -/
 instance : Canonical EdgeEvidence :=
-  ofEquiv (β := Digest .evidence ⊕ Unit ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa))
-    (fun | .inl d => .kernelChecked d | .inr (.inl ()) => .driverAttested
+  ofEquiv (β := Digest .evidence ⊕ (Unit ⊕ Digest .evidence) ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa))
+    (fun | .inl d => .kernelChecked d
+         | .inr (.inl (.inl ())) => .driverAttested | .inr (.inl (.inr d)) => .compilerChecked d
          | .inr (.inr (.inl n)) => .openPremise n | .inr (.inr (.inr p)) => .ssaPass p)
-    (fun | .kernelChecked d => .inl d | .driverAttested => .inr (.inl ())
+    (fun | .kernelChecked d => .inl d
+         | .driverAttested => .inr (.inl (.inl ())) | .compilerChecked d => .inr (.inl (.inr d))
          | .openPremise n => .inr (.inr (.inl n)) | .ssaPass p => .inr (.inr (.inr p)))
     (fun e => by cases e <;> rfl)
 instance : Canonical EvidenceNode :=

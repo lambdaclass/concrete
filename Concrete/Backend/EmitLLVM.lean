@@ -1974,3 +1974,23 @@ theorem emitBIR_launcher_sites {language : CoreLanguage}
 end Concrete.Backend.EmitLLVM
 
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitBIR.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.collectSplitEdges.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.collectSplitEdges.go.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.collectSplitEdges.go.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_20.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_21.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst._sparseCasesOn_22.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitInst.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitTerm.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitTerm.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitTerm.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitTerm.eq_5

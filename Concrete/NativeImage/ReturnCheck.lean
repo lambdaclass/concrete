@@ -5,28 +5,16 @@ import Concrete.NativeImage.RuntimeTable
 /-!
 # O-IW at the checked image (R-0754, milestone 3, part A)
 
-`returnCheck runtimeInput bytes` checks, from an image's exact bytes and the runtime input of a
-registered output, sufficient conditions for the parts of O-IW at the image
-(`Arm64Claim.ImageReturnWords`) that are read off the image without the body simulation. Acceptance
-implies those parts (`returnCheck_sound`); the check does not decide them, and an image that has them
-may still be refused (for instance, one whose reference run needs more than `demandFuel` steps).
+The checks of an image's exact bytes, against the output of a registered run, that give O-IW at the
+image (`Arm64Claim.ImageReturnWords`) together with the replay check (`ImageReplay.replayCheck`). Each
+is sufficient, not necessary: an image that satisfies O-IW may still be refused (for instance, one
+whose reference run needs more than `demandFuel` steps).
 
 - **the table** (`tableCheckWith`, plan step 2): the image has a call site (`Arm64Claim.callSite`) and a
   linked table (`Arm64Claim.linkedTable`), each of its lines is UTF-8 text (`lineText`), and the
   runtime input is those lines' rendering (`Backend.Runtime.qbeDiagnostics`). Since the rendering is
   injective (`RuntimeTable.runtimeInput_injective`), every table whose rendering is the runtime input
-  is the linked one (`Arm64Claim.TableLinked`, `tableCheck_sound`);
-- **the reach** (`reachCheck`, plan step 3): the final-image checker accepts the certificate the bytes
-  determine (`Arm64Check.certificateOf`, `Arm64Check.check`); the reference launch
-  (`ImageReplay.referenceLaunch`) is admissible for the image and provisions the certificate's
-  window (`LaunchWitness.provisioned`); and the reference run under the 4 KiB profile, from the
-  reference state with the certificate's window (`Arm64Launch.refState`), reaches a return from the
-  image's `concrete_body` into its return site (`Arm64Claim.bodyReturnAt`), with every state up to
-  and including that return's covered by the launch argument (`Arm64Launch.stepOk`, `returnStop`).
-  `follow_return` carries that run to every state related to the reference state
-  (`Arm64Launch.Shifted`), so the reference launch's own execution reaches such a return, and the
-  launch is run-ready at the image's stack demand: `Arm64Claim.Reaches` under the registered
-  aarch64-linux policy (`reachCheck_sound`).
+  is the linked one (`Arm64Claim.TableLinked`, `tableCheck_sound`).
 
 **Every return is the reference run's** (plan step 4). `returnsCheck bytes` is `some w` when the
 final-image checker accepts the certificate the bytes determine, the image's return site lies outside
@@ -45,6 +33,14 @@ them may be refused (a load, whose value is unused, of a window byte no earlier 
 stored; a run longer than `demandFuel`; a `ret` after the return through a link register the
 confinement check does not know).
 
+**The reach** (plan step 3) needs no check of its own. `returnsCheck_reaches`: when the returns check
+accepts the bytes and the reference launch (`ImageReplay.referenceLaunch`) provisions the certificate's
+window, which the replay check requires (`ImageReplay.replayCheck_provisioned`), that launch is
+run-ready at the image's stack demand and its own execution returns from the body into the site
+(`Arm64Claim.Reaches` under the registered policy). `follow_reach` follows the returns run from the
+launch's entry state: a related execution leaves that run only at a store its memory refuses, an
+exception, which the checker's claim excludes for a provisioned launch (`live_of_runs`).
+
 **The body run** (plan step 5, route (a)). `bodyWord f` runs the LCB body `f` (`Source.step`) from
 its initial state with no arguments for at most `bodyFuel` steps, and gives the value of the word it
 returns. `bodyWord_sound`: that word is returned at a state the LCB execution reaches
@@ -53,13 +49,14 @@ with a word `w` and `bodyWord body = some w`; `simulateCheck_sound` gives `Retur
 step 4 (`returnsCheck_sound`) and `bodyWord_sound`.
 
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
-`returnCheck` accepts against the output's runtime input and `simulateCheck` accepts against the
-output's body satisfies O-IW at the image under the registered policy.
+`tableCheckWith` accepts against the output's runtime input and `simulateCheck` accepts against the
+output's body, and whose window the reference launch provisions, satisfies O-IW at the image under the
+registered policy.
 
 **The route** (plan step 6). `wordsCheck output bytes` is the two checks together. The image-validated
-receipt checker (`Receipt.checkReceipt`) runs it on the image a traced build links against the output
-of the input's registered checked run, and its soundness (`Receipt.checkReceipt_sound`) supplies the
-two acceptances `imageReturnWords` takes (`Receipt.checkReceipt_returnWords`). `wordsCheck_of_agree`:
+receipt's producer (`Receipt.issue`) runs it on the image a traced build links against the output of
+the selection's registered run, on either route, and with the replay check it runs after them supplies
+what `imageReturnWords` takes (`Receipt.issue_returnWords`). `wordsCheck_of_agree`:
 the checks read the bytes only through their length and reader.
 -/
 
@@ -71,7 +68,7 @@ open Concrete.Interfaces (LCBInput Route Registry)
 open Concrete.NativeImage.Elf64 (LEBytes Headers parseWith readLEFrom aarch64Linux arm64Profiles)
 open Concrete.NativeImage.LinuxEntry (StackProvision)
 open Concrete.NativeImage.Arm64Run (ReadyRun)
-open Concrete.NativeImage.Arm64Launch (Shifted Layout stepOk refState imgAt)
+open Concrete.NativeImage.Arm64Launch (imgAt)
 open Concrete.NativeImage.Arm64Check (Certificate certificateOf check follow Reached demandFuel)
 open Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.LaunchWitness (provisioned vdso0)
@@ -151,105 +148,7 @@ theorem tableCheck_sound {runtimeInput : ByteArray} {len : Nat} {get : Nat → O
     · cases accepted
   · cases accepted
 
-/-! ## The reach (plan step 3) -/
-
-section Reach
-
-variable {page : Nat} {img : BitVec 64 → Bool} {lo top d : Nat} {body : ElfSymbols.Symbol}
-  {ret : BitVec 64}
-
-/-- **The stop test of the reach run**: refuse (`some none`) a state the launch argument does not
-cover (`Arm64Launch.stepOk`), stop at a return from `body` into `ret` (`bodyReturnAt`), continue
-otherwise. -/
-def returnStop (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (body : ElfSymbols.Symbol)
-    (ret : BitVec 64) (_ : Nat) (s : State) : Option (Option State) :=
-  if stepOk img lo top s then (bodyReturnAt page body ret s).map some else some none
-
-/-- **The reach run carries to every related state**: if the reference run followed from `s` stops at
-a return from `body` into `ret`, every state related to `s` has an execution, under the launch
-premise, to a return from `body` into `ret`. -/
-theorem follow_return (L : Layout img lo top d) :
-    ∀ {fuel : Nat} {s : State} {code : List (Nat × Arm64Launch.Form)} {low steps : Nat} {q : State}
-      {rest : List (Nat × Arm64Launch.Form) × Nat × Nat},
-      follow page (returnStop page img lo top body ret) fuel s code low steps =
-        some (.stopped (some q), rest) →
-      ∀ t, Shifted img lo top d s t → ∃ n p q', ReadyRun page n t p ∧ BodyReturn page body ret p q'
-  | fuel, s, code, low, steps, q, rest, h, t, hS => by
-    unfold follow at h
-    split at h
-    · next run =>
-      split at h
-      · next a hstop =>
-        cases h
-        unfold returnStop at hstop
-        split at hstop
-        · next hok =>
-          cases hb : bodyReturnAt page body ret s with
-          | none => rw [hb] at hstop; cases hstop
-          | some q =>
-            obtain ⟨hstep, hrun, hlo, hhi, hpc⟩ := bodyReturn_of hb
-            obtain ⟨t', ht, hS'⟩ := Arm64Launch.step_fwd L hS hok hstep
-            exact ⟨0, t, t', .refl _, ht, by rw [hS.status]; exact hrun, by rw [hS.pc]; exact hlo,
-              by rw [hS.pc]; exact hhi, by rw [hS'.pc]; exact hpc⟩
-        · cases hstop
-      · next hstop =>
-        unfold returnStop at hstop
-        split at hstop
-        · next hok =>
-          match fuel, h with
-          | fuel + 1, h =>
-            simp only at h
-            split at h
-            · next hdet =>
-              split at h
-              · next f s' _ hn =>
-                obtain ⟨hstep, -, -⟩ := Arm64Run.det_step hdet hn
-                obtain ⟨t', ht, hS'⟩ := Arm64Launch.step_fwd L hS hok hstep
-                obtain ⟨n, p, q', hr, hret⟩ := follow_return L h t' hS'
-                exact ⟨n + 1, p, q', .head ht (hS.ready hok t') hr, hret⟩
-              · cases h
-            · cases h
-        · cases hstop
-    · cases h
-
-end Reach
-
-/-- **The reach run** on the parsed headers `h` of the bytes `get`, with the window `window`: the
-reference run under the 4 KiB profile, from the reference state with `window` bytes of stack below
-`userLimit`, followed (`Arm64Check.follow`, at most `demandFuel` steps) to a return from `body` into
-`ret`, with every state up to it covered (`returnStop`). -/
-def reachIn (h : Headers) (get : Nat → Option UInt8) (window : Nat) (body : ElfSymbols.Symbol)
-    (ret : BitVec 64) : Bool :=
-  match follow aarch64Linux.pageSize
-      (returnStop aarch64Linux.pageSize (imgAt aarch64Linux h) (aarch64Linux.userLimit - window)
-        aarch64Linux.userLimit body ret) demandFuel
-      (refState aarch64Linux h get (aarch64Linux.userLimit - window) aarch64Linux.userLimit) []
-      aarch64Linux.userLimit 0 with
-  | some (.stopped (some _), _) => true
-  | _ => false
-
-/-- **The reach check**: the checker accepts the certificate the bytes determine, the reference
-launch is admissible and provisions its window, and the reach run from the image's call site
-returns. -/
-def reachCheck (bytes : LEBytes) : Bool :=
-  match certificateOf bytes, parseWith aarch64Linux bytes.length (readLEFrom bytes.get),
-      callSiteWith bytes.length bytes.get with
-  | some cert, .ok h, some (body, ret) =>
-    check bytes cert && provisioned aarch64Linux bytes cert referenceLaunch &&
-      reachIn h bytes.get cert.window body ret
-  | _, _, _ => false
-
-/-- `reachCheck` with the certificate the bytes determine, accepted and provisioned: the reach run
-from the call site (so the kernel evaluates the run with the certificate as a literal). -/
-theorem reachCheck_eq {bytes : LEBytes} {cert : Certificate} (derived : certificateOf bytes = some cert)
-    (ok : check bytes cert = true) (prov : provisioned aarch64Linux bytes cert referenceLaunch = true) :
-    reachCheck bytes = match parseWith aarch64Linux bytes.length (readLEFrom bytes.get),
-        callSiteWith bytes.length bytes.get with
-      | .ok h, some (body, ret) => reachIn h bytes.get cert.window body ret
-      | _, _ => false := by
-  unfold reachCheck
-  rw [derived]
-  split <;> simp_all
+/-! ## The checked image's headers and entry state -/
 
 /-- The checker's acceptance under the 4 KiB profile, on the headers the reader parses. -/
 theorem checkWith_of_check {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true)
@@ -269,56 +168,15 @@ theorem entry_eq {bytes : LEBytes} {file : ByteArray} (agree : ∀ i, file.data[
     rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
   rw [Arm64ProcessLink.initial_eq hfile, funext agree]
 
-/-- **The reach check is sound**: the image has a call site, and under the registered aarch64-linux
-policy a run-ready launch (the reference launch, at the image's stack demand) has an execution that
-returns from the image's `concrete_body` into that site. -/
-theorem reachCheck_sound {bytes : LEBytes} (accepted : reachCheck bytes = true) {file : ByteArray}
-    (agree : ∀ i, file.data[i]? = bytes.get i) {profile : Profile}
-    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
-    ∃ body ret, callSite file = some (body, ret) ∧
-      Reaches (aarch64LinuxPolicy.models views) file body ret := by
-  unfold reachCheck at accepted
-  split at accepted
-  · next cert h body ret derived hparse site =>
-    simp only [Bool.and_eq_true] at accepted
-    obtain ⟨⟨ok, prov⟩, reached⟩ := accepted
-    have hw := checkWith_of_check ok hparse
-    simp only [Arm64Check.checkWith, Bool.and_eq_true, decide_eq_true_eq] at hw
-    obtain ⟨⟨⟨⟨⟨wf, -⟩, hwin⟩, hseg⟩, -⟩, -⟩ := hw
-    have prov' := prov
-    unfold provisioned at prov'
-    rw [hparse] at prov'
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at prov'
-    obtain ⟨adm, sprov⟩ := prov'
-    have h16 : aarch64Linux.userLimit % 16 = 0 := by decide
-    obtain ⟨hS, L⟩ := Arm64Launch.entry_shifted (get := bytes.get)
-      (lo := aarch64Linux.userLimit - cert.window) (top := aarch64Linux.userLimit) vdso0 adm wf
-      (by have := LinuxEntry.stackRoom_of_provision adm sprov; omega) (by omega) wf.below64
-      adm.topBelowLimit h16 hseg
-    unfold reachIn at reached
-    split at reached
-    · next q rest hf =>
-      obtain ⟨n, p, q', hr, hret⟩ := follow_return L hf _ hS
-      have demand : Arm64Check.stackDemand file = some cert.window :=
-        (Arm64Check.stackDemand_of_agree agree).trans
-          (Arm64Check.demand_spec.mpr ⟨cert, derived, ok, rfl⟩)
-      refine ⟨body, ret, (callSite_of_agree agree).trans site, ⟨aarch64Linux, referenceLaunch, vdso0, true⟩,
-        (runReady_iff demand).mpr (ready_of_provisioned agree List.mem_cons_self prov views),
-        p, q', ⟨_, (entry_eq (env := (⟨aarch64Linux, referenceLaunch, vdso0, true⟩ : Arm64Process.Env)) agree hparse).symm,
-          ready_steps hr⟩, hret⟩
-    · cases reached
-  · cases accepted
-
 /-! ## Every return is the reference run's (plan step 4)
 
-The reach run above starts from `Arm64Launch.refState`, which every launch that provisions the window
-is related to (`Arm64Launch.Shifted`). The returns run starts from the lazy reference
-(`Arm64AnyLaunch.lazyState`), which every admissible launch is related to, provisioned or not
-(`Arm64AnyLaunch.Loose`, `Arm64AnyLaunch.entry_loose`). -/
+The returns run starts from the lazy reference (`Arm64AnyLaunch.lazyState`), which every admissible
+launch is related to, provisioned or not (`Arm64AnyLaunch.Loose`, `Arm64AnyLaunch.entry_loose`). -/
 
 section Returns
 
 open Concrete.NativeImage.Arm64AnyLaunch (Loose Fits looseOk looseOk_svc lazyState step_loose entry_loose)
+open Concrete.NativeImage.Arm64Svc (Step)
 
 variable {page : Nat} {img : BitVec 64 → Bool} {lo top d : Nat} {body : ElfSymbols.Symbol}
   {ret : BitVec 64}
@@ -401,10 +259,10 @@ theorem follow_cover (F : Fits img lo top d) (outside : retOutside body ret = tr
               · rw [huniq s' hs'] at hS'
                 exact .inl (by unfold returnWord; rw [show Reg.x0 = Reg.gpr 0#5 from rfl, hS'.gpr])
               · exact absurd ⟨hlo, hhi⟩ (notIn u (hpc' ▸ hpc))
-            · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨hstop1, -⟩
+            · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨⟨_, hstop1⟩, -⟩
               · rw [huniq s' hs'] at hS'
                 exact .inr ⟨t1, hS', hr⟩
-              · exact absurd (steps_stopped hstop1 hr ▸ hrun) hstop1
+              · exact absurd (steps_stopped (by rw [hstop1]; nofun) hr ▸ hrun) (by rw [hstop1]; nofun)
         · cases hstop
       · next hstop =>
         unfold looseStop at hstop
@@ -433,14 +291,96 @@ theorem follow_cover (F : Fits img lo top d) (outside : retOutside body ret = tr
                       simp only [bodyReturnAt, hrun, hlo, hhi, and_self, ↓reduceIte, hn, hs1]
                     rw [hbr] at this; cases this
                   · exact notIn u (hpc' ▸ hpc) ⟨hlo, hhi⟩
-                · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨hstop1, -⟩
+                · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨⟨_, hstop1⟩, -⟩
                   · rw [huniq s' hs'] at hS'
                     exact follow_cover F outside h t1 hS' u v hr ⟨hstepUV, hrun, hlo, hhi, hpc⟩
-                  · exact absurd (steps_stopped hstop1 hr ▸ hrun) hstop1
+                  · exact absurd (steps_stopped (by rw [hstop1]; nofun) hr ▸ hrun) (by rw [hstop1]; nofun)
               · cases h
             · cases h
         · cases hstop
     · cases h
+
+/-- **A live state**: every execution under the launch premise from it meets no exception, and its
+running states have a step under the premise. -/
+def Live (page : Nat) (t : State) : Prop :=
+  ∀ n u, ReadyRun page n t u → (∀ msg, u.status ≠ .Exception msg) ∧
+    (u.status = .Running → ∃ v, Step page u v ∧ Arm64Run.StderrReady page u v)
+
+theorem Live.step {t u : State} (live : Live page t) (h : Step page t u) (ready : Arm64Run.StderrReady page t u) :
+    Live page u := fun n v run => live (n + 1) v (.head h ready run)
+
+/-- A state related to one the returns run covers, running and live, has a step under the launch
+premise to a state related to the run's next one. -/
+theorem live_step (F : Fits img lo top d) {s s' t : State} (hS : Loose img lo top d s t)
+    (run : s.status = .Running) (hok : looseOk img lo top s = true)
+    (hn : Arm64Run.next page .full s = some s') (live : Live page t) :
+    ∃ t', Step page t t' ∧ Arm64Run.StderrReady page t t' ∧ Loose img lo top d s' t' := by
+  obtain ⟨t', ht, ready⟩ := (live 0 t (.refl _)).2 (hS.status.trans run)
+  obtain ⟨-, -, unique⟩ := Arm64Run.det_step (detAt_of_looseOk run hok) hn
+  rcases step_loose F hS hok ht with ⟨s'', hs, hS'⟩ | ⟨⟨msg, fault⟩, -⟩
+  · rw [unique s'' hs] at hS'; exact ⟨t', ht, ready, hS'⟩
+  · exact absurd fault ((live.step ht ready 0 t' (.refl _)).1 msg)
+
+/-- **The returns run carries to every live related state**: if the lazy reference run followed from
+`s` stops at a return from `body` into `ret`, every live state related to `s` has an execution, under
+the launch premise, to a return from `body` into `ret`. -/
+theorem follow_reach (F : Fits img lo top d) :
+    ∀ {fuel : Nat} {s : State} {code : List (Nat × Arm64Launch.Form)} {low steps : Nat} {q : State}
+      {rest : List (Nat × Arm64Launch.Form) × Nat × Nat},
+      follow page (looseStop page img lo top body ret) fuel s code low steps =
+        some (.stopped (some q), rest) →
+      ∀ t, Loose img lo top d s t → Live page t →
+        ∃ n p v, ReadyRun page n t p ∧ BodyReturn page body ret p v
+  | fuel, s, code, low, steps, q, rest, h, t, hS, live => by
+    unfold follow at h
+    split at h
+    · next run =>
+      split at h
+      · next a hstop =>
+        cases h
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          cases hb : bodyReturnAt page body ret s with
+          | none => rw [hb] at hstop; cases hstop
+          | some q₀ =>
+            have hn : Arm64Run.next page .full s = some q₀ := by
+              unfold bodyReturnAt at hb
+              split at hb
+              · split at hb
+                · next q' hn' => split at hb <;> cases hb; exact hn'
+                · cases hb
+              · cases hb
+            obtain ⟨-, hrun, hlo, hhi, hpc⟩ := bodyReturn_of hb
+            obtain ⟨t', ht, -, hS'⟩ := live_step F hS run hok hn live
+            exact ⟨0, t, t', .refl _, ht, hS.status.trans hrun, by rw [hS.pc]; exact hlo,
+              by rw [hS.pc]; exact hhi, by rw [hS'.pc]; exact hpc⟩
+        · cases hstop
+      · next hstop =>
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          match fuel, h with
+          | fuel + 1, h =>
+            simp only at h
+            split at h
+            · next hdet =>
+              split at h
+              · next f s' _ hn =>
+                obtain ⟨t', ht, ready, hS'⟩ := live_step F hS run hok hn live
+                obtain ⟨n, p, v, hr, hret⟩ := follow_reach F h t' hS' (live.step ht ready)
+                exact ⟨n + 1, p, v, .head ht ready hr, hret⟩
+              · cases h
+            · cases h
+        · cases hstop
+    · cases h
+
+/-- The entry state of a launch the checker's claim covers is live. -/
+theorem live_of_runs {bound : Nat} {s : State} {o : Arm64Refine.Expected}
+    (runs : Arm64Refine.RunsRefine page bound s o) : Live page s := fun n u run => by
+  refine ⟨fun msg fault => ?_, runs.readyProgress n u run⟩
+  obtain ⟨c, exited, -⟩ := runs.readyEnds n u run (by rw [fault]; nofun)
+  rw [fault] at exited; cases exited
 
 /-- **The returns run keeps the code**: the state the run's return reaches has the executable words
 of the state it starts from (`Arm64Confine.code_step`). -/
@@ -620,40 +560,77 @@ theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck 
     · cases accepted
   · cases accepted
 
-/-! ## O-IW at the checked image -/
+/-- A word of the returns run comes from a run on the parsed headers. -/
+theorem returnsWordIn_run {bytes : LEBytes} {window w : Nat}
+    {body : ElfSymbols.Symbol} {ret : BitVec 64} {p : Elf64.Profile}
+    (h : returnsWordIn bytes window body ret p = some w) :
+    ∃ hd q, parseWith p bytes.length (readLEFrom bytes.get) = .ok hd ∧
+      returnsIn p hd bytes.get window body ret = some q := by
+  unfold returnsWordIn at h
+  split at h
+  · next hd parsed =>
+    split at h
+    · next q run => exact ⟨hd, q, parsed, run⟩
+    · cases h
+  · cases h
 
-/-- **The O-IW check** of the bytes against a runtime input: the table check and the reach check. -/
-def returnCheck (runtimeInput : ByteArray) (bytes : LEBytes) : Bool :=
-  tableCheckWith runtimeInput bytes.length bytes.get && reachCheck bytes
-
-/-- **An image the O-IW check accepts is one the final-image checker accepts**, with the certificate
-its bytes determine. -/
-theorem returnCheck_checked {runtimeInput : ByteArray} {bytes : LEBytes}
-    (accepted : returnCheck runtimeInput bytes = true) :
-    ∃ cert, certificateOf bytes = some cert ∧ check bytes cert = true := by
-  simp only [returnCheck, Bool.and_eq_true] at accepted
-  have reach := accepted.2
-  unfold reachCheck at reach
-  split at reach
-  · next cert _ _ _ derived _ _ =>
-    simp only [Bool.and_eq_true] at reach
-    exact ⟨cert, derived, reach.1.1⟩
-  · cases reach
-
-/-- **The O-IW check is sound**: for an output whose runtime input the check accepts the image
-against, the image holds the rendered table (`TableLinked`), and has a call site that a run-ready
-launch reaches under the registered policy (`Reaches`). -/
-theorem returnCheck_sound {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
-    {output : LCBInput (Premises.RegistryLCBProfile profile)} {bytes : LEBytes}
-    (accepted : returnCheck output.runtimeInput bytes = true) {file : ByteArray}
-    (agree : ∀ i, file.data[i]? = bytes.get i) (views : Models profile aarch64) :
-    TableLinked output file ∧ ∃ body ret, callSite file = some (body, ret) ∧
+/-- **The reach** (plan step 3): for an image whose bytes the returns check accepts, whose certificate's
+window the reference launch provisions (the replay check's launch condition,
+`ImageReplay.replayCheck_provisioned`), the image has a call site, and under the registered
+aarch64-linux policy a run-ready launch (the reference launch, at the image's stack demand) has an
+execution that returns from the image's `concrete_body` into that site. The reference launch's entry
+state is related to the lazy reference, and it is live (`live_of_runs`): the checker's claim excludes
+the one way a related execution leaves the returns run, a refused store. So no check of the reach is
+needed beyond these two. -/
+theorem returnsCheck_reaches {bytes : LEBytes} {w : Nat} (accepted : returnsCheck bytes = some w)
+    {cert : Certificate} (derived : certificateOf bytes = some cert)
+    (prov : provisioned aarch64Linux bytes cert referenceLaunch = true) {file : ByteArray}
+    (agree : ∀ i, file.data[i]? = bytes.get i) {profile : Profile}
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
+    ∃ body ret, callSite file = some (body, ret) ∧
       Reaches (aarch64LinuxPolicy.models views) file body ret := by
-  simp only [returnCheck, Bool.and_eq_true] at accepted
-  obtain ⟨-, table⟩ := tableCheck_sound accepted.1
-  refine ⟨fun diagnostics rendered => ?_, reachCheck_sound accepted.2 agree views⟩
-  rw [linkedTable_of_agree agree]
-  exact table diagnostics rendered
+  unfold returnsCheck at accepted
+  split at accepted
+  · next cert' body ret derived' site =>
+    cases derived.symm.trans derived'
+    split at accepted
+    · next hc =>
+      rw [Bool.and_eq_true] at hc
+      have ok := hc.1
+      have word : ∃ w', returnsWordIn bytes cert.window body ret aarch64Linux = some w' := by
+        delta arm64Profiles at accepted
+        simp only [List.map_cons] at accepted
+        split at accepted
+        · next w' rest hmap => exact ⟨w', (List.cons.inj hmap).1⟩
+        · cases accepted
+      obtain ⟨w', word⟩ := word
+      obtain ⟨h, q, hparse, run⟩ := returnsWordIn_run word
+      obtain ⟨h', hparse', runs⟩ := Arm64Check.check_sound bytes cert ok aarch64Linux List.mem_cons_self
+      cases Except.ok.inj (hparse.symm.trans hparse')
+      have hw := checkWith_of_check ok hparse
+      simp only [Arm64Check.checkWith, Bool.and_eq_true, decide_eq_true_eq] at hw
+      obtain ⟨⟨⟨⟨⟨wf, -⟩, -⟩, hseg⟩, -⟩, -⟩ := hw
+      have prov' := prov
+      unfold provisioned at prov'
+      rw [hparse] at prov'
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at prov'
+      obtain ⟨adm, sprov⟩ := prov'
+      obtain ⟨hS, F⟩ := Arm64AnyLaunch.entry_loose (get := bytes.get) (lo := aarch64Linux.userLimit - cert.window)
+        vdso0 adm wf wf.below64 adm.topBelowLimit (by decide) hseg
+      unfold returnsIn at run
+      split at run
+      · next hf =>
+        obtain ⟨n, p, v, hr, hret⟩ := follow_reach F hf _ hS (live_of_runs (runs referenceLaunch vdso0 adm sprov))
+        have demand : Arm64Check.stackDemand file = some cert.window :=
+          (Arm64Check.stackDemand_of_agree agree).trans
+            (Arm64Check.demand_spec.mpr ⟨cert, derived, ok, rfl⟩)
+        exact ⟨body, ret, (callSite_of_agree agree).trans site, ⟨aarch64Linux, referenceLaunch, vdso0, true⟩,
+          (runReady_iff demand).mpr (ready_of_provisioned agree List.mem_cons_self prov views),
+          p, v, ⟨_, (entry_eq (env := (⟨aarch64Linux, referenceLaunch, vdso0, true⟩ : Arm64Process.Env)) agree hparse).symm,
+            ready_steps hr⟩, hret⟩
+      · cases run
+    · cases accepted
+  · cases accepted
 
 /-! ## The body run (plan step 5, route (a)) -/
 
@@ -771,32 +748,45 @@ theorem simulateCheck_sound {profile : Profile} {output : LCBInput (Premises.Reg
     exact ⟨s, word, reached, stepped, same.trans (words env admitted p q reached' returned).symm⟩
   · cases accepted
 
+/-! ## O-IW at the checked image -/
+
 /-- **O-IW at the checked image.** For every successful registered run on an LCB profile, an image
-whose bytes the O-IW check accepts against the output's runtime input (so the final-image checker
-accepts it, `returnCheck_checked`) and the simulation check accepts against the output's body
-satisfies O-IW at the image under the registered aarch64-linux policy (`ImageReturnWords`): the call
-site, the table and the reach come from the O-IW check, and every return's simulation of the LCB
-body from the simulation check (`simulateCheck_sound`). The image-validated receipt checker supplies
-both acceptances for the image of every build it accepts (`Receipt.checkReceipt_sound`). -/
+whose bytes the table check accepts against the output's runtime input and the simulation check
+accepts against the output's body (so the final-image checker accepts it, `returnsCheck_sound`), and
+whose certificate's window the reference launch provisions, satisfies O-IW at the image under the
+registered aarch64-linux policy (`ImageReturnWords`): the table comes from the table check
+(`tableCheck_sound`), the call site and the reach from the returns check and the launch
+(`returnsCheck_reaches`), and every return's simulation of the LCB body from the simulation check
+(`simulateCheck_sound`). The image-validated receipt's producer supplies the three for the image of
+every build it gives a receipt (`Receipt.issue_returnWords`). -/
 theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
     (views : Models profile aarch64) (route : Route) {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
     (ran : (Registry.pipeline (Slice0EndToEnd.passes (Premises.RegistryLCBProfile profile)) route).run
       input = .ok output)
-    {bytes : LEBytes} (accepted : returnCheck output.runtimeInput bytes = true) {file : ByteArray}
-    (simulated : simulateCheck output.body bytes = true) (agree : ∀ i, file.data[i]? = bytes.get i) :
-    ImageReturnWords views output file :=
-  have ⟨linked, body, ret, site, reaches⟩ := returnCheck_sound accepted agree views
-  returnWords_of_simulation views route ran linked site
+    {bytes : LEBytes} (table : tableCheckWith output.runtimeInput bytes.length bytes.get = true)
+    (simulated : simulateCheck output.body bytes = true) {cert : Certificate}
+    (derived : certificateOf bytes = some cert)
+    (launch : provisioned aarch64Linux bytes cert referenceLaunch = true) {file : ByteArray}
+    (agree : ∀ i, file.data[i]? = bytes.get i) : ImageReturnWords views output file := by
+  obtain ⟨w, returns⟩ : ∃ w, returnsCheck bytes = some w := by
+    unfold simulateCheck at simulated
+    split at simulated
+    · next w returns => exact ⟨w, returns⟩
+    · cases simulated
+  obtain ⟨body, ret, site, reaches⟩ := returnsCheck_reaches returns derived launch agree views
+  refine returnWords_of_simulation views route ran (fun diagnostics rendered => ?_) site
     ⟨reaches, simulateCheck_sound simulated agree body ret site⟩
+  rw [linkedTable_of_agree agree]
+  exact (tableCheck_sound table).2 diagnostics rendered
 
 /-! ## The route's O-IW checks (plan step 6) -/
 
-/-- **The O-IW checks of an image against a registered output**: the O-IW check against the output's
-runtime input and the simulation check against its body. The image-validated receipt checker runs
-them on the image a traced build links (`Receipt.checkReceipt`). -/
+/-- **The O-IW checks of an image against a registered output**: the table check against the output's
+runtime input and the simulation check against its body. The image-validated receipt's producer runs
+them on the image a traced build links (`Receipt.issue`). -/
 def wordsCheck {p : Interfaces.Profile} (output : LCBInput p) (bytes : LEBytes) : Bool :=
-  returnCheck output.runtimeInput bytes && simulateCheck output.body bytes
+  tableCheckWith output.runtimeInput bytes.length bytes.get && simulateCheck output.body bytes
 
 /-- The O-IW checks read the bytes only through their length and reader, so they agree on the
 image of a file and on any bytes the file agrees with. -/
@@ -805,7 +795,7 @@ theorem wordsCheck_of_agree {p : Interfaces.Profile} {output : LCBInput p} {file
     wordsCheck output (LEBytes.ofByteArray file) = wordsCheck output bytes := by
   obtain ⟨hlen, hget⟩ := ImageReplay.ofByteArray_of_agree agree
   have hc := ImageReplay.certificateOf_of_agree agree
-  unfold wordsCheck returnCheck simulateCheck reachCheck returnsCheck returnsWordIn check provisioned
+  unfold wordsCheck simulateCheck returnsCheck returnsWordIn check
   rw [hc, hlen, hget]
 
 end Concrete.NativeImage.ReturnCheck

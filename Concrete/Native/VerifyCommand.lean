@@ -2,6 +2,8 @@ import Lean.Environment
 import Concrete.Native.Verify
 import Concrete.Native.Library
 import Concrete.Native.Reproduce
+import Concrete.Native.LcbImageCommand
+import Concrete.Native.VerifyImage
 
 /-!
 # `concrete verify` (R-0743 step 7d.4)
@@ -14,8 +16,10 @@ policy (`selectionPlans`), and then:
 
 1. **Reads the publication once** (`readSnapshot`): its entries must be exactly the plans'
    published inventory (`artifactNames`, and for each image its certificate `<backend>.cert` or the
-   note `<backend>.cert-refused`, `expectedNames`), each a regular file no longer than its bound
-   (`recordBound` for receipts and certificates, refused beyond it, as the kernel term refuses a
+   note `<backend>.cert-refused`, and for the LCB image its image-validated receipt
+   `lcb.image-receipt` or the note `lcb.image-receipt-refused`, `expectedNames`), each a regular file no longer than its bound
+   (`recordBound` for evidence receipts, the image-validated receipt and pre-link certificates,
+   refused beyond it, as the kernel term refuses a
    longer receipt; `textBound` for the files the kernel or the comparison reads as bytes and
    `nativeBound` for objects and executables, incomplete beyond them). Every later check reads
    this snapshot, so it sees one state of the directory.
@@ -31,21 +35,29 @@ policy (`selectionPlans`), and then:
    the compiled evaluation of `Verify.Refusal`, which follows the term's checks, names one the read
    fails; the name explains the refusal, the verdict is the kernel's.
 4. **Reproduces the publication, for each backend** (`Reproduce.run`, `Reproduce.check`,
-   `Reproduce.checkImageCertificate`): the
+   `Reproduce.checkImageRecords`): the
    build's runner over the snapshot, without starting a process, and every file it derives (the
    body, the runtime input, the runtime lowering, the inventory, the trace, the runtime premise
    receipt, the receipt and its tool pins, the certificate, the image's detached certificate or
-   note) compared with the published bytes.
+   note, and the LCB image's image-validated receipt or note) compared with the published bytes.
+5. **Has the kernel check the published LCB image**, for a publication that holds
+   `lcb.image-receipt`: the theorem `Verify.lcbImage p = true` for the published `lcb.exe`,
+   `lcb.cert` and `lcb.link.sha256` with the source, project, route and target
+   (`Concrete.Native.VerifyLcbImage`, `Concrete.Native.LcbImageCommand`). When the kernel refuses, the
+   message names the term it refused and a check the image fails.
 
-Backends are checked in plan order, kernel then reproduction, and the first refusal ends the run.
-It accepts only when every backend passes both, and then prints, per backend, the declaration the
-kernel checked and its measured cost (elapsed time and heartbeats). What acceptance establishes is
+Backends are checked in plan order, each step in this order, and the first refusal ends the run.
+It accepts only when every backend passes them all, and then prints, per backend, the declaration the
+kernel checked and its measured cost (elapsed time and heartbeats), and for `lcb` the same of the image's
+theorem, or that the publication makes no claim of its image. What acceptance establishes is
 `Verify.lcb_check`, `Verify.lcb_reads` and `Verify.lcb_carriers` (and the LLVM counterparts) for the
-read, and `Reproduce.check_sound` and `Reproduce.checkImageCertificate_sound` for the snapshot; their
-headers list the premises.
+read, `Verify.lcbImage_sound` for the image, and `Reproduce.check_sound` and
+`Reproduce.checkImageRecords_sound` for the snapshot; their headers list the premises.
 
-The image certificate here is compared, not verified against an image of unknown origin: that is
-`concrete verify-image` (`Concrete.Native.VerifyImage`), which needs no receipt and no library.
+An image is verified with its certificate and no receipt by `concrete verify-image`
+(`Concrete.Native.VerifyImage`), which in this CLI has the kernel check an LCB image by the same theorem
+(`imageVerdict`). It serves a publication this command refuses at the receipt's build identity, such as
+one the installed compiler made.
 
 Outcomes: accepted (exit 0); refused, a publication the verifier read and a check refuses, written
 `verify refused: …` (exit 1); incomplete, a file it could not read or that exceeds its bound, an
@@ -60,40 +72,38 @@ digest (`Replay.EnvelopeChecks`); the certificate file's bytes, which it compare
 with the record-file encoding of that certificate (`Verify.LCBRead.published`,
 `Verify.LLVMRead.published`), hashing neither file; the executable's and the library's identity;
 and the native objects, the link inputs and the executable as the verifier's digests
-(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`),
-`runtime-premises.txt` and the image's certificate or note are not given to the kernel: the
-reproduction compares them byte for byte with the files it derives (`Reproduce.check`,
-`Reproduce.checkImageCertificate`), as it compares `lcb_rt.s` and, on Linux,
-`lcb_body.s`, in compiled code under `P_lean_compiler`. The command's verdict is the conjunction of
-both layers.
+(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The image's term
+(`Verify.lcbImage`, step 5) is given the source, the root manifest and the bytes of `lcb.exe`, `lcb.cert`
+and `lcb.link.sha256`. The traces (`<backend>.trace`), `llvm.link.sha256`, `runtime-premises.txt`,
+`llvm.cert`, the notes and the image-validated receipt are not given to the kernel: the reproduction
+compares them byte for byte with the files it derives
+(`Reproduce.check`, `Reproduce.checkImageRecords`), as it compares `lcb_rt.s` and, on Linux,
+`lcb_body.s`, in compiled code under `P_lean_compiler`.
+
+**What the kernel says of the image, and what it does not.** `lcb.image-receipt` is written at build time
+by compiled code, so its evidence of the final image is `compilerChecked` and stays so in the file. The
+claim it makes of the image (`NativeImage.Receipt.issue_image`, `issue_returnWords`) is what
+`Verify.lcbImage_sound` derives from the term the kernel checks here, so for a publication this command
+accepts that claim rests on the kernel's evaluation, not on the compiled producer. The kernel does not
+read the receipt file: that its digests, pins and graph are the ones of this build is the compiled
+comparison of step 4. The command's verdict is the conjunction of all the layers.
 -/
 
 open System Lean
 
 namespace Concrete.Native.VerifyCommand
 
-open Concrete.Native.Verify Concrete.Driver Concrete.NativePolicy
-
-/-- The kernel budget of one backend's declaration, in heartbeats (the kernel's deterministic
-resource count, `maxHeartbeats` of `Environment.addDeclCore`). Measured on `tests/slice0/answer.con`
-with its pin-only manifest on `x86_64-linux` (2026-12-14, round 5): the LLVM declaration took
-219,275,229 heartbeats (28 s), the LCB declaration 271,677,386 (36 s), and the process peaked at
-9.1 GB. The budget is about four times the larger. A declaration the kernel does not decide within
-it leaves verification incomplete. -/
-def kernelBudget : Nat := 1200000000
-
-/-- The kernel's recursion limit for the declaration (the evidence controls check the same terms
-at `maxRecDepth 100000`). -/
-def kernelRecDepth : Nat := 100000
+open Concrete.Native.Verify Concrete.Native.KernelCheck Concrete.Driver Concrete.NativePolicy
 
 /-! ## Bounds -/
 
-/-- The longest receipt or certificate file the verifier reads: the magic and the record limit.
+/-- The longest evidence receipt, image-validated receipt or pre-link certificate
+(`<backend>.certificate`) the verifier reads: the magic and the record limit.
 The kernel term refuses every longer receipt (`Records.within`, `Tree.within_of_long`). -/
 def recordBound : Nat := Evidence.Codecs.magic.length + Evidence.Codecs.recordLimits.bytes
 
-/-- The longest assembly, module, runtime input, inventory, trace, premise receipt, image certificate
-or note the verifier reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
+/-- The longest assembly, module, runtime input, inventory, trace, premise receipt, detached image
+certificate (`<backend>.cert`) or note the verifier reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
 handed to it could not be decided within `kernelBudget`. -/
 def textBound : Nat := 2 ^ 20
 
@@ -103,30 +113,11 @@ def nativeBound : Nat := 2 ^ 30
 /-- A published file's bound, by name, and whether exceeding it is a refusal (a record file the
 term would refuse) or leaves verification incomplete. -/
 def boundOf (name : String) : Nat × Bool :=
-  if name.endsWith ".receipt" || name.endsWith ".certificate" then (recordBound, true)
+  if name.endsWith ".receipt" || name.endsWith ".image-receipt" || name.endsWith ".certificate" then (recordBound, true)
   else if name.endsWith ".o" || name.endsWith ".exe" then (nativeBound, false)
   else (textBound, false)
 
 /-! ## Literals -/
-
-def chunkExpr (c : Chunk) : Expr :=
-  mkApp2 (mkConst ``Chunk.mk) (.lit (.natVal c.length)) (.lit (.natVal c.value))
-
-def listExpr (type : Expr) : List Expr → Expr
-  | [] => mkApp (mkConst ``List.nil [Level.zero]) type
-  | e :: rest => mkApp3 (mkConst ``List.cons [Level.zero]) type e (listExpr type rest)
-
-def blobExpr (b : Blob) : Expr :=
-  mkApp (mkConst ``Blob.mk) (listExpr (mkConst ``Chunk) (b.chunks.map chunkExpr))
-
-def optionExpr (type : Expr) : Option Expr → Expr
-  | none => mkApp (mkConst ``Option.none [Level.zero]) type
-  | some e => mkApp2 (mkConst ``Option.some [Level.zero]) type e
-
-def targetExpr : Backend.LCB.Target → Expr
-  | .x86_64Linux => mkConst ``Backend.LCB.Target.x86_64Linux
-  | .aarch64Linux => mkConst ``Backend.LCB.Target.aarch64Linux
-  | .aarch64Macos => mkConst ``Backend.LCB.Target.aarch64Macos
 
 def lcbExpr (p : LCBRead) : Expr :=
   mkAppN (mkConst ``LCBRead.mk) #[targetExpr p.target, .lit (.strVal p.sourcePath), blobExpr p.source,
@@ -141,41 +132,6 @@ def llvmExpr (p : LLVMRead) : Expr :=
     blobExpr p.receipt, blobExpr p.certificate, blobExpr p.component, blobExpr p.launcher,
     blobExpr p.componentObject, blobExpr p.launcherObject,
     listExpr (mkConst ``Blob) (p.linkInputs.map blobExpr), blobExpr p.executable]
-
-/-! ## The kernel check -/
-
-/-- What one kernel check cost. -/
-structure Cost where
-  milliseconds : Nat
-  heartbeats : Nat
-
-/-- What the kernel did with a declaration: checked it, at a cost; refused it; or did not decide
-it within its limits. -/
-inductive KernelResult where
-  | checked (cost : Cost)
-  | refused
-  | undecided (reason : String)
-
-/-- Have the kernel check `term = true` as a theorem, within `kernelBudget`. -/
-def kernelCheck (env : Environment) (name : Name) (term : Expr) : IO KernelResult := do
-  let bool := mkConst ``Bool
-  let type := mkApp3 (mkConst ``Eq [Level.one]) bool term (mkConst ``Bool.true)
-  let proof := mkApp2 (mkConst ``Eq.refl [Level.one]) bool (mkConst ``Bool.true)
-  let decl := Declaration.thmDecl { name, levelParams := [], type, value := proof }
-  let start ← IO.monoMsNow
-  let beats ← IO.getNumHeartbeats
-  let result := env.addDeclCore kernelBudget.toUSize kernelRecDepth.toUSize decl none
-  match result with
-  | .ok _ =>
-    return .checked ⟨(← IO.monoMsNow) - start, (← IO.getNumHeartbeats) - beats⟩
-  | .error .deterministicTimeout =>
-    return .undecided s!"the kernel did not decide it within the budget of {kernelBudget} heartbeats"
-  | .error .deepRecursion => return .undecided "the kernel exceeded its recursion limit"
-  | .error .excessiveMemory => return .undecided "the kernel exceeded its memory limit"
-  | .error .interrupted => return .undecided "the kernel was interrupted"
-  -- The proof `Eq.refl true` has the declared type only if the term reduces to `true`.
-  | .error (.declTypeMismatch ..) => return .refused
-  | .error _ => return .undecided "the kernel could not check the declaration in the imported environment"
 
 /-! ## Reading the publication -/
 
@@ -278,7 +234,7 @@ def readLLVM (ctx : Context) (snapshot : Reproduce.Snapshot) : ExceptT Refusal I
 def verifyOne (env : Environment) (backend : String) (named : Unit → Except String Unit) (name : Name)
     (term : Expr) : ExceptT Refusal IO (Except String Cost) := do
   match ← liftM (kernelCheck env name term) with
-  | .checked cost => return .ok cost
+  | .checked cost _ => return .ok cost
   | .undecided reason => throw (.toolFailure s!"verify {backend}: {reason}")
   | .refused =>
     let reason := match named () with
@@ -298,6 +254,75 @@ def kernelVerify (env : Environment) (ctx : Context) (snapshot : Reproduce.Snaps
     verifyOne env backend (fun () => Refusal.llvm p) `Concrete.Native.VerifyCommand.verifiedLLVM
       (mkApp (mkConst ``Verify.llvm) (llvmExpr p))
 
+/-- The published LCB image as the kernel's term reads it (`Verify.LCBImageRead`): the selection's route,
+path, source and manifest with the published inventory, certificate and image. -/
+def readLCBImage (ctx : Context) (route : Interfaces.Route) (snapshot : Reproduce.Snapshot) :
+    ExceptT Refusal IO LCBImageRead := do
+  return {
+    target := ctx.target, route, sourcePath := Blob.of ctx.sourcePath.toUTF8.data.toList
+    source := ctx.source, manifest := ctx.manifest
+    inventory := ← readBlob snapshot "lcb.link.sha256"
+    certificate := ← readBlob snapshot (certificateName "lcb" true)
+    image := NativeImage.Elf64.LEBytes.ofByteArray (← snapshotFile snapshot "lcb.exe") }
+
+/-- Have the kernel check `Verify.lcbImage p = true` for the LCB image `name` (`LcbImageCommand.check`):
+the clause of the verdict that says so, or the term it refused with a check the image fails. -/
+def kernelImage (env : Environment) (name : String) (p : LCBImageRead) :
+    ExceptT Refusal IO (Except String String) := do
+  match ← liftM (LcbImageCommand.check env p (LcbImageCommand.hintsOf p)) with
+  | .checked cost =>
+    return .ok (s!"the kernel checked Concrete.Native.Verify.lcbImage = true of {name} in " ++
+      s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats")
+  | .refused piece =>
+    return .error s!"{name}: the kernel refused {piece} = true: {LcbImageCommand.reason p}"
+  | .undecided reason => throw (.toolFailure s!"verify {name}: {reason}")
+
+/-- **The kernel's check of the published LCB image** (`kernelImage`), when the publication
+holds an image-validated receipt: `Verify.lcbImage` of the published files. It gives the clause of the
+verdict line about the image. A publication with the note in the receipt's place claims nothing of its
+image, and the clause says so. -/
+def kernelVerifyImage (env : Environment) (ctx : Context) (route : Interfaces.Route)
+    (snapshot : Reproduce.Snapshot) : ExceptT Refusal IO (Except String String) := do
+  if (lookupPath (imageReceiptName true) snapshot).isNone then
+    return .ok "lcb.exe has no image-validated receipt, so the kernel checked no claim of the image"
+  kernelImage env "lcb.exe" (← readLCBImage ctx route snapshot)
+
+/-- Run `act` on a copy of the compiler's library (`Library.snapshot`), removed at the end. -/
+def withLibrary {α : Type} (act : Library.Snapshot → ExceptT Refusal IO α) : ExceptT Refusal IO α := do
+  let library ← toolIO "copy the compiler's library" do Library.snapshot (← Library.searchPath)
+  try act library
+  finally
+    discard (IO.FS.removeDirAll library.dir |>.toBaseIO)
+
+/-- The files of `concrete verify-image` as the kernel's term reads them. The target is the one an image
+certificate binds (`CertificateFile.bindingOf`). -/
+def imageRead (files : ImageFiles) : LCBImageRead where
+  target := .aarch64Linux
+  route := files.route
+  sourcePath := .of files.loaded.input.path.toUTF8.data.toList
+  source := .of files.loaded.input.source.data.toList
+  manifest := files.loaded.manifest.map (.of ·.data.toList)
+  inventory := .of files.inventory.data.toList
+  certificate := .of files.certificate.data.toList
+  image := .ofByteArray files.image
+
+/-- **The development CLI's `concrete verify-image`**: the compiled verifier, whose refusals are named and
+cheap, and then, for an image whose code shows the LCB backend, the kernel's check of
+`Verify.lcbImage p = true` for the files read (`imageRead`), in a copy of this CLI's library, so that the
+acceptance of an LCB image is the kernel's. The term asks more than the compiled verifier: the
+certificate is the one the image's bytes determine, and the image passes the checks against the
+registered run. An LLVM image is verified in compiled code alone, and the line says so. -/
+def imageVerdict : ImageVerdict := fun files => do
+  match ← compiledVerdict files with
+  | .error refused => return .error refused
+  | .ok line =>
+    let p := imageRead files
+    unless NativeImage.ImageBackend.imageBackend p.image = some .lcb do
+      return .ok s!"{line} in compiled code; the kernel checks LCB images only"
+    withLibrary fun library => do
+      let env ← toolIO "import the compiler's library" (Library.importSnapshot library)
+      return (← kernelImage env "the image" p).map (s!"{line}; " ++ ·)
+
 /-- The reproduction of one backend's publication on the snapshot (`Reproduce`). -/
 def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
     (env : Evidence.Replay.Environment) (selection : Selection) (backend : String) (plan : Plan) :
@@ -307,7 +332,7 @@ def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
   | .ok trace =>
     let checked : Except String Unit := match passed : Reproduce.check snapshot env selection backend plan trace with
       | .error reason => .error reason
-      | .ok () => Reproduce.checkImageCertificate snapshot selection
+      | .ok () => Reproduce.checkImageRecords snapshot env policy dir selection
           ⟨backend, plan, trace, (Reproduce.check_sound passed).2.1⟩
     return checked.mapError (s!"{backend}: " ++ ·)
 
@@ -329,19 +354,25 @@ def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans 
       match ← reproduce policy dir snapshot env selection backend plan with
       | .error refused => return some refused
       | .ok () =>
-        lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
-          s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
-          s!"the publication is the verifier's reproduction\n")
+        let image ← if backend == "lcb" then kernelVerifyImage imported ctx selection.route snapshot else pure (.ok "")
+        match image with
+        | .error refused => return some refused
+        | .ok clause =>
+          lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
+            s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
+            s!"the publication is the verifier's reproduction" ++ (if clause.isEmpty then "" else s!"; {clause}") ++ "\n")
   for line in lines do
     writeOutput "stdout" IO.getStdout line
   return none
 
 /-- The files a publication of `plans` holds, given its `entries`: the plans' inventory and, for each
 image, its certificate if the directory has one, else the note. The reproduction, not this
-choice, decides which of the two the build writes (`Reproduce.checkImageCertificate`). -/
+choice, decides which of the two the build writes (`Reproduce.checkImageRecords`); so too for the
+LCB image's image-validated receipt. -/
 def expectedNames (plans : List (String × Plan)) (entries : List String) : List String :=
-  (artifactNames plans).toList ++ plans.map fun (backend, _) =>
-    certificateName backend (entries.contains (certificateName backend true))
+  (artifactNames plans).toList ++ plans.flatMap fun (backend, _) =>
+    imageNames backend (entries.contains (certificateName backend true))
+      (entries.contains (imageReceiptName true))
 
 /-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
 verdict lines only when every backend is accepted. `onManifest` is told the manifest's bytes and
@@ -367,9 +398,6 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
     | .error refused => return some refused
     | .ok snapshot => pure snapshot
   let exe ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
-  let library ← toolIO "copy the compiler's library" do Library.snapshot (← Library.searchPath)
-  try checkWith policy dir selection plans snapshot target exe library
-  finally
-    discard (IO.FS.removeDirAll library.dir |>.toBaseIO)
+  withLibrary (checkWith policy dir selection plans snapshot target exe)
 
 end Concrete.Native.VerifyCommand

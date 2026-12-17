@@ -5,6 +5,7 @@ import Concrete.Native.Build
 import Concrete.Driver.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
+import ConcreteChecks.StageInterfaces.LLVMNonvacuity
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
@@ -54,16 +55,16 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    every bundle, and their conjunction is the composer's `Gaps`. A gap stands only where no proof
    exists: every other link of the continuation is proved under the named premises, and the
    composer's proved-link inventory (`Concrete.Chain.provedLinks`) is exactly the gate's
-   (`provedOf`: typed endpoints and theorems), each theorem used by the composer's proof. On LCB
-   the inventory admits no gap: the output-to-image link follows from the named premises
-   (`Concrete.Chain.lcb_outputImage`), so the composer's LCB image conclusion is proved outright.
-   No gap states the image conclusion: the composer composes it from the gaps, so dropping a gap
-   or projecting the conclusion from one (Codex's shortcut composer) does not elaborate.
+   (`provedOf`: typed endpoints and theorems), each theorem used by the composer's proof. The
+   inventory admits no gap on either backend: every link follows from the run conclusion and the
+   named premises (`Concrete.Chain.lcb_outputImage`, `llvm_sourceImage`), so the composer's image
+   conclusion is proved outright. On LLVM the module endpoint (source to modules, the run
+   conclusion) and the native endpoint (source to image) are separate links.
 6. Roots and drivers: each root statement, at the key's route, is by body the gate's root
    contract: every run of the chain's bundle at the route on a profile of the key's backend with
    four independent variables, under exactly the route's named premises (the gate's contracts),
-   has the backend's conclusion (`TheoremChainContracts.sourceToLCB` on LCB; the route's
-   realization on LLVM, whose source composition is ISS-0156's gap). In the root's arm for the
+   has the backend's conclusion (`TheoremChainContracts.sourceToLCB` on LCB;
+   `TheoremChainContracts.sourceToLLVM`, about the exact module pair, on LLVM). In the root's arm for the
    key's route, the proof is exactly `And.left (Concrete.Chain.compose spine run ready)` with
    `spine` the key's registered spine applied to the root's own variables. Every chain has a
    driver transfer whose statement is by body the gate's driver contract (the same conclusion for
@@ -100,7 +101,19 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    `ConcreteChecks.NativeBoundary`, so it cannot change on both sides at once. The LCB native
    antecedent is inhabited for the registered checked run of the answer source
    (`ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent`), whose statement
-   is by body the gate's antecedent (`TheoremChainContracts.lcbAntecedent`) at that run.
+   is by body the gate's antecedent (`TheoremChainContracts.lcbAntecedent`) at that run. The other
+   evidence over registered runs is an inventory (`runEvidence`), each theorem by body the gate's
+   contract at its run: the LCB witness of an unchecked run that traps
+   (`TheoremChainContracts.lcbTrap`), and on LLVM the witnesses of a checked run that exits
+   (`llvmExit`) and of an unchecked one that traps (`llvmTrap`), the suppressed launch
+   (`llvmSuppressed`) and the wrong printer (`llvmWrongPrinter`). No behavior of the opaque
+   `llvmBehaviors` is provable (R-0755), so the LLVM contracts are stated at the gate's own
+   reference interpretation (`TheoremChainContracts.reference`), one definition that names no
+   program, and they ask for the registered printer contract at every well-formed BIR
+   (`registeredPrintAt`), not at the run's. The theorem the witnesses go through is
+   `Concrete.Slice0EndToEnd.registered_refines_llvm_under`, by body the source-to-LLVM claim at
+   every interpretation (`TheoremChainContracts.llvmUnder`); at `llvmBehaviors` its hypothesis is
+   the catalog's premise (`TheoremChainContracts.llvmPremiseUnder`).
 
 12. Traced links (step 7d.2, ISS-0157): the handoff hypothesis of each image conclusion is
    discharged for real builds. The production inventory (`Concrete.Native.tracedLinks`) is exactly
@@ -269,36 +282,46 @@ def llvmHandoff (profile : Concrete.ImageTheorem.Profile) (tools : NativeTools)
   (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
     tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
 
-def llvmModuleBehaviors {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+/-- An interpretation of the bytes of an emitted module pair; the registered premises are stated at
+the opaque `llvmBehaviors`. -/
+abbrev Interpretation : Type := LLVMPackageBytes → Behavior (sliceLanguage slice0).operands.Event → Prop
+
+def llvmModuleBehaviorsAt (interpreted : Interpretation) {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (checkerProfile .llvm profile)) : Prop :=
   (∀ q, n.llvmModule.finite (llvmModules output) q →
     n.llvmModule.safe (llvmModules output) q ∧
     (∀ e ∈ n.llvmModule.trace (llvmModules output) q, n.llvmModule.permitted (llvmModules output) e) ∧
-    ∃ behavior, llvmBehaviors (E := Empty) output.packageBytes behavior ∧
+    ∃ behavior, interpreted output.packageBytes behavior ∧
       match behavior with
       | .terminates _ trace => ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace (llvmModules output) q) trace
       | .diverges trace => ∃ i, ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace (llvmModules output) q) (trace i)
       | .wrong => True) ∧
   (∀ q o, n.llvmModule.finite (llvmModules output) q → n.llvmModule.result (llvmModules output) q o →
-    llvmBehaviors (E := Empty) output.packageBytes (.terminates o (n.llvmModule.trace (llvmModules output) q))) ∧
+    interpreted output.packageBytes (.terminates o (n.llvmModule.trace (llvmModules output) q))) ∧
   (∀ run, n.llvmModule.diverges (llvmModules output) run → ∃ trace,
-    llvmBehaviors (E := Empty) output.packageBytes (.diverges trace) ∧
+    interpreted output.packageBytes (.diverges trace) ∧
     ConcreteSpec.Transition.SameInfiniteTrace (fun i => n.llvmModule.trace (llvmModules output) (run i)) trace) ∧
-  (∀ q, n.llvmModule.stuck (llvmModules output) q → llvmBehaviors (E := Empty) output.packageBytes .wrong)
+  (∀ q, n.llvmModule.stuck (llvmModules output) q → interpreted output.packageBytes .wrong)
 
-def llvmPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+def llvmPremisesAt (interpreted : Interpretation) {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (checkerProfile .llvm profile)) (build : Concrete.Premises.RegistryLLVMBuild) :
     Prop :=
   n.llvmWellFormed (llvmModules output) ∧
-  llvmModuleBehaviors n output ∧
+  llvmModuleBehaviorsAt interpreted n output ∧
   (n.llvmWellFormed (llvmModules output) →
     Concrete.Contracts.Refines n.llvmModule n.objectOperands (llvmModules output)
       [build.componentObject, build.launcherObject]) ∧
   Concrete.Contracts.Refines n.objectOperands n.objects [build.componentObject, build.launcherObject]
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
+
+def llvmPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (checkerProfile .llvm profile)) (build : Concrete.Premises.RegistryLLVMBuild) :
+    Prop :=
+  llvmPremisesAt llvmBehaviors n output build
 
 /-- The source-to-LCB conclusion of one run of a bundle, restated independently of
 `Concrete.Chain.SourceToLCB` and `Concrete.Premises.Slice0SourceToLCB`: the exact lexer and parser
@@ -316,32 +339,51 @@ def sourceToLCB {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 
     Concrete.Elab.surfaceProgram tree = some program ∧
     sourceRefines input.project program output
 
-/-- ISS-0156, LLVM source composition (source → modules). -/
-def llvmSourceModules (passes : CheckerBundle) (_route : Route)
-    (profile : Concrete.ImageTheorem.Profile) (run : CheckerRun .llvm passes _route profile) : Prop :=
-  registeredPrint (passes (checkerProfile .llvm profile)) →
+/-- The source-to-LLVM conclusion of one run of a bundle at an interpretation of the emitted bytes,
+restated independently of `Concrete.Chain.SourceToLLVMUnder`: the exact lexer and parser runs with
+their registered judgments, the decoded surface program, its safety, and that every behavior
+`interpreted` gives the output's exact module bytes is a source behavior (a safe, permitted
+termination with the same observation and trace, or a divergence with the same visible trace), none
+wrong. -/
+def sourceToLLVMAt (interpreted : Interpretation) {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice0 profile) (input : Source) (output : LLVMInput profile) : Prop :=
   ∃ stream ast tree program,
-    (registry (passes (checkerProfile .llvm profile))).lexer.run run.input = .ok stream ∧
-    Lexes run.input stream ∧
-    (registry (passes (checkerProfile .llvm profile))).parser.run stream = .ok ast ∧
+    (registry passes).lexer.run input = .ok stream ∧
+    Lexes input stream ∧
+    (registry passes).parser.run stream = .ok ast ∧
     ConcreteSpec.StageGrammar.ParsesWith (ConcreteSpec.StageGrammar.sliceParser slice0) stream.parserView ast ∧
     cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
     Concrete.Elab.surfaceProgram tree = some program ∧
-    ProgramSafe ConcreteSpec.Slice0Source.Execution (run.input.project, program) ∧
+    ProgramSafe ConcreteSpec.Slice0Source.Execution (input.project, program) ∧
     ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
-      llvmBehaviors (llvmOut run).packageBytes behavior →
+      interpreted output.packageBytes behavior →
       match behavior with
       | .terminates o trace => ∃ p,
-          ConcreteSpec.Slice0Source.Execution.finite (run.input.project, program) p ∧
-          ConcreteSpec.Slice0Source.Execution.safe (run.input.project, program) p ∧
-          (∀ e ∈ trace, ConcreteSpec.Slice0Source.Execution.permitted (run.input.project, program) e) ∧
-          ConcreteSpec.Slice0Source.Execution.result (run.input.project, program) p o ∧
-          ConcreteSpec.Slice0Source.Execution.trace (run.input.project, program) p = trace
+          ConcreteSpec.Slice0Source.Execution.finite (input.project, program) p ∧
+          ConcreteSpec.Slice0Source.Execution.safe (input.project, program) p ∧
+          (∀ e ∈ trace, ConcreteSpec.Slice0Source.Execution.permitted (input.project, program) e) ∧
+          ConcreteSpec.Slice0Source.Execution.result (input.project, program) p o ∧
+          ConcreteSpec.Slice0Source.Execution.trace (input.project, program) p = trace
       | .diverges trace => ∃ source,
-          ConcreteSpec.Slice0Source.Execution.diverges (run.input.project, program) source ∧
+          ConcreteSpec.Slice0Source.Execution.diverges (input.project, program) source ∧
           ConcreteSpec.Transition.SameInfiniteTrace
-            (fun i => ConcreteSpec.Slice0Source.Execution.trace (run.input.project, program) (source i)) trace
+            (fun i => ConcreteSpec.Slice0Source.Execution.trace (input.project, program) (source i)) trace
       | .wrong => False
+
+/-- The source-to-LLVM conclusion at the opaque `llvmBehaviors`, restated independently of
+`Concrete.Chain.SourceToLLVM` and `Concrete.Premises.Slice0SourceToLLVM`: the conclusion every LLVM
+root, driver transfer and composition must have. -/
+def sourceToLLVM {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile)
+    (input : Source) (output : LLVMInput profile) : Prop :=
+  sourceToLLVMAt llvmBehaviors passes input output
+
+/-- The contract of the gap the continuation controls register (`TheoremChainControls.sourceGap`):
+the source-to-LLVM conclusion at the run, under the bundle's printer premise. No production
+inventory has it. -/
+def controlGap (passes : CheckerBundle) (_route : Route)
+    (profile : Concrete.ImageTheorem.Profile) (run : CheckerRun .llvm passes _route profile) : Prop :=
+  registeredPrint (passes (checkerProfile .llvm profile)) →
+    sourceToLLVM (passes (checkerProfile .llvm profile)) run.input (llvmOut run)
 
 /-- The source program `passes` lexes and parses from `input`, with the exact lexer and parser
 runs and their judgments, corresponds with the modeled process of `image`. -/
@@ -370,12 +412,11 @@ def lcbImagePost (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profi
     lcbPremises n input.project output build →
     sourceImageOf n (passes (checkerProfile .lcb profile)) input build.image
 
-/-- The LLVM image conclusion of a run from `input` to `output`: under the printer premise of the
-bundle, every build whose pinned handoff consumes the exact module pair under the LLVM-path
-premises at it yields an image the source program corresponds with. -/
+/-- The LLVM image conclusion of a run from `input` to `output`: every build whose pinned handoff
+consumes the exact module pair under the LLVM-path premises at it yields an image the source
+program corresponds with. -/
 def llvmImagePost (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profile)
     (input : Source) (output : LLVMInput (checkerProfile .llvm profile)) : Prop :=
-  registeredPrint (passes (checkerProfile .llvm profile)) →
   ∀ {Env : Type} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
     (build : Concrete.Premises.RegistryLLVMBuild),
@@ -393,6 +434,164 @@ def lcbAntecedent (profile : Concrete.ImageTheorem.Profile)
     (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver) (env : Env),
     lcbHandoff profile tools resolve output build ∧ lcbPremises n project output build ∧
     ConcreteChecks.NativeBoundary.runReadySpec n build.image env
+
+/-- The printer contract at one BIR and output, for an interpretation of the emitted bytes: the
+frozen `P_print` with `llvmBehaviors` replaced by `interpreted`. -/
+def printsAt (interpreted : Interpretation) {profile : Concrete.Interfaces.Profile}
+    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+  ProgramSafe (BIR.Execution (language := sliceLanguage slice0)) bir →
+    ∀ behavior, interpreted output.packageBytes behavior →
+      match behavior with
+      | .terminates o trace => ∃ p,
+          (BIR.Execution (language := sliceLanguage slice0)).finite bir p ∧
+          (BIR.Execution (language := sliceLanguage slice0)).result bir p o ∧
+          (BIR.Execution (language := sliceLanguage slice0)).trace bir p = trace
+      | .diverges trace => ∃ source,
+          (BIR.Execution (language := sliceLanguage slice0)).diverges bir source ∧
+          ConcreteSpec.Transition.SameInfiniteTrace
+            (fun i => (BIR.Execution (language := sliceLanguage slice0)).trace bir (source i)) trace
+      | .wrong => False
+
+/-- The printer contract of a bundle at an interpretation: `printsAt` at every well-formed BIR its
+registered LLVM edge emits. At `llvmBehaviors` it is `registeredPrint`. -/
+def registeredPrintAt (interpreted : Interpretation) {target : Concrete.Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop :=
+  ∀ bir output, Concrete.Interfaces.BIR.WF (language := sliceLanguage slice0) bir →
+    (registry passes).emit.run bir = .ok output → printsAt interpreted bir output
+
+/-- The source-to-LLVM claim of the production bundle at every interpretation: under the printer
+contract at that interpretation, with its full quantifier, every run has the conclusion at it. -/
+def llvmUnder : Prop :=
+  ∀ {interpreted : Interpretation} {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source} {output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩},
+    registeredPrintAt interpreted
+      (Concrete.Slice0EndToEnd.passes ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) →
+    (Registry.pipeline (Concrete.Slice0EndToEnd.passes ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+      route).run input = .ok output →
+    sourceToLLVMAt interpreted
+      (Concrete.Slice0EndToEnd.passes ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) input output
+
+/-- At the opaque `llvmBehaviors`, the parametrized printer contract is the catalog's premise. -/
+def llvmPremiseUnder : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
+    registeredPrintAt llvmBehaviors passes = registeredPrint passes
+
+/-- A safe, well-formed BIR that the bundle's registered LLVM edge prints as `bytes`. -/
+def printedAs {profile : Concrete.ImageTheorem.Profile} (passes : CheckerBundle)
+    (bir : BIR (sliceLoweringLanguage slice0) (checkerProfile .llvm profile)) (bytes : LLVMPackageBytes) : Prop :=
+  Concrete.Interfaces.BIR.WF (language := sliceLanguage slice0) bir ∧
+  ProgramSafe (BIR.Execution (language := sliceLanguage slice0)) bir ∧
+  ∃ output : LLVMInput (checkerProfile .llvm profile),
+    (registry (passes (checkerProfile .llvm profile))).emit.run bir = .ok output ∧ output.packageBytes = bytes
+
+/-- The reference interpretation of a bundle's printed bytes, the only one the LLVM evidence may use.
+It names no program: bytes have a behavior exactly when some safe, well-formed BIR prints as them
+and every such BIR has it. It is not LLVM's meaning of the bytes. -/
+def reference (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profile) : Interpretation :=
+  fun bytes behavior =>
+    (∃ bir, printedAs (profile := profile) passes bir bytes) ∧
+    ∀ bir, printedAs (profile := profile) passes bir bytes →
+      match behavior with
+      | .terminates o trace => ∃ p,
+          (BIR.Execution (language := sliceLanguage slice0)).finite bir p ∧
+          (BIR.Execution (language := sliceLanguage slice0)).result bir p o ∧
+          (BIR.Execution (language := sliceLanguage slice0)).trace bir p = trace
+      | .diverges trace => ∃ source,
+          (BIR.Execution (language := sliceLanguage slice0)).diverges bir source ∧
+          ConcreteSpec.Transition.SameInfiniteTrace
+            (fun i => (BIR.Execution (language := sliceLanguage slice0)).trace bir (source i)) trace
+      | .wrong => ∃ p, (BIR.Execution (language := sliceLanguage slice0)).stuck bir p
+
+/-- An environment satisfies the run conditions of `image`, and on it the image observes exactly
+`o`. -/
+def exhibits {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (image : ByteArray) (o : ConcreteSpec.Transition.Observation) : Prop :=
+  ∃ env, ConcreteChecks.NativeBoundary.runReadySpec n image env ∧
+    ∀ o', n.process.observes (image, env) o' ↔ o' = o
+
+/-- The LLVM claim about one run is not vacuous, with observation `o`, in the gate's own terms and at
+the reference interpretation: the bundle's printer contract holds at every well-formed BIR, the
+module pair has the observation, the run has the source-to-LLVM conclusion, and a build whose pinned
+handoff consumes the pair satisfies the LLVM-path premises and has an image that exhibits `o`. -/
+def llvmWitness {passes : CheckerBundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .llvm passes route profile) (o : ConcreteSpec.Transition.Observation) : Prop :=
+  registeredPrintAt (reference passes profile) (passes (checkerProfile .llvm profile)) ∧
+  (∃ trace, reference passes profile (llvmOut run).packageBytes (.terminates o trace)) ∧
+  sourceToLLVMAt (reference passes profile) (passes (checkerProfile .llvm profile)) run.input (llvmOut run) ∧
+  ∃ (build : Concrete.Premises.RegistryLLVMBuild) (Env : Type) (platform : TargetReference Env profile.target)
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver),
+    llvmHandoff profile tools resolve (llvmOut run) build ∧
+    llvmPremisesAt (reference passes profile) n (llvmOut run) build ∧
+    exhibits n build.image o
+
+/-- A checked run whose program exits, and an unchecked run whose program traps on overflow. -/
+def llvmExit {passes : CheckerBundle} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .llvm passes .checked profile) : Prop :=
+  llvmWitness run (.returned 42 ByteArray.empty)
+
+def llvmTrap {passes : CheckerBundle} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .llvm passes .unchecked profile) : Prop :=
+  ∃ site stderr, llvmWitness run (.trapped 134 .overflow site stderr)
+
+/-- `n` with launch admission replaced by the empty relation. -/
+def noLaunch {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) :
+    NativeModels Env profile platform :=
+  { n with launchAdmitted := fun _ _ => False }
+
+/-- Launch admission alone decides whether the exit is exhibited: a build and models satisfy the
+handoff and the premises and exhibit it; with no launch admitted (`noLaunch`) the premises still hold, and no environment satisfies the run conditions of any image. -/
+def llvmSuppressed {passes : CheckerBundle} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .llvm passes .checked profile) : Prop :=
+  ∃ (build : Concrete.Premises.RegistryLLVMBuild) (Env : Type) (platform : TargetReference Env profile.target)
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver),
+    llvmHandoff profile tools resolve (llvmOut run) build ∧
+    llvmPremisesAt (reference passes profile) n (llvmOut run) build ∧
+    exhibits n build.image (.returned 42 ByteArray.empty) ∧
+    llvmPremisesAt (reference passes profile) (noLaunch n) (llvmOut run) build ∧
+    ∀ image env, ¬ ConcreteChecks.NativeBoundary.runReadySpec (noLaunch n) image env
+
+/-- The bundle at a native profile with its LLVM emitter replaced. -/
+def withEmitter (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profile)
+    (emit : BIR (sliceLoweringLanguage slice0) (checkerProfile .llvm profile) →
+      Except StageFailure (LLVMInput (checkerProfile .llvm profile))) :
+    Passes slice0 (checkerProfile .llvm profile) :=
+  { passes (checkerProfile .llvm profile) with emit := emit }
+
+/-- A wrong printer is refused, for the exiting run and another: at the reference interpretation of
+the registered bundle, its printer contract and the conclusion at both runs hold; with its emitter
+changed only at the BIR the exiting run printed, which gets the other run's modules, the bundle runs
+the exiting source to those modules, and the contract and the conclusion fail. -/
+def llvmWrongPrinter {passes : CheckerBundle} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .llvm passes .checked profile) (other : CheckerRun .llvm passes .unchecked profile) : Prop :=
+  registeredPrintAt (reference passes profile) (passes (checkerProfile .llvm profile)) ∧
+  sourceToLLVMAt (reference passes profile) (passes (checkerProfile .llvm profile)) run.input (llvmOut run) ∧
+  sourceToLLVMAt (reference passes profile) (passes (checkerProfile .llvm profile)) other.input (llvmOut other) ∧
+  ∃ bir emit,
+    (registry (passes (checkerProfile .llvm profile))).emit.run bir = .ok (llvmOut run) ∧
+    (∀ kept, kept ≠ bir → (registry (withEmitter passes profile emit)).emit.run kept =
+      (registry (passes (checkerProfile .llvm profile))).emit.run kept) ∧
+    (registry (withEmitter passes profile emit)).emit.run bir = .ok (llvmOut other) ∧
+    (Registry.pipeline (withEmitter passes profile emit) .checked).run run.input = .ok (llvmOut other) ∧
+    ¬ registeredPrintAt (reference passes profile) (withEmitter passes profile emit) ∧
+    ¬ sourceToLLVMAt (reference passes profile) (withEmitter passes profile emit) run.input (llvmOut other)
+
+/-- The LCB claim about an unchecked run whose program traps on overflow is not vacuous: the output
+observes exactly the trap in the input's project, and a build whose pinned handoff consumes it
+satisfies the LCB-path premises and has an image that exhibits it. -/
+def lcbTrap {passes : CheckerBundle} {profile : Concrete.ImageTheorem.Profile}
+    (run : CheckerRun .lcb passes .unchecked profile) : Prop :=
+  ∃ site stderr,
+    (∀ o', (LCBInput.Execution Empty run.input.project).observes (lcbOut run) o' ↔
+      o' = .trapped 134 .overflow site stderr) ∧
+    ∃ (build : Concrete.Premises.RegistryLCBBuild) (Env : Type) (platform : TargetReference Env profile.target)
+      (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver),
+      lcbHandoff profile tools resolve (lcbOut run) build ∧
+      lcbPremises n run.input.project (lcbOut run) build ∧
+      exhibits n build.image (.trapped 134 .overflow site stderr)
 
 /-! ### Traced handoffs (step 7d.2)
 
@@ -625,17 +824,15 @@ def lcbTracedImage : Prop :=
     lcbPremises n run.input.project (lcbOut (profile := profile) run) (traceLCBBuild trace) →
     sourceImageOf n (bundle (checkerProfile .lcb profile)) run.input (traceLCBBuild trace).image
 
-/-- For a run of an LLVM chain from a ready input, under ISS-0156 at the run and the bundle's
-printer premise, the image an accepted trace of the run's plan linked corresponds with the source
-program under the named LLVM-path premises at the traced build. -/
+/-- For a run of an LLVM chain from a ready input, the image an accepted trace of the run's plan
+linked corresponds with the source program under the named LLVM-path premises at the traced
+build. The printer premise is the witness's. -/
 def llvmTracedImage : Prop :=
   ∀ {bundle : CheckerBundle} {route : Route} {profile : Concrete.ImageTheorem.Profile},
     Concrete.Chain.SlotChainProof (bundle (checkerProfile .llvm profile))
       (Concrete.Chain.routeSlots route) →
     ∀ (run : CheckerRun .llvm bundle route profile),
     (Registry.pipeline (bundle (checkerProfile .llvm profile)) route).Ready run.input →
-    llvmSourceModules bundle route profile run →
-    registeredPrint (bundle (checkerProfile .llvm profile)) →
     ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {plan : Concrete.Native.Plan}
       {trace : Concrete.Native.Trace},
     Concrete.Native.llvmPlan p cwd (llvmOut run) = .ok plan → Concrete.Native.check plan trace = .ok () →
@@ -722,9 +919,8 @@ open Concrete.Driver Concrete.Backend System
 
 /-- The CLI's selection, restated whole: the CLI's loading (`cliLoad`: `SOURCE`'s UTF-8 bytes and
 the gate's three reads, of which the manifest's tells `onManifest` its bytes), then, from what it
-returns, the manifest bytes it read (recorded in the selection for the receipt), the caller's observation of the loaded input
-(`onLoad`, whose result the selection does not use), the SSA work limit and policy stack budget of
-its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
+returns (which the selection records whole), the caller's observation of the loaded input
+(`onLoad`, whose result the selection does not use), the SSA work limit of its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
 source phase of the first requested backend at that backend's source profile on that stage
 source, each requested backend's target phase at the production profile the target and that work
 limit select, through the shared claim selection (`selectClaim cliClaims`), and the interim stack
@@ -737,12 +933,9 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
     ExceptT Refusal IO Selection := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source)
     (cliReadManifest onManifest) cliReadSource
-  let manifestBytes := loaded.manifest
-  let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -766,9 +959,8 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end CliSelection
 
@@ -805,20 +997,21 @@ structure AllowedGap (backend : BackendKind) where
   target : NativePoint backend
   contract : Name
 
-/-- The gap inventory of each backend, in the order the composer conjoins its gaps. LCB has
-none: its output-to-image link is proved under the named premises. -/
+/-- The gap inventory of each backend, in the order the composer conjoins its gaps. Neither has
+any: every link is proved under the named premises. -/
 def gapsOf : (backend : BackendKind) → List (AllowedGap backend)
   | .lcb => []
-  | .llvm => [⟨"ISS-0156", .source, .modules, ``TheoremChainContracts.llvmSourceModules⟩]
+  | .llvm => []
 
 /-- The proved links of each backend's continuation the gate's inventory admits: their typed
-endpoints and theorems. Every other link between the run's artifacts follows from the gaps above
-and the named premises, so it is proved, not a gap: on LCB the output refines the link inputs
+endpoints and theorems. Every link between the run's artifacts follows from the named premises, so
+it is proved, not a gap: on LCB the output refines the link inputs
 (the handoff's assembly validates the body job, so the selected body premise applies), the link
 inputs refine the image's process, the two give the output-to-image link, and the run conclusion
-with it gives the source-to-image correspondence; on LLVM the module pair refines the
-link inputs, the link inputs refine the image's process, and ISS-0156 with the module semantics
-gives the source-to-image correspondence. -/
+with it gives the source-to-image correspondence; on LLVM the run conclusion relates the source to
+the module pair (the module endpoint), the link inputs refine the module pair, the image's process
+refines the link inputs, and the run conclusion with the module semantics gives the
+source-to-image correspondence (the native endpoint). -/
 def provedOf : (backend : BackendKind) → List (NativePoint backend × NativePoint backend × List Name)
   | .lcb =>
     [(.output, .linkInputs, [``Concrete.Chain.lcb_output_linkInputs]),
@@ -826,7 +1019,8 @@ def provedOf : (backend : BackendKind) → List (NativePoint backend × NativePo
      (.output, .image, [``Concrete.Chain.lcb_outputImage]),
      (.source, .image, [``Concrete.Chain.lcb_sourceImage])]
   | .llvm =>
-    [(.modules, .linkInputs, [``Concrete.Chain.llvm_modules_linkInputs]),
+    [(.source, .modules, [``Concrete.Chain.route_refines_llvm]),
+     (.modules, .linkInputs, [``Concrete.Chain.llvm_modules_linkInputs]),
      (.linkInputs, .image, [``Concrete.Chain.linkInputs_image_launch, ``Concrete.Chain.linkInputs_image_run]),
      (.source, .image, [``Concrete.Chain.llvm_sourceImage])]
 
@@ -1145,14 +1339,12 @@ only the theorems and the statements it claims, and each statement is compared b
 gate's contract (`isDefEq`). A route-quantified statement is compared at the key's route. -/
 
 /-- The conclusion the gate requires of a chain on `backend` about one run from `input` to
-`output` of `bundle` at `route`: source-to-LCB refinement on LCB (`sourceToLCB`); on LLVM, whose
-source composition is ISS-0156's open gap, the slot-by-slot realization of the route. -/
-private def runPost (backend : BackendKind) (route bundle input output : Expr) : MetaM Expr :=
+`output` of `bundle`: source-to-LCB refinement on LCB (`sourceToLCB`), source-to-module-pair
+refinement on LLVM (`sourceToLLVM`). -/
+private def runPost (backend : BackendKind) (bundle input output : Expr) : MetaM Expr :=
   match backend with
   | .lcb => mkAppM ``TheoremChainContracts.sourceToLCB #[bundle, input, output]
-  | .llvm => do
-    mkAppM ``SlotSeq.Realizes
-      #[← mkAppM ``registry #[bundle], mkApp (mkConst ``routeSlots) route, input, output]
+  | .llvm => mkAppM ``TheoremChainContracts.sourceToLLVM #[bundle, input, output]
 
 /-- `∀ target slots stack work input output, premises → ran → post` at a profile of the key's
 backend whose other fields are the bound variables: `bundleOf profile` is the bundle the premises
@@ -1175,7 +1367,7 @@ private def runContract (entry : ChainEntry) (bundleOf : Expr → MetaM Expr)
       let premiseTys := premises.toArray.map fun (id, p) => (Name.mkSimple id, fun _ => mkAppM p #[bundle])
       withLocalDeclsD premiseTys fun hs => do
         withLocalDeclD `ran (← ranOf profile input output) fun ran => do
-          let post ← runPost entry.key.backend (mkConst (routeCtor entry.key.route)) bundle input output
+          let post ← runPost entry.key.backend bundle input output
           return .ok (← mkForallFVars (#[target, slots, stack, work, input, output] ++ hs ++ #[ran]) post)
 
 /-- `lhs = .ok output` at the error and value types of `lhs`. -/
@@ -1283,7 +1475,7 @@ private def composerContract (backend : BackendKind) : MetaM Expr :=
     withLocalDeclD `spine spineTy fun spine =>
     withLocalDeclD `ready readyTy fun ready => do
       let gaps := (gapsOf backend).map fun g => mkAppN (mkConst g.contract) #[bundle, route, profile, run]
-      let claim := mkApp2 (mkConst ``And) (← runPost backend route passes input output)
+      let claim := mkApp2 (mkConst ``And) (← runPost backend passes input output)
         (← mkArrow (conj gaps) (← imagePost backend bundle profile input output))
       mkForallFVars #[bundle, route, profile, spine, run, ready] claim
 
@@ -1322,10 +1514,10 @@ private def checkGapBody (backend : BackendKind) (issue : String) (contract stat
 /-- The composer's continuation inventory on `backend` (`links`, `Concrete.Chain.continuation` in
 production) is exactly the gate's (`gapsOf`): the same issues at the same typed endpoints, in
 order, each statement by body its contract; and the composer's gaps (`gaps`,
-`Concrete.Chain.Gaps` in production) are their conjunction in that order. -/
-def checkContinuation (backend : BackendKind) (links : List (Gap backend)) (gaps : Name) :
-    MetaM (Except String Unit) := do
-  let allowed := gapsOf backend
+`Concrete.Chain.Gaps` in production) are their conjunction in that order. `allowed` is another
+inventory only in the controls of a registered gap, which production has none of. -/
+def checkContinuation (backend : BackendKind) (links : List (Gap backend)) (gaps : Name)
+    (allowed : List (AllowedGap backend) := gapsOf backend) : MetaM (Except String Unit) := do
   for link in links do
     let ends := s!"{link.source.name} -> {link.target.name}"
     unless allowed.any (·.issue == link.issue) do
@@ -1474,7 +1666,6 @@ private def bytesContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except
   let .ok inst ← selectedInstance inputs entry
     | return .error s!"{inputs.selector}: no instance at {keyName entry.key}"
   let backend := Lean.mkConst (backendCtor entry.key.backend)
-  let route := Lean.mkConst (routeCtor entry.key.route)
   withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target => do
   let run ← withLocalDeclD `work (mkConst ``Nat) fun work =>
     withLocalDeclD `input (mkConst ``Source) fun input => do
@@ -1501,7 +1692,7 @@ private def bytesContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except
         let ran ← okEq (← mkAppM ``TheoremChainContracts.bytesRun #[backend, target, run, bytes]) pair
         withLocalDeclD `ran ran fun ran => do
           let post ← withLocalDeclD `path (mkConst ``ConcreteSpec.Core.SourcePath) fun path => do
-            mkLambdaFVars #[path] (← runPost entry.key.backend route bundle
+            mkLambdaFVars #[path] (← runPost entry.key.backend bundle
               (← mkAppM ``BuildBytes.stageSource #[bytes, path]) output)
           let claim ← mkAppM ``TheoremChainContracts.bytesPost #[bytes, resolution, post]
           return .ok (← mkForallFVars (#[target, bytes, resolution, output] ++ hs ++ #[ran]) claim)
@@ -1797,11 +1988,9 @@ def bundles (chains : List ChainEntry) : MetaM (List Name) := do
   return names.eraseDups
 
 /-- The declarations whose statements the semantic-binder audit inspects: every spine, root and
-driver theorem with its statement; the two run conclusions of the composer (`RunPost`'s arms: the
-realization, `SlotChainProof.realize`, and `SourceToLCB`); the pass-block contract; and every
-slot theorem of the `Concrete.Chain` namespace. A root on LLVM concludes the structural
-realization of its run (`SlotSeq.Realizes`), audited through the registered bundle's actual pass
-lists (`EndToEndAudit.checkDecl`). `RunPost` itself dispatches on the backend, which the audit
+driver theorem with its statement; the two run conclusions of the composer (`RunPost`'s arms,
+`SourceToLCB` and `SourceToLLVM`); the realization (`SlotChainProof.realize`); the pass-block
+contract; and every slot theorem of the `Concrete.Chain` namespace. `RunPost` itself dispatches on the backend, which the audit
 does not follow, and the composer's native continuation quantifies over native models by design,
 as the gap statements do; both are pinned by body to the gate's composer contract instead. -/
 def auditedDeclarations (inputs : Inputs) : List Name :=
@@ -1809,7 +1998,8 @@ def auditedDeclarations (inputs : Inputs) : List Name :=
     [c.spine, c.root, c.rootStatement, c.driver.1, c.driver.2] ++
       ((c.bytes.map fun (root, statement) => [root, statement]).getD []) ++
       ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
-    [``SlotChainProof.realize, ``PassesCertified, ``Concrete.Chain.SourceToLCB]).eraseDups
+    [``SlotChainProof.realize, ``PassesCertified, ``Concrete.Chain.SourceToLCB,
+      ``Concrete.Chain.SourceToLLVM]).eraseDups
 
 /-- No audited declaration has an open semantic binder. The registered bundles are audited as
 data: their executable fields' types are audited by `badRegisteredPasses`, and their code is not
@@ -1850,6 +2040,49 @@ def checkNonvacuity (witness run : Name) : MetaM (Except String Unit) := do
   let same ← try withDefault <| isDefEq info.type expected catch _ => pure false
   unless same do return .error s!"{witness}: it is not the gate's LCB native antecedent at {run}"
   checkAxioms [witness]
+
+/-- `evidence` is a theorem whose statement is by body the gate's `contract` at `runs`, each a run of
+a registered bundle on `backend` on the contract's route. -/
+def checkRunEvidence (backend : BackendKind) (evidence : Name) (runs : List Name) (contract : Name) :
+    MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? evidence | return .error s!"{evidence}: no such theorem"
+  unless info matches .thmInfo _ do return .error s!"{evidence}: not a theorem"
+  let registered := (Concrete.Driver.chains.filter (·.key.backend == backend)).map (·.passes)
+  for run in runs do
+    let runTy ← whnf (← inferType (mkConst run))
+    unless runTy.isAppOfArity ``Concrete.Premises.NativeRun 4 &&
+        (runTy.getArg! 0).isConstOf (backendCtor backend) && registered.any (runTy.getArg! 1).isConstOf do
+      return .error s!"{run}: not a run of a registered {backendName backend} bundle"
+  let same ← try
+      -- Smart unfolding would leave `Behaves`, a match on a free behavior, folded.
+      withOptions (smartUnfolding.set · false) <| withDefault <|
+        isDefEq info.type (← mkAppM contract (runs.map (Lean.mkConst ·)).toArray)
+    catch _ => pure false
+  unless same do return .error s!"{evidence}: it is not the gate's {contract} at {runs}"
+  checkAxioms [evidence]
+
+/-- The evidence over registered runs: each theorem with its backend, its runs and its contract. The
+witnesses show the claims are not vacuous; the LLVM controls show what they depend on. -/
+def runEvidence : List (BackendKind × Name × List Name × Name) :=
+  [(.lcb, ``ConcreteChecks.StageInterfaces.NativeNonvacuity.trap_witness,
+      [``ConcreteChecks.StageInterfaces.NativeNonvacuity.trapRun], ``TheoremChainContracts.lcbTrap),
+   (.llvm, ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answer_witness,
+      [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answerRun], ``TheoremChainContracts.llvmExit),
+   (.llvm, ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.trap_witness,
+      [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.trapRun], ``TheoremChainContracts.llvmTrap),
+   (.llvm, ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.suppressed_launch,
+      [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answerRun], ``TheoremChainContracts.llvmSuppressed),
+   (.llvm, ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.wrong_printer_refused,
+      [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answerRun,
+       ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.trapRun], ``TheoremChainContracts.llvmWrongPrinter)]
+
+/-- `theorem_` is a theorem whose statement is by body the gate's closed `contract`. -/
+def checkStatement (theorem_ contract : Name) : MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? theorem_ | return .error s!"{theorem_}: no such theorem"
+  unless info matches .thmInfo _ do return .error s!"{theorem_}: not a theorem"
+  let same ← try withDefault <| isDefEq info.type (mkConst contract) catch _ => pure false
+  unless same do return .error s!"{theorem_}: it is not the gate's {contract}"
+  checkAxioms [theorem_]
 
 /-- The traced links of each backend the gate's inventory admits (step 7d.2, ISS-0157): the
 handoff an accepted trace establishes and its composition into the traced image, each with the
@@ -1906,21 +2139,21 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
-  for (name, statement) in
-      [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
-       (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
-       (``Concrete.Native.run_spawns_authorized, ``TheoremChainContracts.authorizedPlan)] do
-    let authorization ← getConstInfo name
-    unless authorization matches .thmInfo _ do
-      return .error s!"{name} is not a theorem"
-    unless ← isDefEq authorization.type (mkConst statement) do
-      return .error s!"{name} changed its authorization contract"
-    if let .error e ← checkAxioms [name] then return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
   if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
   if let .error e ← checkNonvacuity
       ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent
       ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun then return .error e
+  for (backend, evidence, runs, contract) in runEvidence do
+    if let .error e ← checkRunEvidence backend evidence runs contract then return .error e
+  for (name, contract) in
+      [(``Concrete.Slice0EndToEnd.registered_refines_llvm_under, ``TheoremChainContracts.llvmUnder),
+       (``Concrete.Slice0EndToEnd.registeredPrintsUnder_llvmBehaviors,
+         ``TheoremChainContracts.llvmPremiseUnder),
+       (``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
+       (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
+       (``Concrete.Native.run_spawns_authorized, ``TheoremChainContracts.authorizedPlan)] do
+    if let .error e ← checkStatement name contract then return .error e
   for (name, fields) in expectedBuilds do
     if let .error e ← checkStructure name fields then return .error e
   return .ok ()
@@ -2046,7 +2279,7 @@ theorem directChecked {target : Concrete.Backend.LCB.Target} {maxSlots maxStack 
   have corresponds : ((Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork))
       .checked).pipeline).Corresponds input output := corresponds
   rw [← assemble_routeSlots] at corresponds
-  exact Concrete.Chain.checked_refines ((SlotSeq.corresponds_iff _ _ _ _).mp corresponds)
+  exact Concrete.Chain.route_refines_lcb (route := .checked) ((SlotSeq.corresponds_iff _ _ _ _).mp corresponds)
 
 /-- The public statement, with the checked arm composed directly from the stage theorems
 through a helper: a same-statement export that bypasses its intact witness. -/
@@ -2054,7 +2287,7 @@ theorem bypassRefines : Concrete.Premises.Slice0SourceToLCB := by
   intro target maxSlots maxStack maxWork route input output ran
   cases route with
   | checked => exact directChecked ran
-  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.route_refines_lcb (uncheckedLCBSpine.realize (ready ran) ran)
 
 /-- The public statement, with the checked arm realizing its intact witness, binding the
 realization to an unused local, and returning the direct composition through a helper. -/
@@ -2064,7 +2297,7 @@ theorem discardedRefines : Concrete.Premises.Slice0SourceToLCB := by
   | checked =>
     have _unused := checkedLCBSpine.realize (ready ran) ran
     exact directChecked ran
-  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.route_refines_lcb (uncheckedLCBSpine.realize (ready ran) ran)
 
 /-- The driver statement proved through the bypassing root. -/
 theorem bypassDriver : Concrete.Premises.Slice0DriverRefines := by
@@ -2088,7 +2321,7 @@ theorem sneakyRefines : Concrete.Premises.Slice0SourceToLCB := by
   intro target maxSlots maxStack maxWork route input output ran
   cases route with
   | checked => exact sneakyCheckedCompose (checkedLCBSpine.realize (ready ran) ran)
-  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.route_refines_lcb (uncheckedLCBSpine.realize (ready ran) ran)
 
 /-- A composition over every bundle that hands the whole realization to another lemma (it
 reassembles the pipeline) instead of consuming its slots. -/
@@ -2097,7 +2330,7 @@ theorem assembledCompose {target : Concrete.Backend.LCB.Target} {maxSlots maxSta
     {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
     (realized : (routeSlots .checked).Realizes (registry bundle) input output) :
     Concrete.Chain.SourceToLCB bundle input output :=
-  Concrete.Chain.checked_refines
+  Concrete.Chain.route_refines_lcb (route := .checked)
     ((SlotSeq.corresponds_iff _ _ _ _).mp ((SlotSeq.corresponds_iff _ _ _ _).mpr realized))
 
 /-- The public statement through the reassembling composition. -/
@@ -2105,7 +2338,7 @@ theorem assembledRefines : Concrete.Premises.Slice0SourceToLCB := by
   intro target maxSlots maxStack maxWork route input output ran
   cases route with
   | checked => exact assembledCompose (checkedLCBSpine.realize (ready ran) ran)
-  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.route_refines_lcb (uncheckedLCBSpine.realize (ready ran) ran)
 
 /-- The public statement made vacuous. -/
 def VacuousSourceToLCB : Prop := False → Concrete.Premises.Slice0SourceToLCB
@@ -2136,30 +2369,30 @@ theorem safetyOnlyRefines : SafetyOnlySourceToLCB := by
   exact ⟨stream, ast, tree, program, h1, h2, h3, h4, h5, h6, safe⟩
 
 /-- The LLVM run statement restricted to one target. -/
-def RestrictedLLVMRealizes : Prop :=
+def RestrictedLLVMRefines : Prop :=
   ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source} {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)},
     target = .x86_64Linux →
     Concrete.Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork)) →
     (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run input =
       .ok output →
-    (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork))) input output
+    Concrete.Chain.SourceToLLVM (passes (LLVMProfile target maxSlots maxStack maxWork)) input output
 
-theorem restrictedRealizes : RestrictedLLVMRealizes := by
+theorem restrictedLLVMRefines : RestrictedLLVMRefines := by
   intro target maxSlots maxStack maxWork route input output _ print ran
-  exact registered_realizes_llvm route print ran
+  exact registered_refines_llvm route print ran
 
 /-- The LLVM run statement with the profile's three limits aliased to one. -/
-def AliasedLLVMRealizes : Prop :=
+def AliasedLLVMRefines : Prop :=
   ∀ {target : Concrete.Backend.LCB.Target} {n : Nat} (route : Route)
     {input : Source} {output : LLVMInput (LLVMProfile target n n n)},
     Concrete.Premises.P_registered_print (passes (LLVMProfile target n n n)) →
     (Registry.pipeline (passes (LLVMProfile target n n n)) route).run input = .ok output →
-    (routeSlots route).Realizes (registry (passes (LLVMProfile target n n n))) input output
+    Concrete.Chain.SourceToLLVM (passes (LLVMProfile target n n n)) input output
 
-theorem aliasedRealizes : AliasedLLVMRealizes := by
+theorem aliasedLLVMRefines : AliasedLLVMRefines := by
   intro target n route input output print ran
-  exact registered_realizes_llvm route print ran
+  exact registered_refines_llvm route print ran
 
 /-- Codex's probe: the driver statement made vacuous. -/
 def VacuousDriver : Prop := False → Concrete.Premises.Slice0DriverRefines
@@ -2182,18 +2415,33 @@ theorem restrictedDriver : RestrictedDriver := by
   intro target maxSlots maxStack maxWork route input output _ ran
   exact Concrete.Driver.run_refines route ran
 
-/-- The LLVM run statement under a caller-selected decoder: an open semantic binder in a root
-without a composition. -/
-def OpenDecoderLLVMRealizes : Prop :=
+/-- The LLVM run statement under a caller-selected decoder: an open semantic binder in a root. -/
+def OpenDecoderLLVMRefines : Prop :=
   ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty = none →
-    Concrete.Premises.RegistryLLVMRealizes
+    Concrete.Premises.Slice0SourceToLLVM
 
-/-- The LLVM root under that decoder: the same realization of the route's witness. -/
-theorem openDecoderRealizes : OpenDecoderLLVMRealizes := by
+/-- The LLVM root under that decoder, which it ignores. -/
+theorem openDecoderRefines : OpenDecoderLLVMRefines := by
   intro _ _ target maxSlots maxStack maxWork route input output print ran
-  cases route with
-  | checked => exact (checkedLLVMSpine print).realize (ready ran) ran
-  | unchecked => exact (uncheckedLLVMSpine print).realize (ready ran) ran
+  exact registered_refines_llvm route print ran
+
+/-- The LLVM conclusion at a caller-selected interpretation. -/
+def OpenInterpretation : Prop :=
+  ∀ (interpreted : Concrete.Slice0EndToEnd.LLVMInterpretation) (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) (output : LLVMInput (LLVMProfile .x86_64Linux 1 1 1)),
+    Concrete.Slice0EndToEnd.SourceLLVMRefinesUnder interpreted project program output
+
+/-- The LLVM conclusion at an interpretation that hides a decoder. -/
+def DecoderInterpretation : Prop :=
+  ∀ (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (output : LLVMInput (LLVMProfile .x86_64Linux 1 1 1)),
+    Concrete.Slice0EndToEnd.SourceLLVMRefinesUnder
+      (fun bytes _ => ∃ decode : ByteArray → UInt64, decode bytes.component = 0) project program output
+
+/-- The opaque interpretation used outside the printer contract and the LLVM conclusion. -/
+def LooseInterpretation : Prop :=
+  ∀ output : LLVMInput (LLVMProfile .x86_64Linux 1 1 1),
+    ¬ llvmBehaviors (E := Empty) output.packageBytes .wrong
 
 /-- A successful run whose error type is a decoder: not a sealed refusal type. -/
 def DecoderErrorRun : Prop :=
@@ -2229,35 +2477,157 @@ theorem brokenSelect_ok_iff (key : Concrete.Driver.InstanceKey) :
 /-- The CLI's selection domain, axiomatized instead of proved (Codex's and agy's probe). -/
 axiom fakeSelect_ok_iff : TheoremChain.SelectionDomainOf select registeredKeys
 
-/-- ISS-0156 replaced by `True`. -/
+/-- A source composition registered as a gap: the fixture of the continuation controls, by body the
+gate's `TheoremChainContracts.controlGap`. -/
+def sourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes _ profile run =>
+  Concrete.Premises.P_registered_print (passes (Concrete.Premises.nativeProfile .llvm profile)) →
+    Concrete.Chain.SourceToLLVM (passes (Concrete.Premises.nativeProfile .llvm profile)) run.input run.llvm
+
+/-- The gaps of a composer whose LLVM continuation registers `sourceGap`. -/
+def SourceGaps : (backend : BackendKind) → (bundle : Concrete.Premises.Bundle) → (route : Route) →
+    (profile : Concrete.ImageTheorem.Profile) → Concrete.Premises.NativeRun backend bundle route profile → Prop
+  | .llvm, bundle, route, profile, run => sourceGap bundle route profile run
+  | backend, bundle, route, profile, run => Concrete.Chain.Gaps backend bundle route profile run
+
+section EvidenceControls
+
+open ConcreteChecks.StageInterfaces TheoremChainContracts
+
+/-- The gate's exit witness of the registered checked LLVM run with its printer contract and its
+interpretation as parameters, and `launched` in place of the exhibited observation. -/
+def exitWitness (contract : Prop) (interpreted : Interpretation)
+    (launched : ∀ {Env : Type} {platform : Concrete.ImageTheorem.TargetReference Env LLVMNonvacuity.imageProfile.target},
+      Concrete.ImageTheorem.NativeModels Env LLVMNonvacuity.imageProfile platform → ByteArray → Prop :=
+      fun n image => exhibits n image (.returned 42 ByteArray.empty)) : Prop :=
+  let run := LLVMNonvacuity.answerRun
+  contract ∧
+  (∃ trace, interpreted run.llvm.packageBytes (.terminates (.returned 42 ByteArray.empty) trace)) ∧
+  sourceToLLVMAt interpreted LLVMNonvacuity.bundle run.input run.llvm ∧
+  ∃ (build : Concrete.Premises.RegistryLLVMBuild) (Env : Type)
+    (platform : Concrete.ImageTheorem.TargetReference Env LLVMNonvacuity.imageProfile.target)
+    (n : Concrete.ImageTheorem.NativeModels Env LLVMNonvacuity.imageProfile platform)
+    (tools : Concrete.ImageTheorem.NativeTools) (resolve : Concrete.ImageTheorem.ToolResolver),
+    llvmHandoff LLVMNonvacuity.imageProfile tools resolve run.llvm build ∧
+    llvmPremisesAt interpreted n run.llvm build ∧
+    launched n build.image
+
+/-- The printer contract at the one BIR the exit run was printed from: what the witnesses stated
+before the contract was asked for at every BIR. -/
+def oneProgramPrint (interpreted : Interpretation) : Prop :=
+  ∃ bir, (registry LLVMNonvacuity.bundle).emit.run bir = .ok LLVMNonvacuity.answerRun.llvm ∧
+    printsAt interpreted bir LLVMNonvacuity.answerRun.llvm
+
+/-- The baseline: with the contract of every BIR at the reference interpretation it is the gate's. -/
+theorem fullWitness : exitWitness (registeredPrintAt LLVMNonvacuity.referenceBehaviors LLVMNonvacuity.bundle)
+    LLVMNonvacuity.referenceBehaviors :=
+  LLVMNonvacuity.answer_witness
+
+/-- The printer contract at the run's BIR only. -/
+theorem oneProgramWitness : exitWitness (oneProgramPrint LLVMNonvacuity.referenceBehaviors)
+    LLVMNonvacuity.referenceBehaviors :=
+  have ⟨bir, emitted, wf, _⟩ := registered_refines_bir .checked LLVMNonvacuity.answerRun.ran
+  ⟨⟨bir, emitted, LLVMNonvacuity.reference_prints bir _ wf emitted⟩, fullWitness.2⟩
+
+/-- An interpretation chosen after the run. -/
+theorem chosenInterpretationWitness : ∃ interpreted,
+    exitWitness (registeredPrintAt interpreted LLVMNonvacuity.bundle) interpreted :=
+  ⟨_, fullWitness⟩
+
+/-- Both: an interpretation chosen after the run, and the contract at its BIR only. -/
+theorem chosenOneProgramWitness : ∃ interpreted, exitWitness (oneProgramPrint interpreted) interpreted :=
+  ⟨_, oneProgramWitness⟩
+
+/-- The exit witness with the ready launch dropped: the premises without an environment they speak
+of. -/
+theorem launchlessWitness :
+    exitWitness (registeredPrintAt LLVMNonvacuity.referenceBehaviors LLVMNonvacuity.bundle)
+      LLVMNonvacuity.referenceBehaviors (launched := fun _ _ => True) :=
+  have ⟨prints, module, refined, build, Env, platform, n, tools, resolve, handoffs, premises, _⟩ := fullWitness
+  ⟨prints, module, refined, build, Env, platform, n, tools, resolve, handoffs, premises, trivial⟩
+
+/-- The wrong printer without the clause that the emitter is unchanged at every other BIR. -/
+theorem looseWrongPrinter :
+    let bundle := LLVMNonvacuity.bundle
+    let interpreted := LLVMNonvacuity.referenceBehaviors
+    let run := LLVMNonvacuity.answerRun
+    let other := LLVMNonvacuity.trapRun
+    registeredPrintAt interpreted bundle ∧
+    sourceToLLVMAt interpreted bundle run.input run.llvm ∧
+    sourceToLLVMAt interpreted bundle other.input other.llvm ∧
+    ∃ bir emit,
+      (registry bundle).emit.run bir = .ok run.llvm ∧
+      (registry (LLVMNonvacuity.withEmitter emit)).emit.run bir = .ok other.llvm ∧
+      (Registry.pipeline (LLVMNonvacuity.withEmitter emit) .checked).run run.input = .ok other.llvm ∧
+      ¬ registeredPrintAt interpreted (LLVMNonvacuity.withEmitter emit) ∧
+      ¬ sourceToLLVMAt interpreted (LLVMNonvacuity.withEmitter emit) run.input other.llvm :=
+  have ⟨prints, exits, traps, bir, emit, emitted, _, rest⟩ := LLVMNonvacuity.wrong_printer_refused
+  ⟨prints, exits, traps, bir, emit, emitted, rest⟩
+
+/-- The suppressed launch without its conclusion: the premises of the suppressed models alone. -/
+theorem unsuppressedLaunch :
+    ∃ (build : Concrete.Premises.RegistryLLVMBuild) (Env : Type)
+      (platform : Concrete.ImageTheorem.TargetReference Env LLVMNonvacuity.imageProfile.target)
+      (n : Concrete.ImageTheorem.NativeModels Env LLVMNonvacuity.imageProfile platform)
+      (tools : Concrete.ImageTheorem.NativeTools) (resolve : Concrete.ImageTheorem.ToolResolver),
+      llvmHandoff LLVMNonvacuity.imageProfile tools resolve LLVMNonvacuity.answerRun.llvm build ∧
+      llvmPremisesAt LLVMNonvacuity.referenceBehaviors n LLVMNonvacuity.answerRun.llvm build ∧
+      exhibits n build.image (.returned 42 ByteArray.empty) ∧
+      llvmPremisesAt LLVMNonvacuity.referenceBehaviors (noLaunch n) LLVMNonvacuity.answerRun.llvm build :=
+  have ⟨build, Env, platform, n, tools, resolve, handoffs, premises, shown, suppressed, _⟩ :=
+    LLVMNonvacuity.suppressed_launch
+  ⟨build, Env, platform, n, tools, resolve, handoffs, premises, shown, suppressed⟩
+
+/-- The LCB trap witness without its image: the output's observation alone. -/
+theorem imagelessTrap : ∃ site stderr, ∀ o',
+    (LCBInput.Execution Empty NativeNonvacuity.trapRun.input.project).observes NativeNonvacuity.trapRun.lcb o' ↔
+      o' = .trapped 134 .overflow site stderr :=
+  have ⟨site, stderr, observed, _⟩ := NativeNonvacuity.trap_witness
+  ⟨site, stderr, observed⟩
+
+end EvidenceControls
+
+/-- The fixture gap replaced by `True`. -/
 def trueSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun _ _ _ _ => True
 
-/-- ISS-0156 widened: the source program's safety dropped. -/
-def widenedSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes _ profile run =>
+/-- The fixture gap weakened: the source program's safety alone, without the module behaviors. -/
+def weakenedSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes _ profile run =>
   Concrete.Premises.P_registered_print (passes (Concrete.Premises.nativeProfile .llvm profile)) →
-  ∃ stream ast tree program,
-    (registry (passes (Concrete.Premises.nativeProfile .llvm profile))).lexer.run run.input = .ok stream ∧
-    Lexes run.input stream ∧
-    (registry (passes (Concrete.Premises.nativeProfile .llvm profile))).parser.run stream = .ok ast ∧
-    ConcreteSpec.StageGrammar.ParsesWith (ConcreteSpec.StageGrammar.sliceParser slice0) stream.parserView ast ∧
-    cast (ConcreteSpec.StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-    Concrete.Elab.surfaceProgram tree = some program ∧
-    let src := ConcreteSpec.Slice0Source.Execution
-    let a := (run.input.project, program)
-    ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
-      llvmBehaviors run.llvm.packageBytes behavior →
-      match behavior with
-      | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
-          (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
-      | .diverges trace => ∃ run, src.diverges a run ∧
-          ConcreteSpec.Transition.SameInfiniteTrace (fun i => src.trace a (run i)) trace
-      | .wrong => False
+    Concrete.Chain.SourceProgram (passes (Concrete.Premises.nativeProfile .llvm profile)) run.input
+      fun program => ProgramSafe ConcreteSpec.Slice0Source.Execution (run.input.project, program)
 
-/-- A gap statement that ignores its bundle and run and states ISS-0156 at every run of the
+/-- A gap statement that ignores its bundle and run and states the fixture gap at every run of the
 production bundle: the gap of one bundle reused for every other. -/
 def productionBoundGap : Concrete.Premises.NativeLinkStatement .llvm := fun _ _ profile _ =>
   ∀ route (run : Concrete.Premises.NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
-    Concrete.Premises.LLVMSourceToModules Concrete.Slice0EndToEnd.passes route profile run
+    sourceGap Concrete.Slice0EndToEnd.passes route profile run
+
+/-- An LLVM output with its two modules exchanged; an LCB output unchanged. -/
+def swapModules : (profile : Profile) → BackendOutput profile → BackendOutput profile
+  | ⟨.llvm, _, _, _, _⟩, (output : LLVMInput _) =>
+    { output with component := output.launcher, launcher := output.component }
+  | ⟨.lcb, _, _, _, _⟩, output => output
+
+/-- The production bundle with a wrong LLVM printer: it writes the launcher's text as the component
+and the component's as the launcher. -/
+def swappedPrinter (profile : Profile) : Passes slice0 profile :=
+  { passes profile with emit := fun bir => ((passes profile).emit bir).map (swapModules profile) }
+
+/-- The CLI's selection, with the wrong printer at the LLVM checked key. -/
+def swappedSelect (key : Concrete.Driver.InstanceKey) :
+    Except Concrete.Refusal (ExecutableInstance key) :=
+  if h : key = ⟨slice0, .llvm, .checked⟩ then
+    .ok (cast (congrArg ExecutableInstance h.symm) ⟨fun p => swappedPrinter p.val⟩)
+  else select key
+
+/-- The wrong printer's selection has the registered keys as its domain. -/
+theorem swappedSelect_ok_iff (key : Concrete.Driver.InstanceKey) :
+    (∃ inst, swappedSelect key = .ok inst) ↔ key ∈ registeredKeys := by
+  unfold swappedSelect
+  split
+  · rename_i h
+    subst h
+    exact ⟨fun _ => by decide, fun _ => ⟨_, rfl⟩⟩
+  · exact select_ok_iff key
 
 /-- A field-for-field copy of `Concrete.Premises.NativeRun`: the baseline of the loose run. -/
 structure ExactCopyRun (backend : BackendKind) (passes : Concrete.Premises.Bundle) (route : Route)
@@ -2285,7 +2655,7 @@ def PlantedBinderStatement : Prop :=
 registered witness. -/
 theorem copiedSpine {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
     SlotChainProof (passes (LCBProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
-  checkedSpine lcbEmit
+  checkedSpine (.cons (slot := .emit) lcbEmit .nil)
 
 /-- The public statement with the checked arm composing the copied spine through the composer. -/
 theorem copiedRefines : Concrete.Premises.Slice0SourceToLCB := by
@@ -2304,7 +2674,7 @@ theorem repackedCompose {target : Concrete.Backend.LCB.Target} {maxSlots maxStac
     (realized : (routeSlots .checked).Realizes (registry bundle) input output) :
     Concrete.Chain.SourceToLCB bundle input output := by
   obtain ⟨stream, lexer, rest⟩ := realized
-  exact Concrete.Chain.checked_refines ⟨stream, lexer, rest⟩
+  exact Concrete.Chain.route_refines_lcb (route := .checked) ⟨stream, lexer, rest⟩
 
 /-- The public statement through the repacking composition of the intact realized witness. -/
 theorem repackedRefines : Concrete.Premises.Slice0SourceToLCB := by
@@ -2334,18 +2704,18 @@ def falsePrint {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork
 theorem falsePrintSpine {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (print : falsePrint (passes (LLVMProfile target maxSlots maxStack maxWork))) :
     SlotChainProof (passes (LLVMProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
-  checkedSpine print.elim
+  checkedSpine (.cons (slot := .emit) print.elim .nil)
 
 /-- The LLVM run statement under the `False` printer premise. -/
-def FalsePrintRealizes : Prop :=
+def FalsePrintRefines : Prop :=
   ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source} {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)},
     falsePrint (passes (LLVMProfile target maxSlots maxStack maxWork)) →
     (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run input =
       .ok output →
-    (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork))) input output
+    Concrete.Chain.SourceToLLVM (passes (LLVMProfile target maxSlots maxStack maxWork)) input output
 
-theorem falsePrintRealizes : FalsePrintRealizes := by
+theorem falsePrintRefines : FalsePrintRefines := by
   intro _ _ _ _ _ _ _ print _
   exact print.elim
 
@@ -2357,15 +2727,9 @@ theorem weakCompose {backend : BackendKind} {bundle : Concrete.Premises.Bundle} 
     (run : Concrete.Premises.NativeRun backend bundle route profile)
     (ready : (Registry.pipeline (bundle (Concrete.Premises.nativeProfile backend profile)) route).Ready
       run.input) :
-    Concrete.Chain.RunPost backend route (bundle (Concrete.Premises.nativeProfile backend profile))
+    Concrete.Chain.RunPost backend (bundle (Concrete.Premises.nativeProfile backend profile))
       run.input run.output ∧ True :=
   ⟨(Concrete.Chain.compose spine run ready).1, trivial⟩
-
-/-- The composer's gaps with the LLVM conjunction replaced by `True`. -/
-def TrueGaps : (backend : BackendKind) → (bundle : Concrete.Premises.Bundle) → (route : Route) →
-    (profile : Concrete.ImageTheorem.Profile) → Concrete.Premises.NativeRun backend bundle route profile → Prop
-  | .llvm, _, _, _, _ => True
-  | backend, bundle, route, profile, run => Concrete.Chain.Gaps backend bundle route profile run
 
 /-- A field-for-field copy of `Concrete.Premises.RegistryLCBBuild`: the baseline of the build
 reflection. -/
@@ -2619,16 +2983,13 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     (target : ExceptT Refusal IO LCB.Target) (onManifest : ByteArray → IO Unit)
     (onLoad : Concrete.Stages.Input → IO Unit) :
     ExceptT Refusal IO Selection := do
-  let first ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+  let _ ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) answer99Read
-  let manifestBytes := first.manifest
-  let resolution := first.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -2652,9 +3013,8 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings firstBackend then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings firstBackend then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 /-- `selectBuild` whose LLVM request loads again, through `loadVia` with the `return 99` source
 read, and runs the source phase on that input (agy's branched probe); the LCB branch is the
@@ -2669,12 +3029,9 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     else
       BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
         (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
-  let manifestBytes := loaded.manifest
-  let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
-  let ssaWork := ssaWorkOf resolution.settings
-  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let ssaWork := ssaWorkOf loaded.resolution.settings
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
     ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
@@ -2698,9 +3055,8 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity, manifestBytes⟩
+  if let some refusal := stackPolicyRefusal loaded.resolution.settings first then throw refusal
+  return ⟨.checked, loaded, target, llvm, lcb⟩
 
 end SecondLoad
 
@@ -2847,9 +3203,9 @@ open TheoremChain in
       "Concrete.Premises.Slice0SourceToLCB: at slice 0 llvm checked it is not the gate's root contract"),
     ("an LLVM root and statement under a caller-selected decoder",
       { base with chains := editChain llvmChecked fun e =>
-          { e with root := ``TheoremChainControls.openDecoderRealizes
-                   rootStatement := ``TheoremChainControls.OpenDecoderLLVMRealizes } },
-      "TheoremChainControls.OpenDecoderLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+          { e with root := ``TheoremChainControls.openDecoderRefines
+                   rootStatement := ``TheoremChainControls.OpenDecoderLLVMRefines } },
+      "TheoremChainControls.OpenDecoderLLVMRefines: at slice 0 llvm checked it is not the gate's root contract"),
     ("a vacuous root statement (False →)",
       { base with chains := editChain lcbChecked fun e =>
           { e with root := ``TheoremChainControls.vacuousRefines
@@ -2862,25 +3218,25 @@ open TheoremChain in
       "TheoremChainControls.SafetyOnlySourceToLCB: at slice 0 lcb checked it is not the gate's root contract"),
     ("an LLVM root statement restricted to one target",
       { base with chains := editChain llvmChecked fun e =>
-          { e with root := ``TheoremChainControls.restrictedRealizes
-                   rootStatement := ``TheoremChainControls.RestrictedLLVMRealizes } },
-      "TheoremChainControls.RestrictedLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+          { e with root := ``TheoremChainControls.restrictedLLVMRefines
+                   rootStatement := ``TheoremChainControls.RestrictedLLVMRefines } },
+      "TheoremChainControls.RestrictedLLVMRefines: at slice 0 llvm checked it is not the gate's root contract"),
     ("an LLVM root statement with aliased profile limits",
       { base with chains := editChain llvmChecked fun e =>
-          { e with root := ``TheoremChainControls.aliasedRealizes
-                   rootStatement := ``TheoremChainControls.AliasedLLVMRealizes } },
-      "TheoremChainControls.AliasedLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+          { e with root := ``TheoremChainControls.aliasedLLVMRefines
+                   rootStatement := ``TheoremChainControls.AliasedLLVMRefines } },
+      "TheoremChainControls.AliasedLLVMRefines: at slice 0 llvm checked it is not the gate's root contract"),
     ("an LLVM chain under a printer premise mapped to False (Codex's falsePrintCatalog)",
       { base with chains := editChain llvmChecked fun e =>
           { e with spine := ``TheoremChainControls.falsePrintSpine
-                   root := ``TheoremChainControls.falsePrintRealizes
-                   rootStatement := ``TheoremChainControls.FalsePrintRealizes } },
+                   root := ``TheoremChainControls.falsePrintRefines
+                   rootStatement := ``TheoremChainControls.FalsePrintRefines } },
       "maxStack maxWork)) is not the gate's P_print contract at the chain's bundle"),
     ("an LLVM root under a printer premise mapped to False",
       { base with chains := editChain llvmChecked fun e =>
-          { e with root := ``TheoremChainControls.falsePrintRealizes
-                   rootStatement := ``TheoremChainControls.FalsePrintRealizes } },
-      "TheoremChainControls.FalsePrintRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+          { e with root := ``TheoremChainControls.falsePrintRefines
+                   rootStatement := ``TheoremChainControls.FalsePrintRefines } },
+      "TheoremChainControls.FalsePrintRefines: at slice 0 llvm checked it is not the gate's root contract"),
     ("a spine with a premise no stage of its route names",
       { base with chains := editChain lcbChecked fun e => { e with premises := [Concrete.Driver.printPremise] } },
       "Concrete.Slice0EndToEnd.checkedLCBSpine: premises [P_print], but the route's stages name []"),
@@ -2913,6 +3269,10 @@ open TheoremChain in
       { base with selector := ``TheoremChainControls.brokenSelect
                   selection := ``TheoremChainControls.brokenSelect_ok_iff },
       "TheoremChainControls.brokenSelect at slice 0 lcb checked does not select the chain's bundle Concrete.Slice0EndToEnd.passes"),
+    ("a selection that runs a wrong LLVM printer (the two modules exchanged)",
+      { base with selector := ``TheoremChainControls.swappedSelect
+                  selection := ``TheoremChainControls.swappedSelect_ok_iff },
+      "TheoremChainControls.swappedSelect at slice 0 llvm checked does not select the chain's bundle Concrete.Slice0EndToEnd.passes"),
     ("the declining selector paired with the production chains (Codex's probe)",
       { base with selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
                   selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff },
@@ -2948,12 +3308,20 @@ open TheoremChain in
   mutatedSelect `TheoremChainControls.noManifestSelect ``BuildBytes.cliReadManifest
     ``TheoremChainControls.noManifestRead
   mutatedSelect `TheoremChainControls.discardSelect ``Loaded.input ``TheoremChainControls.otherInput
-  mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
   mutatedSelect `TheoremChainControls.noLimitSelect ``sourceLimitRefusal ``TheoremChainControls.noLimit
   mutatedSelect `TheoremChainControls.noPolicySelect ``stackPolicyRefusal ``TheoremChainControls.noPolicy
   mutatedSelect `TheoremChainControls.bypassSelect ``BuildBytes.loadVia ``TheoremChainControls.bypassLoad
   mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
     ``TheoremChainControls.fixedArgument
+  -- A selection's outputs are at the SSA work limit of the project it holds (`Selection.lcb`), so a
+  -- selection at another limit is not a term: the kernel refuses the copy (checked synchronously, so
+  -- that the refusal is thrown here instead of logged).
+  expectFailure "a CLI selection whose SSA work limit ignores the manifest (Codex's probe)"
+    "type mismatch" (← try
+        withOptions (Elab.async.set · false) do
+          mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
+        pure (.ok ())
+      catch e => pure (.error (← e.toMessageData.toString)))
   -- The production code with another function as its compiled code.
   mutatedSelect `TheoremChainControls.implementedSelect ``Loaded.input ``Loaded.input
   modifyEnv fun env => (Compiler.implementedByAttr.setParam env `TheoremChainControls.implementedSelect
@@ -2986,9 +3354,6 @@ open TheoremChain in
     ("a CLI selection that compiles another input than the one it loaded",
       { base with cli := some (`TheoremChainControls.discardSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.discardSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.otherInput] where the restatement uses [Concrete.Driver.Loaded.input]"),
-    ("a CLI selection whose SSA work limit ignores the manifest (Codex's probe)",
-      { base with cli := some (`TheoremChainControls.fixedWorkSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.fixedWorkSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.fixedWork] where the restatement uses [Concrete.Driver.ssaWorkOf]"),
     ("a CLI selection without the source limits",
       { base with cli := some (`TheoremChainControls.noLimitSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.noLimitSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noLimit] where the restatement uses [Concrete.Driver.sourceLimitRefusal]"),
@@ -3031,48 +3396,50 @@ open TheoremChain in
   expectFailure "a composer without its gaps and image conclusion"
     "TheoremChainControls.weakCompose: at lcb it is not the gate's composer contract"
     (← checkComposer ``TheoremChainControls.weakCompose)
-  -- The continuation inventory: each mutation of the composer's report inventory, or of the gaps
-  -- it conjoins, fails against the gate's own inventory and contracts.
-  let lcb := Concrete.Chain.continuation .lcb
-  let llvm := Concrete.Chain.continuation .llvm
-  let restate := fun {b : BackendKind} (links : List (Gap b)) (statement replacement : Name) =>
-    links.map fun l => if l.statement == statement then { l with statement := replacement } else l
+  -- The continuation inventory: a gap on either backend fails against the gate's own (empty)
+  -- inventory.
   let gaps := ``Concrete.Chain.Gaps
-  expectFailure "an emptied continuation (Codex's gaps := [])"
-    "llvm continuation: missing gap ISS-0156 (source -> modules)" (← checkContinuation .llvm [] gaps)
-  expectFailure "a gap statement replaced by True (Codex's True gap with a True contract)"
-    "llvm continuation: widened gap ISS-0156: TheoremChainControls.trueSourceGap is not its pinned contract"
-    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.trueSourceGap) gaps)
-  expectFailure "the composer's LLVM gaps replaced by True"
-    "llvm continuation: TheoremChainControls.TrueGaps is not the conjunction of its gaps"
-    (← checkContinuation .llvm llvm ``TheoremChainControls.TrueGaps)
-  expectFailure "an unregistered gap"
-    "llvm continuation: unregistered gap ISS-XXXX"
-    (← checkContinuation .llvm (llvm ++ [⟨.source, .modules, "ISS-XXXX", ``Concrete.Premises.LLVMSourceToModules⟩]) gaps)
+  let control : Gap .llvm := ⟨.source, .modules, "ISS-XXXX", ``TheoremChainControls.sourceGap⟩
+  expectFailure "a gap on LLVM, whose continuation admits none (ISS-0156's former source gap)"
+    "llvm continuation: unregistered gap ISS-0156"
+    (← checkContinuation .llvm [{ control with issue := "ISS-0156" }] gaps)
   expectFailure "a gap on LCB, whose continuation admits none (ISS-0159's former LCB image gap)"
     "lcb continuation: unregistered gap ISS-0159"
-    (← checkContinuation .lcb (lcb ++ [⟨.output, .image, "ISS-0159", ``Concrete.Premises.LCBOutputImage⟩]) gaps)
-  expectFailure "another backend's gap"
-    "lcb continuation: unregistered gap ISS-0156"
-    (← checkContinuation .lcb (lcb ++ [⟨.source, .image, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩]) gaps)
+    (← checkContinuation .lcb [⟨.output, .image, "ISS-0159", ``Concrete.Premises.LCBOutputImage⟩] gaps)
+  expectFailure "composer gaps the inventory does not list"
+    "llvm continuation: TheoremChainControls.SourceGaps is not the conjunction of its gaps"
+    (← checkContinuation .llvm [] ``TheoremChainControls.SourceGaps)
+  -- Under an inventory that admits the fixture gap, that gap passes and each mutation of it fails.
+  let allowed : List (AllowedGap .llvm) :=
+    [⟨"ISS-XXXX", .source, .modules, ``TheoremChainContracts.controlGap⟩]
+  let checkControl := fun (links : List (Gap .llvm)) (gaps : Name) =>
+    checkContinuation .llvm links gaps allowed
+  let sourceGaps := ``TheoremChainControls.SourceGaps
+  if let .error message ← checkControl [control] sourceGaps then
+    throwError "theorem chain baseline: the fixture gap fails its own inventory: {message}"
+  expectFailure "an emptied continuation (Codex's gaps := [])"
+    "llvm continuation: missing gap ISS-XXXX (source -> modules)" (← checkControl [] sourceGaps)
+  expectFailure "a gap statement replaced by True (Codex's True gap with a True contract)"
+    "llvm continuation: widened gap ISS-XXXX: TheoremChainControls.trueSourceGap is not its pinned contract"
+    (← checkControl [{ control with statement := ``TheoremChainControls.trueSourceGap }] sourceGaps)
+  expectFailure "the composer's LLVM gaps replaced by True"
+    "llvm continuation: Concrete.Chain.Gaps is not the conjunction of its gaps"
+    (← checkControl [control] gaps)
   expectFailure "a gap statement that is no proposition about the run"
-    "llvm continuation: gap ISS-0156: Concrete.Premises.Slice0LCBImage is not a proposition about a run of a bundle"
-    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``Concrete.Premises.Slice0LCBImage) gaps)
-  expectFailure "a widened gap body (the source composition without the program's safety)"
-    "llvm continuation: widened gap ISS-0156: TheoremChainControls.widenedSourceGap is not its pinned contract"
-    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.widenedSourceGap) gaps)
+    "llvm continuation: gap ISS-XXXX: Concrete.Premises.Slice0LCBImage is not a proposition about a run of a bundle"
+    (← checkControl [{ control with statement := ``Concrete.Premises.Slice0LCBImage }] sourceGaps)
+  expectFailure "a weakened gap body (the source composition without the module behaviors)"
+    "llvm continuation: widened gap ISS-XXXX: TheoremChainControls.weakenedSourceGap is not its pinned contract"
+    (← checkControl [{ control with statement := ``TheoremChainControls.weakenedSourceGap }] sourceGaps)
   expectFailure "a gap bound to the production bundle instead of its run's"
-    "llvm continuation: widened gap ISS-0156: TheoremChainControls.productionBoundGap is not its pinned contract"
-    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.productionBoundGap) gaps)
+    "llvm continuation: widened gap ISS-XXXX: TheoremChainControls.productionBoundGap is not its pinned contract"
+    (← checkControl [{ control with statement := ``TheoremChainControls.productionBoundGap }] sourceGaps)
   expectFailure "a gap at other endpoints"
-    "llvm continuation: gap ISS-0156 at other endpoints (output -> modules)"
-    (← checkContinuation .llvm (llvm.map fun l => if l.issue == "ISS-0156" then { l with source := .output } else l) gaps)
-  expectFailure "a missing gap (ISS-0156 dropped from the LLVM continuation)"
-    "llvm continuation: missing gap ISS-0156 (source -> modules)"
-    (← checkContinuation .llvm (llvm.filter (·.issue != "ISS-0156")) gaps)
+    "llvm continuation: gap ISS-XXXX at other endpoints (output -> modules)"
+    (← checkControl [{ control with source := .output }] sourceGaps)
   expectFailure "a duplicated gap"
-    "llvm continuation: missing gap ISS-0156 (source -> modules)"
-    (← checkContinuation .llvm (llvm ++ llvm) gaps)
+    "llvm continuation: missing gap ISS-XXXX (source -> modules)"
+    (← checkControl [control, control] sourceGaps)
   -- The proved links: the report inventory is the gate's, and each link's theorems are used by
   -- the composer's proof.
   if let .error e ← checkProvedLinks .llvm (provedLinks .llvm) ``Concrete.Chain.compose then
@@ -3080,6 +3447,9 @@ open TheoremChain in
   expectFailure "a dropped proved link (the module pair to the link inputs)"
     "llvm continuation: its proved links are not the gate's inventory"
     (← checkProvedLinks .llvm ((provedLinks .llvm).filter (·.target != .linkInputs)) ``Concrete.Chain.compose)
+  expectFailure "a dropped module endpoint (the LLVM run conclusion left out of the report)"
+    "llvm continuation: its proved links are not the gate's inventory"
+    (← checkProvedLinks .llvm ((provedLinks .llvm).filter (·.target != .modules)) ``Concrete.Chain.compose)
   expectFailure "a proved link at other endpoints"
     "llvm continuation: its proved links are not the gate's inventory"
     (← checkProvedLinks .llvm ((provedLinks .llvm).map fun l =>
@@ -3090,8 +3460,8 @@ open TheoremChain in
     "lcb continuation: its proved links are not the gate's inventory"
     (← checkProvedLinks .lcb ((provedLinks .lcb).filter (·.target != .linkInputs)) ``Concrete.Chain.compose)
   expectFailure "proved links the composition does not use (a composer that is only the checked run conclusion)"
-    "lcb continuation: Concrete.Chain.checked_refines does not use Concrete.Chain.lcb_output_linkInputs (output -> link inputs)"
-    (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.checked_refines)
+    "lcb continuation: Concrete.Chain.route_refines_lcb does not use Concrete.Chain.lcb_output_linkInputs (output -> link inputs)"
+    (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.route_refines_lcb)
   -- The traced links (7d.2): the inventory is the gate's, each statement is its contract by body,
   -- and the traced image applies the composer to the traced handoff.
   for b in [BackendKind.lcb, .llvm] do
@@ -3101,8 +3471,8 @@ open TheoremChain in
     "llvm traced links: not the gate's inventory"
     (← checkTraced .llvm ((Concrete.Native.tracedLinks .llvm).take 1) ``Concrete.Chain.compose)
   expectFailure "a traced image that does not apply the composer"
-    "lcb traced links: Concrete.Native.lcb_tracedImage does not apply Concrete.Chain.checked_refines"
-    (← checkTraced .lcb (Concrete.Native.tracedLinks .lcb) ``Concrete.Chain.checked_refines)
+    "lcb traced links: Concrete.Native.lcb_tracedImage does not apply Concrete.Chain.route_refines_lcb"
+    (← checkTraced .lcb (Concrete.Native.tracedLinks .lcb) ``Concrete.Chain.route_refines_lcb)
   expectFailure "a traced handoff whose attestation admits runs the trace does not record"
     "llvm traced links: TheoremChainControls.weakLLVMHandoff is not the gate's contract"
     (← checkTraced .llvm [``TheoremChainControls.weakLLVMHandoff, ``Concrete.Native.llvm_tracedImage]
@@ -3145,6 +3515,37 @@ open TheoremChain in
     "TheoremChainControls.launchlessAntecedent: it is not the gate's LCB native antecedent"
     (← checkNonvacuity ``TheoremChainControls.launchlessAntecedent
       ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun)
+  -- The evidence over registered runs. The witness with the printer contract of every BIR at the
+  -- reference interpretation passes under another name; with that contract at the run's BIR only,
+  -- with an interpretation chosen after the run, or with both, it is refused, as is each theorem
+  -- with one of its clauses dropped or offered for another contract.
+  let exitRun := [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answerRun]
+  if let .error message ← checkRunEvidence .llvm ``TheoremChainControls.fullWitness exitRun
+      ``TheoremChainContracts.llvmExit then
+    throwError "theorem chain baseline: the exit witness under another name fails: {message}"
+  for (label, evidence) in
+      [("a printer contract at the run's BIR only", ``TheoremChainControls.oneProgramWitness),
+       ("an LLVM interpretation chosen after the run", ``TheoremChainControls.chosenInterpretationWitness),
+       ("a chosen interpretation and one BIR's printer contract", ``TheoremChainControls.chosenOneProgramWitness),
+       ("an LLVM witness without a ready launch", ``TheoremChainControls.launchlessWitness)] do
+    expectFailure label s!"{evidence}: it is not the gate's TheoremChainContracts.llvmExit"
+      (← checkRunEvidence .llvm evidence exitRun ``TheoremChainContracts.llvmExit)
+  expectFailure "the exit witness offered as the trap witness"
+    "answer_witness: it is not the gate's TheoremChainContracts.llvmTrap"
+    (← checkRunEvidence .llvm ``ConcreteChecks.StageInterfaces.LLVMNonvacuity.answer_witness
+      [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.trapRun] ``TheoremChainContracts.llvmTrap)
+  expectFailure "a wrong printer that may differ at other BIRs"
+    "TheoremChainControls.looseWrongPrinter: it is not the gate's TheoremChainContracts.llvmWrongPrinter"
+    (← checkRunEvidence .llvm ``TheoremChainControls.looseWrongPrinter
+      (exitRun ++ [``ConcreteChecks.StageInterfaces.LLVMNonvacuity.trapRun]) ``TheoremChainContracts.llvmWrongPrinter)
+  expectFailure "a suppressed launch without its conclusion"
+    "TheoremChainControls.unsuppressedLaunch: it is not the gate's TheoremChainContracts.llvmSuppressed"
+    (← checkRunEvidence .llvm ``TheoremChainControls.unsuppressedLaunch exitRun
+      ``TheoremChainContracts.llvmSuppressed)
+  expectFailure "an LCB trap witness without an image"
+    "TheoremChainControls.imagelessTrap: it is not the gate's TheoremChainContracts.lcbTrap"
+    (← checkRunEvidence .lcb ``TheoremChainControls.imagelessTrap
+      [``ConcreteChecks.StageInterfaces.NativeNonvacuity.trapRun] ``TheoremChainContracts.lcbTrap)
   -- The run the continuation is stated over must bind the bundle's run. A field-for-field copy of
   -- the registered run passes through its own constructor; the copy with only `ran` loosened fails.
   if let .error message ← checkNativeRun ``TheoremChainControls.ExactCopyRun then
@@ -3179,9 +3580,19 @@ open TheoremChain in
   -- The binder audit itself rejects the caller-selected decoder in the LLVM root and statement
   -- (the full gate refuses that statement earlier, at the root contract).
   expectFailure "a caller-selected decoder in an LLVM root (binder audit)"
-    "TheoremChainControls.openDecoderRealizes: open semantic binder decode"
+    "TheoremChainControls.openDecoderRefines: open semantic binder decode"
     (← checkBinders (← bundles base.chains)
-      [``TheoremChainControls.openDecoderRealizes, ``TheoremChainControls.OpenDecoderLLVMRealizes])
+      [``TheoremChainControls.openDecoderRefines, ``TheoremChainControls.OpenDecoderLLVMRefines])
+  -- The LLVM conclusion may speak of the opaque interpretation alone: a caller-selected
+  -- interpretation, one that hides a decoder, and the opaque predicate outside the conclusion fail.
+  for (what, control, diagnostic) in [
+      ("a caller-selected LLVM interpretation", ``TheoremChainControls.OpenInterpretation,
+        "open semantic binder interpreted"),
+      ("an LLVM interpretation that hides a decoder", ``TheoremChainControls.DecoderInterpretation,
+        "open semantic binder decode"),
+      ("the opaque interpretation outside the LLVM conclusion", ``TheoremChainControls.LooseInterpretation,
+        "open semantic binder")] do
+    expectFailure what s!"{control}: {diagnostic}" (← checkBinders (← bundles base.chains) [control])
   -- A successful-run equation admits only a sealed refusal type as its error type.
   for control in [``TheoremChainControls.DecoderErrorRun, ``TheoremChainControls.SubtypeErrorRun] do
     expectFailure s!"a run equation whose error type is no refusal ({control})"
@@ -3222,7 +3633,7 @@ elaborates, and must fail with its own diagnostic. -/
 #eval show CommandElabM Unit from liftTermElabM do
   let baseline ← elabWitness `(term|
     (show SlotChainProof (Concrete.Slice0EndToEnd.passes
-        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) loweringSlots from
+        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) (loweringTo emitSlots) from
       .cons (slot := .mirPasses) (Concrete.Slice0EndToEnd.passes_certified _ .mir) <|
       .cons (slot := .lowerMemory) (Concrete.Memory.Validate.lowerMemory_sound _ rfl) <|
       .cons (slot := .memoryPasses) (Concrete.Slice0EndToEnd.passes_certified _ .memory) <|
@@ -3237,7 +3648,7 @@ elaborates, and must fail with its own diagnostic. -/
   -- Memory point.
   let reordered ← elabWitness `(term|
     (show SlotChainProof (Concrete.Slice0EndToEnd.passes
-        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) loweringSlots from
+        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) (loweringTo emitSlots) from
       .cons (slot := .mirPasses) (Concrete.Slice0EndToEnd.passes_certified _ .mir) <|
       .cons (slot := .lowerMemory) (Concrete.Memory.Validate.lowerMemory_sound _ rfl) <|
       .cons (slot := .memoryPasses) (Concrete.Slice0EndToEnd.passes_certified _ .memory) <|
@@ -3256,7 +3667,7 @@ elaborates, and must fail with its own diagnostic. -/
   -- and omits behavioral success.
   let weakened ← elabWitness `(term|
     (show SlotChainProof (Concrete.Slice0EndToEnd.passes
-        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) loweringSlots from
+        (Concrete.Slice0EndToEnd.LCBProfile .x86_64Linux 1 1 1)) (loweringTo emitSlots) from
       .cons (slot := .mirPasses) (Concrete.Slice0EndToEnd.passes_certified _ .mir) <|
       .cons (slot := .lowerMemory) (Concrete.Memory.Validate.lowerMemory_sound _ rfl) <|
       .cons (slot := .memoryPasses) (Concrete.Slice0EndToEnd.passes_certified _ .memory) <|
@@ -3279,66 +3690,54 @@ elaborates, and must fail with its own diagnostic. -/
     unless ["RegistrySlot.Contract", "RegistrySlot.buildSSA"].all fun d => (message.splitOn d).length > 1 do
       throwError "theorem chain control a weakened contract: expected the buildSSA contract mismatch, got {message}"
   IO.println "ok   control: the theorem chain rejects a weakened contract at the buildSSA contract"
+  -- The emitter's LLVM contract is the registered printer's: at a bundle whose emitter exchanges the
+  -- two modules, its wiring to `ValidateEmit.emit` does not hold, so the bundle has no witness.
+  let printed := fun (bundle : TSyntax `term) => `(term|
+    (show Concrete.Premises.P_registered_print ($bundle (Concrete.Slice0EndToEnd.LLVMProfile .x86_64Linux 1 1 1)) →
+        Stage.Sound ($bundle (Concrete.Slice0EndToEnd.LLVMProfile .x86_64Linux 1 1 1)) .emit from
+      fun print => Concrete.Premises.emit_sound_of_registered_print _ rfl print))
+  if let some message ← elabWitness (printed (← `(term| Concrete.Slice0EndToEnd.passes))) then
+    throwError "theorem chain baseline: the registered LLVM emitter's contract does not elaborate: {message}"
+  match ← elabWitness (printed (← `(term| TheoremChainControls.swappedPrinter))) with
+  | none => throwError "theorem chain accepted a wrong LLVM printer's emitter contract"
+  | some message =>
+    unless ["emit", "ValidateEmit.emit"].all fun d => (message.splitOn d).length > 1 do
+      throwError "theorem chain control a wrong LLVM printer: expected its wiring mismatch, got {message}"
+  IO.println "ok   control: the emitter's LLVM contract does not hold of a wrong printer (the two modules exchanged)"
   -- Continuation endpoints are typed by the backend's artifacts: the module pair is an LLVM
   -- endpoint, so an LCB gap cannot name it.
   let llvmLink ← elabWitness `(term|
-    (⟨.source, .modules, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩ : Concrete.Chain.Gap .llvm))
+    (⟨.source, .modules, "ISS-XXXX", ``TheoremChainControls.sourceGap⟩ : Concrete.Chain.Gap .llvm))
   if let some message := llvmLink then
     throwError "theorem chain baseline: an LLVM gap to the module pair does not elaborate: {message}"
   match ← elabWitness `(term|
-      (⟨.source, .modules, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩ : Concrete.Chain.Gap .lcb)) with
+      (⟨.source, .modules, "ISS-XXXX", ``TheoremChainControls.sourceGap⟩ : Concrete.Chain.Gap .lcb)) with
   | none => throwError "theorem chain accepted an LCB gap to the module pair"
   | some message =>
     unless (message.splitOn "NativePoint.modules").length > 1 do
       throwError "theorem chain control an LCB gap to the module pair: got {message}"
   IO.println "ok   control: an LCB continuation gap cannot name the LLVM module pair"
-  -- The composer's image conclusion composes its gaps; no gap states it. Codex's shortcut
-  -- composer (the LLVM image conclusion projected from a gap, `fun g => g.2.2`) and a direct
-  -- projection of the remaining gap do not elaborate as the chain's claim, next to the composer
-  -- itself, which does.
-  let composerAt := fun (llvmArm : TSyntax `term) => `(term|
-    (show ∀ {backend : BackendKind} {bundle : Concrete.Premises.Bundle} {route : Route}
-        {profile : Concrete.ImageTheorem.Profile}
-        (spine : SlotChainProof (bundle (Concrete.Premises.nativeProfile backend profile)) (routeSlots route))
-        (run : Concrete.Premises.NativeRun backend bundle route profile)
-        (ready : (Registry.pipeline (bundle (Concrete.Premises.nativeProfile backend profile)) route).Ready
-          run.input),
-        Concrete.Chain.Claim backend bundle route profile run from
-      by
-        intro backend bundle route profile spine run ready
-        cases backend with
-        | lcb => exact Concrete.Chain.compose spine run ready
-        | llvm => exact ⟨spine.realize ready run.ran, $llvmArm⟩))
-  if let some message ← elabWitness (composerAt (← `(term| (Concrete.Chain.compose spine run ready).2))) then
-    throwError "theorem chain baseline: the composer's claim does not elaborate: {message}"
-  for (what, arm, diagnostics) in [
-      ("Codex's shortcut composer (the LLVM image conclusion projected from a gap)",
-        (← `(term| fun g => g.2.2)), ["Projections cannot be used on functions", "llvmBehaviors"]),
-      ("an LLVM image conclusion that is its gap", (← `(term| fun g => g)),
-        ["Type mismatch", "Gaps BackendKind.llvm", "ImagePost BackendKind.llvm"])] do
-    match ← elabWitness (composerAt arm) with
-    | none => throwError "theorem chain accepted {what}"
-    | some message =>
-      unless diagnostics.all fun d => (message.splitOn d).length > 1 do
-        throwError "theorem chain control {what}: expected {diagnostics}, got {message}"
-    IO.println s!"ok   control: the chain's claim rejects {what}"
   -- Each remaining obligation is a dependency of the image conclusion: the composer's own image
   -- proof, with the obligation it consumes replaced and nothing else changed, does not
-  -- elaborate. On LLVM, dropping ISS-0156 removes the source program, its safety and its behavior
-  -- match. LCB has no gap: its remaining obligations are the run conclusion, without which the
-  -- image is related to no source program (no lexed stream, parsed tree or program is
-  -- available), and the named premises at the output, of which
-  -- dropping the selected body premise (`P_lcb_native` or `P_lcb_compatibility`) removes the
-  -- output's refinement by the body assembly.
-  let llvmImageProof := fun (gapTy : TSyntax `term) => `(term|
+  -- elaborate. Neither backend has a gap: the remaining obligations are the run conclusion, without
+  -- which the image is related to no source program (no lexed stream, parsed tree or program is
+  -- available), and the named premises at the output, of which dropping the LLVM module semantics
+  -- (`P_llvm_module_semantics`) leaves the native modules unrelated to the interpretation the run
+  -- conclusion is about, and dropping the selected LCB body premise (`P_lcb_native` or
+  -- `P_lcb_compatibility`) removes the output's refinement by the body assembly.
+  let llvmImageProof := fun (rootTy premisesTy : TSyntax `term) => `(term|
     (show ∀ {bundle : Concrete.Premises.Bundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
         (run : Concrete.Premises.NativeRun .llvm bundle route profile),
-        $gapTy → Concrete.Chain.ImagePost .llvm bundle profile run.input run.output from
-      fun run gap print Env platform n tools resolve build _handoffs premises => by
-        obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe,
-          behaviors⟩ := gap print
+        $rootTy →
+        ∀ {Env : Type} {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+          (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+          (build : Concrete.Premises.RegistryLLVMBuild), $premisesTy →
+          Concrete.Chain.SourceImage n (bundle (Concrete.Premises.nativeProfile .llvm profile)) run.input
+            build.image from
+      fun run root Env platform n build premises => by
+        obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, refines⟩ := root
         exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-          Concrete.Chain.llvm_sourceImage safe behaviors premises⟩))
+          Concrete.Chain.llvm_sourceImage refines premises⟩))
   let lcbImageProof := fun (rootTy premisesTy : TSyntax `term) => `(term|
     (show ∀ {bundle : Concrete.Premises.Bundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
         (run : Concrete.Premises.NativeRun .lcb bundle route profile),
@@ -3356,6 +3755,20 @@ elaborates, and must fail with its own diagnostic. -/
           Concrete.Chain.lcb_outputImage run n tools resolve build handoffs premises
         exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
           Concrete.Chain.lcb_sourceImage refines launch maximal progress⟩))
+  let llvmRoot ← `(term|
+    Concrete.Chain.SourceToLLVM (bundle (Concrete.Premises.nativeProfile .llvm profile)) run.input run.output)
+  let llvmPremises ← `(term| Concrete.Premises.RegistryLLVMPremises n run.llvm build)
+  -- The named LLVM premises without the module semantics, the others exactly as
+  -- `RegistryLLVMPremises` states them.
+  let llvmWithoutSemantics ← `(term|
+    Concrete.Premises.RegistryLLVMWellFormed n run.llvm ∧
+    (Concrete.Premises.RegistryLLVMWellFormed n run.llvm →
+      Concrete.Contracts.Refines n.llvmModule n.objectOperands
+        (run.llvm.bytesAt .component, run.llvm.bytesAt .launcher)
+        [build.componentObject, build.launcherObject]) ∧
+    Concrete.Contracts.Refines n.objectOperands n.objects [build.componentObject, build.launcherObject]
+      build.linkInputs ∧
+    Concrete.ImageTheorem.ImagePremises n build.linkInputs build.image)
   let lcbRoot ← `(term|
     Concrete.Chain.SourceToLCB (bundle (Concrete.Premises.nativeProfile .lcb profile)) run.input run.output)
   let lcbPremises ← `(term| Concrete.Premises.RegistryLCBPremises n run.input.project run.lcb build)
@@ -3370,9 +3783,10 @@ elaborates, and must fail with its own diagnostic. -/
       build.linkInputs ∧
     Concrete.ImageTheorem.ImagePremises n build.linkInputs build.image)
   for (what, baseline, dropped, diagnostics) in [
-      ("ISS-0156 (LLVM source to modules)",
-        llvmImageProof (← `(term| Concrete.Chain.Gaps .llvm bundle route profile run)),
-        llvmImageProof (← `(term| True)), ["True"]),
+      ("the LLVM run conclusion (source to modules)", llvmImageProof llvmRoot llvmPremises,
+        llvmImageProof (← `(term| True)) llvmPremises, ["Unknown identifier", "stream"]),
+      ("the LLVM module semantics (P_llvm_module_semantics)", llvmImageProof llvmRoot llvmPremises,
+        llvmImageProof llvmRoot llvmWithoutSemantics, ["RegistryLLVMPremisesUnder"]),
       ("the LCB run conclusion (source to output)", lcbImageProof lcbRoot lcbPremises,
         lcbImageProof (← `(term| True)) lcbPremises, ["Unknown identifier", "stream"]),
       ("the LCB body premise (P_lcb_native or P_lcb_compatibility)", lcbImageProof lcbRoot lcbPremises,

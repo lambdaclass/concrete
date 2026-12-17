@@ -565,24 +565,39 @@ def dispatch (q : State) (w : Nat) : Option Arm :=
   | some (.stopped (some arm), _) => some arm
   | _ => none
 
+/-- **The state at the body's return**: where the reference run on the headers `h` and the bytes `get`
+first returns from `body` into `ret` (`bodyReturnAt`); `none` if it does not within `demandFuel` steps. -/
+def returnState (h : Headers) (get : Nat → Option UInt8) (body : ElfSymbols.Symbol) (ret : BitVec 64) :
+    Option State :=
+  let top := Elf64.aarch64Linux.userLimit
+  match follow Elf64.aarch64Linux.pageSize
+      (fun _ s => bodyReturnAt Elf64.aarch64Linux.pageSize body ret s) demandFuel
+      (refState Elf64.aarch64Linux h get (top - LinuxEntry.stackExpand) top) [] top 0 with
+  | some (.stopped q, _) => some q
+  | _ => none
+
+/-- The line the return handler writes from `q` for the `i`-th diagnostic object, at `extent`: the bytes
+of the arm for the word `256 + i`, if it exits and writes exactly that extent. -/
+def siteLine (q : State) : (Nat × Nat) × Nat → Option (List UInt8)
+  | ((addr, size), i) =>
+    match dispatch q (256 + i) with
+    | some ⟨buf, n, some bytes, true⟩ => if buf = addr ∧ n = size then some bytes else none
+    | _ => none
+
+/-- The return handler aborts from `q` for the word after the last of `sites` diagnostic objects. -/
+def endsAt (q : State) (sites : Nat) : Bool :=
+  match dispatch q (256 + sites) with
+  | some ⟨_, _, _, false⟩ => true
+  | _ => false
+
 /-- `linkedTable` on the parsed headers `h` and the bytes `get`. -/
 def linkedTableIn (h : Headers) (get : Nat → Option UInt8) (t : ElfSymbols.Table) :
     Option (List (List UInt8)) := do
   let (body, ret) ← callSiteIn h get t
   let sites ← siteExtents t
-  let top := Elf64.aarch64Linux.userLimit
-  let q ← match follow Elf64.aarch64Linux.pageSize
-      (fun _ s => bodyReturnAt Elf64.aarch64Linux.pageSize body ret s) demandFuel
-      (refState Elf64.aarch64Linux h get (top - LinuxEntry.stackExpand) top) [] top 0 with
-    | some (.stopped q, _) => some q
-    | _ => none
-  let lines ← sites.zipIdx.mapM fun ((addr, size), i) =>
-    match dispatch q (256 + i) with
-    | some ⟨buf, n, some bytes, true⟩ => if buf = addr ∧ n = size then some bytes else none
-    | _ => none
-  match dispatch q (256 + sites.length) with
-  | some ⟨_, _, _, false⟩ => some lines
-  | _ => none
+  let q ← returnState h get body ret
+  let lines ← sites.zipIdx.mapM (siteLine q)
+  if endsAt q sites.length then some lines else none
 
 /-- `linkedTable` on the bytes `get` of length `len`. -/
 def linkedTableWith (len : Nat) (get : Nat → Option UInt8) : Option (List (List UInt8)) :=

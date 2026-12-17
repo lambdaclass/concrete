@@ -14,7 +14,7 @@ route: a payload outside SHA-256's domain has no digest and fails every check. E
 digest hashes the carrier's canonical encoding (`Wire.Canonical.payload`, through
 the fixed carrier codecs of `Concrete.Evidence.Carriers`, ISS-0160), and every record digest or
 note hashes the record's canonical encoding (`Concrete.Evidence.Records`). No registration supplies
-an encoder: a claim registers only the reader of its kernel-checked evidence (`ClaimEvidence`),
+an encoder: a claim registers only the reader of its checked evidence (`ClaimEvidence`),
 and its format is the library's record format (`Evidence.Records.format`).
 -/
 
@@ -29,9 +29,12 @@ open Concrete.Evidence.Wire.Canonical (payload payload_injective payload_ne_of)
 abbrev RegistryBIR (profile : Interfaces.Profile) :=
   Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0) profile
 
-/-- What a claim at `slice` registers besides its instance and statement: the reader of its
-kernel-checked evidence nodes, relating an evidence digest to the proposition it establishes
-(`Checked`). It holds no encoder: the carriers' and the records' encodings are fixed
+/-- What a claim at `slice` registers besides its instance and statement: the reader of its evidence,
+relating an evidence digest to the proposition it establishes. It reads the evidence of kernel-checked
+nodes (`Checked`) and of the final-image node of an image-validated binding (`ImageBindingReplays`),
+which is compiler-checked (`ImageBinding.finalEvidence`): `NativeImage.Receipt.imageEvidence` is the
+reader of those receipts. A reader says what the digest is evidence for, not what checked it; the node's
+`EdgeEvidence` says that. It holds no encoder: the carriers' and the records' encodings are fixed
 (`Evidence.Carriers`, `Evidence.Records`), so no registration can choose another. -/
 structure ClaimEvidence (_slice : ConcreteSpec.StageInterface.Slice) where
   evidence : Digest .evidence → Prop → Prop
@@ -387,7 +390,7 @@ def PayloadAdmitted (fields : SSAFields) : EdgeEvidence → Prop
 instance (fields : SSAFields) (e : EdgeEvidence) : Decidable (PayloadAdmitted fields e) :=
   match e with
   | .ssaPass _ => inferInstanceAs (Decidable (_ = _))
-  | .kernelChecked _ | .driverAttested | .openPremise _ => isFalse id
+  | .kernelChecked _ | .driverAttested | .openPremise _ | .compilerChecked _ => isFalse id
 
 /-- **Admission of SSA-pass nodes in one graph**, against the selected run's fields `fields`: every
 node whose obligation is the SSA passes or whose evidence is an SSA-pass payload has both, depends
@@ -492,10 +495,13 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
    | .imageValidated .. => [.frontend]) ++ (binding.openPremises path).map Obligation.external
 
 /-- The evidence the final-image node of a receipt with `binding` carries: driver attestation, or
-the image-validated claim's kernel-checked evidence. -/
+the image-validated claim's evidence, which compiled code checked: `concrete build` makes the image's
+checks when it writes the receipt (`NativeImage.Receipt.issue`). The kernel's check of the published
+image is `concrete verify`'s (`Native.Verify.lcbImage`); it comes after the receipt, which does not
+record it. -/
 def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
   | .driverAttested => .driverAttested
-  | .imageValidated _ d => .kernelChecked d
+  | .imageValidated _ d => .compilerChecked d
 
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
 dependency list, which is never inferred from the receipt's declared premises.
@@ -1239,7 +1245,7 @@ theorem observes_of {project : ConcreteSpec.Core.SourcePathSpan.Project}
 
 /-- The replay of a receipt's image binding at the selection's slice: none for a driver-attested
 image (its correspondence is the handoff and the named premises of `Premises.Slice0LCBImage`); for
-an image-validated one, the selection is at Slice 0, and the binding's kernel-checked evidence
+an image-validated one, the selection is at Slice 0, and the binding's evidence
 replays its claim through the verifier's reference registry (`ImageClaim.Replays`) at the
 certificate's profile, over the published executable and the source project and program the
 registered frontend reads from the input. Image validation exists at Slice 0 only: its source
@@ -1465,8 +1471,8 @@ theorem SelectedReceiptChecks.ssaPassCorrespondence
 (`RegistryReceiptChecks`) and, for an image-validated binding, the replay of its claim through the
 verifier's reference registry `references` under the selection's evidence reader
 (`ImageBindingReplays`; a driver-attested binding replays trivially). It gives the image step's
-source-to-image correspondence (`ValidatedReceiptChecks.sourceImageObservations`). The image
-checker's receipt (`Concrete.NativeImage.Receipt`) is checked against it. -/
+source-to-image correspondence (`ValidatedReceiptChecks.sourceImageObservations`). The
+image-validated receipt `concrete build` publishes passes it (`Concrete.NativeImage.Receipt.issue_sound`). -/
 def ValidatedReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
     (ctx : ReplayContext) (references : NativeReferenceRegistry)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)

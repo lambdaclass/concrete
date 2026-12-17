@@ -56,11 +56,37 @@ structure BuildBytes where
   source : ByteArray
 
 /-- What loading the bytes gives: the manifest's bytes as read (`none` when absent), their
-resolution and the loaded input. -/
+resolution (`resolved`: it is `Project.resolve` of those bytes, so a `Loaded` cannot pair one
+project's bytes with another's identity, version or settings) and the loaded input. -/
 structure Loaded where
   manifest : Option ByteArray
   resolution : Project.Resolution
+  resolved : Project.resolve manifest = .ok resolution
   input : Stages.Input
+
+/-- The recorded identity of a loaded project is the identity of the manifest bytes it holds. -/
+theorem Loaded.identity (loaded : Loaded) :
+    Project.ManifestIdentity.of? loaded.manifest = some loaded.resolution.identity :=
+  Project.resolve_identity loaded.resolved
+
+/-- A result's value with the proof that the result is it. -/
+def withProof {ε α : Type} : (result : Except ε α) → Except ε {value // result = .ok value}
+  | .ok value => .ok ⟨value, rfl⟩
+  | .error e => .error e
+
+/-- The resolution of a manifest's bytes with its proof, or the CLI's refusal of them. -/
+def resolveManifest (manifest : Option ByteArray) :
+    Except Refusal {resolution // Project.resolve manifest = .ok resolution} :=
+  (withProof (Project.resolve manifest)).mapError Refusal.manifest
+
+/-- A manifest refusal of the CLI is the refusal of its bytes' resolution. -/
+theorem resolveManifest_error {manifest : Option ByteArray} {refusal : Refusal}
+    (refused : resolveManifest manifest = .error refusal) :
+    ∃ e, Project.resolve manifest = .error e ∧ refusal = .manifest e := by
+  unfold resolveManifest at refused
+  generalize Project.resolve manifest = result at refused ⊢
+  cases result <;> cases refused
+  exact ⟨_, rfl, rfl⟩
 
 /-- The single-file project the bytes denote once `path` is admitted. -/
 def BuildBytes.project (bytes : BuildBytes) (path : SourcePath) : Project :=
@@ -97,10 +123,10 @@ def BuildBytes.loadVia {m : Type → Type} [Monad m] {ρ : Type} (argument : Byt
   let path ← ExceptT.mk (pure (admitArgument argument))
   let place ← locate
   let manifest ← readManifest place
-  let resolution ← ExceptT.mk (pure ((Project.resolve manifest).mapError Refusal.manifest))
+  let ⟨resolution, resolved⟩ ← ExceptT.mk (pure (resolveManifest manifest))
   let source ← readSource place
   let input ← ExceptT.mk (pure (Stages.Input.ofPath path source))
-  return ⟨manifest, resolution, input⟩
+  return ⟨manifest, resolution, resolved, input⟩
 
 /-- The CLI's loading of bytes already read: admission of the argument's bytes, the manifest's
 resolution, then the file's bytes as the project's only file. `loadVia_reads` shows it is the
@@ -109,12 +135,12 @@ def BuildBytes.load (bytes : BuildBytes) : Except Refusal Loaded :=
   match admitArgument bytes.path with
   | .error e => .error e
   | .ok path =>
-    match (Project.resolve bytes.manifest).mapError Refusal.manifest with
+    match resolveManifest bytes.manifest with
     | .error e => .error e
-    | .ok resolution =>
+    | .ok ⟨resolution, resolved⟩ =>
       match Stages.Input.ofPath path bytes.source with
       | .error e => .error e
-      | .ok input => .ok ⟨bytes.manifest, resolution, input⟩
+      | .ok input => .ok ⟨bytes.manifest, resolution, resolved, input⟩
 
 /-- The run of the registered chain of `backend` on `route` from the bytes, at the production
 profile on `target` whose SSA work limit the manifest selects, with the CLI's refusals. -/
@@ -185,7 +211,7 @@ theorem BuildBytes.loadVia_reads {ρ : Type} (argument : ByteArray)
   | error e => exact ⟨w₀, io_bind_error (io_mk_pure _ _)⟩
   | ok path =>
     rw [io_bind_ok (io_mk_pure _ _), io_bind_ok located, io_bind_ok manifestRead]
-    cases (Project.resolve manifest).mapError Refusal.manifest with
+    cases resolveManifest manifest with
     | error e => exact ⟨w₂, io_bind_error (io_mk_pure _ _)⟩
     | ok resolution =>
       rw [io_bind_ok (io_mk_pure _ _), io_bind_ok sourceRead]
@@ -219,22 +245,21 @@ theorem BuildBytes.load_ok {bytes : BuildBytes} {loaded : Loaded} (ok : bytes.lo
   | ok path =>
     obtain ⟨parsed, con⟩ := admitArgument_ok admitted
     rw [admitted] at ok
-    cases resolved : (Project.resolve bytes.manifest).mapError Refusal.manifest with
-    | error _ => rw [resolved] at ok; cases ok
+    cases found : resolveManifest bytes.manifest with
+    | error _ => rw [found] at ok; cases ok
     | ok resolution =>
-      rw [resolved] at ok
+      rw [found] at ok
       dsimp only at ok
       cases input : Stages.Input.ofPath path bytes.source with
       | error _ => rw [input] at ok; cases ok
       | ok i =>
         rw [input] at ok
         cases ok
-        refine ⟨path, parsed, con, ?_, ?_⟩
-        · cases r : Project.resolve bytes.manifest <;> rw [r] at resolved <;> cases resolved; rfl
-        · unfold Stages.Input.ofPath Stages.Input.resolve at input
-          split at input
-          · cases input
-          · cases input; rfl
+        refine ⟨path, parsed, con, resolution.2, ?_⟩
+        unfold Stages.Input.ofPath Stages.Input.resolve at input
+        split at input
+        · cases input
+        · cases input; rfl
 
 /-- A successful run on the bytes loaded them (`BuildBytes.load_ok`) and ran the registered chain on
 the stage source they denote, at the profile the resolved manifest selects. -/

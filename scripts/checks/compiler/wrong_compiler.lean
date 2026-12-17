@@ -1050,7 +1050,7 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",
-    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
+    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census", "native-image-kernel",
     "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
@@ -2001,7 +2001,7 @@ structure Plant where
 keeps the proof of `add_ok` (a successful addition is the sum), which stays true, so the evaluator's
 own module builds. No compiler stage runs the evaluator; the source-to-Core simulation
 (`Concrete/SourcePreparationProof.lean`) is proved against it and no longer builds, so `lake build`
-refuses this bug too. The harness does not import that proof. -/
+refuses this bug too. The harness does not import that proof, and refuses to build if it does. -/
 def evaluatorBug : Mutant :=
   { id := "X1-evaluator-traps-at-128", stage := "specification", intent := "planted: the source evaluator's addition traps on 127 + 1"
     patches := [

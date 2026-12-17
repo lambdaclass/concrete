@@ -54,24 +54,23 @@ def select (read : IO.Ref FilesRead) (source : FilePath) :
   let manifestBytes ← liftExcept <| (← Driver.Project.readManifest
     (fun bytes => read.modify ({ · with manifest := some bytes }))
     (root / "Concrete.toml")).mapError Refusal.manifest
-  let resolution ← liftExcept ((Driver.Project.resolve manifestBytes).mapError Refusal.manifest)
-  let ssaWork := Driver.ssaWorkOf resolution.settings
+  let ⟨resolution, resolved⟩ ← liftExcept (Driver.resolveManifest manifestBytes)
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
+  let loaded : Loaded := ⟨manifestBytes, resolution, resolved, input⟩
   read.modify ({ · with source := some input.stageSource })
   let target ← toolIO "detect native target" do
     IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
   let unchecked (backend : Interfaces.BackendKind) :=
-    (Driver.run (production (productionProfile backend target.lcb ssaWork)) .unchecked
+    (Driver.run (production (productionProfile backend target.lcb
+      (ssaWorkOf loaded.resolution.settings))) .unchecked
       input.stageSource).mapError (Driver.Failure.toRefusal backend)
   let lcb ← liftExcept (unchecked .lcb)
   let body ← match result : EmitLCB.assemble lcb with
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let llvm ← liftExcept (unchecked .llvm)
-  return ⟨.unchecked, resolution.version, target.lcb, ssaWork,
-    Driver.imageStackBytesOf resolution.settings, some llvm, some ⟨lcb, body⟩, input,
-    resolution.identity, manifestBytes⟩
+  return ⟨.unchecked, loaded, target.lcb, some llvm, some ⟨lcb, body⟩⟩
 
 /-- `concrete build SOURCE -o DIR` on the unchecked route. -/
 def build (read : IO.Ref FilesRead) (source dir : FilePath) :
