@@ -1,6 +1,7 @@
 import Concrete.Evidence.Schema
 import Concrete.Evidence.Records
 import Concrete.Driver.Slice1Registration
+import Concrete.Driver.BuildRefusal
 import ConcreteSpec.CoreEquations
 
 /-!
@@ -30,10 +31,10 @@ abbrev RegistryBIR (profile : Interfaces.Profile) :=
   Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0) profile
 
 /-- What a claim at `slice` registers besides its instance and statement: the reader of its evidence,
-relating an evidence digest to the proposition it establishes. It reads the evidence of kernel-checked
-nodes (`Checked`) and of the final-image node of an image-validated binding (`ImageBindingReplays`),
-which is compiler-checked (`ImageBinding.finalEvidence`): `NativeImage.Receipt.imageEvidence` is the
-reader of those receipts. A reader says what the digest is evidence for, not what checked it; the node's
+relating an evidence digest to the proposition it establishes (`Checked`). The checks read two kinds of
+node with it, both compiler-checked: the refusal node of a refusal certificate (`RegistryRefusalChecks`)
+and the final-image node of an image-validated binding (`ImageBindingReplays`,
+`ImageBinding.finalEvidence`). `NativeImage.Receipt.imageEvidence` is the reader of the second. A reader says what the digest is evidence for, not what checked it; the node's
 `EdgeEvidence` says that. It holds no encoder: the carriers' and the records' encodings are fixed
 (`Evidence.Carriers`, `Evidence.Records`), so no registration can choose another. -/
 structure ClaimEvidence (_slice : ConcreteSpec.StageInterface.Slice) where
@@ -83,43 +84,43 @@ def lcbRoles : List ToolRole := [.bodyAssembler, .runtimeLowering, .runtimeAssem
 component object, the launcher object and the link. -/
 def llvmRoles : List ToolRole := [.llvmComponentObject, .llvmLauncherObject, .linker]
 
-/-- **A production profile with its tool pins**: the profile `concrete build` records at its
-target and SSA work limit (`Driver.productionProfile`, with the plan's pins, `Native.Plan.profile`).
-Its BIR frame-slot bound is `Driver.productionBIRSlots`, its image stack bound
-`Driver.productionImageStackBytes`, its tool invocations are exactly those the tool pins name, in
-order (the first conjunct of `ToolPinsMatch`), and their roles are exactly `roles`, the backend
-plan's handoff roles in order (`lcbRoles`, `llvmRoles`). Every one of these is decided by the receipt
-alone. With the target and the SSA work limit, which the replay terms bind to the verifier's target
-and the project's selection, they fix the whole profile (`ProductionProfile.iff`). Since each plan's
-roles are distinct, no two pins share an invocation (`ProductionProfile.pins_unique`), so no two
-pins assign one invocation two digests. -/
+/-- **A production profile with its tool pins**: the profile `concrete build` records at its target, SSA
+work limit and image stack budget (`Driver.productionProfile`, with the plan's pins,
+`Native.Plan.profile`). Its BIR frame-slot bound is `Driver.productionBIRSlots`, its tool invocations
+are exactly those the tool pins name, in order (the first conjunct of `ToolPinsMatch`), and their roles
+are exactly `roles`, the backend plan's handoff roles in order (`lcbRoles`, `llvmRoles`). Every one of
+these is decided by the receipt alone. With the target, the SSA work limit and the image stack budget,
+which the replay terms bind to the verifier's target and the project's selection (`ProjectMatches`),
+they fix the whole profile (`ProductionProfile.iff`). Since each plan's roles are distinct, no two pins
+share an invocation (`ProductionProfile.pins_unique`), so no two pins assign one invocation two digests.
+-/
 def ProductionProfile (roles : List ToolRole) (profile : ImageTheorem.Profile)
     (tools : List PinnedInvocation) : Prop :=
   profile.maxBIRSlots = Driver.productionBIRSlots ∧
-  profile.maxImageStackBytes = Driver.productionImageStackBytes ∧
   tools.map (·.invocation) = profile.tools ∧
   profile.tools.map (·.role) = roles
 
 instance (roles : List ToolRole) (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) :
     Decidable (ProductionProfile roles profile tools) :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _))
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
 
-/-- **The profile is the production profile of its target and SSA work limit, with its pins.** -/
+/-- **The profile is the production profile of its target, SSA work limit and image stack budget, with its
+pins.** -/
 theorem ProductionProfile.iff {roles : List ToolRole} {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} :
     ProductionProfile roles profile tools ↔
-      profile = ⟨profile.target, Driver.productionBIRSlots, Driver.productionImageStackBytes,
+      profile = ⟨profile.target, Driver.productionBIRSlots, profile.maxImageStackBytes,
         profile.maxSSAWork, tools.map (·.invocation)⟩ ∧
       (tools.map (·.invocation)).map (·.role) = roles := by
   obtain ⟨target, slots, stack, work, invocations⟩ := profile
   simp only [ProductionProfile, ImageTheorem.Profile.mk.injEq, true_and]
   constructor
-  · rintro ⟨s, k, t, r⟩
+  · rintro ⟨s, t, r⟩
     subst t
-    exact ⟨⟨s, k, rfl⟩, r⟩
-  · rintro ⟨⟨s, k, t⟩, r⟩
+    exact ⟨⟨s, rfl⟩, r⟩
+  · rintro ⟨⟨s, t⟩, r⟩
     subst t
-    exact ⟨s, k, rfl, r⟩
+    exact ⟨s, rfl, r⟩
 
 theorem lcbRoles_nodup : lcbRoles.Nodup := by decide
 theorem llvmRoles_nodup : llvmRoles.Nodup := by decide
@@ -133,7 +134,7 @@ theorem ProductionProfile.pins_unique {roles : List ToolRole} {profile : ImageTh
     (tools.map (·.invocation)).Nodup ∧
       ∀ p ∈ tools, ∀ q ∈ tools, p.invocation = q.invocation → p = q := by
   have roles_eq : (tools.map (·.invocation)).map (·.role) = roles := by
-    rw [production.2.2.1]; exact production.2.2.2
+    rw [production.2.1]; exact production.2.2
   have invocations : (tools.map (·.invocation)).Nodup := by
     rw [← roles_eq] at distinct
     exact List.Pairwise.of_map (·.role) (fun _ _ ne same => ne (same ▸ rfl)) distinct
@@ -164,7 +165,7 @@ profile lists exactly one invocation of each role (`Profile.invocation`). -/
 theorem ProductionProfile.invocations {roles : List ToolRole} {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} (production : ProductionProfile roles profile tools)
     (distinct : roles.Nodup) : ∀ role ∈ roles, ∃ pin, profile.invocation role pin := by
-  have roles_eq : profile.tools.map (·.role) = roles := production.2.2.2
+  have roles_eq : profile.tools.map (·.role) = roles := production.2.2
   intro role mem
   rw [← roles_eq] at distinct mem
   exact filter_role_single distinct role mem
@@ -190,7 +191,7 @@ theorem ToolPinsMatch.iff_pinned {roles : List ToolRole} {ctx : ReplayContext} {
     (production : ProductionProfile roles c.profile c.tools) :
     ToolPinsMatch ctx c ↔ ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
       Digest.sha .tool bytes = some pin.binary :=
-  ⟨fun pins => pins.2, fun resolved => ⟨production.2.2.1, resolved⟩⟩
+  ⟨fun pins => pins.2, fun resolved => ⟨production.2.1, resolved⟩⟩
 
 /-- IDs are global. Strictly backward references within the combined graph prove
 acyclicity; upstream evidence can reference only other upstream nodes. -/
@@ -212,9 +213,10 @@ def Checked (read : Digest .evidence → Prop → Prop) (d : Digest .evidence) (
 def HasEvidence (graph : List EvidenceNode) (goal : Obligation) (evidence : EdgeEvidence) : Prop :=
   ∃ node ∈ graph, node.obligation = goal ∧ node.evidence = evidence
 
+/-- The graph has a node for `goal` whose evidence is `evidence d`, for a digest `d` checked against `p`. -/
 def Replays (read : Digest .evidence → Prop → Prop) (graph : List EvidenceNode) (goal : Obligation)
-    (p : Prop) : Prop :=
-  ∃ d, HasEvidence graph goal (.kernelChecked d) ∧ Checked read d p
+    (evidence : Digest .evidence → EdgeEvidence) (p : Prop) : Prop :=
+  ∃ d, HasEvidence graph goal (evidence d) ∧ Checked read d p
 
 /-- Revocation is recursive in the graph, independently of the production status. -/
 inductive StillAccepted (revoked : Obligation → Prop) (graph : List EvidenceNode) :
@@ -866,7 +868,7 @@ the replayed project's. A certificate recording another manifest, version or lim
 when the program would compile under both (docs/decisions.md#amendment-2026-12-06-stack-budget). -/
 def ProjectMatches (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdentity)
     (version : ConcreteSpec.Project.LanguageRulesVersion) (ssaWork : Nat)
-    (imageStackBytes : Nat := Driver.productionImageStackBytes) : Prop :=
+    (imageStackBytes : Nat) : Prop :=
   manifestSelection manifest = some (identity, version, ssaWork, imageStackBytes)
 
 instance (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdentity)
@@ -923,11 +925,11 @@ def RegistryInputsMatch {profile : Interfaces.Profile} (inputs : BackendInputs)
     Digest.sha .objectFile build.runtimeObject = some i.runtimeObject
   | .llvm _ => False
 
-/-- The registered run whose carriers a certificate records: the run of the instance the
-certificate's claim selects (`Driver.selectClaim`), at a full profile of its backend, on the input's
-stage source for the key's slice, succeeded with exactly the BIR carrier `bir` and the backend
-output `output`. For Slice 0 this is the checked route of the production bundle, the route
-`concrete build` runs (`Driver.build`). A check states it at the profile its certificate records (`Premises.RegistryLCBProfile`,
+/-- The registered run whose carriers a certificate records: the run of the instance the certificate's
+claim selects (`Driver.selectClaim`), at a full profile of its backend, on the input's stage source for
+the key's slice, succeeded with exactly the BIR carrier `bir` and the backend output `output`. For Slice
+0 this is the checked route of the production bundle, the route `concrete build` runs (`Driver.build`).
+A check states it at the profile its certificate records (`Premises.RegistryLCBProfile`,
 `Premises.RegistryLLVMProfile`), and what that binds differs by field:
 
 * The backend and target select the run's emitter, so the carriers are those of that target.
@@ -938,12 +940,10 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
   certificate recording any bound the program still fits describes the same run and passes these
   registry checks. The replay terms (`Replay.Checks`, `Replay.LLVMChecks`) bind it exactly to
   `Driver.productionBIRSlots` (`ProductionProfile`).
-* The project's `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`) is recorded
-  separately in `policyMaxStackBytes` and bound by `ProjectMatches`
-  (`docs/decisions.md#amendment-2026-12-06-stack-budget`), while `profile.maxImageStackBytes`
-  remains fixed at the 8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`) so
-  `P_image_stack` (`ImageStackAdequate`) is never instantiated with the user's policy budget
-  (2026-12-09 interim Coordinator Ruling). -/
+* The image stack budget is the project's `[policy] max-stack-bytes`, or the 8 MiB default
+  (`Driver.imageStackBytesOf`), which `ProjectMatches` binds exactly. No pass reads it; the image claim
+  compares the image's demand with it (docs/decisions.md, ruling of 2026-12-11 on an image's stack demand,
+  item 3). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
     (p : Driver.ProfileFor key.backend) (input : Stages.Input)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val)
@@ -992,7 +992,7 @@ def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (inputs : BackendInpu
   | .lcb _ => False
 
 /-- Pre-link validation of an LLVM certificate at the registered LLVM run, independent of the
-LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its claim's format,
+LLVM tool handoff (`Premises.RegistryLLVMHandoffs`, which no check here consumes, ISS-0157): its claim's format,
 its build identity against the input and the context, the LLVM lowering path, its BIR digest
 against the run's BIR carrier, its LLVM inputs against the run's output and the build
 (`RegistryLLVMInputsMatch`), its tool pins against the context (`ToolPinsMatch`), its
@@ -1000,8 +1000,8 @@ link-input digests against the build's, and the BIR carrier and output being tho
 selected instance's run at the LLVM profile the certificate's recorded profile selects
 (`InstanceRunAt`; `PreLinkValid`'s `BIRSlotsFit c.profile out.bir`). The module digests are of
 the bytes rendered at that profile, whose header names its target (`LLVMInput.bytesAt`). The
-run's SSA work limit is the certificate's recorded `c.profile.maxSSAWork`, which with its
-recorded manifest identity and language-rules version must be the replayed project's `manifest`
+run's SSA work limit and image stack budget are those of the certificate's recorded profile, which with
+its recorded manifest identity and language-rules version must be the replayed project's `manifest`
 selection (`ProjectMatches`). The certificate's recorded claim is the selection's. The codec is
 the selection's (`Driver.selectClaim`, `SelectedLLVMPreLinkChecks`). -/
 def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
@@ -1018,9 +1018,8 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
   build.linkInputs.mapM (Digest.sha .linkInput) = some c.orderedLinkInputs ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork
-    c.policyMaxStackBytes ∧
-  c.claim = sel.claim ∧
-  c.profile.maxImageStackBytes = Driver.productionImageStackBytes
+    c.profile.maxImageStackBytes ∧
+  c.claim = sel.claim
 
 /-- LLVM pre-link replay at the shared selection: the certificate's recorded claim and the LLVM
 profile its recorded profile selects choose the instance and the codec from the registration
@@ -1036,123 +1035,187 @@ def SelectedLLVMPreLinkChecks (registry : ClaimRegistry) {slice : ConcreteSpec.S
       c.claim = .ok sel ∧
     RegistryLLVMPreLinkChecks ctx input manifest c sel bir output build
 
-/-- The replay of a refusal at its recorded stage through the registered driver: a `shared`
-refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
-`profile` and `stage` is the source phase succeeding and the target phase, run at exactly
-`profile` (`Driver.production profile`), failing at `stage` (`Driver.stagedAfterAdmission`)
-with a failure whose CLI refusal on the profile's backend is the refusal. -/
-def RegistryRefusalAt (input : Stages.Input) : RefusalStage → Refusal → Prop
-  | .shared, refusal => Driver.sourcePhase input.stageSource = .error refusal
-  | .target profile stage _, refusal => ∃ admitted failure,
-    Driver.sourcePhase input.stageSource = .ok admitted ∧
+/-- The replay of a refusal at its recorded stage, in the order `concrete build` makes its checks
+(`Concrete.Driver.BuildRefusal`, header), so an earlier check's refusal is no later stage's. A `shared`
+refusal is the source stage refusing (`Driver.sourceStage`: the source limits, then the source phase). A
+target-phase refusal at `profile` and `stage` is the source stage succeeding and the target phase, run at
+exactly `profile` (`Driver.production profile`), failing at `stage` (`Driver.stagedAfterAdmission`) with a
+failure whose CLI refusal on the profile's backend is the refusal. A stack-policy refusal is the source stage
+and the target phase succeeding at `profile`, the output's assembly succeeding (`Driver.assemblyRefusal`),
+and the stack policy (`Driver.stackPolicyRefusal`) refusing, under the project manifest, the linked image
+`image`, whose digest is the recorded one. That the build's native jobs succeed and link `image` from that
+output is not replayed: no term here runs them. -/
+def RegistryRefusalAt (input : Stages.Input) (manifest image : Option ByteArray) :
+    RefusalStage → Refusal → Prop
+  | .shared, refusal => Driver.sourceStage input = .error refusal
+  | .target profile stage, refusal => ∃ admitted failure,
+    Driver.sourceStage input = .ok admitted ∧
     Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure) ∧
     failure.toRefusal profile.backend = refusal
+  | .stack profile digest, refusal => (∃ admitted output,
+      Driver.sourceStage input = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production profile) admitted = .ok output ∧
+      Driver.assemblyRefusal output = none) ∧
+    image.map (Digest.sha .executable) = digest.map some ∧
+    Driver.stackPolicyRefusal manifest profile.backendTarget profile.backend image = some refusal
 
-/-- The stages `concrete build --backend backend` on `target` at the effective SSA work limit
-`ssaWork` and resolved `[policy] max-stack-bytes` budget `policyStackBytes` can record: the
-source phase, or a target-phase stage at the production profile (whose `maxImageStackBytes`
-stays fixed at `Driver.productionImageStackBytes`) and `policyStackBytes`. -/
+/-- **What `concrete build` of one backend refuses**, at the effective SSA work limit `ssaWork` and image
+stack budget `imageStack`: what it refuses before the stack policy (`Driver.buildRefusal`), or, when that is
+nothing, the stack policy's refusal of the linked image `image` under the project manifest (`none`: before
+any native job). A failure of a native job is a tool failure and not among these. -/
+def BuildRefuses (input : Stages.Input) (manifest image : Option ByteArray)
+    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
+    (refusal : Refusal) : Prop :=
+  Driver.buildRefusal backend target ssaWork imageStack input = some refusal ∨
+    Driver.buildRefusal backend target ssaWork imageStack input = none ∧
+      Driver.stackPolicyRefusal manifest target backend image = some refusal
+
+/-- The stages `concrete build --backend backend` on `target` at the effective SSA work limit `ssaWork`
+and image stack budget `imageStack` can record: the source stage, or a target-phase stage or the stack
+policy at the production profile of these. -/
 def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    (ssaWork : Nat) (policyStackBytes : Nat := Driver.productionImageStackBytes) :
-    RefusalStage → Prop
+    (ssaWork imageStack : Nat) : RefusalStage → Prop
   | .shared => True
-  | .target profile _ recordedPolicyStack =>
-    profile = Driver.productionProfile backend target ssaWork ∧
-    recordedPolicyStack = policyStackBytes
+  | .target profile _ | .stack profile _ =>
+    profile = Driver.productionProfile backend target ssaWork imageStack
 
 /-- A replayed refusal at a stage `concrete build` selects is that build's refusal. -/
-theorem RegistryRefusalAt.build {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
-    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
-    {ssaWork policyStackBytes : Nat}
-    (replayed : RegistryRefusalAt input stage refusal)
-    (selected : stage.Selects backend target ssaWork policyStackBytes) :
-    Driver.build backend target ssaWork input.stageSource = .error refusal := by
-  rw [Driver.build_eq_phases]
+theorem RegistryRefusalAt.build {input : Stages.Input} {manifest image : Option ByteArray}
+    {stage : RefusalStage} {refusal : Refusal}
+    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
+    (replayed : RegistryRefusalAt input manifest image stage refusal)
+    (selected : stage.Selects backend target ssaWork imageStack) :
+    BuildRefuses input manifest image backend target ssaWork imageStack refusal := by
+  unfold BuildRefuses
+  rw [Driver.buildRefusal_eq_stages]
   cases stage with
   | shared =>
-    change Driver.sourcePhase input.stageSource = .error refusal at replayed
-    rw [replayed]; rfl
-  | target profile stage _ =>
-    obtain ⟨hProf, _⟩ := selected
-    subst hProf
+    change Driver.sourceStage input = .error refusal at replayed
+    rw [replayed]
+    exact .inl rfl
+  | target profile stage =>
+    cases selected
     obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
     rw [source]
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _
-    rw [Driver.afterAdmission_error_of_staged staged, ← rendered]
-    rfl
+    dsimp only
+    unfold Driver.targetOutcome
+    rw [staged]
+    exact .inl (congrArg some rendered)
+  | stack profile digest =>
+    cases selected
+    obtain ⟨⟨admitted, output, source, staged, assembled⟩, -, refused⟩ := replayed
+    rw [source]
+    dsimp only
+    unfold Driver.targetOutcome
+    rw [staged]
+    exact .inr ⟨assembled, refused⟩
 
-/-- Every refusal of `concrete build` replays at a stage that build selects. -/
-theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
-    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
-    {ssaWork : Nat} (policyStackBytes : Nat := Driver.productionImageStackBytes)
-    (refused : Driver.build backend target ssaWork input.stageSource = .error refusal) :
-    ∃ stage, stage.Selects backend target ssaWork policyStackBytes ∧
-      RegistryRefusalAt input stage refusal := by
+/-- **Every refusal `concrete build` makes before the assembly replays at a stage that build selects**: one
+of the source limits, or one of the registered chain when there is none. A refusal of the assembly
+(`Driver.assemblyRefusal`) has no stage, so no certificate records it. -/
+theorem RegistryRefusalAt.of_build {input : Stages.Input} {manifest image : Option ByteArray}
+    {refusal : Refusal} {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    {ssaWork imageStack : Nat}
+    (refused : Driver.earlyRefusal input = some refusal ∨ Driver.earlyRefusal input = none ∧
+      Driver.build backend target ssaWork imageStack input.stageSource = .error refusal) :
+    ∃ stage, stage.Selects backend target ssaWork imageStack ∧
+      RegistryRefusalAt input manifest image stage refusal := by
+  obtain early | ⟨early, refused⟩ := refused
+  · refine ⟨.shared, trivial, ?_⟩
+    change Driver.sourceStage input = _
+    rw [Driver.sourceStage, early]
+  have stage_eq : Driver.sourceStage input = Driver.sourcePhase input.stageSource := by
+    rw [Driver.sourceStage, early]
   rw [Driver.build_eq_phases] at refused
   cases source : Driver.sourcePhase input.stageSource with
   | error r =>
     rw [source] at refused; cases refused
-    exact ⟨.shared, trivial, source⟩
+    exact ⟨.shared, trivial, stage_eq.trans source⟩
   | ok admitted =>
     rw [source] at refused
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
-    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork))
-        admitted with
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork
+      imageStack)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
+    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork
+        imageStack)) admitted with
     | ok _ => rw [after] at refused; cases refused
     | error failure =>
       rw [after] at refused; cases refused
       obtain ⟨stage, staged⟩ := Driver.afterAdmission_error_staged after
-      exact ⟨.target (Driver.productionProfile backend target ssaWork) stage policyStackBytes,
-        ⟨rfl, rfl⟩, admitted, failure, source, staged, rfl⟩
+      exact ⟨.target (Driver.productionProfile backend target ssaWork imageStack) stage,
+        rfl, admitted, failure, stage_eq.trans source, staged, rfl⟩
+
+/-- **Every stack-policy refusal of `concrete build` replays at a stage that build selects**: one of a build
+that refuses nothing earlier, when the image it refused, if there is one, is within SHA-256's domain. -/
+theorem RegistryRefusalAt.of_stack {input : Stages.Input} {manifest image : Option ByteArray}
+    {refusal : Refusal} {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    {ssaWork imageStack : Nat} {digest : Option (Digest .executable)}
+    (hashed : image.map (Digest.sha .executable) = digest.map some)
+    (built : Driver.buildRefusal backend target ssaWork imageStack input = none)
+    (refused : Driver.stackPolicyRefusal manifest target backend image = some refusal) :
+    ∃ stage, stage.Selects backend target ssaWork imageStack ∧
+      RegistryRefusalAt input manifest image stage refusal := by
+  refine ⟨.stack (Driver.productionProfile backend target ssaWork imageStack) digest, rfl, ?_, hashed, refused⟩
+  rw [Driver.buildRefusal_eq_stages] at built
+  cases source : Driver.sourceStage input with
+  | error r => rw [source] at built; cases built
+  | ok admitted =>
+    rw [source] at built
+    dsimp only at built
+    cases outcome : Driver.targetOutcome (Driver.productionProfile backend target ssaWork imageStack)
+        admitted with
+    | error failed => rw [outcome] at built; cases built
+    | ok assembly =>
+      rw [outcome] at built
+      cases built
+      obtain ⟨output, staged, assembled⟩ := Driver.targetOutcome_ok outcome
+      exact ⟨admitted, output, rfl, staged, assembled⟩
 
 /-- A recorded refusal stage, manifest identity and language-rules version against the replayed
 project's `manifest`: the manifest resolves to that identity and version (the CLI resolves it
-before the source phase, so a source-phase refusal also requires a manifest the CLI accepts), and
-a target-phase stage binds its SSA work limit and `policyMaxStackBytes` via `ProjectMatches`
-while keeping `profile.maxImageStackBytes` at `Driver.productionImageStackBytes`. -/
+before the source limits, so a source-stage refusal also requires a manifest the CLI accepts), and
+the profile of a target-phase or stack-policy stage has the project's SSA work limit and image stack
+budget (`ProjectMatches`). -/
 def RefusalStage.ProjectMatches (manifest : Option ByteArray)
     (identity : Driver.Project.ManifestIdentity) (version : ConcreteSpec.Project.LanguageRulesVersion) :
     RefusalStage → Prop
   | .shared => (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
-  | .target profile _ policyMaxStackBytes =>
-    Certificate.ProjectMatches manifest identity version profile.maxSSAWork policyMaxStackBytes ∧
-    profile.maxImageStackBytes = Driver.productionImageStackBytes
+  | .target profile _ | .stack profile _ =>
+    Certificate.ProjectMatches manifest identity version profile.maxSSAWork profile.maxImageStackBytes
 
 /-- A stage `concrete build` selects at the effective SSA work limit and image stack budget of
 `manifest`, recorded with the identity and version `manifest` resolves to, matches the project. -/
 theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     {target : Backend.LCB.Target} {manifest : Option ByteArray}
     {identity : Driver.Project.ManifestIdentity}
-    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork policyStackBytes : Nat}
-    (resolved : Certificate.ProjectMatches manifest identity version ssaWork policyStackBytes) :
-    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork policyStackBytes →
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork imageStack : Nat}
+    (resolved : Certificate.ProjectMatches manifest identity version ssaWork imageStack) :
+    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork imageStack →
       stage.ProjectMatches manifest identity version
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
     rw [resolved]; rfl
-  | .target _ _ _, selected => by
-    obtain ⟨hProf, hPolicy⟩ := selected
-    subst hProf; subst hPolicy
-    exact ⟨resolved, rfl⟩
+  | .target _ _, selected | .stack _ _, selected => by
+    cases selected
+    exact resolved
 
 /-- Refusal-certificate validation at the registered boundary, with the evidence reader `read`: the
-schema version is the library's record format, the identity is the input's and the context's, the graph is ordered, every node is a
-refusal node, one kernel-checked node replays the refusal at the certificate's recorded stage
-and profile through the registered driver (`RegistryRefusalAt`), and the recorded manifest
-identity, language-rules version and stage's SSA work limit are the replayed project's
-(`RefusalStage.ProjectMatches`). -/
+schema version is the library's record format, the identity is the input's and the context's, the graph
+is ordered, every node is a refusal node, one node with compiler-checked evidence (the producer is compiled
+code, `Evidence.Produce.refusal`) replays the refusal at the certificate's recorded stage and profile through
+the registered driver (`RegistryRefusalAt`), and the recorded manifest identity, language-rules version and stage's SSA work limit and image stack budget are
+the replayed project's (`RefusalStage.ProjectMatches`). -/
 def RegistryRefusalChecks (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext)
-    (input : Stages.Input) (manifest : Option ByteArray) (c : RefusalCertificate) : Prop :=
+    (input : Stages.Input) (manifest image : Option ByteArray) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays read c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
+  Replays read c.evidenceGraph .refusal .compilerChecked (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
   c.stage.ProjectMatches manifest c.identity.manifest c.identity.languageRules
 
 /-- A refusal certificate with an empty evidence graph replays no refusal. -/
 example (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext) (input : Stages.Input)
-    (manifest : Option ByteArray) (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
-    ¬ RegistryRefusalChecks read ctx input manifest c := by
+    (manifest image : Option ByteArray) (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
+    ¬ RegistryRefusalChecks read ctx input manifest image c := by
   rintro ⟨_, _, _, ⟨_, ⟨node, member, _, _⟩, _⟩, _⟩
   rw [empty] at member
   exact List.not_mem_nil member
@@ -1277,8 +1340,8 @@ graphs against the selected run (`ReceiptSSAPassAdmission`), and the BIR carrier
 being those of the selected instance's run at the certificate's recorded profile
 (`InstanceRunAt`), which
 restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of the profile to
-the run as described there, including its recorded SSA work limit, which with the recorded
-manifest identity and language-rules version must be the replayed project's selection
+the run as described there, including its recorded SSA work limit, which with the recorded image stack
+budget, manifest identity and language-rules version must be the replayed project's selection
 (`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
 correspondence evidence and the certificate's own evidence-graph shape over those obligations
 stay with ISS-0157; an image-validated binding's replay is the conjunct `ValidatedReceiptChecks`
@@ -1301,9 +1364,8 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   ReceiptSSAPassAdmission sel.inst sel.profile input r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-    r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
-  r.certificate.claim = sel.claim ∧
-  r.certificate.profile.maxImageStackBytes = Driver.productionImageStackBytes
+    r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes ∧
+  r.certificate.claim = sel.claim
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
 its recorded profile selects choose the instance and the codec from the registration

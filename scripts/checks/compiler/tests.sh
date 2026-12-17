@@ -26,8 +26,8 @@
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
 # split builds); `tests.sh rows` runs the manifest controls, every manifest row, the replay controls, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
-# `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
-# aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
+# `concrete verify` controls and the image census's kernel controls (`--kernel`), whose kernel runs take
+# most of a job (CI runs it on x86-64 and aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
 # whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
 # module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
 # comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows` and
@@ -146,6 +146,19 @@ fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
+# R-0754 image census (native_image_census.lean), compiled in its own workspace: interpreted, it takes
+# minutes. `gates` runs its census of the images and `verify` its kernel controls; a run of both builds it once.
+census_exe() {
+  census_dir="$work/native-image-census"
+  [[ ! -e $census_dir ]] || return 0
+  mkdir -p "$census_dir"
+  ln -s -- "$PWD" "$census_dir/workspace"
+  cp -- scripts/checks/compiler/native_image_census.lean "$census_dir/Main.lean"
+  cp -- scripts/checks/compiler/native_image_census.toml "$census_dir/lakefile.toml"
+  cp -- lean-toolchain "$census_dir/lean-toolchain"
+  build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
+    bounded 1800 lake -d "$census_dir" build
+}
 # The `concrete verify` controls (verify shard) on the answer program of a project whose manifest is
 # the language pin alone: each publication as built is accepted by every layer (the kernel's term, the
 # compiled reproduction and, for an image with an image-validated receipt, the kernel's check of the
@@ -177,6 +190,60 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
     *) exit "$verify_rc" ;;
   esac
+  # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
+  # kernelControls), after the controls above have ended, so that no two kernel runs share the runner's
+  # memory: three accepted images and nine refusals, 340 s of kernel time and 5.6 GB on the x86-64
+  # development host (2026-12-17). A host that builds no aarch64-linux image skips it.
+  census_exe
+  build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
+    "$census_dir/.lake/build/bin/native-image-census" --kernel
+  cat "$work/native-image-kernel.log"
+  # The bound of the stack fact `concrete build` publishes, against a run on aarch64-linux hardware (the
+  # one target with a final-image checker): stepped from the process's first instruction to its exit
+  # under gdb (lib/stack_measure.py, a whole run), the stack pointer and every byte addressed must
+  # reach below the first stack pointer, and by at most the bound. `deep.con` has a larger frame on LCB
+  # than the answer program. The control stores 48 bytes below a stack pointer it never moves.
+  if [ "$CONCRETE_NATIVE_TARGET" = aarch64-linux ]; then
+    { printf 'fn main() -> u8 {\n  let a0: u8 = 0;\n'
+      for i in $(seq 1 40); do printf '  let a%s: u8 = a%s + 1;\n' "$i" "$((i - 1))"; done
+      printf '  return a40;\n}\n'; } >"$verify_project/deep.con"
+    whole_run() { # EXE EXPECTED-STATUS
+      STACK_EXPECT=$2 STACK_LIB="$root/scripts/checks/lib" \
+        bounded 300 "${CONCRETE_SLICE0_GDB:?the Linux shell pins gdb}" -batch -nx \
+        -x "$root/scripts/checks/lib/stack_measure.py" "$1" 2>&1 | tail -n 5 | cap_out || true
+    }
+    printf '%s\n' '.globl _start' '_start:' 'str x0, [sp, #-48]' 'mov x0, #7' 'mov x8, #93' 'svc #0' \
+      >"$work/below-sp.s"
+    build tests:below-sp below-sp "$work/below-sp.log" bounded 60 \
+      "$CONCRETE_SLICE0_CLANG" -nostdlib -static -o "$work/below-sp.exe" "$work/below-sp.s"
+    run=$(whole_run "$work/below-sp.exe" 7)
+    count=$((${count:-0} + 1))
+    if has_match -Fx 'measured 48' <<<"$run"; then
+      echo "ok   control: an access 48 bytes below an unmoved stack pointer is measured"
+    else
+      echo "FAIL control: an access 48 bytes below an unmoved stack pointer: $run"
+      check_failed "stack measurement below the stack pointer"
+    fi
+    for stack_case in answer:42 deep:40; do
+      IFS=: read -r name expect <<<"$stack_case"
+      out="$verify_project/stack-$name"
+      bounded_tool -c cli_class -l "$out.log" tests:stack-bound-build \
+        bounded 300 bash -c 'cd "$1" && exec "$2" build "$3" -o "$4"' _ \
+        "$verify_project" "$root/.lake/build/bin/concrete" "$name.con" "stack-$name" >"$out.log" 2>&1
+      for backend in llvm lcb; do
+        bound=$(awk '$1 == "bound:" {print $2}' "$out/$backend.stack-fact")
+        run=$(whole_run "$out/$backend.exe" "$expect")
+        measured=$(awk '$1 == "measured" {print $2}' <<<"$run")
+        count=$((${count:-0} + 1))
+        if [ -n "$bound" ] && [ -n "$measured" ] && [ "$measured" -gt 0 ] && [ "$measured" -le "$bound" ]; then
+          echo "ok   stack bound on this processor: $name [$backend]: measured $measured, bound $bound"
+        else
+          echo "FAIL stack bound on this processor: $name [$backend]: bound ${bound:-none}, run: $run"
+          check_failed "stack bound on this processor: $name [$backend]"
+        fi
+      done
+    done
+  fi
 fi
 if [[ $shard == verify ]]; then
   echo "tests: verify shard"
@@ -230,22 +297,10 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   build tests:stage-end-to-end-audit -c lake_class stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   # R-0754 M1 opcode census of the images the tree builds, against the committed images and
-  # llvm-objdump, with controls. Compiled in its own workspace: interpreted, it takes minutes.
-  census_dir="$work/native-image-census"
-  mkdir -p "$census_dir"
-  ln -s -- "$PWD" "$census_dir/workspace"
-  cp -- scripts/checks/compiler/native_image_census.lean "$census_dir/Main.lean"
-  cp -- scripts/checks/compiler/native_image_census.toml "$census_dir/lakefile.toml"
-  cp -- lean-toolchain "$census_dir/lean-toolchain"
-  build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
-    bounded 1800 lake -d "$census_dir" build
-  build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
+  # llvm-objdump, with controls. Its kernel controls run in the verify shard.
+  census_exe
+  build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 600 \
     "$census_dir/.lake/build/bin/native-image-census"
-  # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
-  # kernelControls): two accepted images and eight refusals, about 5 min and 6 GB on x86-64. A host
-  # that builds no aarch64-linux image skips it.
-  build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
-    "$census_dir/.lake/build/bin/native-image-census" --kernel
   # R-0746 ISA-model conformance, local leg: the generator, the vector images, the model side and
   # the comparison, replayed against the committed recording, with its controls. The processor leg
   # is the `isa-conformance` job on an aarch64-linux runner.
@@ -473,7 +528,10 @@ LEAN
   build tests:lexer-digit-limit -c bounded_helper_class lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
-  build tests:ssa-zero-budget -c bounded_helper_class ssa-zero-budget "$work/ssa-zero-budget.log" bounded 120 \
+  # 54 s on the development host and 91-97 s on ubuntu-latest (2026-12-17). In CI run 50006127554 the
+  # step took 239 s: probably a slower runner passed 120 s, the former budget, and the retry ran it all
+  # again (the job was cancelled before its log could show a retry).
+  build tests:ssa-zero-budget -c bounded_helper_class ssa-zero-budget "$work/ssa-zero-budget.log" bounded 300 \
     lake lean scripts/checks/compiler/ssa_zero_budget.lean -- --run scripts/checks/compiler/ssa_zero_budget.lean
   echo "ok   SSA incoming check and its closure table refuse before building the binding cache"
   build tests:lexer-stream -c bounded_helper_class lexer-stream "$work/lexer-stream.log" bounded 120 \
@@ -1209,38 +1267,104 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
   echo "ok   malformed, over-limit, non-file, unknown-table, pin and budget inputs refuse before output"
-  # [policy] max-stack-bytes, in each TOML form, is refused as a stack policy whose bound is not
-  # established (docs/decisions.md#interim-2026-12-11-stack-budget), on each backend, after the
-  # source phase and before output; on 1ccd0d32 these built and published.
-  for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
-    form=${stack_case%%:*}
-    limit=${stack_case#*:}
-    case "$form" in
-      header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit" ;;
-      dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit" ;;
-      inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit" ;;
-    esac >"$project_dir/Concrete.toml"
-    for backend in llvm lcb; do
-      display=LLVM
-      [ "$backend" = lcb ] && display=LCB
-      grouped=$(printf '%s' "$limit" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev)
-      printf 'POLICY: %s backend: static stack bound not established (the final-image stack bound is not computed until the image decoder lands (R-0754)) against `policy.max-stack-bytes` = %s bytes [rule ConcreteSpec.Project.ClauseAccepted@1, %s]\n' \
-        "$display" "$grouped" "$display" >"$project_dir/expected-stderr"
-      rc=0
-      bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
-        bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend "$backend" \
-        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+  # [policy] max-stack-bytes on a target without a final-image checker, in each TOML form and on each
+  # backend: refused after the source phase and before any native job, citing the key (ISS-0191; a dotted
+  # key by its first part, as every manifest diagnostic does). aarch64-linux has a checker, so this loop
+  # is skipped there; the cases after it build its images.
+  grouped() { printf '%s' "$1" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev; }
+  # stack_build LABEL BACKEND OUTPUT STATUS EXPECTED-STDERR [ENV...]: the build ends with STATUS and
+  # exactly EXPECTED-STDERR; a refusal prints nothing, and leaves no OUTPUT and no stage.
+  stack_build() {
+    local label=$1
+    local backend=$2
+    local output=$3
+    local status=$4
+    local expected=$5
+    shift 5
+    local rc=0
+    local left
+    # bounded_tool counts a status 2 as a run that gave no answer; here it can be the expected one.
+    local run=(bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy)
+    [ "$status" != 2 ] || run=()
+    printf '%s' "$expected" >"$project_dir/expected-stderr"
+    "${run[@]}" \
+      bounded "$native_secs" env "$@" "${cli[@]}" build "$stack_source" -o "$output" --backend "$backend" \
+      >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+    count=$((count + 1))
+    left=$(find "$project_dir" -maxdepth 1 -name '.concrete-build-*')
+    if [ "$rc" = "$status" ] && bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr" &&
+        [ -z "$left" ] && { [ "$status" = 0 ] || [ ! -s "$project_dir/stdout" ]; } &&
+        { [ "$status" != 1 ] || [ ! -e "$project_dir/$output" ]; }; then
+      echo "ok   CLI stack policy: $label"
+    else
+      echo "FAIL CLI stack policy: $label: expected status $status, got $rc${left:+, stage left: $left}"
+      cat "$project_dir/stderr"
+      check_failed "CLI stack policy: $label"
+    fi
+  }
+  stack_rule='ConcreteSpec.Project.ClauseAccepted@1'
+  stack_source=answer.con
+  # The compiler names its target; CONCRETE_NATIVE_TARGET is the Nix system.
+  target_name=${CONCRETE_NATIVE_TARGET/%-darwin/-macos}
+  if [ "$CONCRETE_NATIVE_TARGET" != aarch64-linux ]; then
+    for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
+      form=${stack_case%%:*}
+      limit=${stack_case#*:}
+      case "$form" in
+        header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit"; at='3:1, bytes 40..55' ;;
+        dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit"; at='2:1, bytes 31..37' ;;
+        inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit"; at='2:12, bytes 42..57' ;;
+      esac >"$project_dir/Concrete.toml"
+      for backend in llvm lcb; do
+        display=LLVM
+        [ "$backend" = lcb ] && display=LCB
+        stack_build "$stack_case [$backend, $target_name] is refused: no final-image checker" \
+          "$backend" output 1 "POLICY: $display backend: static stack bound not established (no final-image checker for $target_name) against \`policy.max-stack-bytes\` = $(grouped "$limit") bytes [rule $stack_rule, Concrete.toml:$at]
+"
+      done
+    done
+  fi
+  # The linked aarch64-linux images (cross-linked on x86_64-linux): the limit is compared with the
+  # bound the final-image checker computes from each image's bytes. Equal is accepted and published;
+  # one byte below is refused with the number, and the generation published before is unchanged. The
+  # two images of `20 + 22` have different bounds, so a limit checked against the other one fails.
+  if [ "$CONCRETE_NATIVE_TARGET" = aarch64-linux ] || [ "$CONCRETE_NATIVE_TARGET" = x86_64-linux ]; then
+    arm=(CONCRETE_NATIVE_TARGET=aarch64-linux "CONCRETE_NATIVE_POLICY=$CONCRETE_NATIVE_POLICY_AARCH64_LINUX")
+    stack_source=stack.con
+    printf 'fn main() -> u8 { return 20 + 22; }\n' >"$project_dir/$stack_source"
+    for stack_case in llvm:32:LLVM lcb:64:LCB; do
+      IFS=: read -r backend bound display <<<"$stack_case"
+      printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$bound" >"$project_dir/Concrete.toml"
+      stack_build "the limit $bound equal to the bound is accepted [$backend, aarch64-linux]" \
+        "$backend" "stack-$backend" 0 "" "${arm[@]}"
+      fact="$project_dir/stack-$backend/$backend.stack-fact"
       count=$((count + 1))
-      if [ "$rc" = 1 ] && [ ! -e "$project_dir/output" ] && [ ! -s "$project_dir/stdout" ] &&
-          bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
-        echo "ok   CLI stack policy $stack_case [$backend]: refused with the bound not established"
+      if has_match -Fx "bound: $bound bytes" <"$fact" && has_match -Fx 'verdict: within budget' <"$fact" &&
+          has_match -Fx "budget: $bound bytes ([policy] max-stack-bytes)" <"$fact"; then
+        echo "ok   CLI stack policy: the published stack fact states the bound and the verdict [$backend]"
       else
-        echo "FAIL CLI stack policy $stack_case [$backend]: expected status 1 and the POLICY refusal, got $rc"
-        cat "$project_dir/stderr"
-        check_failed "CLI stack policy $stack_case [$backend]"
+        echo "FAIL CLI stack policy: the published stack fact [$backend]"
+        cat "$fact"
+        check_failed "CLI stack fact [$backend]"
+      fi
+      before=$(cd "$project_dir/stack-$backend" && sha256sum -- * | sha256sum)
+      printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$((bound - 1))" >"$project_dir/Concrete.toml"
+      stack_build "one byte below the bound is refused with the bound [$backend, aarch64-linux]" \
+        "$backend" output 1 "POLICY: $display backend: static stack bound $bound bytes exceeds \`policy.max-stack-bytes\` = $((bound - 1)) bytes [rule $stack_rule, Concrete.toml:3:1, bytes 40..55]
+" "${arm[@]}"
+      # The published generation's own path stays occupied: no build replaces it, refused or not.
+      stack_build "a build into the published generation is refused [$backend, aarch64-linux]" \
+        "$backend" "stack-$backend" 2 "TOOL-FAILURE: incomplete (output directory exists: stack-$backend; replacing a published generation is refused; choose an absent output path)
+" "${arm[@]}"
+      count=$((count + 1))
+      if [ "$before" = "$(cd "$project_dir/stack-$backend" && sha256sum -- * | sha256sum)" ]; then
+        echo "ok   CLI stack policy: the prior generation is unchanged [$backend]"
+      else
+        echo "FAIL CLI stack policy: the prior generation changed [$backend]"
+        check_failed "CLI stack policy prior generation [$backend]"
       fi
     done
-  done
+  fi
   # The source phase precedes the stack policy: a refused source reports its own rule.
   printf 'fn main() -> u8 { return 042; }\n' >"$project_dir/bad.con"
   rc=0

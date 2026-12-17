@@ -48,7 +48,7 @@ private def claim : Driver.ClaimId :=
   ((Driver.cliClaims.claims key).map (·.claim)).getD ⟨key, .anonymous, 0, 0⟩
 
 private def profile : Interfaces.Profile :=
-  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
+  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes
 
 private def identityWith (manifest : Driver.Project.ManifestIdentity) : Certificate.BuildIdentity :=
   ⟨Digest.of .source answerSource, fixture .compiler 1, fixture .spec 2, "answer.con",

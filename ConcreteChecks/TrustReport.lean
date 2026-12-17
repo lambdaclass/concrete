@@ -459,7 +459,8 @@ def notCovered : List Gap := [
   ⟨"what emitted LLVM modules mean", "what the emitted LLVM modules mean: the LLVM theorems assume the " ++
     "printer contract over an opaque interpretation of the modules' bytes", "R-0755"⟩,
   ⟨"run-time exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
-    "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
+    "`[policy] max-stack-bytes` bounds an image's stack demand only on aarch64-linux (elsewhere a manifest that " ++
+    "sets it is refused), and no theorem shows that the system provides that stack", "R-0754"⟩,
   ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
     "`Driver.run`, which `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting " ++
     "limits before it, nor the target, assembly, native tool and stack-policy steps around and after it", "R-0759"⟩,
@@ -501,8 +502,9 @@ def openIssues : List Finding := [
   ⟨"B2", .confirmed, "no theorem binds the published `llvm.exe`, or an `lcb.exe` without an image-validated receipt, " ++
     "to the specification except under named premises"⟩,
   ⟨"B3", .hardening, "receipts are now published (`Native.receiptRecords`); replay `check` requires the production " ++
-    "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots` and image-stack bound, and the pins' " ++
-    "invocations as the profile's tools, one per handoff role), so the first conjunct of `ToolPinsMatch` holds; that " ++
+    "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots`, and the pins' " ++
+    "invocations as the profile's tools, one per handoff role) with the project's SSA work limit and image-stack " ++
+    "budget (`Certificate.ProjectMatches`), so the first conjunct of `ToolPinsMatch` holds; that " ++
     "each pin resolves to a binary with its digest stays a hypothesis of `Replay.sound` (a native-handoff premise)"⟩,
   ⟨"B4", .hardening, "`native_trace_check.lean` binds the roots to the given source and the files on disk to the " ++
     "inventory, but accepts a tool output replaced together with its digest in both the inventory and the trace"⟩,

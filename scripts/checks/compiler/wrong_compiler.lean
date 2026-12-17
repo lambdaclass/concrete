@@ -994,12 +994,14 @@ run when this file elaborates, `Controls`), and the failure its control injects:
 tool that runs Lake on the workspace (directly, or a nested gate whose first tool does), `missing`
 otherwise: `tests:ssa-metering-helper`, `fidelity:probe-build` and `fidelity:control-module` run
 `lake env lean` on files importing only Lean's core and each other, which Lake without a workspace
-still elaborates, and so does the first run of `fidelity:isolation-module`. -/
+still elaborates, and so does the first run of `fidelity:isolation-module`. `host` is the one target
+(`hostTarget`) on whose host the entry reaches the site, `none` when that does not depend on the host. -/
 structure ToolSite where
   site : String
   file : String
   entry : String := ""
   fault : FaultKind := .missing
+  host : Option String := none
 
 def runnerFile : String := "scripts/checks/compiler/wrong_compiler.lean"
 def testsFile : String := "scripts/checks/compiler/tests.sh"
@@ -1046,11 +1048,13 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile workspaceEntry ["lake:import-fidelity", "lake:stage-interface-controls",
     "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
     "lake:stage-plant-glob"] ++
-  at_ "tests" testsFile verifyEntry ["lake:verify-controls"] ++
+  at_ "tests" testsFile verifyEntry ["lake:verify-controls", "native-image-kernel"] ++
+  (at_ "tests" testsFile verifyEntry ["below-sp", "stack-bound-build"]).map
+    ({ · with host := some "aarch64-linux" }) ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",
-    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census", "native-image-kernel",
+    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
     "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
@@ -3199,7 +3203,8 @@ def check (base : FilePath) : IO UInt32 := do
 from the checkout with `CONCRETE_TOOL_FAULT` naming it and `CONCRETE_TOOL_FAULT_KIND` its
 registered failure (`ToolSite.fault`), which the site's own classifier classes, and must exit 3
 (INCOMPLETE) with the gate's `tool-failed SITE` record in its output. A run that does not finish
-within its bound is neither a pass nor a failure of the control (exit 2). The runner's own sites
+within its bound, and a site this host's run does not reach (`ToolSite.host`), is neither a pass nor a
+failure of the control (exit 2). The runner's own sites
 are controlled when this file elaborates (`Controls.faultControls`). -/
 def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
   let shell := toolSites.filter (·.file != runnerFile)
@@ -3207,11 +3212,15 @@ def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
   unless unknown.isEmpty do
     IO.eprintln s!"not a shell tool site: {unknown}"; return 2
   let chosen := if names.isEmpty then shell else shell.filter (names.contains ·.site)
+  let here ← hostTarget base
   let dir ← IO.FS.createTempDir
   let mut failed := 0
   let mut unfinished := 0
   try
     for t in chosen do
+      if t.host.any (· != here) then
+        IO.eprintln s!"INCOMPLETE {t.site}: {t.entry} reaches it only on {t.host.getD ""}"; unfinished := unfinished + 1
+        continue
       let cwd := dir / "run"
       IO.FS.createDirAll cwd
       let r ← bounded base cwd 7200 60 s!"cd {quote base.toString} && exec {t.entry}"

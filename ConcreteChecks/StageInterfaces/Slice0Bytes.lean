@@ -50,16 +50,19 @@ def answer : BuildBytes :=
 structure Evaluated (bytes : BuildBytes) (route : Route) where
   loaded : Loaded
   load : bytes.load = .ok loaded
-  output : LCBInput (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+  output : LCBInput (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings)
+    (imageStackBytesOf loaded.resolution.settings))
   sparse : KernelEval.runSparse (production (productionProfile .lcb target
-    (ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource = some (.ok output)
+    (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))) route
+      loaded.input.stageSource = some (.ok output)
 
 /-- An evaluated run from the kernel's two evaluations: the load succeeds, and the sparse run on the
 loaded input succeeds. -/
 def Evaluated.ofSome {bytes : BuildBytes} {route : Route}
     (loaded : bytes.load.toOption.isSome = true)
     (sparse : ((KernelEval.runSparse (production (productionProfile .lcb target
-      (ssaWorkOf (bytes.load.toOption.get loaded).resolution.settings))) route
+      (ssaWorkOf (bytes.load.toOption.get loaded).resolution.settings)
+      (imageStackBytesOf (bytes.load.toOption.get loaded).resolution.settings))) route
         (bytes.load.toOption.get loaded).input.stageSource).bind (·.toOption)).isSome = true) :
     Evaluated bytes route :=
   ⟨_, ConcreteChecks.except_ok_of_isSome loaded, _, ConcreteChecks.option_ok_of_isSome sparse⟩

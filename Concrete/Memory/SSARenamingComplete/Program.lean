@@ -127,7 +127,7 @@ theorem producerCheck_accepts {core : CoreInput (sliceLanguage slice)} {p : Earl
     (lowered : lowerFunctions memory.storage memory.functions = .ok functions) :
     Passes (producerCheck memory (candidate memory functions) rfl) := by
   have supported := Core.LowerMIR.lowerMemory_SSAResidualChecksSupported coreRan memoryRan
-  obtain ⟨rows, last, seg, rfl, lowers, ok, functions', -⟩ :=
+  obtain ⟨rows, last, seg, rfl, lowers, ok, -, functions', -⟩ :=
     segment_of_memory decoded wellScoped coreRan memoryRan memoryWF
   obtain rfl := Except.ok.inj (functions'.symm.trans lowered)
   exact passes_producerCheck core.project last lowers ok (memoryWF.promotion.2.2.1 _ (.head _)) supported

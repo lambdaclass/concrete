@@ -111,6 +111,32 @@ Not settled by the answer: how many hours "one night" is, and on which hosts. Th
 records both. The figures in `.github/workflows/slice0-exhaustive.yml` are extrapolations, not that
 measurement.
 
+Note, 2026-12-17 (a status note; the decision above stands as written): two full runs at 19 tokens are
+measured, each with two of its eight shards at a time, and every case passed. The logs of the two runs
+give the same counts:
+
+- 820,444 cases were given to the two builders: 410,222 programs, each on the checked and the unchecked
+  route.
+- 803,379 of them have a refusal as the expected result (407,067 checked, 396,312 unchecked). A case
+  passes if the build exits with status 1, writes nothing to stdout, leaves no output directory, and
+  prints one line that ends with the rule, its revision and the place the specification gives (path,
+  line, column and byte range).
+- 17,065 were accepted, built by both backends, run and compared (3,155 checked, 13,910 unchecked). A
+  case passes if both images give the expected exit status, an empty stdout and the expected stderr:
+  empty for an exit (6,310 cases), the exact trap line for a trap (10,755 cases).
+
+| Target | Run and commit | Host | Longest shard | Builders' start to last shard's end |
+|---|---|---|---|---|
+| aarch64-linux | 49806893732, `d9bbc55dbcbb784323af051886eb25521b3e0488` | GitHub `ubuntu-24.04-arm`, 4 jobs a shard | 2 h 24 min | 9 h 38 min |
+| x86_64-linux | 49931517281, `8b081a3fc8f3f8fefa3db49df0a26853b77d7561` | `concrete-ci-2`, 6 jobs a shard | 1 h 06 min | 4 h 38 min |
+
+How many hours one night is, and on which hosts, is still not settled, so this note does not say that 19
+is the bound the rule gives. 19 was chosen from estimates for 8 hours; the aarch64-linux run took longer.
+No run at 20 tokens (1,200,944 programs) is measured. The last column leaves out x86_64-linux's planted-bug
+job, which ran after the shards, failed, and passed when it was run again; that workflow ended 5 h 22 min
+after it started. The aarch64-linux run has no such job. Both runs used harness v5. The current harness,
+v6, also compares the stage of a refusal and refuses v5 logs.
+
 <a id="decided-2026-12-16-heavy-runs"></a>
 ## Decided 2026-12-16 — Up to four heavy runs at once on the development server
 
@@ -1259,6 +1285,60 @@ coordinator did not rule on them.
    `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
    in this interim; it is listed as a proposal awaiting owner approval. Until decided,
    `concrete facts` keeps its no-argument form.
+
+<a id="landed-2026-12-16-stack-budget"></a>
+#### Implementation note (2026-12-16): the limit is enforced on the linked image
+
+Written by the writer of R-0743's stack-limit step; it changes no ruling above. Item 5 of the
+2026-12-09 ruling and item 4 of the 2026-12-11 ruling are implemented:
+
+1. **The bound** is the linked image's stack demand (`Driver.imageStackDemand`), which the
+   final-image checker computes from the exact bytes of an aarch64-linux image of either backend
+   ([an image's stack demand is the window its checker proves](#decided-2026-12-11-image-stack-demand)).
+   It covers the process's user stack from the image's entry to its exit, so it includes startup and
+   the library code the run reaches, which item 4 of the amendment left out of the scope.
+   No disassembler runs, so item 3's `TOOL-FAILURE` case does not arise.
+2. **With the key.** After linking and before publication, an image whose demand is at most the limit
+   is admitted; a larger demand, and an image the checker does not accept, is refused (exit 1) and
+   nothing is published (`Native.admitStack`, `Native.published_images_within`). A target with no
+   final-image checker (x86_64-linux, aarch64-macos) can give no image a bound, so its builds are
+   still refused before any native job, as item 1 of the 2026-12-11 ruling places the refusal.
+3. **Without the key.** The 8 MiB default holds of every image with a bound, because the checker
+   accepts no window above 128 KiB (`Driver.imageStackDemand_le_default`). An image without a bound is
+   built and its fact says `notEstablished`. That last part is the writer's reading: item 2 of the
+   2026-12-11 ruling gives its reason (refusing every build would stop the compiler), which still
+   holds on the two targets without a checker, but no record rules on it after the decoder.
+4. **Facts.** Each build publishes `<backend>.stack-fact` beside the image: the bound and the verdict,
+   with the status, premises, scope and budget. `concrete facts` reads no source, so it prints the
+   status, premises and scope per backend and target, and neither the bound nor the verdict of a build.
+   Whether that split satisfies item 4 of the amendment waits for the owner's answer. The two replace
+   `Driver.lcbStackFact` and `Driver.llvmStackFact`. The file is a report: no replay reads it, and
+   `concrete verify` recomputes it.
+5. **Replay.** A certificate of a stack-policy refusal holds the refused image's digest, the profile
+   with the limit, and the manifest identity, and replays from the image's bytes (record format 10).
+   The digest is recorded only where there is an image: a target without a final-image checker is refused
+   before the link, and its certificate holds none.
+   Replay makes `concrete build`'s checks in its order (`Certificate.BuildRefuses`), so a source the
+   token or nesting limits refuse has no stack-policy certificate. It does not show that the build's
+   jobs link that image. The certificate's evidence is `compilerChecked` at every stage: compiled code produces it
+   and no kernel runs, and replay requires that tag (`Evidence.Replay.refusalGraph`). What a later kernel
+   evaluation of the replay adds, and for which stages the controls make one, is in the header of
+   `Concrete/Evidence/Replay.lean`. The evidence producer can record such a certificate
+   (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build publishes neither a
+   generation nor a certificate. If removing its stage fails, the CLI reports it and the stage stays.
+6. **Profile.** The limit is `ImageTheorem.Profile.maxImageStackBytes`: the manifest's, or the 8 MiB
+   default. Item 3 of the ruling on
+   [an image's stack demand](#decided-2026-12-11-image-stack-demand) asks for this in the image claim,
+   and it restores item 5 of the amendment. The fixed 8 MiB allowance of item 4 of the 2026-12-09
+   ruling, which item 3 of the 2026-12-11 interim ruling kept, held until this step (2026-12-16). The separate
+   field `policyMaxStackBytes` is gone. Both replay terms and the kernel check of the published image
+   (`Native.Verify.lcbImage`) take the limit from the manifest.
+7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No
+   program the CLI accepts is known to link an image the checker refuses, so that control damages the
+   linked image of a real build inside the publication transaction
+   (`scripts/checks/compiler/native_image_census.lean`).
+8. **`productionBIRSlots`** keeps its value: no slice-0 source within the source limits reaches it
+   (`Driver.NoOverRefusal.frameSlots_unreached`).
 
 <a id="proposal-2026-12-11-audit-reseal"></a>
 ### Proposal 2026-12-11: one sealed change for the slice-0 audit (awaiting the coordinator)

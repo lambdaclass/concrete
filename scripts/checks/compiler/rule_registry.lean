@@ -47,9 +47,9 @@ example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer 0) ⟨27, 28⟩))
     Manifest.ssaWorkTicksRule).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.maxStackBytes (.integer 0) ⟨26, 27⟩))).diagnosticAt
     Manifest.maxStackBytesRule).isSome = true := by decide
-example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnosticAt
+example : ((Refusal.stackBudget "LCB" (.exceeds 64) 32 ⟨40, 55⟩).diagnosticAt
     ConcreteSpec.Project.clauseRule).isSome = true := by decide
-example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnostic
+example : ((Refusal.stackBudget "LCB" (.exceeds 64) 32 ⟨40, 55⟩).diagnostic
     ``ConcreteSpec.Project.ClauseAccepted).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.languageRulesVersion (.string "0.01") ⟨25, 31⟩))).diagnosticAt
     Manifest.languageRulesVersionValueRule).isSome = true := by decide
@@ -213,7 +213,7 @@ private def nulSource : ByteArray := ByteArray.mk (#[0] ++ "fn main() -> u8 { re
 private def badUtf8Source : ByteArray := ByteArray.mk (#[0xFF] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 
 private abbrev lcbProfile : Concrete.Interfaces.Profile :=
-  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes
 
 /-- The run of `concrete build`'s pipeline on `bytes` as `main.con`, with its refusal map. -/
 private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=

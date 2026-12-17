@@ -218,9 +218,9 @@ def certificateGraph : List EvidenceNode :=
 
 /-- The shape of an LCB certificate of a test build on `route` (`lcbCertificateOf_spec`). -/
 abbrev lcbShape (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs)
-    (stack : Nat) : PreLinkCertificate :=
+    : PreLinkCertificate :=
   ⟨id, sampleProfile, lcbPath sampleProfile.target, bir, .lcb inputs, lcbNative.linkInputs, samplePins,
-    certificateGraph, testClaim .lcb route, stack⟩
+    certificateGraph, testClaim .lcb route⟩
 
 /-- **The LCB certificate of the test build of `run`**: the producer's
 (`Evidence.Produce.lcbCertificate`) on the verifier's inputs of the run, of the run's carriers, with
@@ -237,18 +237,18 @@ def lcbCertificateOf (run : LCBRun) (assembly : String) (manifest : Option ByteA
 /-- What the LCB certificate of the test build records (`Evidence.Produce.lcbCertificate_spec`). -/
 theorem lcbCertificateOf_spec {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
     {c : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some c) :
-    ∃ work stack id birDigest inputs,
-      manifestSelection manifest = some (id.manifest, id.languageRules, work, stack) ∧
+    ∃ limits id birDigest inputs,
+      manifestSelection manifest = some (id.manifest, id.languageRules, limits) ∧
       Evidence.Replay.IdentityChecks receiptEnv run.input id ∧
       Digest.shaList .bir (Evidence.Wire.Canonical.encode run.carriers.bir) = some birDigest ∧
       Evidence.Replay.LCBInputsAt (lcbInputs run assembly manifest) (testClaim .lcb run.route) run.carriers.output
         (.lcb inputs) ∧
-      c = lcbShape run.route id birDigest inputs stack := by
+      c = lcbShape run.route id birDigest inputs := by
   simp only [lcbCertificateOf, Option.map_eq_some_iff] at certified
   obtain ⟨c, produced, rfl⟩ := certified
-  obtain ⟨work, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
+  obtain ⟨limits, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.lcbCertificate_spec produced
-  exact ⟨work, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩
+  exact ⟨limits, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩
 
 /-- The certificate evidence has no SSA-pass node, so it is admitted against every run's fields. -/
 theorem certificateGraph_admitted (fields : SSAFields) : SSAPassAdmitted fields certificateGraph :=
@@ -299,10 +299,10 @@ theorem conditionalPremisesLCB :
 
 /-- The image-validated receipt of an LCB certificate of the test build passes the graph checks:
 its final image depends on the frontend and on every open premise of its binding. -/
-theorem validated_graph (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (stack : Nat)
+theorem validated_graph (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs)
     (cd : Digest .preLinkCertificate) :
     ReceiptGraphChecks (validatedWith allDeps
-      (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape route id bir inputs stack) cd)) := by
+      (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape route id bir inputs) cd)) := by
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, validatedWith, Evidence.Produce.receiptOf, conditionalGraph, testOpenNodes_eq,
@@ -322,8 +322,8 @@ open Interfaces in
 pinned test tools attest under the pinned resolver, for every LCB certificate of the test build. -/
 theorem registeredToolsMatch {output : LCBInput lcbSample}
     {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly)
-    (route : Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (stack : Nat) :
-    PreLinkToolsMatch testContext testTools (lcbShape route id bir inputs stack) output
+    (route : Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) :
+    PreLinkToolsMatch testContext testTools (lcbShape route id bir inputs) output
       (registeredBuild output assembly) := by
   refine ⟨samplePins_match, lcbNative_links output assembly, registeredBuild_revision output assembly, rfl,
     ⟨assembly, assembled, rfl⟩,
@@ -352,35 +352,36 @@ abbrev checksOf (route : Interfaces.Route) (input : Stages.Input) (bir : Registr
 open Interfaces in
 /-- **Positive receipt witness at the registered boundary.** For every route, every successful
 registered run on it whose body the in-process assembler accepts and every project whose manifest resolves to the
-sample profile's SSA work limit, the receipt the producer records for the producer's certificate of
+sample profile's SSA work limit and image stack budget, the receipt the producer records for the producer's certificate of
 its build passes the registered receipt checks: the receipt and certificate envelopes, tool pins
 and handoff, note, evidence graph, run and project binding (`Evidence.Replay.registryReceiptChecks_of`, from
 the producer's records, `Evidence.Produce.lcbCertificate_spec` and `Evidence.Produce.receipt_spec`). -/
 theorem receiptChecksAt (run : LCBRun)
     {assembly : String} (assembled : Backend.EmitLCB.assemble run.carriers.output = .ok assembly)
-    {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2.1) = some sampleProfile.maxSSAWork)
+    {manifest : Option ByteArray} (limits : (manifestSelection manifest).map (·.2.2) =
+      some (sampleProfile.maxSSAWork, sampleProfile.maxImageStackBytes))
     {cert : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some cert)
     {r : Receipt} (recorded : receiptFor cert = some r) :
     checksOf run.route run.input run.carriers.bir run.carriers.output assembly r manifest := by
-  obtain ⟨w, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
+  obtain ⟨_, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨cd, hcd, rfl⟩ := receiptFor_spec recorded
-  have project : ProjectMatches manifest id.manifest id.languageRules sampleProfile.maxSSAWork stack := by
-    simp only [selected, Option.map_some, Option.some.injEq] at work
-    rw [← work]
+  have project : ProjectMatches manifest id.manifest id.languageRules sampleProfile.maxSSAWork sampleProfile.maxImageStackBytes := by
+    simp only [selected, Option.map_some, Option.some.injEq] at limits
+    subst limits
     exact selected
   have envelope : Evidence.Replay.EnvelopeChecks receiptEnv lcbNative.executable
       (validatedWith allDeps (Evidence.Produce.receiptOf receiptEnv lcbNative.executable
-        (lcbShape run.route id birDigest inputs stack) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
-  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape run.route id birDigest inputs stack)
+        (lcbShape run.route id birDigest inputs) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
+  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape run.route id birDigest inputs)
       run.carriers.output (registeredBuild run.carriers.output assembly) :=
-    registeredToolsMatch assembled run.route id birDigest inputs stack
+    registeredToolsMatch assembled run.route id birDigest inputs
   have instRun : InstanceRunAt (testSelection .lcb run.route (p := ⟨lcbSample, rfl⟩)).inst ⟨lcbSample, rfl⟩
       run.input run.carriers.bir run.carriers.output :=
     ⟨run.carriers, run.ran, rfl, rfl⟩
   refine ⟨rfl, ?_⟩
   exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs run assembly manifest)
-    (sel := testSelection .lcb run.route) envelope (validated_graph run.route id birDigest inputs stack cd) identity
-    project rfl rfl hbir hinputs rfl
+    (sel := testSelection .lcb run.route) envelope (validated_graph run.route id birDigest inputs cd) identity
+    project rfl hbir hinputs rfl
     ⟨fun _ _ => certificateGraph_admitted _, fun _ _ => conditionalGraph_admitted _ _⟩ instRun rfl receiptEnv_identity (lcbInputs_reads run assembly manifest) handoff
     ⟨rfl, rfl⟩
 
@@ -388,14 +389,14 @@ theorem receiptChecksAt (run : LCBRun)
 inputs' carrier digests are `Digest.sha` of the run's carriers. -/
 theorem lcbCertificateOf_sha {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
     {c : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some c) :
-    ∃ id b inputs stack, c = lcbShape run.route id b inputs stack ∧ Digest.sha .bir (payload run.carriers.bir) = some b ∧
+    ∃ id b inputs, c = lcbShape run.route id b inputs ∧ Digest.sha .bir (payload run.carriers.bir) = some b ∧
       Digest.sha .lcbFunction (payload run.carriers.output.body) = some inputs.function ∧
       Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob run.carriers.output.body)) = some inputs.job ∧
       Digest.sha .siteTable (payload run.carriers.output.sites) = some inputs.siteTable ∧
       Digest.sha .runtimeInput run.carriers.output.runtimeInput = some inputs.runtimeInput := by
-  obtain ⟨-, stack, id, b, inputs, -, -, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
+  obtain ⟨-, id, b, inputs, -, -, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨-, -, function, job, sites, runtimeInput, -⟩ := hinputs
-  exact ⟨id, b, inputs, stack, rfl, Digest.shaList_eq .bir _ ▸ hbir, Digest.shaList_eq .lcbFunction _ ▸ function,
+  exact ⟨id, b, inputs, rfl, Digest.shaList_eq .bir _ ▸ hbir, Digest.shaList_eq .lcbFunction _ ▸ function,
     Digest.shaList_eq .lcbJob _ ▸ job, Digest.shaList_eq .siteTable _ ▸ sites,
     Digest.shaList_bytes .runtimeInput _ ▸ runtimeInput⟩
 
@@ -503,15 +504,15 @@ theorem payload_eq {α : Type} [Evidence.Wire.Canonical α] {a b : α}
 
 /-- What the checks recompute of an LCB certificate of the test build, named by its shape. -/
 theorem lcbShape_sha {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs} {stack : Nat}
-    (certified : lcbCertificateOf run assembly manifest = some (lcbShape run.route id b inputs stack)) :
+    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (certified : lcbCertificateOf run assembly manifest = some (lcbShape run.route id b inputs)) :
     Digest.sha .bir (payload run.carriers.bir) = some b ∧
       Digest.sha .lcbFunction (payload run.carriers.output.body) = some inputs.function ∧
       Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob run.carriers.output.body)) = some inputs.job ∧
       Digest.sha .siteTable (payload run.carriers.output.sites) = some inputs.siteTable := by
-  obtain ⟨id', b', inputs', stack', same, hb, hf, hj, hs, -⟩ := lcbCertificateOf_sha certified
-  simp only [lcbShape, PreLinkCertificate.mk.injEq, BackendInputs.lcb.injEq, true_and] at same
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+  obtain ⟨id', b', inputs', same, hb, hf, hj, hs, -⟩ := lcbCertificateOf_sha certified
+  simp only [lcbShape, PreLinkCertificate.mk.injEq, BackendInputs.lcb.injEq, true_and, and_true] at same
+  obtain ⟨rfl, rfl, rfl⟩ := same
   exact ⟨hb, hf, hj, hs⟩
 
 /-! ### LLVM fixtures
@@ -576,8 +577,8 @@ theorem pinsOf_match : ∀ {tools : List ToolInvocation} {pins : List PinnedInvo
 
 /-- The shape of an LLVM certificate of a test build on `route` (`llvmCertificateOf_spec`). -/
 abbrev llvmShape (native : Profile) (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir)
-    (inputs : LLVMInputs) (pins : List PinnedInvocation) (stack : Nat) : PreLinkCertificate :=
-  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm route, stack⟩
+    (inputs : LLVMInputs) (pins : List PinnedInvocation) : PreLinkCertificate :=
+  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm route⟩
 
 /-- **The LLVM certificate of the test build of `run`** at the native profile `native`: the
 producer's (`Evidence.Produce.llvmCertificate`) on the verifier's inputs of the run, of the run's
@@ -592,63 +593,64 @@ def llvmCertificateOf (native : Profile) (run : Run (Premises.RegistryLLVMProfil
 /-- What the LLVM certificate of the test build records (`Evidence.Produce.llvmCertificate_spec`). -/
 theorem llvmCertificateOf_spec {native : Profile} {run : Run (Premises.RegistryLLVMProfile native)}
     {manifest : Option ByteArray} {c : PreLinkCertificate} (certified : llvmCertificateOf native run manifest = some c) :
-    ∃ work stack id birDigest inputs pins, pinsOf native.tools = some pins ∧
-      manifestSelection manifest = some (id.manifest, id.languageRules, work, stack) ∧
+    ∃ limits id birDigest inputs pins, pinsOf native.tools = some pins ∧
+      manifestSelection manifest = some (id.manifest, id.languageRules, limits) ∧
       Evidence.Replay.IdentityChecks testEnv run.input id ∧
       Digest.shaList .bir (Evidence.Wire.Canonical.encode run.carriers.bir) = some birDigest ∧
       Evidence.Replay.LLVMInputsAt (llvmInputs run native.target manifest) (testClaim .llvm run.route)
         run.carriers.output (.llvm inputs) ∧
-      c = llvmShape native run.route id birDigest inputs pins stack := by
+      c = llvmShape native run.route id birDigest inputs pins := by
   simp only [llvmCertificateOf, bind, Option.bind_eq_some_iff] at certified
   obtain ⟨pins, hpins, produced⟩ := certified
-  obtain ⟨work, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
+  obtain ⟨limits, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.llvmCertificate_spec produced
   rw [run.fields_none]
-  exact ⟨work, stack, id, birDigest, inputs, pins, hpins, selected, identity, hbir, hinputs, rfl⟩
+  exact ⟨limits, id, birDigest, inputs, pins, hpins, selected, identity, hbir, hinputs, rfl⟩
 
 /-- What the checks recompute of an LLVM certificate of the test build, named by its shape: the BIR
 digest and the two module digests are `Digest.sha` of the run's carrier and modules, the object
 digests are the native ones, and the pins pass the pin check. -/
 theorem llvmShape_sha {native : Profile} {run : Run (Premises.RegistryLLVMProfile native)}
-    {manifest : Option ByteArray} {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {stack : Nat}
+    {manifest : Option ByteArray} {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs}
     {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins stack)) :
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
     Digest.sha .bir (payload run.carriers.bir) = some b ∧
       Digest.sha .llvmModule (run.carriers.output.bytesAt .component) = some inputs.componentModule ∧
       Digest.sha .llvmModule (run.carriers.output.bytesAt .launcher) = some inputs.launcherModule ∧
       inputs.componentObject = llvmNative.componentObject ∧ inputs.launcherObject = llvmNative.launcherObject ∧
       pinsOf native.tools = some pins := by
-  obtain ⟨-, stack', id', b', inputs', pins', hpins, -, -, hbir, hinputs, same⟩ := llvmCertificateOf_spec certified
-  simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, true_and] at same
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := same
+  obtain ⟨-, id', b', inputs', pins', hpins, -, -, hbir, hinputs, same⟩ := llvmCertificateOf_spec certified
+  simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, true_and, and_true] at same
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := same
   obtain ⟨component, launcher, -, componentObject, launcherObject⟩ := hinputs
   exact ⟨Digest.shaList_eq .bir _ ▸ hbir, Digest.shaList_bytes .llvmModule _ ▸ component,
     Digest.shaList_bytes .llvmModule _ ▸ launcher, componentObject, launcherObject, hpins⟩
 
 open Interfaces in
-/-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile whose
-image stack budget is the production one, every successful registered run on the LLVM profile it
-selects and every project manifest that selects the profile's SSA work limit, the producer's certificate of the run passes the LLVM pre-link checks
+/-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile,
+every successful registered run on the LLVM profile it
+selects and every project manifest that selects the profile's SSA work limit and image stack budget, the producer's certificate of the run passes the LLVM pre-link checks
 against the test context at the selection of the run's route: the identity, project, lowering path,
-BIR digest, LLVM inputs, link inputs, run, claim and recorded stack budget from the producer's records
+BIR digest, LLVM inputs, link inputs, run and claim from the producer's records
 (`Evidence.Replay.registryLLVMPreLinkChecks_of`, `llvmCertificateOf_spec`). -/
 theorem llvmChecksAt (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
-    {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2.1) = some native.maxSSAWork)
-    (stackFixed : native.maxImageStackBytes = Driver.productionImageStackBytes) {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {stack : Nat} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins stack)) :
+    {manifest : Option ByteArray} (limits : (manifestSelection manifest).map (·.2.2) =
+      some (native.maxSSAWork, native.maxImageStackBytes))
+    {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input manifest
-      (llvmShape native run.route id b inputs pins stack) run.carriers.bir run.carriers.output registeredLLVMBuild := by
-  obtain ⟨w, stack', id', b', inputs', pins', hpins, selected, identity, hbir, hinputs, same⟩ :=
+      (llvmShape native run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild := by
+  obtain ⟨_, id', b', inputs', pins', hpins, selected, identity, hbir, hinputs, same⟩ :=
     llvmCertificateOf_spec certified
-  simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, true_and] at same
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := same
-  have project : ProjectMatches manifest id.manifest id.languageRules native.maxSSAWork stack := by
-    simp only [selected, Option.map_some, Option.some.injEq] at work
-    rw [← work]
+  simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, true_and, and_true] at same
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := same
+  have project : ProjectMatches manifest id.manifest id.languageRules native.maxSSAWork native.maxImageStackBytes := by
+    simp only [selected, Option.map_some, Option.some.injEq] at limits
+    subst limits
     exact selected
   exact Evidence.Replay.registryLLVMPreLinkChecks_of (i := llvmInputs run native.target manifest)
-    (c := llvmShape native run.route id b inputs pins stack) (sel := testSelection .llvm run.route) rfl identity project
-    stackFixed rfl hbir hinputs rfl ⟨run.carriers, run.ran, rfl, rfl⟩ rfl testEnv_identity
+    (c := llvmShape native run.route id b inputs pins) (sel := testSelection .llvm run.route) rfl identity project
+    rfl hbir hinputs rfl ⟨run.carriers, run.ran, rfl, rfl⟩ rfl testEnv_identity
     (llvmInputs_reads run native.target manifest) (pinsOf_match hpins)
 
 /-- A registered LLVM run of `input` on `route` at the native profile `profile` that the kernel
@@ -659,12 +661,12 @@ theorem llvmCertified_of_eval {profile : Profile} {route : Interfaces.Route} {in
     (h : (Run.eval (Premises.RegistryLLVMProfile profile) route input).map
       (fun run => (llvmCertificateOf profile run manifest).isSome) = some true) :
     ∃ (run : Run (Premises.RegistryLLVMProfile profile)) (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs)
-      (pins : List PinnedInvocation) (stack : Nat), run.route = route ∧
-      run.input = input ∧ llvmCertificateOf profile run manifest = some (llvmShape profile run.route id b inputs pins stack) := by
+      (pins : List PinnedInvocation), run.route = route ∧
+      run.input = input ∧ llvmCertificateOf profile run manifest = some (llvmShape profile run.route id b inputs pins) := by
   obtain ⟨run, route, input, produced⟩ := run_of_eval h
   obtain ⟨cert, certified⟩ := Option.isSome_iff_exists.mp produced
-  obtain ⟨-, stack, id, b, inputs, pins, -, -, -, -, -, rfl⟩ := llvmCertificateOf_spec certified
-  exact ⟨run, id, b, inputs, pins, stack, route, input, certified⟩
+  obtain ⟨-, id, b, inputs, pins, -, -, -, -, -, rfl⟩ := llvmCertificateOf_spec certified
+  exact ⟨run, id, b, inputs, pins, route, input, certified⟩
 
 /-! ### Refusal fixtures
 
@@ -675,7 +677,7 @@ verifier's inputs, the test environment among them, at the stage and refusal it 
 def refusalInputs (input : Stages.Input) (manifest : Option ByteArray := none)
     (backend : Interfaces.BackendKind := .llvm) (target : Backend.LCB.Target := .x86_64Linux) :
     Evidence.Replay.RefusalBuildInputs :=
-  ⟨backend, target, input, manifest, testEnv⟩
+  ⟨backend, target, input, manifest, testEnv, none⟩
 
 /-- **The refusal certificate of the test build**: the producer's (`Evidence.Produce.refusalRecord`)
 of `refusal` at `stage`. -/
@@ -697,14 +699,12 @@ theorem refusalOf_spec {input : Stages.Input} {stage : RefusalStage} {refusal : 
   subst hm hrules
   exact ⟨w, stack, selected, stage, refusal, version, identity, d, graph⟩
 
-/-- The manifest selects the SSA work limit and the `[policy] max-stack-bytes` budget a target stage
-records, at a profile whose image stack budget is the production one; a shared stage records
-none. -/
+/-- The manifest selects the SSA work limit and the image stack budget of the profile a target or
+stack-policy stage records; a shared stage records none. -/
 def SelectsLimit (manifest : Option ByteArray) : RefusalStage → Prop
   | .shared => True
-  | .target profile _ stack =>
-    (manifestSelection manifest).map (·.2.2) = some (profile.maxSSAWork, stack) ∧
-      profile.maxImageStackBytes = Driver.productionImageStackBytes
+  | .target profile _ | .stack profile _ =>
+    (manifestSelection manifest).map (·.2.2) = some (profile.maxSSAWork, profile.maxImageStackBytes)
 
 /-- A manifest selection binds every stage whose limits it selects. -/
 theorem stageProject {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
@@ -714,22 +714,22 @@ theorem stageProject {manifest : Option ByteArray} {identity : Driver.Project.Ma
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
     rw [selected]; rfl
-  | .target profile _ policy, ⟨limit, stackFixed⟩ => by
-    refine ⟨?_, stackFixed⟩
-    change manifestSelection manifest = some (identity, version, profile.maxSSAWork, policy)
-    simp only [selected, Option.map_some, Option.some.injEq, Prod.mk.injEq] at limit
-    obtain ⟨rfl, rfl⟩ := limit
+  | .target profile _, limits | .stack profile _, limits => by
+    change (manifestSelection manifest).map (·.2.2) = _ at limits
+    change manifestSelection manifest = some (identity, version, profile.maxSSAWork, profile.maxImageStackBytes)
+    simp only [selected, Option.map_some, Option.some.injEq] at limits
+    cases limits
     exact selected
 
 /-- **Positive refusal witness at the registered boundary.** A refusal that replays at a stage,
-against a project manifest that selects the stage's SSA work limit, gives refusal certificates of
+against a project manifest that selects the limits of the stage's profile, gives refusal certificates of
 the test build that pass the registered refusal checks (`Evidence.Replay.registryRefusalChecks_of`,
 from the producer's records). -/
 theorem refusalChecksAt (input : Stages.Input) {manifest : Option ByteArray} {stage : RefusalStage}
     {refusal : Refusal} {backend : Interfaces.BackendKind} {target : Backend.LCB.Target} {c : RefusalCertificate}
     (produced : refusalOf input stage refusal manifest backend target = some c)
-    (replayed : RegistryRefusalAt input stage refusal) (limit : SelectsLimit manifest stage) :
-    RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest c := by
+    (replayed : RegistryRefusalAt input manifest none stage refusal) (limit : SelectsLimit manifest stage) :
+    RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest none c := by
   obtain ⟨_, _, selected, rfl, rfl, version, identity, d, graph⟩ := refusalOf_spec produced
   exact Evidence.Replay.registryRefusalChecks_of (i := refusalInputs input manifest backend target) version
     identity graph (stageProject selected limit) replayed testEnv_identity trivial
@@ -742,7 +742,7 @@ refuses `return 20 + 22` at BIR construction (`answerNoSlot`): it needs one fram
 
 /-- The LLVM production profile of `concrete build --backend llvm` on x86_64 Linux. -/
 abbrev llvmProduction : Interfaces.Profile :=
-  Driver.productionProfile .llvm .x86_64Linux Driver.productionSSAWork
+  Driver.productionProfile .llvm .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes
 
 /-- That profile with a BIR frame-slot bound of zero. -/
 abbrev llvmNoSlot : Interfaces.Profile := { llvmProduction with maxBIRSlots := 0 }
@@ -752,14 +752,15 @@ abbrev llvmOneSlot : Interfaces.Profile := { llvmProduction with maxBIRSlots := 
 
 /-- The LCB production profile with a BIR frame-slot bound of zero. -/
 abbrev lcbNoSlot : Interfaces.Profile :=
-  { Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork with maxBIRSlots := 0 }
+  { Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes with
+    maxBIRSlots := 0 }
 
 abbrev slotRefusal : Refusal := .backendResource "LLVM" "BIR slots" 1 0
 
 /-- At the zero-slot LLVM profile the registered target phase refuses `return 20 + 22` at BIR
 construction with the LLVM slot refusal. -/
 theorem answerNoSlot :
-    ∃ admitted failure, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+    ∃ admitted failure, Driver.sourceStage answerInput = .ok admitted ∧
       Driver.stagedAfterAdmission (Driver.production llvmNoSlot) admitted = .error (.birSlots, failure) ∧
       failure.toRefusal llvmNoSlot.backend = slotRefusal :=
   Driver.KernelEval.target_refusal_of_sparse (by decide +kernel)
@@ -769,18 +770,21 @@ theorem no_carriers_of_refusal {profile : Interfaces.Profile} {input : Stages.In
     {admitted : ConcreteSpec.StageInterface.Admitted
       (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)}
     {stage : Driver.TargetStage} {failure : Driver.Failure}
-    (source : Driver.sourcePhase input.stageSource = .ok admitted)
+    (source : Driver.sourceStage input = .ok admitted)
     (staged : Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure))
     (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile) :
     Driver.carriers (Driver.production profile) .checked input.stageSource ≠ .ok c := by
   intro ran
   have front : Driver.front (Driver.production profile) input.stageSource = .ok admitted := by
+    rw [Driver.sourceStage] at source
+    split at source
+    · cases source
     unfold Driver.sourcePhase Driver.sourcePhaseOf at source
     change (Driver.front (Driver.production (Driver.productionProfile .lcb .x86_64Linux
-      Driver.productionSSAWork)) input.stageSource).mapError _ = _ at source
-    rw [Driver.front_production profile (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork)]
+      Driver.productionSSAWork Driver.productionImageStackBytes)) input.stageSource).mapError _ = _ at source
+    rw [Driver.front_production profile (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes)]
     revert source
-    cases Driver.front (Driver.production (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork)) input.stageSource with
+    cases Driver.front (Driver.production (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes)) input.stageSource with
     | error _ => intro source; cases source
     | ok _ => intro source; cases source; rfl
   rw [Driver.carriers_checked, front] at ran
@@ -857,7 +861,7 @@ def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-ticks = 640
 
 theorem raisedManifest_project :
     ProjectMatches raisedManifest (recorded raisedManifest) ConcreteSpec.Project.supportedLanguage
-      (Driver.productionSSAWork + 1) :=
+      (Driver.productionSSAWork + 1) Driver.productionImageStackBytes :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 
 /-- The raising manifest without its pin. -/
@@ -885,12 +889,12 @@ def spacedOnly : Option ByteArray := some "language-rules-version = \"0.1\" \n".
 
 theorem pinnedOnly_project :
     ProjectMatches pinnedOnly (recorded pinnedOnly) ConcreteSpec.Project.supportedLanguage
-      Driver.productionSSAWork :=
+      Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 
 theorem spacedOnly_project :
     ProjectMatches spacedOnly (recorded spacedOnly) ConcreteSpec.Project.supportedLanguage
-      Driver.productionSSAWork :=
+      Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 
 /-- The pin-only manifest with only its pin changed: removed (the empty manifest), or requesting

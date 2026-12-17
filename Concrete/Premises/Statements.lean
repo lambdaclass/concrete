@@ -150,7 +150,7 @@ abbrev Slice0DriverLLVMRefines : Prop :=
 /-- **The bytes-to-LCB statement.** Every successful run of either Slice 0 route of the production
 bundle from the bytes one `concrete build` reads (`Driver.BuildBytes`: the `SOURCE` argument, the
 root manifest or its absence, the source file), at the LCB production profile whose SSA work limit
-the resolved manifest selects, admitted the argument's bytes as a path naming a `.con` file,
+and image stack budget the resolved manifest selects, admitted the argument's bytes as a path naming a `.con` file,
 resolved the manifest's bytes to the run's resolution, and has the driver's source-to-LCB
 conclusion on the stage source of that path and the file's bytes: the exact lexer and parser
 runs with their registered judgments, the decoded surface program, its safety and behavioral
@@ -158,7 +158,7 @@ refinement by the output. -/
 abbrev Slice0BytesToLCB : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
-    {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings))},
+    {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))},
     bytes.run .lcb route target = .ok ⟨resolution, output⟩ →
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
@@ -166,10 +166,10 @@ abbrev Slice0BytesToLCB : Prop :=
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
       ∃ stream ast tree program,
         (registry (Driver.production (Driver.productionProfile .lcb target
-          (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
         Lexes (bytes.stageSource path) stream ∧
         (registry (Driver.production (Driver.productionProfile .lcb target
-          (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).parser.run stream = .ok ast ∧
         ParsesWith (sliceParser slice0) stream.parserView ast ∧
         cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
         Concrete.Elab.surfaceProgram tree = some program ∧
@@ -185,9 +185,9 @@ exact component and launcher bytes of the output. -/
 abbrev Slice0BytesToLLVM : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
-    {output : LLVMInput (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))},
+    {output : LLVMInput (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))},
     P_registered_print (Driver.production
-      (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))) →
+      (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))) →
     bytes.run .llvm route target = .ok ⟨resolution, output⟩ →
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
@@ -195,10 +195,10 @@ abbrev Slice0BytesToLLVM : Prop :=
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
       ∃ stream ast tree program,
         (registry (Driver.production (Driver.productionProfile .llvm target
-          (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
         Lexes (bytes.stageSource path) stream ∧
         (registry (Driver.production (Driver.productionProfile .llvm target
-          (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).parser.run stream = .ok ast ∧
         ParsesWith (sliceParser slice0) stream.parserView ast ∧
         cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
         Concrete.Elab.surfaceProgram tree = some program ∧

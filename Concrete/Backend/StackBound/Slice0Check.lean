@@ -10,14 +10,13 @@ Defines the internal LCB `concrete_body` body-frame source
 (`lcbPlanFrameSource : FrameSizeSource Source.Function`, backed by LCB's verified pre-emission
 frame planner `LeanCompilerBackend.Verified.planFrame`) and `analyzeSlice0BodyFrame`.
 
-**Scope (2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06):**
+**Scope (docs/decisions.md#interim-2026-12-09-stack-budget, item 2):**
 `lcbBodyFrameBytes` and `analyzeSlice0BodyFrame` report only the internal pre-emission body frame
 bytes of `concrete_body` at the `StackMIR` / `TypedA64` boundary — **excluding** the return
 address, saved frame pointer, `main`, `concrete_rt_write_all`, startup (`crt0`), and libc.
 This fact is **never** compared against `[policy] max-stack-bytes` and **never** accepts or
-refuses a build as if it were the final linked image's stack bound. Whole-image stack bounds and
-enforcement on both LLVM and LCB wait for final linked binary decoding (R-0754, ELF reader on
-`wip/image-checker-m1`).
+refuses a build as if it were the final linked image's stack bound. The bound compared with that
+limit is the linked image's stack demand (`Concrete.Driver.imageStackDemand`).
 
 Separated from `Concrete.Backend.StackBound.Slice0` so the development and installed CLIs
 (`Main`, `nix/PackageMain`) link without pulling in proof-only LCB abstract-machine modules

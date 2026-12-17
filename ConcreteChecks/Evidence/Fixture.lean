@@ -16,12 +16,13 @@ fixture binary digest (the tools themselves are not in the controls). Their role
 handoff roles in order, which the production profile requires (`Certificate.ProductionProfile`).
 
 `swap` rewrites a subtree of a record's tree: how a control writes a record in an earlier format's shape.
+`kernelTagged` changes only the evidence tag of a refusal certificate.
 -/
 
 namespace ConcreteChecks.Evidence
 
 open Concrete.Evidence (Digest DigestDomain Wire.Tree)
-open Concrete.Certificate (PinnedInvocation)
+open Concrete.Certificate (PinnedInvocation RefusalCertificate)
 open Concrete.NativePolicy
 
 /-- A fixture digest: 32 copies of `b`. -/
@@ -63,6 +64,12 @@ def lcbPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
 link. -/
 def llvmPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
   pinsOf (Concrete.Native.llvmSteps (policyFor target) ".")
+
+/-- The refusal certificate `c` with its compiler-checked evidence marked `kernelChecked`, with the same
+digest, and nothing else changed. -/
+def kernelTagged (c : RefusalCertificate) : RefusalCertificate :=
+  { c with evidenceGraph := c.evidenceGraph.map fun n =>
+      { n with evidence := match n.evidence with | .compilerChecked d => .kernelChecked d | e => e } }
 
 mutual
 /-- `t` with every subtree written as `old` replaced by `new`. -/

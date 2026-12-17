@@ -22,7 +22,7 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 private abbrev language := sliceLanguage sliceOne
 private abbrev L := sliceLoweringLanguage sliceOne
 private abbrev profile : Profile :=
-  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
+  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes
 
 /-- The single-file Slice 1 source of `bytes`. -/
 def mkSource (bytes : ByteArray) : Source :=

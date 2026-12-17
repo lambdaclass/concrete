@@ -39,8 +39,7 @@ private def certificate : PreLinkCertificate :=
       fixture .runtimeInput 8, fixture .evidence 9, fixture .evidence 10, fixture .assembly 11,
       fixture .assembly 12, fixture .objectFile 13, fixture .objectFile 14⟩,
     [fixture .linkInput 15], [⟨tool, fixture .tool 16⟩],
-    [⟨0, .frontend, .driverAttested, []⟩, ⟨1, .external .linker, .openPremise "P_linker", [0]⟩], claim,
-    Driver.productionImageStackBytes⟩
+    [⟨0, .frontend, .driverAttested, []⟩, ⟨1, .external .linker, .openPremise "P_linker", [0]⟩], claim⟩
 
 /-- The format controls' receipt: the registered claim and fixture payloads (module header). -/
 private def sampleReceipt : Receipt :=
@@ -49,7 +48,8 @@ private def sampleReceipt : Receipt :=
     ["fixture"], []⟩
 
 private def refusal : RefusalCertificate :=
-  ⟨Records.format, identity, .target (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork) .birSlots,
+  ⟨Records.format, identity, .target (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
+      Driver.productionImageStackBytes) .birSlots,
     .backendResource "lcb" "slots" 9 8, []⟩
 
 /-- The format controls' receipt file. -/

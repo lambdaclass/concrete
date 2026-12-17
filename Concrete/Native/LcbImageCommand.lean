@@ -5,7 +5,8 @@ import Concrete.Native.VerifyLcbImage
 # Having the kernel check a published LCB image (R-0754)
 
 `concrete verify` has the Lean kernel check `Verify.lcbImage p = true` (`Concrete.Native.VerifyLcbImage`)
-for the `lcb.exe`, `lcb.cert` and `lcb.link.sha256` of a publication that holds `lcb.image-receipt`.
+for the `lcb.exe`, `lcb.cert` and `lcb.link.sha256` of a publication that holds `lcb.image-receipt`, and the
+development CLI's `concrete verify-image` for an LCB image and the certificate and inventory it is given.
 `check` has the kernel add one declaration for each piece (`Verify.Pieces`), in the structure's order,
 each within `kernelBudget`, and then the theorem `Verify.lcbImage p = true`, whose proof is
 `Verify.lcbImage_of` of those declarations. The theorem's statement holds only the read. Compiled code
@@ -19,9 +20,9 @@ table, get hints that fail (`hintsOf`). After a refusal, compiled code names a c
 (`reason`), in the order of the term (`Verify.lcbImage`); the name explains the refusal and decides
 nothing.
 
-**Cost**, measured on `x86_64-linux` (2026-12-16) on the images of real cross builds, one process each
+**Cost**, measured on `x86_64-linux` (2026-12-16 and 17) on the images of real cross builds, one process each
 (`native_image_census.lean --kernel PROGRAM ROUTE`); the peak is the process's, of which the imported
-library is 1.9 GB:
+library is 1.9 GB (a GB here is 1000 MiB):
 
 | program, route | image | certificate | kernel time | heartbeats | peak |
 |---|---|---|---|---|---|
@@ -29,11 +30,34 @@ library is 1.9 GB:
 | `bindings`, checked | 2728 B | 3829 B | 56 s | 400,716,488 | 3.8 GB |
 | `trap`, unchecked | 5168 B | 5433 B | 178 s | 1,156,009,907 | 5.6 GB |
 | `bindings`, unchecked | 4568 B | 7962 B | 222 s | 1,323,802,463 | 5.9 GB |
+| eleven additions, checked | 3240 B | 10064 B | 148 s | 1,102,550,681 | 9.2 GB |
+| `twelve_site_last_trap`, unchecked | 11376 B | 35869 B | not decided | | 52.8 GB |
 
-`bindings` has the largest certificate of the programs under `tests/slice0` on either route, and on the
-checked route, the one `concrete build` runs, the largest image; `trap` has the largest image. No piece
-took more than 140 million heartbeats, so `kernelBudget`, which is per declaration, holds each. In
-`concrete verify` the process's peak stays that of the build's own term (8.7 GB on `answer`).
+Of the programs under `tests/slice0`, `bindings` has the largest image and certificate on the checked route,
+the one `concrete build` runs, and `twelve_site_last_trap` on the unchecked one.
+
+**The check does not fit every image (ISS-0201).** On `twelve_site_last_trap` the kernel stopped in
+`imageChecked` at `kernelBudget`, which is per declaration, after 15 minutes, so the verdict is `undecided`,
+which the commands report as incomplete. `concrete build` does not publish that image: the checked route
+refuses the program, whose last addition overflows. "Eleven additions" is the same program returning `k`
+instead, which the checked route accepts; no file of the tree holds it. Its check passes, at 9.2 GB, above the
+8.7 GB of the build's own term on `answer`. Nothing bounds the cost of the check. Accepted programs written
+for the measurement (2026-12-17 at 7691d834e, checked route), adding ones either in one `return` expression
+("sum") or with one `let` for each addition ("lets"):
+
+| additions | image | kernel time | peak |
+|---|---|---|---|
+| 12, sum | 3304 B | 159 s | 8.8 GB |
+| 12, lets | 3304 B | 183 s | 10.3 GB |
+| 16, lets | 3560 B | 240 s | 13.9 GB |
+| 20, sum | 3816 B | 319 s | 15.9 GB |
+| 20, lets | 3816 B | 349 s | 17.7 GB |
+| 24, lets | 4072 B | 450 s | 22.1 GB |
+| 32, sum | 4584 B | 683 s | 33.5 GB |
+| 32, lets | | not decided, in `imageHashed` | 33.5 GB before it |
+
+So `concrete build` publishes images this check does not decide. The heartbeats in the table are the thread's (`IO.getNumHeartbeats`), which
+run ahead of the count the kernel compares with the budget, so they are not a fraction of it.
 -/
 
 open Lean

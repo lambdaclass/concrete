@@ -88,8 +88,9 @@ example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = s
 private def claimAt (n : Nat) : Driver.ClaimId := { claim with format := n }
 
 /-- The earlier formats controlled here (`Records.format`): `2`, before a positional admission refusal
-recorded its locus, and `8`, the one before this library's, without compiler-checked evidence. -/
-private def earlier : List Nat := [2, 8]
+recorded its locus, `8`, without compiler-checked evidence, and `9`, the one before this library's,
+whose receipts have this library's encoding, so that only the number refuses them. -/
+private def earlier : List Nat := [2, 8, 9]
 
 /-- The producer's receipt (`Produce.lcbRecord`) of the registered checked run, with the published
 body, recorded for the claim in format `n`: the producer computes from that claim and that run every
@@ -108,9 +109,9 @@ private def oldFormatChecks (n : Nat) : Option Bool :=
       c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `9`, the registered claim's is too, and the old-format receipts are
+/-- The library's format is `10`, the registered claim's is too, and the old-format receipts are
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 9 ∧ claim.format = 9 ∧
+private theorem oldFormat_recorded : Records.format = 10 ∧ claim.format = 10 ∧
     ∀ n ∈ earlier, (oldFormat n).isSome = true := by
   decide +kernel
 
@@ -149,6 +150,8 @@ example : ∀ n ∈ earlier,
   -- Each number in turn: the two statements of the selection agree by evaluation at a numeral.
   rcases List.mem_cons.mp old with rfl | old
   · exact Replay.check_unselected profiled claimed refused
+  rcases List.mem_cons.mp old with rfl | old
+  · exact Replay.check_unselected profiled claimed refused
   · cases List.mem_singleton.mp old
     exact Replay.check_unselected profiled claimed refused
 
@@ -172,12 +175,12 @@ example : ∀ n ∈ earlier,
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by
     have format : r.certificate.claim.format = Records.format := envelope.1
     rw [(Produce.lcbRecord_certificate produced).1, oldFormat_recorded.1] at format
-    change n = 9 at format
+    change n = 10 at format
     subst format
     exact absurd old (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
-  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl, rfl⟩))),
+  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl⟩))),
     congrArg some (decide_eq_false refused)⟩
 
 /-- Format `8`'s layout of edge evidence: no compiler-checked kind (`Records.format`). -/

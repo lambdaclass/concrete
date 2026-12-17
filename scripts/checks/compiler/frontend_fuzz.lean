@@ -78,7 +78,7 @@ bound, a finding recorded each run (`runKnownSSA`).
    default 4, for each of the fixed prefix's sources, its manifests and the seeded tail; so no
    category is starved by an earlier one) plus every size case. The CLI's verdict is the checked
    route's, except for the refusals `concrete build` adds to the registered chain (`cliRefusal`:
-   the source limits before the source phase, the interim stack policy after an acceptance). On a
+   the source limits before the source phase, the stack policy after an acceptance). On a
    refused input `PATH build main.con -o out` exits with the refusal's exit code, writes exactly
    its diagnostic rendered against the files read (`Refusal.renderIn`, as the CLI renders it;
    without a source when loading refused) on stderr and nothing on stdout, and writes no output; on an
@@ -351,7 +351,7 @@ def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String × O
   match bytes.load with
   | .error r => let v := .refused r; (v, features route none v, none)
   | .ok loaded =>
-    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
     let src := loaded.input.stageSource
     let lexed := (registry passes).lexer.run src
     let view := lexed.toOption.map (·.parserView)
@@ -370,12 +370,12 @@ def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String × O
 /-- What `concrete build` (`Driver.selectBuild`) refuses beyond the registered chain's verdict
 `chain` on the bytes: a loaded source past the token or nesting limit (`sourceLimitRefusal`,
 before the source phase), and, after an acceptance, a manifest that sets
-`[policy] max-stack-bytes` (`stackPolicyRefusal`). -/
+`[policy] max-stack-bytes` on a target without a final-image checker (`targetStackRefusal`). -/
 def cliRefusal (bytes : BuildBytes) (chain : Verdict) : Option Refusal :=
   match bytes.load, chain with
   | .error _, _ => none
   | .ok loaded, .accepted .. =>
-    sourceLimitRefusal loaded.input.stageSource <|> stackPolicyRefusal loaded.resolution.settings .lcb
+    sourceLimitRefusal loaded.input.stageSource <|> targetStackRefusal loaded.manifest target .lcb
   | .ok loaded, _ => sourceLimitRefusal loaded.input.stageSource
 
 /-- The source the CLI renders a refusal against: the loaded stage source, `none` when loading
@@ -389,7 +389,7 @@ def reference (bytes : BuildBytes) (route : Route) : Verdict × Option Exhaustiv
   match bytes.load with
   | .error r => (.refused r, none)
   | .ok loaded =>
-    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
     let src := loaded.input.stageSource
     match KernelEval.runSparse passes route src with
     | none => (.noVerdict "the sparse engine stopped", none)
@@ -932,7 +932,7 @@ def runKnownSSA (o : Options) : ExceptT String IO String := do
       match (⟨⟨utf8 "main.con"⟩, none, ⟨source⟩⟩ : BuildBytes).load with
       | .error r => r.render
       | .ok loaded =>
-        let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+        let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
         match carriers passes .unchecked loaded.input.stageSource with
         | .ok _ => "accepted"
         | .error f => (f.toRefusal .lcb).render)

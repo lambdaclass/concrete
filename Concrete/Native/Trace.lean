@@ -113,6 +113,18 @@ def lookupPath (path : FilePath) : List (FilePath × ByteArray) → Option ByteA
     lookupPath path ((key, bytes) :: rest) = if key = path then some bytes else lookupPath path rest :=
   rfl
 
+/-- The file a lookup finds is in the list. -/
+theorem lookupPath_mem {path : FilePath} {bytes : ByteArray} : ∀ {files : List (FilePath × ByteArray)},
+    lookupPath path files = some bytes → (path, bytes) ∈ files
+  | [], found => by cases found
+  | (key, value) :: rest, found => by
+    rw [lookupPath_cons] at found
+    split at found
+    · rename_i same
+      cases found; subst same
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (lookupPath_mem found)
+
 @[simp] theorem lookupPath_append (path : FilePath) (front back : List (FilePath × ByteArray)) :
     lookupPath path (front ++ back) = (lookupPath path front).or (lookupPath path back) := by
   induction front with

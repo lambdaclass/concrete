@@ -31,21 +31,20 @@ body-frame fact (single LCB function, no calls) via `lcbPlanFrameSource` (define
     below `(planFrame f).frameBytes` is exceeded in `1` step on both MIR and assembly).
 * **What this module does NOT establish**:
   - It does **not** establish `[policy] max-stack-bytes` acceptance (`ClauseAccepted@1`) or enforce
-    any user stack budget on either backend. `planFrame` excludes return address, saved frame
+    any user stack budget on either backend; `Concrete.Driver.StackPolicy` does, on the linked image. `planFrame` excludes return address, saved frame
     pointer, `main`, `concrete_rt_write_all`, startup, and libc, and is never compared against
     `[policy] max-stack-bytes` as if it were the linked image's stack.
-* **What stays open beyond this module** (explicitly tracked in `Concrete.PremiseCatalog` and
-  ROADMAP):
+* **What this module leaves to others** (tracked in `Concrete.PremiseCatalog` and ROADMAP):
   1. **LCB no-stuck obligation** (open LCB C01 obligation: `Machine.enter`/`leave`/`address`
      already guard `sp` and frame accesses along non-stuck `Machine.Steps`);
   2. **Assembly-to-bytes and linking refinement** (`P_lcb_native` / `P_lcb_compatibility`,
      `P_assembler`, `P_linker`, `P_image_decode`, `P_loader`, `P_isa`);
-  3. **Final linked binary bound on LLVM and LCB** (Amendment 2026-12-06 item 3, R-0754):
-     needs final linked binary decoding (ELF reader on `wip/image-checker-m1`) covering `main`,
-     `concrete_body`, `concrete_rt_write_all`, and external-call entry depths on both backends.
-     OS stack provisioning remains covered by `P_image_stack` (at the target profile's fixed
-     8 MiB allowance, never instantiated with the user's `[policy] max-stack-bytes`), `P_rt`, and
-     `P_launch`.
+  3. **Final linked binary bound on LLVM and LCB** (Amendment 2026-12-06 item 3, R-0754): on
+     aarch64-linux the final-image checker computes the stack demand of the linked image of either
+     backend, from its entry to its exit (`Concrete.NativeImage.Arm64Check.stackDemand`,
+     `Concrete.Driver.imageStackDemand`). x86_64-linux and aarch64-macos have no such checker. OS stack
+     provisioning remains covered by `P_image_stack` (at the profile's image stack budget, which is the
+     project's `[policy] max-stack-bytes` or the 8 MiB default), `P_rt`, and `P_launch`.
 -/
 
 namespace Concrete.Backend.StackBound
