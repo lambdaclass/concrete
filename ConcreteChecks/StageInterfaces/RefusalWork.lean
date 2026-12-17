@@ -1,7 +1,7 @@
 import Concrete.Driver.RefusalWork
 
 /-!
-# Controls of the charged refusal work (ISS-0124, ISS-0200, ISS-0201)
+# Controls of the charged refusal work (ISS-0124, ISS-0200, ISS-0202)
 
 Each control runs the production chain (`Concrete.Driver.run`) and the charged front end
 (`Concrete.Driver.RefusalWork.frontEndWork`) on the same source, by compiled evaluation:
@@ -9,7 +9,7 @@ Each control runs the production chain (`Concrete.Driver.run`) and the charged f
 * one refusal at each front-end stage, on both routes, with every stage's computed charge;
 * a family of growing files for each stage, within `refusalBound`: where the bound is linear, doubling
   the file at most doubles the total charge, and for the Core checker it more than doubles that stage's
-  charge at each size run here (ISS-0201);
+  charge at each size run here (ISS-0202);
 * the string arm before ISS-0200 (`Lex.rescanSpell`), planted in the same lexer: same tokens, and a charge
   over the lexer's linear bound on the family of empty strings, where the production arm stays under it.
 -/

@@ -17,7 +17,7 @@ where `size` is the bytes of all the project's files and their number. An empty 
 position table in the parser's coordinate check, so the number of files is part of the bound.
 `refusal_work_one_file` is the same for a project of one file, in its bytes.
 
-**The Core checker's bound is not linear** (ISS-0201). Its context (`ConcreteSpec.IndexedContext`) is a
+**The Core checker's bound is not linear** (ISS-0202). Its context (`ConcreteSpec.IndexedContext`) is a
 trie over the bits of each local's number, and each of the `n` temporaries of `0 + 0 + ... + 0` is stored
 and read there, at `log2` of its number each time. The controls
 (`ConcreteChecks/StageInterfaces/RefusalWork.lean`) measure a charge that grows faster than the file at

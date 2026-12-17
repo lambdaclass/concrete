@@ -8,4 +8,4 @@
 - The charged work of a front-end refusal is computed and bounded for every slice 0 source, at every
   profile and on both routes (`Concrete.Driver.RefusalWork.refusal_work`): the stages that ran, the refusing
   stage, its failure and the charges, at most `2500000 * (bytes + files) + 500000` in total before the Core checker.
-  A Core-checker refusal has a factor of the logarithm more (ISS-0201).
+  A Core-checker refusal has a factor of the logarithm more (ISS-0202).
