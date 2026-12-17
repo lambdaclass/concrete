@@ -729,8 +729,9 @@ runtime's trap path, which a program accepted by `concrete build` does not have,
 pristine ones too. (Measured at `3eaf5d65`, before round 12's checks; a supplementary experiment, not a
 step of the runner, and no image was run on ARM hardware.)
 
-**Not stopped, and not miscompilations: an outcome of its own.** R-0757's done-when says that an entry
-nothing stops is filed in `ISSUES.tsv`. V4 and E2 are not filed, because each changes no output of any slice-0
+**Not stopped, and not miscompilations: an outcome of its own.** R-0757's done-when files an entry
+nothing stops in `ISSUES.tsv`, except one shown to change no output of any slice-0 build and to break no
+claim (coordinator ruling). V4 and E2 are not filed, because each changes no output of any slice-0
 build and breaks no claim: there is no wrong behaviour to reproduce, so neither is a miscompilation of
 slice 0. The catalogue counts them apart from the mutants something stops and from the survivors. The
 argument for each:
