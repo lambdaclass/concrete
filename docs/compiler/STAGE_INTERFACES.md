@@ -2087,7 +2087,7 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `9` (`Concrete/Evidence/Records.lean:59`). This
+5. **A fresh format number.** `Records.format` is `9` (`Concrete/Evidence/Records.lean:61`). This
    branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
    format `5` as `6`; the merged library was `7`, format `8` adds
    the malformed bare manifest value (R-0759), and format `9` the compiler-checked evidence of an
@@ -2210,11 +2210,12 @@ What exists:
 What is missing, with estimates (Lean lines unless stated):
 
 1. **`concrete verify`: built in rounds 3 to 5.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
-   (`Concrete/Native/DevCli.lean:99`, `Concrete/Native/VerifyCommand.lean:349`) selects the source's build itself
+   (`Concrete/Native/DevCli.lean:102`, `Concrete/Native/VerifyCommand.lean:380`) selects the source's build itself
    (`Driver.selectBuild`) and requires the published inventory to be exactly that build's files. It
    reads every file once into a snapshot, each within a bound: a receipt or certificate beyond the
    record limits is refused, a text file beyond 1 MiB or a native output beyond 1 GiB is incomplete.
-   Then, per backend, in two layers; the command's verdict is the conjunction of both.
+   Then, per backend, in three layers, the third for an LCB image with an image-validated receipt; the command's
+   verdict is the conjunction of them.
    * **The kernel's term.** The command adds the theorem `Verify.lcb p = true` (or
      `Verify.llvm p = true`) in process to an environment imported from its copy of the compiler's
      library (below), with `p` as literals in 64-byte chunks (`Concrete/Native/Verify.lean`). The
@@ -2254,18 +2255,21 @@ What is missing, with estimates (Lean lines unless stated):
      `Concrete/Native/LcbImageCommand.lean`, R-0754), for a publication that holds
      `lcb.image-receipt`: the kernel checks `Verify.lcbImage p = true` of the published `lcb.exe`,
      `lcb.cert` and `lcb.link.sha256` for the source, project, route and target.
-     `Verify.lcbImage_sound` gives the source-to-image correspondence and O-IW.
+     `Verify.lcbImage_sound` gives the source-to-image correspondence and O-IW, and that the image's
+     code shows the LCB backend. The development CLI's `concrete verify-image`
+     (`VerifyCommand.imageVerdict`) has the kernel check the same theorem of an image and its
+     certificate with no receipt, whichever executable published them.
 
    The verdict lines are printed only when every backend passes every layer.
 
    **Library identity.** The specification digest is `Digest.sha .spec` of a manifest of every
    file the importer can read for each module in the import closure of `Concrete.Native.VerifyLcbImage`
    (`.olean`, `.olean.server`, `.olean.private`, `.ir.sig`, `.ir`), each with its SHA-256
-   (`Native.Library.walk`, `Concrete/Native/Library.lean:110`). `concrete build` computes it of the
-   library in place (`Library.environment`, `:145`). `concrete verify` reads each file once,
+   (`Native.Library.walk`, `Concrete/Native/Library.lean:111`). `concrete build` computes it of the
+   library in place (`Library.environment`, `:146`). `concrete verify` reads each file once,
    hashes those bytes and writes them into a fresh directory only its user can open
-   (`Library.snapshot`, `:160`), and imports from that directory alone, without loading
-   environment extensions (`Library.importSnapshot`, `:181`); the imported modules must be the
+   (`Library.snapshot`, `:161`), and imports from that directory alone, without loading
+   environment extensions (`Library.importSnapshot`, `:182`); the imported modules must be the
    manifest's. A library file replaced after it was read therefore changes neither the identity nor
    the environment the kernel checks in (`verify_controls.lean`, `snapshotControl`). The search
    path is the executable's build tree, its packages and the toolchain; `LEAN_PATH` is not read,
@@ -2273,7 +2277,8 @@ What is missing, with estimates (Lean lines unless stated):
    other sources, is refused. The installed package has no `.olean` files and records its
    executable's digest for both.
 
-   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:83`).
+   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`,
+   `Concrete/Native/KernelCheck.lean:25`).
    Measured on `tests/slice0/answer.con` with its pin-only `Concrete.toml` on `x86_64-linux` in
    round 5:
    * LLVM: 219,275,229 heartbeats in 28 s; the command 37 s, 8.0 GB peak;

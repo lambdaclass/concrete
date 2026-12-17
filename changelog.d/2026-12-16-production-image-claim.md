@@ -28,6 +28,12 @@ certificate `lcb.cert`, or `lcb.image-receipt-refused` with the reason there is 
   the source, project, route and target. `lcbImage_sound` derives the source-to-image correspondence and
   O-IW from it. It takes 41 s and 3.7 GB for `answer` and 56 s for the largest published program of
   `tests/slice0`. The `lcb` verdict line reports it, or says that the image has no such claim.
+- `lcbImage` requires the image's code to show the LCB backend, and `lcbImage_sound` concludes it: a
+  certified image with LLVM's `write_all` is refused. `Receipt.issue_backend` proves it of every build with
+  an issued receipt.
+- The development CLI's `concrete verify-image` has the kernel check the same theorem of an LCB image, with
+  no receipt, so an image the installed compiler published is checked by the kernel from a checkout. The
+  installed CLI's `verify-image` runs the compiled verifier only.
 - The kernel refuses a planted system call, altered runtime bytes, another source and a widened certificate
   on real builds, and the values compiled code computed for an accepted build do not make it accept an
   altered image (the image census, `--kernel`).

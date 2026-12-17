@@ -147,8 +147,9 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
 # The `concrete verify` controls (verify shard) on the answer program of a project whose manifest is
-# the language pin alone: each publication as built is accepted by both layers (the kernel's term
-# and the compiled reproduction), and each copy changed in exactly one place is refused by the check
+# the language pin alone: each publication as built is accepted by every layer (the kernel's term, the
+# compiled reproduction and, for an image with an image-validated receipt, the kernel's check of the
+# image), and each copy changed in exactly one place is refused by the check
 # it targets (the kernel's term, the reproduction or the inventory), naming it
 # (verify_controls.lean, which makes the publications itself). Each verification runs the kernel:
 # about 40 s and 8.4-9.1 GB per backend on x86-64, more than CI's 7 GB macOS runner has, so CI runs
@@ -241,7 +242,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
     "$census_dir/.lake/build/bin/native-image-census"
   # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
-  # kernelControls): two accepted images and seven refusals, about 5 min and 6 GB on x86-64. A host
+  # kernelControls): two accepted images and eight refusals, about 5 min and 6 GB on x86-64. A host
   # that builds no aarch64-linux image skips it.
   build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
     "$census_dir/.lake/build/bin/native-image-census" --kernel

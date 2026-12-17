@@ -8972,6 +8972,9 @@ Concrete.Native.Action.lowerRuntime.sizeOf_spec
 Concrete.Native.Action.process.inj	
 Concrete.Native.Action.process.injEq	propext
 Concrete.Native.Action.process.sizeOf_spec	
+Concrete.Native.ImageFiles.mk.inj	Classical.choice Quot.sound propext
+Concrete.Native.ImageFiles.mk.injEq	Classical.choice Quot.sound propext
+Concrete.Native.ImageFiles.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.Native.InputsOk.localBytes	Classical.choice Quot.sound propext
 Concrete.Native.InputsOk.single	Classical.choice Quot.sound propext
 Concrete.Native.KernelCheck.Cost.mk.inj	
@@ -11028,6 +11031,7 @@ Concrete.NativeImage.CertificateFile.instFieldShiftType._proof_1	Classical.choic
 Concrete.NativeImage.CertificateFile.instFieldShiftType._proof_2	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.instFieldTarget._proof_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.instFieldTarget._proof_2	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.inventoryLine_append	Quot.sound propext
 Concrete.NativeImage.CertificateFile.inventoryLine_bytes	Quot.sound propext
 Concrete.NativeImage.CertificateFile.issue.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.issue_eq	Classical.choice Quot.sound propext
@@ -11042,6 +11046,7 @@ Concrete.NativeImage.CertificateFile.mapM_parse_comp	Quot.sound propext
 Concrete.NativeImage.CertificateFile.mismatch.eq_1	propext
 Concrete.NativeImage.CertificateFile.mismatch_none	propext	+1 simp auxiliaries
 Concrete.NativeImage.CertificateFile.mismatch_self	propext
+Concrete.NativeImage.CertificateFile.not_lists_join	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.observationField.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.observationField.eq_2	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.observationField_of	Classical.choice Quot.sound propext
@@ -11135,6 +11140,7 @@ Concrete.NativeImage.CertificateFile.rowLines.eq_2	Classical.choice Quot.sound p
 Concrete.NativeImage.CertificateFile.rowLines.eq_def	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.rowLines_length	Classical.choice Quot.sound propext
 Concrete.NativeImage.CertificateFile.rowLines_ok	Classical.choice Quot.sound propext
+Concrete.NativeImage.CertificateFile.suffix_of_infix_join	Quot.sound propext
 Concrete.NativeImage.CertificateFile.transferOfFields_map	propext
 Concrete.NativeImage.CertificateFile.transfer_eq	propext
 Concrete.NativeImage.CertificateFile.verify.eq_1	Classical.choice Quot.sound propext
@@ -11857,7 +11863,10 @@ Concrete.NativeImage.Receipt.imageChecks_ok	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.imageChecks_returnWords	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.imageChecks_sourceImage	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.imageClaims_select	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.inventory_not_llvm	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.Receipt.inventory_not_llvm._proof_1_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_agrees	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.issue_backend	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_bytes_image	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_image	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.issue_ok	Classical.choice Quot.sound propext
@@ -12046,6 +12055,9 @@ Concrete.NativePolicy.Target.x86Linux.sizeOf_spec
 Concrete.NativePolicy.Tool.mk.inj	
 Concrete.NativePolicy.Tool.mk.injEq	propext
 Concrete.NativePolicy.Tool.mk.sizeOf_spec	
+Concrete.NativePolicy.digestHex_oneLine	Classical.choice Quot.sound propext	+3 simp auxiliaries
+Concrete.NativePolicy.digestHex_oneLine._proof_1_4	Quot.sound propext
+Concrete.NativePolicy.digestHex_oneLine._proof_1_5	Quot.sound propext
 Concrete.NativePolicy.dispatchArgs.eq_1	propext
 Concrete.NativePolicy.dispatchArgs.eq_2	propext
 Concrete.NativePolicy.hexDigest.eq_1	Classical.choice Quot.sound propext
@@ -19754,6 +19766,7 @@ _private.Concrete.Native.Runner.0.Concrete.Native.binaryHex.eq_2	Classical.choic
 _private.Concrete.Native.Runner.0.Concrete.Native.binaryHex.match_1.eq_1	propext
 _private.Concrete.Native.Runner.0.Concrete.Native.binaryHex.match_1.eq_2	propext
 _private.Concrete.Native.Runner.0.Concrete.Native.hex.eq_1	Classical.choice Quot.sound propext
+_private.Concrete.Native.Runner.0.Concrete.Native.hex_oneLine	Classical.choice Quot.sound propext
 _private.Concrete.Native.Runner.0.Concrete.Native.inputHex._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Native.Runner.0.Concrete.Native.inputHex._sparseCasesOn_2.else_eq	propext
 _private.Concrete.Native.Runner.0.Concrete.Native.inputHex.eq_1	Classical.choice Quot.sound propext

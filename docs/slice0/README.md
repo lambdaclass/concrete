@@ -50,8 +50,14 @@ The image certificate is another file than the receipt's certificate. On aarch64
 Linux, `concrete build` writes `<backend>.cert`, the final-image checker's certificate
 of the executable, or `<backend>.cert-refused`, a note of the reason there is none; on
 other targets it always writes the note. `concrete verify-image SOURCE.con IMAGE
-CERTIFICATE INVENTORY` checks one image against its certificate, in compiled code,
-without the receipt; `INVENTORY` is the build's `<backend>.link.sha256`.
+CERTIFICATE INVENTORY` checks one image against its certificate, without the receipt;
+`INVENTORY` is the build's `<backend>.link.sha256`. It runs the compiled verifier, and
+the development CLI then has the Lean kernel check an LCB image, by the theorem
+`concrete verify` checks (below). It does not depend on which executable published the
+image, so it is how the kernel checks an image the installed compiler published, which
+`concrete verify` refuses because its receipt records another executable. Run it from
+the project root, in a development checkout. The installed CLI's `verify-image` and
+every LLVM image get the compiled verdict only.
 
 For the LCB image, `concrete build` also writes `lcb.image-receipt`, the image-validated
 receipt that rests on `lcb.cert`, or `lcb.image-receipt-refused`, a note of the reason
@@ -127,9 +133,10 @@ conjunction of them all:
    `lcb.exe`, `lcb.cert` and `lcb.link.sha256`, the source, its path, the
    manifest, the route and the target, as literals. The kernel computes the
    certificate the image's bytes determine, checks the image with it, compares
-   its text with the published file, reruns the registered compiler and checks
-   the image against its output. `lcbImage_sound` states what follows: the
-   source program corresponds with that image. It takes 41 s for
+   its text with the published file, requires the image's code to show the LCB
+   backend, reruns the registered compiler and checks the image against its
+   output. `lcbImage_sound` states what follows: the source program corresponds
+   with that image, whose code shows the LCB backend. It takes 41 s for
    `tests/slice0/answer.con` and 56 s for the largest program there. The kernel
    does not read `lcb.image-receipt`, which layer 2 compares. That receipt was
    written by compiled code, so it records the image as compiler-checked; the
@@ -199,7 +206,7 @@ on stdout:
   verdict is the kernel's. A refused image reads
   `lcb.exe: the kernel refused Concrete.Native.Verify.<piece> = true: <check>`;
 * a reproduction refusal names the first published file that differs;
-* a directory that is not the published inventory is refused before either
+* a directory that is not the published inventory is refused before any
   layer runs.
 
 A directory that holds no receipt is refused first. After that, a source or
@@ -322,9 +329,11 @@ On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-recei
 proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes
 `concrete build` reads to the traced image, without the LCB premises below. The launch conditions are
 inside its conclusion, and the receipt lists the premises that stay open, the image's stack budget
-among them. Compiled code makes the receipt's checks, in `concrete build` and again in
-`concrete verify`, and the kernel does not evaluate them, so a published receipt relies on
-the Lean compiler. That the trace records what the operating system ran is a premise of its own.
+among them. Compiled code makes the receipt's checks when `concrete build` writes it, so the receipt
+alone relies on the Lean compiler. For a published image, `concrete verify` and the development CLI's
+`concrete verify-image` have the Lean kernel check that the exact `lcb.exe` passes the same checks
+(`Concrete.Native.Verify.lcbImage_sound`); the kernel does not read the receipt file. That the
+trace records what the operating system ran is a premise of its own.
 
 Every other image claim is conditional. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
 linked image of every build whose handoff consumes the registered output exactly

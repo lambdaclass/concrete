@@ -53,7 +53,7 @@ certificate and the image-validated receipt, or the note of why there is none), 
 comparison with a publication (`Native.Reproduce.checkImageRecords`). It requires:
 
 - a certificate and an image-validated receipt for `answer`, `zero` and, on the unchecked route,
-  `trap`; and `Native.verifyImage` to accept each certificate with the build's own
+  `trap`; and the compiled `verify-image` (`Native.ImageFiles.verify`) to accept each certificate with the build's own
   inventory and route, and to refuse it at the route where the other route is claimed;
 - the records of `answer` to be refused with the receipt of `zero` (stale), and with one byte of the
   receipt, or of the certificate, changed;
@@ -69,6 +69,9 @@ aarch64-linux images, the kernel checks `Native.Verify.lcbImage` of real builds 
 the kernel to check the published images of `answer` (checked route) and `trap` (unchecked route), and to
 refuse, naming the piece, the `answer` image:
 
+- with LLVM's `write_all` in the place of LCB's, which the run does not reach, an inventory that names it
+  `llvm.exe` and the certificate `CertificateFile.issue` writes for it: every other part of the term
+  accepts it (`termParts`, in compiled code), so the backend alone refuses it;
 - with a planted system call (no certificate is determined), with altered runtime bytes off the executed
   path (the checker refuses it) and without a `concrete_body` symbol (no call site), each with a
   certificate file and an inventory written for the altered image, so no digest is wrong;
@@ -238,10 +241,11 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
     IO.FS.writeBinFile certificate ((records.lookup (FilePath.mk "lcb.cert")).getD .empty)
     IO.FS.writeBinFile inventory b.lcb.inventory
     let verify (route : Interfaces.Route) : IO String := do
-      match ← (Native.verifyImage (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate inventory
-        none route).run with
-      | .ok (.ok ()) => return "verified"
-      | .ok (.error refusal) => return refusal.render
+      match ← (Native.readImageFiles (fun _ => pure ()) b.selection.input.path (b.stage / "lcb.exe") certificate
+        inventory none route).run with
+      | .ok files => return match files.verify with
+        | .ok () => "verified"
+        | .error refusal => refusal.render
       | .error e => return e.render
     let otherRoute : Interfaces.Route := if b.selection.route = .checked then .unchecked else .checked
     cases := cases ++ [
@@ -329,6 +333,35 @@ def rebound (p : Native.Verify.LCBImageRead) (image : ByteArray := NativeImage.A
   let binding ← IO.ofExcept ((NativeImage.CertificateFile.bindingOf p.image (p.claim loaded)).mapError (·.render))
   return { p with certificate := .of (NativeImage.CertificateFile.write ⟨binding, change published.certificate⟩) }
 
+/-- `p`'s image with the LCB `write_all`, which its run does not reach, replaced by the LLVM image's
+(`0xd8` bytes at file offset `0x1b4` of it, with the `write` stub; the bytes
+`CertificateFileControls.bothBodies` adds), its inventory, which names it `llvm.exe`, and the certificate
+the producer writes for it. -/
+def llvmShown (p : Native.Verify.LCBImageRead) (llvm : ByteArray) : IO Native.Verify.LCBImageRead := do
+  let own := NativeImage.Arm64Claim.bytesOf p.image
+  let image := own.extract 0 0x1ac ++ llvm.extract 0x1b4 (0x1b4 + 0xd8) ++ own.extract (0x1ac + 0xd8) own.size
+  let p := { p with
+    image := .ofByteArray image
+    inventory := .of (NativePolicy.inventoryLine (sha256 image) "llvm.exe").toUTF8.data.toList }
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let text ← IO.ofExcept ((NativeImage.CertificateFile.issue p.image (p.claim loaded)).mapError (·.render))
+  return { p with certificate := .of text }
+
+/-- The parts of `Native.Verify.lcbImage p`, in its order, and its value, as compiled code computes them. -/
+def termParts (p : Native.Verify.LCBImageRead) : IO String := do
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let issued := match NativeImage.CertificateFile.issue p.image (p.claim loaded) with
+    | .ok text => text == p.certificate.bytes
+    | .error _ => false
+  let lcb := NativeImage.ImageBackend.imageBackend p.image == some .lcb
+  let checked ← match Driver.carriers (Driver.production (Native.Verify.lcbProfileOf p.target loaded)) p.route
+      loaded.input.stageSource with
+    | .error _ => fail "the registered run fails"
+    | .ok c => pure (NativeImage.Receipt.imageChecks (Native.Verify.imageProfileOf p.target loaded [])
+        loaded.input (c.output : Interfaces.LCBInput (Native.Verify.lcbProfileOf p.target loaded))
+        (NativeImage.Arm64Claim.bytesOf p.image)).isOk
+  return s!"certificate {issued}, LCB backend {lcb}, image checks {checked}: {Native.Verify.lcbImage p}"
+
 /-- The peak resident memory of this process so far, in MB. -/
 def peakMB : IO Nat := do
   for line in (← IO.FS.readFile "/proc/self/status").splitOn "\n" do
@@ -367,9 +400,18 @@ def kernelControls (env : Lean.Environment) (answer trap zero : Built) : IO Bool
     source := .of zero.selection.input.source.data.toList
     sourcePath := .of zero.selection.input.path.toUTF8.data.toList }
   let altered ← rebound built runtime
+  let some llvm := answer.images.lookup "llvm" | fail "answer.con: no LLVM image"
+  let llvmShown ← llvmShown built llvm
   let cases : List (String × IO String × String) := [
     ("answer.con's published image (checked route)", own built, "checked"),
     ("trap.con's published image (unchecked route)", do own (← readOf trap), "checked"),
+    ("the parts of the term for answer.con's published image", termParts built,
+      "certificate true, LCB backend true, image checks true: true"),
+    -- The backend alone refuses an image with LLVM's `write_all` that the producer certified.
+    ("the parts of the term for the image with LLVM's write_all, certified as llvm.exe", termParts llvmShown,
+      "certificate true, LCB backend false, image checks true: false"),
+    ("the image with LLVM's write_all, certified as llvm.exe", own llvmShown,
+      "refused imageShown: " ++ Native.LcbImageCommand.notLcb),
     ("a planted system call, certified for the altered image", do own (← rebound built svc),
       "refused imageDerived: " ++ certificate .uncertified),
     ("altered runtime bytes, certified for the altered image", own altered,
