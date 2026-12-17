@@ -809,6 +809,204 @@ private def foreignHandoffImageStep : Prop :=
     checkerLCBPremises n run.input.project (runOutput run) build →
     imageConclusion n run.input.project (runOutput run) build.image
 
+-- The composed LLVM theorem, written independently over the same bundle: the printer premise on every
+-- well-formed BIR the bundle's emitter accepts, and the conclusion at the exact module bytes.
+private def checkerPrints {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) : Prop :=
+  match profile, passes with
+  | ⟨.llvm, _, _, _, _⟩, passes =>
+    ∀ bir output, Concrete.Interfaces.BIR.WF (language := sliceLanguage slice0) bir →
+      (registry passes).emit.run bir = .ok output →
+      Concrete.Interfaces.P_print (language := sliceLanguage slice0) bir output
+  | ⟨.lcb, _, _, _, _⟩, _ => True
+
+private def sourceToLLVMWith (bundle : (profile : Concrete.Interfaces.Profile) → Passes slice0 profile)
+    (premise : ∀ {profile : Concrete.Interfaces.Profile}, Passes slice0 profile → Prop)
+    (post : ∀ {profile : Concrete.Interfaces.Profile}, ConcreteSpec.Core.SourcePathSpan.Project →
+      ConcreteSpec.Surface0.Program → LLVMInput profile → Prop) : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩},
+    premise (bundle ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) →
+    (Registry.pipeline (bundle ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) route).run input =
+      .ok output →
+    ∃ stream ast tree program,
+      (registry (bundle ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)).lexer.run input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (bundle ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)).parser.run stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      post input.project program output
+
+private def llvmRefines {profile : Concrete.Interfaces.Profile}
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (output : LLVMInput profile) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  ProgramSafe src (project, program) ∧
+    ∀ behavior, Concrete.Interfaces.llvmBehaviors output.packageBytes behavior →
+      match behavior with
+      | .terminates o trace => ∃ p, src.finite (project, program) p ∧ src.safe (project, program) p ∧
+          (∀ e ∈ trace, src.permitted (project, program) e) ∧ src.result (project, program) p o ∧
+          src.trace (project, program) p = trace
+      | .diverges trace => ∃ run, src.diverges (project, program) run ∧
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => src.trace (project, program) (run i)) trace
+      | .wrong => False
+
+private def sourceToLLVMContract : Prop := sourceToLLVMWith checkerPasses checkerPrints llvmRefines
+
+-- Controls: a safety-only conclusion (proved by the registered theorem), and the registered
+-- conclusion with the printer premise left out of the statement.
+private theorem safetyOnlyToLLVM :
+    sourceToLLVMWith checkerPasses checkerPrints (fun project program _ =>
+      ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program)) := by
+  intro target maxSlots maxStack maxWork route input output print ran
+  obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe, _⟩ :=
+    Concrete.Slice0EndToEnd.registered_refines_llvm route print ran
+  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe⟩
+
+private def printerlessToLLVM : Prop := sourceToLLVMWith checkerPasses (fun _ => True) llvmRefines
+
+-- The LLVM image step, written independently: from the source, through a handoff that consumes the
+-- exact module pair, under the printer premise and the LLVM-path premises at that pair.
+private abbrev llvmImageProfile (profile : Concrete.ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  ⟨.llvm, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, profile.maxSSAWork⟩
+
+private def checkerModules {profile : Concrete.Interfaces.Profile} (output : LLVMInput profile) :
+    ByteArray × ByteArray :=
+  (output.bytesAt .component, output.bytesAt .launcher)
+
+private def checkerLLVMHandoff (profile : Concrete.ImageTheorem.Profile) (tools : NativeTools)
+    (resolve : ToolResolver) (output : LLVMInput (llvmImageProfile profile))
+    (build : RegistryLLVMBuild) : Prop :=
+  (∃ pin binary, profile.invocation .llvmComponentObject pin ∧ resolve pin = some binary ∧
+    tools.llvmObject pin binary (output.bytesAt .component) build.componentObject) ∧
+  (∃ pin binary, profile.invocation .llvmLauncherObject pin ∧ resolve pin = some binary ∧
+    tools.llvmObject pin binary (output.bytesAt .launcher) build.launcherObject) ∧
+  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
+    tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
+
+private def checkerLLVMBehaviors {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (llvmImageProfile profile)) : Prop :=
+  let interpreted : Behavior (sliceLanguage slice0).operands.Event → Prop :=
+    Concrete.Interfaces.llvmBehaviors output.packageBytes
+  let modules := checkerModules output
+  (∀ q, n.llvmModule.finite modules q →
+    n.llvmModule.safe modules q ∧
+    (∀ e ∈ n.llvmModule.trace modules q, n.llvmModule.permitted modules e) ∧
+    ∃ behavior, interpreted behavior ∧
+      match behavior with
+      | .terminates _ trace => ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace modules q) trace
+      | .diverges trace => ∃ i, ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace modules q) (trace i)
+      | .wrong => True) ∧
+  (∀ q o, n.llvmModule.finite modules q → n.llvmModule.result modules q o →
+    interpreted (.terminates o (n.llvmModule.trace modules q))) ∧
+  (∀ run, n.llvmModule.diverges modules run → ∃ trace, interpreted (.diverges trace) ∧
+    ConcreteSpec.Transition.SameInfiniteTrace (fun i => n.llvmModule.trace modules (run i)) trace) ∧
+  (∀ q, n.llvmModule.stuck modules q → interpreted .wrong)
+
+private def checkerLLVMPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (llvmImageProfile profile)) (build : RegistryLLVMBuild) : Prop :=
+  n.llvmWellFormed (checkerModules output) ∧
+  checkerLLVMBehaviors n output ∧
+  (n.llvmWellFormed (checkerModules output) →
+    Concrete.Contracts.Refines n.llvmModule n.objectOperands (checkerModules output)
+      [build.componentObject, build.launcherObject]) ∧
+  Concrete.Contracts.Refines n.objectOperands n.objects [build.componentObject, build.launcherObject]
+    build.linkInputs ∧
+  ImagePremises n build.linkInputs build.image
+
+private def llvmImageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (passes : Passes slice0 (llvmImageProfile profile)) (input : Source) (image : ByteArray) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  ∃ stream ast tree program,
+    (registry passes).lexer.run input = .ok stream ∧ Lexes input stream ∧
+    (registry passes).parser.run stream = .ok ast ∧
+    ParsesWith (sliceParser slice0) stream.parserView ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Concrete.Elab.surfaceProgram tree = some program ∧
+    ProgramSafe src (input.project, program) ∧
+    (∀ env, LaunchReady n image env → ∀ q, n.process.finite (image, env) q →
+      n.process.safe (image, env) q) ∧
+    (∀ env, RunReady n image env → ∀ q o, n.process.finite (image, env) q →
+      n.process.result (image, env) q o →
+        ∃ p, src.finite (input.project, program) p ∧ src.result (input.project, program) p o) ∧
+    (∀ env, RunReady n image env → ∀ run, n.process.diverges (image, env) run →
+      ∃ source, src.diverges (input.project, program) source) ∧
+    ((∃ o, src.observes (input.project, program) o) →
+      ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
+
+-- The registered output of an LLVM run of the independently assembled bundle.
+private def llvmRunOutput {route : Route} {profile : Concrete.ImageTheorem.Profile}
+    (run : Concrete.Premises.NativeRun .llvm checkerPasses route profile) :
+    LLVMInput (llvmImageProfile profile) :=
+  run.output
+
+private def llvmImageStepWith
+    (handoff : (profile : Concrete.ImageTheorem.Profile) → NativeTools → ToolResolver →
+      LLVMInput (llvmImageProfile profile) → RegistryLLVMBuild → Prop) : Prop :=
+  ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
+    (run : Concrete.Premises.NativeRun .llvm checkerPasses route profile),
+    checkerPrints (checkerPasses (llvmImageProfile profile)) →
+    ∀ {Env : Type} {platform : TargetReference Env profile.target}
+      (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+      (build : RegistryLLVMBuild),
+      handoff profile tools resolve (llvmRunOutput run) build →
+      checkerLLVMPremises n (llvmRunOutput run) build →
+      llvmImageConclusion n (checkerPasses (llvmImageProfile profile)) run.input build.image
+
+private def llvmImageStepContract : Prop := llvmImageStepWith checkerLLVMHandoff
+
+-- Controls: no handoff, and a handoff that consumes some module pair, not the run's.
+private def unboundLLVMImageStep : Prop := llvmImageStepWith fun _ _ _ _ _ => True
+
+private def foreignLLVMImageStep : Prop :=
+  llvmImageStepWith fun profile tools resolve _ build =>
+    ∃ other, checkerLLVMHandoff profile tools resolve other build
+
+/-- What this gate expects of one composed theorem of the catalog: its source contract, its image
+step, the catalog premises its source contract takes, the lowering paths whose other premises stay
+open beyond it, and statements that must not equal either
+contract. -/
+private structure ComposedContract where
+  id : String
+  source : Name
+  image : Name
+  hypotheses : List Key
+  paths : List LoweringPath
+  sourceControls : List Name
+  imageControls : List Name
+
+private def composedContracts : List ComposedContract := [
+  ⟨"slice0_source_to_lcb", ``sourceToLCBContract, ``imageStepContract, [], [.lcbVerified, .lcbCompatibility],
+    [``safetyOnlyToLCB, ``boundedToLCB], [``unboundImageStep, ``foreignHandoffImageStep]⟩,
+  ⟨"slice0_source_to_llvm", ``sourceToLLVMContract, ``llvmImageStepContract, [.image .llvmPrinter], [.llvm],
+    [``safetyOnlyToLLVM, ``printerlessToLLVM], [``unboundLLVMImageStep, ``foreignLLVMImageStep]⟩]
+
+/-- The premises open beyond a composed theorem: every external premise of one of its paths that it
+does not take as a hypothesis, then the Lean and publication premises. -/
+private def openPremises (contract : ComposedContract) : List Key :=
+  ((external.filter fun key => (image key).paths.any contract.paths.contains).map Key.image).filter
+      (!contract.hypotheses.contains ·) ++
+    [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive]
+
+/-- The end of the line this gate expects of the composed theorem `id`: its hypotheses, when it takes
+a catalog premise, then the premises open beyond it. Empty for an unexpected one. -/
+private def expectedPremises (id : String) : String :=
+  match composedContracts.find? (·.id == id) with
+  | none => ""
+  | some contract =>
+    (if contract.hypotheses.isEmpty then "" else
+      s!"hypothesis: {", ".intercalate (contract.hypotheses.map Key.id)}; ") ++
+    s!"open beyond its conclusion: {", ".intercalate ((openPremises contract).map Key.id)}"
+
+/-- The proposition a control states: its type when it is a theorem, itself when it is a statement. -/
+private def controlStatement (control : Name) : CommandElabM Expr := do
+  match ← getConstInfo control with
+  | .thmInfo info => return info.type
+  | info => return mkConst info.name
+
 private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract
 
@@ -1026,44 +1224,43 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let .inductInfo keyInfo ← getConstInfo ``Key | throwError "expected an inductive"
   unless keys.eraseDups == keys && keys.length == external.length + keyInfo.ctors.length - 1 do
     throwError "the catalog keys must name each external premise and each other Key constructor exactly once"
-  let lcbPremises : List Key := (external.filter fun key =>
-      (image key).paths.contains .lcbVerified || (image key).paths.contains .lcbCompatibility).map
-    Key.image ++ [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive]
-  unless composed.map (·.id) == ["slice0_source_to_lcb"] do
-    throwError "composed theorem inventory: expected exactly slice0_source_to_lcb"
-  for entry in composed do
+  unless composed.map (·.id) == composedContracts.map (·.id) do
+    throwError "composed theorem inventory: expected exactly {composedContracts.map (·.id)}"
+  for (entry, contract) in composed.zip composedContracts do
     let some (.defnInfo proposition) := env.find? entry.proposition
       | throwError "{entry.id}: {entry.proposition} is not a definition"
-    unless (← liftTermElabM <| matchesContract proposition.value (mkConst ``sourceToLCBContract)) do
-      throwError "{entry.id}: expected the independent source-to-LCB contract"
+    unless (← liftTermElabM <| matchesContract proposition.value (mkConst contract.source)) do
+      throwError "{entry.id}: expected the independent contract {contract.source}"
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
-    unless entry.openBeyond == lcbPremises do
-      throwError "{entry.id}: open premises must be exactly the catalog's LCB-path, Lean and publication premises"
-    for key in entry.openBeyond do
+    unless entry.hypotheses == contract.hypotheses do
+      throwError "{entry.id}: its hypotheses must be exactly the catalog premises its source contract takes"
+    unless entry.openBeyond == openPremises contract do
+      throwError "{entry.id}: open premises must be exactly its lowering paths' others, the Lean and the publication premises"
+    for key in entry.hypotheses ++ entry.openBeyond do
       unless keys.contains key do
         throwError "{entry.id}: {key.id} is not an active premise"
     let some (.defnInfo step) := env.find? entry.imageStatement
       | throwError "{entry.id}: {entry.imageStatement} is not a definition"
     if entry.image.isEmpty then
       throwError "{entry.id}: missing description of the image step"
-    unless (← liftTermElabM <| matchesContract step.value (mkConst ``imageStepContract)) do
+    unless (← liftTermElabM <| matchesContract step.value (mkConst contract.image)) do
       throwError "{entry.id}: {entry.imageStatement} must be the registry image step with the exact output-to-image handoff"
     unless (← liftTermElabM <| stageDischargeMatches entry.imageStatement entry.imageTheorem) do
       throwError "{entry.id}: {entry.imageTheorem} does not establish {entry.imageStatement}"
-  for control in [``unboundImageStep, ``foreignHandoffImageStep] do
-    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``imageStepContract)) then
-      throwError "image step contract accepted control {control}"
-  if (← liftTermElabM <| stageDischargeMatches ``Concrete.Premises.Slice0LCBImage
-      ``Concrete.Slice0EndToEnd.registered_refines) then
-    throwError "image step control accepted the source-to-LCB theorem as its proof"
-  for control in [``safetyOnlyToLCB, ``boundedToLCB] do
-    let .thmInfo info ← getConstInfo control | throwError "expected control theorem"
-    if (← liftTermElabM <| matchesContract info.type (mkConst ``sourceToLCBContract)) then
-      throwError "source-to-LCB contract accepted control {control}"
+    if (← liftTermElabM <| stageDischargeMatches entry.imageStatement entry.theoremName) then
+      throwError "{entry.id}: image step control accepted the source theorem as its proof"
+    for (target, controls) in [(contract.source, contract.sourceControls), (contract.image, contract.imageControls)] do
+      for control in controls do
+        if (← liftTermElabM <| matchesContract (← controlStatement control) (mkConst target)) then
+          throwError "{entry.id}: {target} accepted control {control}"
   if (← liftTermElabM <| matchesContract (mkConst ``sourceToLCBContract)
       (mkApp2 (mkConst ``sourceToLCBWith) (mkConst ``stubEmitPasses) (mkConst ``lcbRefines))) then
     throwError "source-to-LCB contract accepted a stubbed emitter bundle"
+  if (← liftTermElabM <| matchesContract (mkConst ``sourceToLLVMContract)
+      (mkApp3 (mkConst ``sourceToLLVMWith) (mkConst ``stubEmitPasses) (mkConst ``checkerPrints)
+        (mkConst ``llvmRefines))) then
+    throwError "source-to-LLVM contract accepted a stubbed emitter bundle"
   for entry in discharges do
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
@@ -1138,8 +1335,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- The status check: every line of the build receipt, of `concrete facts` and of the
   -- stage-interface table equals the line this gate expects. A premise's line carries `assumed`
   -- and the image-receipt status `expectedImageStatus` computes for it; a stage discharge's line
-  -- its theorem checked above; the composed theorem's line its checked theorems and the open
-  -- premises `lcbPremises`; a chain's line its checked premises (`expectedChainLine`). These are the
+  -- its theorem checked above; a composed theorem's line its checked theorems and the open
+  -- premises this gate computes for it (`expectedPremises`); a chain's line its checked premises (`expectedChainLine`). These are the
   -- only lines that print a premise id. Catalog prose (premise statements, the composed theorem's
   -- scope and image text, the proved links, the route lines) is printed from the catalog through
   -- `Concrete.Premises.Prose.render`, after the source check above.
@@ -1155,7 +1352,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
       composedEntries.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; " ++
         s!"image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
-        s!"open beyond its conclusion: {", ".intercalate (lcbPremises.map Key.id)}") ++
+        expectedPremises entry.id) ++
       Driver.chains.map expectedChainLine ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
   let factsExpected := factsExpectedOf all composed
   let tableExpected := all.map fun p => expectedRow p (statusOf p)
@@ -1299,7 +1496,10 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     if key == .loader then { image .loader with use := stack } else image key
   let [entry] := discharges.filter (·.id == "P_source_core")
     | throwError "status control: expected exactly one discharge of P_source_core"
-  let [lcb] := composed | throwError "status control: expected exactly one composed theorem"
+  let some lcb := composed.find? (·.id == "slice0_source_to_lcb")
+    | throwError "status control: expected the LCB composed theorem"
+  let some llvm := composed.find? (·.id == "slice0_source_to_llvm")
+    | throwError "status control: expected the LLVM composed theorem"
   let composedLine := ComposedTheorem.line lcb
   let some chain := Driver.chains.head? | throwError "status control: expected a registered chain"
   let chainLine := Driver.ChainEntry.line chain
@@ -1312,6 +1512,12 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         loader.tableRow misclassified, tableExpected),
       ("the composed theorem without P_loader open", "concrete facts", facts, composedLine,
         ComposedTheorem.line { lcb with openBeyond := lcb.openBeyond.erase (.image .loader) }, factsExpected),
+      ("the composed LLVM theorem without its printer hypothesis", "concrete facts", facts,
+        ComposedTheorem.line llvm, ComposedTheorem.line { llvm with hypotheses := [] }, factsExpected),
+      ("the composed LLVM theorem with its printer hypothesis among the premises beyond it", "concrete facts", facts,
+        ComposedTheorem.line llvm,
+        ComposedTheorem.line { llvm with hypotheses := [], openBeyond := llvm.hypotheses ++ llvm.openBeyond },
+        factsExpected),
       ("a rendered line only: P_loader worded retired", "runtime receipt", runtimeReceipt, loader.line,
         loader.line.replace s!"] {assumed} :: " "] retired by R-0754 :: ", receiptExpected),
       ("a rendered line only: P_loader with a not-needed image wording", "runtime receipt", runtimeReceipt, loader.line,
@@ -1406,7 +1612,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       ("P_lcb_native's statement with ` | proved | —` appended", withPremise nativeChanged, lcb,
         "trusted-base table", native.tableRow, nativeChanged.tableRow,
         (· == [s!"table cell ({native.id} statement): a cell delimiter `|`"]))] do
-    let composedEntries := [changedEntry]
+    let composedEntries := composed.map fun entry => if entry.id == changedEntry.id then changedEntry else entry
     let (text, expected) := if name == "trusted-base table" then (table, tableExpectedOf premises)
       else (facts, factsExpectedOf premises composedEntries)
     let changed := text.replace old new

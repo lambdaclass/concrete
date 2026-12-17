@@ -20,7 +20,7 @@ and from the Slice 0 source semantics, so that they are proved here rather than 
 * the source program corresponds with the image (`Premises.SourceImageObservations`) once the
   image's process refines an upper execution that the source matches (`sourceImage_of`); on
   LLVM that execution is the native module model of the exact module pair, matched to the source
-  by ISS-0156 through `P_llvm_module_semantics` (`llvm_sourceImage`); on LCB it is the registered
+  by the run conclusion through `P_llvm_module_semantics` (`llvm_sourceImage`); on LCB it is the registered
   output's execution, matched to the source by the run conclusion (`lcb_sourceImage`).
 
 None of these is a gap: each is a theorem over the named premises at the exact bytes of one run.
@@ -29,7 +29,7 @@ None of these is a gap: each is a theorem over the named premises at the exact b
 namespace Concrete.Chain
 
 open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.ImageTheorem ConcreteSpec.StageInterface
-open Concrete.Premises (SourceImageObservations RegistryLLVMPremises)
+open Concrete.Premises (SourceImageObservations)
 
 /-! ## Composition of the execution judgments -/
 
@@ -211,40 +211,29 @@ theorem sourceImage_of {Env : Type} {profile : ImageTheorem.Profile}
 
 /-- **LLVM modules to link inputs**: `P_llvm_module_wf`, `P_toolchain[llvm]` and `P_link_inputs`
 compose from the exact module pair of the registered output to the ordered link inputs. -/
-theorem llvm_modules_linkInputs {Env : Type} {profile : ImageTheorem.Profile}
+theorem llvm_modules_linkInputs {interpretation : Slice0EndToEnd.LLVMInterpretation} {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
     {output : LLVMInput (Premises.RegistryLLVMProfile profile)} {build : Premises.RegistryLLVMBuild}
-    (premises : RegistryLLVMPremises n output build) :
+    (premises : Premises.RegistryLLVMPremisesUnder interpretation n output build) :
     Refines n.llvmModule n.objects (output.bytesAt .component, output.bytesAt .launcher)
       build.linkInputs :=
   refines_trans (premises.2.2.1 premises.1) premises.2.2.2.1
 
-/-- **LLVM source to image.** A safe source program that ISS-0156's conclusion matches with every
-behavior the trusted LLVM interpretation gives the exact module pair corresponds with the image
+/-- **LLVM source to image.** The run conclusion's source program, refined by the exact module pair
+of the registered output (`SourceLLVMRefines`), corresponds with the image
 of every build satisfying the named LLVM-path premises at that pair: `P_llvm_module_semantics`
 relates the native module model to that interpretation, the link inputs refine the module pair
 (`llvm_modules_linkInputs`) and the image's process refines the link inputs
 (`linkInputs_image_launch`, `linkInputs_image_run`), and observation progress follows from the liveness premises because
 neither the module model nor the source program diverges (`Slice0Source.not_diverges`). -/
-theorem llvm_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
+theorem llvm_sourceImage {interpretation : Slice0EndToEnd.LLVMInterpretation} {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
     {output : LLVMInput (Premises.RegistryLLVMProfile profile)} {build : Premises.RegistryLLVMBuild}
     {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
-    (safe : ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program))
-    (behaviors : ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
-      llvmBehaviors output.packageBytes behavior →
-      match behavior with
-      | .terminates o trace => ∃ p, ConcreteSpec.Slice0Source.Execution.finite (project, program) p ∧
-          ConcreteSpec.Slice0Source.Execution.safe (project, program) p ∧
-          (∀ e ∈ trace, ConcreteSpec.Slice0Source.Execution.permitted (project, program) e) ∧
-          ConcreteSpec.Slice0Source.Execution.result (project, program) p o ∧
-          ConcreteSpec.Slice0Source.Execution.trace (project, program) p = trace
-      | .diverges trace => ∃ run, ConcreteSpec.Slice0Source.Execution.diverges (project, program) run ∧
-          SameInfiniteTrace (fun i => ConcreteSpec.Slice0Source.Execution.trace (project, program) (run i))
-            trace
-      | .wrong => False)
-    (premises : RegistryLLVMPremises n output build) :
+    (refines : Slice0EndToEnd.SourceLLVMRefinesUnder interpretation project program output)
+    (premises : Premises.RegistryLLVMPremisesUnder interpretation n output build) :
     SourceImageObservations n project program build.image := by
+  obtain ⟨safe, behaviors⟩ := refines
   have modules := llvm_modules_linkInputs premises
   have image := premises.2.2.2.2
   have moduleBehaviors := premises.2.1

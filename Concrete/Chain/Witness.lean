@@ -210,6 +210,27 @@ theorem SlotChainProof.assemble_sound {slice : Slice} {profile : Profile}
     exact ⟨pipelineAppend_sound (slot.sound contract) ih.1 (bridged.compatible ih.2),
       bridged.append ih.2⟩
 
+/-- A witness for appended sequences is a witness for each. -/
+theorem SlotChainProof.of_append {slice : Slice} {profile : Profile} {passes : Passes slice profile} :
+    {a b c : Point} → (first : SlotSeq a b) → {rest : SlotSeq b c} →
+      SlotChainProof passes (first.append rest) →
+      SlotChainProof passes first ∧ SlotChainProof passes rest
+  | _, _, _, .nil, _, proof => ⟨.nil, proof⟩
+  | _, _, _, .cons slot first, rest, proof => by
+    cases (show SlotChainProof passes (.cons slot (first.append rest)) from proof) with
+    | cons contract tail =>
+      obtain ⟨before, after⟩ := of_append first tail
+      exact ⟨.cons contract before, after⟩
+
+/-- A route's witness is a witness for its slots before the emitter, with the emitter's contract. -/
+theorem SlotChainProof.before_emit {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {route : Route} (proof : SlotChainProof passes (routeSlots route)) :
+    SlotChainProof passes (birSlots route) ∧ Stage.Sound passes .emit := by
+  rw [routeSlots_eq] at proof
+  obtain ⟨before, emit⟩ := SlotChainProof.of_append _ proof
+  cases emit with
+  | cons contract _ => exact ⟨before, contract⟩
+
 /-! ## Realized handoffs -/
 
 /-- A run realized slot by slot: each slot's pipeline corresponds from the value it receives
@@ -229,6 +250,17 @@ theorem SlotSeq.corresponds_iff {slice : Slice} {profile : Profile} (r : Registr
     rw [pipelineAppend_corresponds]
     exact exists_congr fun y => and_congr Iff.rfl (corresponds_iff r rest y z)
 
+/-- **Realize a slot sequence.** A witness for any slot sequence turns a successful run of its
+assembled pipeline from a ready input into the realized handoff at every slot. -/
+theorem SlotChainProof.realize_assembled {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {a b : Point} {seq : SlotSeq a b}
+    (proof : SlotChainProof passes seq) {input : Carrier slice profile a}
+    {output : Carrier slice profile b} (ready : (seq.assemble (registry passes)).Ready input)
+    (ran : (seq.assemble (registry passes)).run input = .ok output) :
+    seq.Realizes (registry passes) input output :=
+  (SlotSeq.corresponds_iff _ _ _ _).mp
+    (Pipeline.compose proof.assemble_sound.1.1 proof.assemble_sound.1.2 ready ran)
+
 /-- **Realize the chain.** A witness for a route's slot sequence turns every successful run
 of the registered route from a ready input into the realized handoff at every slot. -/
 theorem SlotChainProof.realize {slice : Slice} {profile : Profile}
@@ -238,11 +270,48 @@ theorem SlotChainProof.realize {slice : Slice} {profile : Profile}
     (ready : (Registry.pipeline passes route).Ready input)
     (ran : (Registry.pipeline passes route).run input = .ok output) :
     (routeSlots route).Realizes (registry passes) input output := by
-  have sound := proof.assemble_sound.1
-  rw [assemble_routeSlots] at sound
-  have corresponds := Pipeline.compose sound.1 sound.2 ready ran
-  rw [← assemble_routeSlots] at corresponds
-  exact (SlotSeq.corresponds_iff _ _ _ _).mp corresponds
+  apply proof.realize_assembled
+  · rw [assemble_routeSlots]; exact ready
+  · rw [assemble_routeSlots]; exact ran
+
+/-- A realized route hands the emitter the BIR its prefix realizes. -/
+theorem realizes_bir {slice : Slice} {profile : Profile} {r : Registry slice profile}
+    {route : Route} {input : Source} {output : BackendOutput profile}
+    (realized : (routeSlots route).Realizes r input output) :
+    ∃ bir, (birSlots route).Realizes r input bir ∧ emitSlots.Realizes r bir output := by
+  have corresponds := (SlotSeq.corresponds_iff r _ _ _).mpr realized
+  rw [routeSlots_eq, SlotSeq.assemble_append, pipelineAppend_corresponds] at corresponds
+  obtain ⟨bir, first, last⟩ := corresponds
+  exact ⟨bir, (SlotSeq.corresponds_iff r _ _ _).mp first, (SlotSeq.corresponds_iff r _ _ _).mp last⟩
+
+/-- A route runs to an output exactly when its slots before the emitter run to a BIR that the
+emitter maps to that output. -/
+theorem run_bir_iff {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) (output : BackendOutput profile) :
+    (Registry.pipeline passes route).run input = .ok output ↔
+      ∃ bir, ((birSlots route).assemble (registry passes)).run input = .ok bir ∧
+        (registry passes).emit.run bir = .ok output := by
+  change (Registry.pipeline passes route).pipeline.run input = _ ↔ _
+  rw [← assemble_routeSlots, routeSlots_eq, SlotSeq.assemble_append, pipelineAppend_run_ok_iff]
+  refine exists_congr fun bir => and_congr Iff.rfl ?_
+  simp only [emitSlots, SlotSeq.assemble, RegistrySlot.pipeline, pipelineAppend, Pipeline.run]
+  split
+  · rename_i failed
+    exact ⟨nofun, fun emitted => nomatch failed.symm.trans emitted⟩
+  · rename_i emitted
+    exact ⟨fun last => emitted.trans (congrArg _ (Except.ok.inj last)),
+      fun last => congrArg _ (Except.ok.inj (emitted.symm.trans last))⟩
+
+/-- **Realize the chain up to its BIR.** A witness for the route's slots before the emitter
+realizes their run from a ready input, whatever the emitter's contract is. -/
+theorem SlotChainProof.realize_bir {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {route : Route}
+    (proof : SlotChainProof passes (birSlots route)) {input : Source}
+    {bir : BIR (sliceLoweringLanguage slice) profile}
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : ((birSlots route).assemble (registry passes)).run input = .ok bir) :
+    (birSlots route).Realizes (registry passes) input bir :=
+  proof.realize_assembled (by cases route <;> exact ready) ran
 
 /-- The route's entry invariant is the source point invariant. -/
 theorem ready_iff {slice : Slice} {profile : Profile} (passes : Passes slice profile)

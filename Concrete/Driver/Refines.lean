@@ -2,12 +2,12 @@ import Concrete.Driver.Registry
 import Concrete.Slice0EndToEnd
 
 /-!
-# The registered driver and the source-to-LCB theorem
+# The registered driver and the source-to-target theorems
 
 The executable driver (`Concrete.Driver.Registry`) does not import the proof. This module
 checks that its production bundle is exactly `Slice0EndToEnd.passes`, the bundle
-`registered_refines` quantifies over (`production_eq`), transfers that theorem to the driver's
-own run (`run_refines`), and derives the stage invariants of a successful production run's
+`registered_refines` and `registered_refines_llvm` quantify over (`production_eq`), transfers those
+theorems to the driver's own run (`run_refines`, `run_refines_llvm`), and derives the stage invariants of a successful production run's
 carriers from the entry invariant the theorem establishes (`carriers_bir_wf`,
 `carriers_unchecked_mir`).
 -/
@@ -46,19 +46,29 @@ theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : N
   Slice0EndToEnd.registered_refines route
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
-/-- The driver's run on the production bundle at an LLVM profile is realized by the route's LLVM
-witness under the printer premise: its output is the output of
-`Slice0EndToEnd.registered_realizes_llvm`. -/
-theorem run_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+/-- The driver's run on the production bundle at an LLVM profile has, under the printer premise,
+the conclusion of the source-to-LLVM theorem `Slice0EndToEnd.registered_refines_llvm` for its
+output: the exact lexer and parser runs with their registered judgments, the decoded surface
+program, its safety and refinement by the exact component and launcher bytes of the output.
+`finish_llvm_ran` relates the CLI's two phases to this run. -/
+theorem run_refines_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LLVMInput (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)}
     (print : Premises.P_registered_print
       (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
     (ran : run (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route input =
       .ok output) :
-    (Chain.routeSlots route).Realizes
-      (registry (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output :=
-  Slice0EndToEnd.registered_realizes_llvm route print
+    ∃ stream ast tree program,
+      (registry (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).lexer.run
+        input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).parser.run
+        stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Slice0EndToEnd.SourceLLVMRefines input.project program output :=
+  Slice0EndToEnd.registered_refines_llvm route print
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
 private theorem stage_output {A R B : Type} {stage : Stage A R B} (valid : stage.Validated)

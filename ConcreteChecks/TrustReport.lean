@@ -142,8 +142,10 @@ def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run
 
 /-- The statement layer: definitions unfolded at a claim's conclusion when it is rendered. The
 registered statements and premise propositions live in `Concrete.Premises`; the composer's image
-conclusion `Concrete.Chain.SourceImage` states the traced image claim. -/
-def statementLayer : List Name := [`Concrete.Premises, ``Concrete.Chain.SourceImage]
+conclusion `Concrete.Chain.SourceImage` states the traced image claims and the LLVM one, over the
+source program `Concrete.Chain.SourceProgram` reads from the input. -/
+def statementLayer : List Name :=
+  [`Concrete.Premises, ``Concrete.Chain.SourceImage, ``Concrete.Chain.SourceProgram]
 
 /-- A file and a text that must occur in it, exactly. -/
 structure Anchor where
@@ -454,7 +456,8 @@ def notCovered : List Gap := [
     "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux), whose " ++
     "checks are made by code the Lean compiler built, not by the kernel",
     "ISS-0159, R-0754"⟩,
-  ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
+  ⟨"what the emitted LLVM modules mean", "what the emitted LLVM modules mean: the LLVM theorems assume the " ++
+    "printer contract over an opaque interpretation of the modules' bytes", "R-0755"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
   ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
@@ -633,6 +636,7 @@ def inLayer (n : Name) : Bool := statementLayer.any (·.isPrefixOf n)
 out fails, so a recursive statement cannot loop. -/
 partial def expand (lookup : Name → MetaM (Option Decl)) (fuel : Nat) (e : Expr) : MetaM Expr :=
   forallTelescope e fun xs body => do
+    let body := body.headBeta
     let body ← match body with
       | .letE _ _ v b _ => expand lookup fuel (b.instantiate1 v)
       | _ =>
@@ -907,6 +911,10 @@ private def claimHead (m : Measured) : String :=
   | some st => s!"{code m.claim.theoremName} : {code st}"
   | none => code m.claim.theoremName
 
+/-- The claim takes the registered LLVM printer premise as a hypothesis. -/
+def underPrinter (m : Measured) : Bool :=
+  m.shape.hypotheses.any fun h => (h.splitOn s!"`{``Concrete.Premises.P_registered_print}`").length > 1
+
 /-- The rendered report: the summary and the appendix. -/
 structure Pages where
   summary : String
@@ -927,6 +935,10 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
     [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
       s!"({rr.whenShort})"]
   let notReplayed := unreplayed r s
+  let others := s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
+    some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
+    some m.claim.theoremName != imageClaim.map (·.claim.theoremName)
+  let short (ms : List Measured) := ", ".intercalate (ms.map (·.claim.theoremName.components.getLast!.toString))
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
     [s!"SLICE 0 TRUST REPORT: summary. Claims, premises, [fingerprint]s in full: TRUST_REPORT_APPENDIX.txt"] ++
@@ -945,11 +957,8 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " ("Proved (appendix A): " ++
-      ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
-        some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
-        some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
-        fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
+    wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
+      s!"assuming the LLVM printer: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
@@ -1693,13 +1702,18 @@ def privateDecode : Name := mkPrivateNameCore `Concrete.Lex `Concrete.Lex.decode
 def changedReplay : String × String :=
   ("--verbose ConcreteSpec ConcreteSpecEvidence >", "--verbose ConcreteSpec >")
 
-/-- What each LCB image claim's extracted shape must hold: its hypotheses (the registered claim
+/-- What each image claim's extracted shape must hold: its hypotheses (the registered claim
 takes the handoff as one; the traced claim derives it from `planned` and `accepted`), the launch
 and run conditions inside its conclusion, and the successful run its arguments carry. -/
 def imageShapes : List (Name × List String × List String × List String) :=
   let conditions := [s!"`{``Concrete.ImageTheorem.LaunchReady}`", s!"`{``Concrete.ImageTheorem.RunReady}`"]
   [(``Concrete.Slice0EndToEnd.registered_lcb_image,
      [s!"`{``Concrete.Premises.RegistryLCBHandoffs}`", s!"`{``Concrete.Premises.RegistryLCBPremises}`"],
+     conditions, ["run.ran (=)"]),
+   (``Concrete.Slice0EndToEnd.registered_llvm_image,
+     [s!"print (`{``Concrete.Premises.P_registered_print}`)",
+      s!"handoff (`{``Concrete.Premises.RegistryLLVMHandoffs}`)",
+      s!"premises (`{``Concrete.Premises.RegistryLLVMPremises}`)"],
      conditions, ["run.ran (=)"]),
    (``Concrete.Native.lcb_tracedImage,
      ["planned (=)", "accepted (=)", s!"premises (`{``Concrete.Premises.RegistryLCBPremises}`)"],
@@ -1764,7 +1778,7 @@ def controls : TermElabM (List (String × Bool)) := do
       onlyStale failures && failures.any (·.startsWith s!"stale: {summaryPath}"))]
   out := out ++ [("a changed body of the compiler under proof (`Driver.production`) leaves the files current",
     baseline.isEmpty && (← gate (withLookup ``Concrete.Driver.production fun d => { d with value := d.value.map trivialBody })).2.isEmpty)]
-  -- The LCB image claims list the handoff, the premises and the launch and run conditions.
+  -- The image claims list the handoff, the premises and the launch and run conditions.
   let snap ← withCurrHeartbeats <| measure real.report real.reader
     { leanToolchain := "", nixpkgsRev := "", corpusFiles := 0, fragmentFiles := 0 } real.nodes
   for (n, hypotheses, conditions, carried) in imageShapes do
@@ -1772,7 +1786,7 @@ def controls : TermElabM (List (String × Bool)) := do
       | some m => hypotheses.all (m.shape.hypotheses.contains ·) && conditions.all (m.shape.conditions.contains ·) &&
           carried.all (m.shape.carried.contains ·)
       | none => false
-    out := out ++ [(s!"the extracted shape of the LCB image claim {n} has its handoff or the hypotheses deriving it, " ++
+    out := out ++ [(s!"the extracted shape of the image claim {n} has its handoff or the hypotheses deriving it, " ++
       "its premises, launch and run conditions and run", ok)]
   -- Check 2: a renderer that omits one premise, its files committed.
   for p in real.report.premises do

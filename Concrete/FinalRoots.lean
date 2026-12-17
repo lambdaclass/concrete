@@ -12,8 +12,9 @@ ROADMAP R-0762). One root per published statement: for each composed theorem of
 the image step after it, and Slice 0's published end theorem (`Concrete.Premises.endTheorem`, the
 root over the bytes `concrete build` reads, R-0760) at the byte statement of the registered chain
 it is the byte root of (`Concrete.Premises.endChain`), named after the composed theorem it restates
-(`<id>_bytes`). Each root states its proposition exactly (the proposition constant, not its
-unfolding) and is proved by the theorem the catalog or the chain names for it (up to the
+(`<id>_bytes`). The LLVM byte restatement (`Concrete.Driver.bytes_refines_llvm`) is the byte root of
+the LLVM chains, not the published end theorem, so it has no root here. Each root states its
+proposition exactly (the proposition constant, not its unfolding) and is proved by the theorem the catalog or the chain names for it (up to the
 eta-expansion over the statement's implicit binders that elaboration introduces), so a root adds no
 proof of its own.
 
@@ -39,5 +40,15 @@ theorem slice0_source_to_lcb_image : Concrete.Premises.Slice0LCBImage :=
 `concrete build` reads (`Concrete.Driver.bytes_refines`). -/
 theorem slice0_source_to_lcb_bytes : Concrete.Premises.Slice0BytesToLCB :=
   Concrete.Driver.bytes_refines
+
+/-- `slice0_source_to_llvm`: the catalog's composed source-to-LLVM statement, under the printer
+premise the statement carries. -/
+theorem slice0_source_to_llvm : Concrete.Premises.Slice0SourceToLLVM :=
+  Concrete.Slice0EndToEnd.registered_refines_llvm
+
+/-- `slice0_source_to_llvm`'s image step: the source program to the native image of the registered
+module pair, under the printer premise and the named LLVM-path premises the statement carries. -/
+theorem slice0_source_to_llvm_image : Concrete.Premises.Slice0LLVMImage :=
+  Concrete.Slice0EndToEnd.registered_llvm_image
 
 end Concrete.FinalRoots

@@ -339,12 +339,12 @@ Every other image claim is conditional. On LCB, `Concrete.Slice0EndToEnd.registe
 linked image of every build whose handoff consumes the registered output exactly
 (`Concrete.Premises.RegistryLCBHandoffs`) refines that output (the `LCBInput`
 carrier, not the files `lcb_body.s` and `lcb_rt.ssa`) under the LCB premises
-below. On LLVM, `Concrete.Chain.llvm_sourceImage` relates a source program's
-observations, not its traces, to the modeled process of a build's linked image.
-It takes as hypotheses source safety, the source-to-module behavioral
-correspondence that no theorem proves yet (ISS-0156) and the LLVM premises below
-at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
-carrier or image to the files a build writes. The verifier's reference registry
+below. On LLVM, `Concrete.Slice0EndToEnd.registered_refines_llvm` proves that, under the LLVM
+printer premise, every behavior the trusted interpretation of LLVM gives the exact two modules the
+build writes is a behavior of the source program, and
+`Concrete.Slice0EndToEnd.registered_llvm_image` relates the source program's observations, not its
+traces, to the modeled process of the image of every build whose handoff consumes those modules
+(`Concrete.Premises.RegistryLLVMHandoffs`), under that premise and the LLVM premises below. The verifier's reference registry
 registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
 build instantiates the premises of either theorem with it.
 The conditional claim applies to the exact linked `lcb.exe` or

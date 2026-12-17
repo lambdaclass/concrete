@@ -21,8 +21,8 @@ records read from it (`Trace.llvmBuild`, `Trace.lcbBuild`) are the bytes the job
 * `lcb_runtimeLowered`: the runtime assembly is the pinned backend's in-process lowering of the
   output's runtime input.
 * `lcb_tracedImage`, `llvm_tracedImage`: composed with the chain composer, the image the traced
-  build linked corresponds with the source program under the backend's named premises (on LLVM,
-  under ISS-0156's gap and `P_print`).
+  build linked corresponds with the source program under the backend's named premises (on LLVM, the
+  chain's witness is conditional on the printer premise).
 
 That a trace records what the operating system actually ran is `P_build_orchestration`.
 -/
@@ -235,24 +235,22 @@ theorem lcb_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheore
   (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 trivial n
     trace.tools trace.resolve trace.lcbBuild (lcb_handoffs planned accepted) premises
 
-/-- **The traced LLVM image.** For a run of a registered LLVM chain from a ready input, under
-ISS-0156's source composition at the run and the bundle's printer premise, the image an accepted
-trace of the run's plan linked corresponds with the source program under the named LLVM-path
+/-- **The traced LLVM image.** For a run of a registered LLVM chain from a ready input, whose
+witness is conditional on the bundle's printer premise, the image an accepted trace of the run's
+plan linked corresponds with the source program under the named LLVM-path
 premises at the traced build: the chain composer's image conclusion, at the handoff the trace
 establishes (`llvm_handoffs`). -/
 theorem llvm_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheorem.Profile}
     (spine : Chain.SlotChainProof (bundle (nativeProfile .llvm profile)) (Chain.routeSlots route))
     (run : NativeRun .llvm bundle route profile)
     (ready : (Registry.pipeline (bundle (nativeProfile .llvm profile)) route).Ready run.input)
-    (gap : LLVMSourceToModules bundle route profile run)
-    (print : P_registered_print (bundle (nativeProfile .llvm profile)))
     {p : Policy} {cwd : FilePath} {plan : Plan} {trace : Trace}
     (planned : llvmPlan p cwd run.llvm = .ok plan) (accepted : check plan trace = .ok ())
     {Env : Type} {platform : TargetReference Env profile.target}
     (n : NativeModels Env (plan.profile profile) platform)
     (premises : RegistryLLVMPremises n run.llvm trace.llvmBuild) :
     Chain.SourceImage n (bundle (nativeProfile .llvm profile)) run.input trace.llvmBuild.image :=
-  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 gap print n
+  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 trivial n
     trace.tools trace.resolve trace.llvmBuild (llvm_handoffs planned accepted) premises
 
 /-- The traced links of each backend's continuation (ISS-0157), for the theorem-chain gate: the
