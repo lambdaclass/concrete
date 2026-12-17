@@ -72,8 +72,8 @@ printf 'Concrete.theorem100\t\n' > "$TMP/project/scripts/proofs/compiler_axioms.
 mkdir -p "$TMP/project/tests/golden"
 TRUSTED="$TMP/project/tests/golden/slice0_trusted_base.txt"
 {
-  printf '%s\n' 'composed fixture [Concrete.Premises.Slice0LCBImage proved by Concrete.theorem192]' \
-    'composed fixture [Concrete.Premises.Slice0LLVMImage proved by Concrete.theorem193]'
+  printf '%s\n' 'composed fixture [Concrete.Premises.Slice0LCBImage proved by Concrete.Slice0EndToEnd.registered_lcb_image]' \
+    'composed fixture [Concrete.Premises.Slice0LLVMImage proved by Concrete.Slice0EndToEnd.registered_llvm_image]'
   printf '%s\n' 'theorem ConcreteSpec.Surface0.grammar0_ll1 axioms:'
   printf 'theorem Concrete.theorem%03d axioms:\n' $(seq 0 98) $(seq 101 191)
   printf 'theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_%s axioms:\n' preservesLocated firstTrap
@@ -130,7 +130,9 @@ dependencies = [
     {"axiom": {"name": 106, "levelParams": [], "type": 1, "isUnsafe": False}},
 ]
 next_index = 1000
-for name in [f"Concrete.theorem{i:03}" for i in range(101, 194)] + [
+for name in [f"Concrete.theorem{i:03}" for i in range(101, 192)] + [
+    f"Concrete.Slice0EndToEnd.registered_{backend}_image" for backend in ("lcb", "llvm")
+] + [
     f"ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_{suffix}"
     for suffix in ("preservesLocated", "firstTrap")
 ]:
@@ -543,8 +545,11 @@ FIXTURE_TARGET=compiler run_driver 'could not read compiler theorem goldens'
 assert_no_phase '^exporter$'
 mv "$TMP/project/scripts/proofs/"{compiler_axioms.hidden,compiler_axioms.golden}
 cp "$TRUSTED" "$TMP/trusted-base"
+# The last three: the LCB claim twice, the LCB theorem under both statements, the two theorems exchanged.
 for image_edit in '/^composed /d' '/^composed /p' '/Slice0LCBImage/d' '/Slice0LLVMImage/d' \
-    's/Slice0LLVMImage/Slice0LCBImage/'; do
+    's/Slice0LLVMImage/Slice0LCBImage/; s/registered_llvm_image/registered_lcb_image/' \
+    's/registered_llvm_image/registered_lcb_image/' \
+    's/registered_lcb_image/registered_llvm_image/; t; s/registered_llvm_image/registered_lcb_image/'; do
   sed "$image_edit" "$TMP/trusted-base" > "$TRUSTED"
   : > "$PHASE_LOG"
   FIXTURE_TARGET=compiler run_driver 'expected exactly one image theorem in each Slice 0 composed claim'

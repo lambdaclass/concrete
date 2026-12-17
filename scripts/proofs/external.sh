@@ -343,12 +343,12 @@ check_export() {
       END { if (grammar != 1 || compiler != 190 || preparation != 2) exit 1 }
     ' tests/golden/slice0_trusted_base.txt > "$TMP/trusted-names.txt" \
       || { no "expected 192 unique compiler theorem rows and one spec grammar row in the Slice 0 trusted base"; finish; }
-    # The two composed claims (source to LCB, source to LLVM) each name their image theorem, outside
-    # the theorem ledger.
+    # The two composed claims (source to LCB, source to LLVM) each name their image statement and its
+    # own theorem, outside the theorem ledger.
     awk '
       /^composed / {
         composed++
-        pattern = "\\[Concrete[.]Premises[.]Slice0(LCB|LLVM)Image proved by Concrete[.][[:alnum:]_.]+\\]"
+        pattern = "\\[Concrete[.]Premises[.]Slice0(LCBImage proved by Concrete[.]Slice0EndToEnd[.]registered_lcb_image|LLVMImage proved by Concrete[.]Slice0EndToEnd[.]registered_llvm_image)\\]"
         if (match($0, pattern)) {
           image = substr($0, RSTART, RLENGTH)
           statement = image
