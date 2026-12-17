@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 13
+# Wrong-compiler catalogue for slice 0, rounds 1 to 14
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -20,7 +20,8 @@ below describe an earlier round's reading, those sections say what replaces it. 
 no verdict rule: it adds registered rows and checks for the mutants nothing stopped and measures the
 catalogue again ([round 12](#the-mutants-nothing-stopped-round-12)). Round 13 makes a compiler's refusal of a
 program a control needs a failed check instead of a tool failure, lets every witness row be observed, and
-gives every mutant a verdict ([round 13](#refusals-of-a-program-a-control-needs-round-13)). To run the whole
+gives every mutant a verdict ([round 13](#refusals-of-a-program-a-control-needs-round-13)). Round 14 repairs
+checks and measures no mutant ([round 14](#failures-that-are-no-verdict-round-14)). To run the whole
 catalogue, see [Running the whole catalogue](#running-the-whole-catalogue). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
@@ -690,9 +691,11 @@ V4 and E2. Round 12 adds, in the registered gate the runner already runs (`tests
 - **The frame check** of the x86-64 assembly `concrete build` publishes
   (`checkFrames` in [`native_trace_check.lean`](../../scripts/checks/compiler/native_trace_check.lean),
   which the dual-route harness runs on every published LCB build it checks). In every function of
-  `lcb_body.s` and `lcb_rt.s` the prologue's `subq` must reserve a multiple of 16 bytes and at least the
-  depth of the deepest slot the function addresses from `%rbp`. Its own controls are a frame 8 bytes short
-  and an aligned frame short of the deepest slot, each refused by its own clause. It reads the text of the
+  `lcb_body.s` and `lcb_rt.s` the prologue's `subq` must reserve a multiple of 16 bytes, every byte of every
+  slot the function addresses from `%rbp` must lie in that frame, below the saved frame pointer, and after
+  the prologue only a `leave` that a `ret` follows may move the stack pointer (the slots' widths and the
+  `leave` since round 14). Each of its four controls changes one of these in a real function and is refused
+  by that rule alone. It reads the text of the
   assembly, not the linked image, and it is a test, not a proof. The AArch64 text has another frame
   layout and is not checked here: the final-image checker decides those images.
 - **The replay control**
@@ -701,8 +704,10 @@ V4 and E2. Round 12 adds, in the registered gate the runner already runs (`tests
   requires the refusal in four cases: an LLVM and an LCB linker whose output differs between the build and
   its replay, and a linker that overwrites an object file in the replay and in the build.
   `buildSelection` takes its process effects as an argument for this, with the runner's own as the
-  default every build uses. Deleting the comparison, or either `verifyRetained` call, makes exactly the
-  cases of that check fail.
+  default every build uses. Measured at `47173760`: without the comparison (P4, P5) the first case fails and
+  the control stops there; without both `verifyRetained` calls (P6) the two comparison cases pass and the
+  third case fails. Reasoned from the code, not measured: deleting one `verifyRetained` call alone makes
+  exactly that call's case fail.
 
 What is at risk when the replay checks go (P4, P5, P6):
 
@@ -733,16 +738,16 @@ argument for each:
 - *V4* drops the split of an edge when both arms of a branch go to one block that takes parameters. No
   accepted program has such a branch: a slice-0 body is a straight line, the SSA producer branches only
   to guard a residual addition, and the SSA validator accepts that guard only when its continuation and
-  its trap block are different blocks (`SSAGraph.BlockGuardsAddWithOverflow`,
-  `Concrete/Memory/CheckedAddGuard.lean:21`, `contBlock.id ≠ trapBlock.id`). Slice 3 adds value `if`/`else`,
+  its trap block are different blocks (`SSAGraph.BlockGuardsAddWithOverflow` in
+  `Concrete/Memory/CheckedAddGuard.lean`, `contBlock.id ≠ trapBlock.id`). Slice 3 adds value `if`/`else`,
   `&&` and `||` (the slice table of [`ROADMAP.md`](../../ROADMAP.md)) and is the first slice whose programs
   can have the shape, so V4 can become a miscompile there. It stays in the catalogue and must be measured
   again in slice 3, with a witness that has the shape.
 - *E2* selects the CLI's claim under the unchecked route's key. The two phases the CLI runs,
-  `sourcePhaseOf` and `finishOf` (`Concrete/Driver/Registry.lean:875`, `:881`), do not read the key's
+  `sourcePhaseOf` and `finishOf` (`Concrete/Driver/Registry.lean`), do not read the key's
   route. `cliRouteKey_inert` in [`WrongCompilerGaps.lean`](../../ConcreteChecks/WrongCompilerGaps.lean)
-  proves that the selections made under the two keys have the same source phase and the same finishing phase,
-  for either backend and every profile. `selectBuild` uses the selection for nothing else (read in the
+  proves, for either backend and every profile, that a selection is made under each of the two keys and that
+  the two have the same source phase and the same finishing phase. `selectBuild` uses the selection for nothing else (read in the
   source, not proved). The receipt's route does not come from the key (`selectBuild` returns `.checked` itself). So E2 builds the
   same files and the same receipt for every source.
 
@@ -764,6 +769,44 @@ the refusal:
 The runner also changes. The gate stops at the first row the compiler refuses, which left R2's second witness
 unobserved; the witness rows not yet begun now run again in a further pass. And the runner reads back
 the rows it writes for N2 and N5, whose check labels hold a comma, so `--resume` accepts the table.
+
+### Failures that are no verdict (round 14)
+
+A full disk, a process that does not start or a tool that fails says nothing about the compiler, so a check
+that meets one must give no answer, and the gate is then `INCOMPLETE`. The replay control broke this rule:
+`buildSelection` reports such a failure as a refusal, with the code `TOOL-FAILURE` that its two checks use
+too, and the control read every refusal it did not expect as a failed check (answer 1), which counts as a
+kill. Now only the refusals of the two checks under control are verdicts; any other ends the control without
+an answer (`outcome`). `tests.sh rows` runs it once with a disk that is full at the LLVM link and requires
+the tool failure.
+
+Every helper whose answer the seal or `tests.sh rows` reads was inspected for the same fault:
+
+| helper | finding |
+|---|---|
+| `native_trace_check.lean` | repaired: any failure to look up a published file counted as its absence, a failed check |
+| the dual-route emitter (`slice0_dual_route.sh`) | repaired: any failure to read a staged or published file counted as a failed check |
+| `test_manifest.py` | repaired: any failure to read the manifest or find a source counted as a refused manifest |
+| `slice0_bir.lean`, `runtime_premises.lean` | no such path: a failed read or write is an exception, which gives no answer |
+| the seal (`stage_interfaces.sh`) | no such path: a failed command exits without an answer |
+| the dual-route observer, `cli_class`, `native_class` | no such path: each names the one outcome that is a verdict, and the rest is a tool failure |
+
+In the three repaired helpers a file that does not exist is still a failed check, and any other failure
+gives no answer (`CheckAnswer.present?` in Lean). The dual-route harness gives the first two a directory
+behind a symbolic link to itself, and `test_manifest.py self-test` does the same for the third. One limit
+stays: the gates' shell tests of a file (`[ -f FILE ]`, in `bounded_inventory_holds` and the build checks)
+cannot tell an absent file from one the system failed to look up.
+
+**The recorded kills.** Three of round 13's kills rest on the replay control, P4, P5 and P6, and nothing else
+stops them. Their logs show that none was such a failure, so they were not rerun. In each, the build that the
+control disturbs was *accepted* where a refusal was required:
+
+- P4 and P5: `an LLVM linker that does not reproduce its output: accepted, not ...`, the comparison's case;
+- P6: both comparison cases pass, then `a linker that overwrites an object, in the replay: accepted,
+  not ...`, the retained-file check's case.
+
+N4 rests on the trace check. Its log gives the frame check's own reason each of the five times it ran on the
+mutant's build: `lcb_body.s: concrete_body: the frame of 24 bytes misaligns the stack pointer`.
 
 ### Running the whole catalogue
 
@@ -1190,7 +1233,7 @@ Spelling (comments, whitespace, grouping, radix and suffix refusals) is left out
 completeness and soundness theorems in `Concrete/Lex.lean` (`identifier_complete`,
 `integerLiteral_complete`, …) and the parser's `parseStream_exhaustive` and `parseStream_parity`
 cover it. Non-ASCII binder names are not a shape. Slice 0 identifiers are ASCII by specification
-(`IdentStart` and `IdentContinue`, `ConcreteSpec/Spec/Surface0.lean:118-124`), so no accepted
+(`IdentStart` and `IdentContinue`, `ConcreteSpec/Spec/Surface0.lean`), so no accepted
 program has one. Round 2 counted that shape (round-2 review). The `bir:` rows are hand-built
 BIR, not source programs, and are not counted.
 
@@ -1254,9 +1297,9 @@ value for the literal 177 alone, which no row uses, so it still survives, as a c
 | # | weak spot | mutants | what stops them today | closed by |
 |---|---|---|---|---|
 | 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6, C1 | **no theorem stops V1, V2 or V6**; in slice 0 only tests do, because checking LLVM images is slice 1 work. V1: the rows `source_boundary` and `source_exit_200`. V2: the five trapping source rows and the dual-route harness. V6: `source_twelve_site_last_trap` (round 12) and the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly). Nothing for C1 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). |
-| 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
-| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | the frame check of the published x86-64 assembly (round 12, a test on the assembly text) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
-| 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Only the replay control sees the comparison go: the published bytes do not change. | P4, P5, C2 | C2 shows the comparison is live; the replay control fails when it is gone (round 12, a test) | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
+| 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (their entries in `Concrete/PremiseCatalog.lean`). |
+| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (in the prologue `emitFunction` prints, `AMD64.lean`). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | the frame check of the published x86-64 assembly (round 12, a test on the assembly text) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
+| 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`; replay by digest under `P_digest_binding`; both in `Concrete/PremiseCatalog.lean`). Only the replay control sees the comparison go: the published bytes do not change. | P4, P5, C2 | C2 shows the comparison is live; the replay control fails when it is gone (round 12, a test) | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). `Trace.inventory_lines` proves that the inventory lists every file of the run that SHA-256 accepts with its digest (it stops P2), not that it lists nothing else. | P2, P6 | for P2 the theorem; for P6 the replay control (round 12, a test); also two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
 | 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5), the validators (`checkHandoff_iff`) and, on slice 0, the production run `Driver.run`, not the native steps of `concrete build` after it (`Driver.NoOverRefusal.accepted_or_stopped`: a program no rule forbids is accepted or stops at a named budget). | F5, L2, S1, S2, R2, R3 | at round 13's commit, no theorem: the producer's own validator refuses the program (for R3, the work budget does), the fixtures fail, and for all but R2 the rows fail too. R-0759's theorems, merged after that measurement, stop all six in the theorem build ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause, `Driver.NoOverRefusal.accepted_or_stopped` and `no_internal_failure`, and its decided budget rule, `Driver.defaultBudgetIsDecided`; all proved since). |
 | 7 | Closed in round 13. Through round 9 `tests.sh rows` built the `Concrete.Certificate` fixtures first, so a fixture failure hid the rows; since #340 (round 10) it builds only LCB's command line and the emitter's import closure. Measured in round 13: with fixtures failing under all six mutants, the rows run and end with a verdict. | F5, L2, S1, S2, R2, R3 | fixtures and, for all but R2, the rows | - |
@@ -1312,9 +1355,9 @@ For each target R-0754 checks, and each image claim (`conditionalStack`, `proved
    registered backend and route for its program, as a Lean relation between the witness record
    and the registered producer, not a label the entry asserts. Its Core is the registered
    producer's for the witness's source and route, named per route: on the checked route the
-   admitted Core `Driver.front` produces (`Concrete/Driver/Registry.lean:473`), on the unchecked
-   route the typed Core `Driver.uncheckedCore` produces (`Concrete/Driver/Registry.lean:656`);
-   `Driver.run (production profile) route` (`Concrete/Driver/Registry.lean:153`) returns the
+   admitted Core `Driver.front` produces (`Concrete/Driver/Registry.lean`), on the unchecked
+   route the typed Core `Driver.uncheckedCore` produces (same file);
+   `Driver.run (production profile) route` (same file) returns the
    backend's output, not a Core. Its bytes are the image the registered native build of that
    backend and route publishes for that Core on the target.
 3. **No relabelled payloads.** The witnesses are indexed by backend, route and program, with
@@ -1340,7 +1383,7 @@ it in Lean; the coordinator hands it to the image-checker stream.
 
 ## Open items
 
-- **The LCB verified path on `aarch64-macos`** (`.lcbVerified`, `Concrete/Theorem.lean:193-195`)
+- **The LCB verified path on `aarch64-macos`** (`.lcbVerified`, `lcbPath` in `Concrete/Theorem.lean`)
   is not measured. This host is `Linux x86_64`. On it the LCB body and runtime go through the
   compatibility path (`lcbPath .x86_64Linux = .lcbCompatibility`; `lowerRuntime` uses
   `AMD64.emitModuleValidated`). The rows and witnesses link and run the executables on the host, so

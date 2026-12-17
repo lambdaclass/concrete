@@ -51,6 +51,15 @@ def accepted {ε α : Type} (program : String) (render : ε → String) (result 
     if tool refusal then throwThe IO.Error (IO.userError s!"{program}: {render refusal}")
     else fail s!"the compiler refuses {program}: {render refusal}"
 
+/-- What `action` reads of a file, or `none` when there is no such file, which is the check's verdict
+to give. Any other failure (a disk, a permission) says nothing about the file: it stays an exception
+of `IO`. -/
+def present? {α : Type} (action : IO α) : IO (Option α) := do
+  match ← action.toBaseIO with
+  | .ok value => return some value
+  | .error (.noFileOrDirectory ..) => return none
+  | .error failure => throw failure
+
 /-- The `main` of a helper whose checks fail in `Check`: 0 when `body` returns, 1 when it fails
 (its reason printed on stderr), each reported (`report`). An exception of `IO` escapes unreported. -/
 def check (body : Check Unit) : IO UInt32 := do

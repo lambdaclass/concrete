@@ -107,14 +107,16 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
 
 #eval show IO Unit from do
   let source := r"fn main() -> u8 { return 42; }"
-  let .ok input := Concrete.Stages.Input.load "answer.con" source.toUTF8
-    | throw (IO.userError "fixture source did not load")
+  -- A refusal of the source is a failed control that names the refusal (ISS-0195).
+  let accepted {α : Type} (step : String) : Except Concrete.Refusal α → IO α
+    | .ok value => pure value
+    | .error refusal => throw (IO.userError
+        s!"slice 1 driver control failed: the compiler refuses answer.con ({step}): {refusal.render}")
+  let input ← accepted "loading" (Concrete.Stages.Input.load "answer.con" source.toUTF8)
   -- `Project.mirFacts` reads the scalar MIR, which the admitted Core of this source lowers to.
-  let .ok ast := Concrete.Parse.parseBytes input.source
-    | throw (IO.userError "real source did not parse")
-  let .ok mir := Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>=
-      Concrete.MIR.lower
-    | throw (IO.userError "real source did not lower to MIR")
+  let ast ← accepted "parsing" (Concrete.Parse.parseBytes input.source)
+  let mir ← accepted "lowering to MIR"
+    (Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>= Concrete.MIR.lower)
   let actual := Project.mirFacts function mir
   let .ok [coverage] := Project.checkScope [] (.resolved (predictable []) [actual] [])
     | throw (IO.userError "compiled function did not satisfy predictable")

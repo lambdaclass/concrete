@@ -44,18 +44,19 @@ theorem budgetCut_not_decided :
     ¬ Driver.BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
   fun h => absurd (h ⟨none, none, none, []⟩) (by decide)
 
-/-- **E2 changes nothing.** The selection `concrete build` makes under the unchecked route's key runs the
-same source phase and the same target phase as the one it makes under the checked route's, for either
-backend, at every profile and on every input. `selectBuild` uses a selection only for these two phases. -/
-theorem cliRouteKey_inert (b : BackendKind) (p : Driver.ProfileFor b)
-    (checked : Driver.ClaimSelection (fun _ => Unit) ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩ p)
-    (unchecked : Driver.ClaimSelection (fun _ => Unit) ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩ p)
-    (atChecked : Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩ p
-      (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩) = .ok checked)
-    (atUnchecked : Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩ p
-      (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩) = .ok unchecked) :
-    checked.sourcePhase = unchecked.sourcePhase ∧ checked.finish = unchecked.finish := by
-  cases b <;> cases atChecked <;> cases atUnchecked <;> exact ⟨rfl, rfl⟩
+/-- **E2 changes nothing.** For either backend and every profile, `concrete build`'s registration
+(`Driver.cliClaims`) selects an instance at the checked route's key and one at the unchecked route's,
+and the two run the same source phase and the same target phase on every input. `selectBuild` uses a
+selection only for these two phases (read in its source, not proved). -/
+theorem cliRouteKey_inert (b : BackendKind) (p : Driver.ProfileFor b) :
+    ∃ checked unchecked,
+      Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩ p
+        (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩) = .ok checked ∧
+      Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩ p
+        (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩) = .ok unchecked ∧
+      checked.sourcePhase = unchecked.sourcePhase ∧ checked.finish = unchecked.finish := by
+  refine ⟨_, _, Driver.cliClaims_select b .checked p, Driver.cliClaims_select b .unchecked p, ?_⟩
+  cases b <;> exact ⟨rfl, rfl⟩
 
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under
 `P_digest_binding`). The `sha256sum` inventory of a run lists the SHA-256 of exactly the

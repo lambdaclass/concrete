@@ -306,6 +306,26 @@ if (cd -- "$answer_root" &&
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
     no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
   fi
+  # An absent published file is a failed check; one that cannot be read is a tool failure. Both
+  # helpers that read a published directory are given one behind a symbolic link to itself.
+  ln -s -- loop "$work/cli/loop"
+  for reader in native-trace-check emitter-run; do
+    reader_rc=0
+    (
+      BOUNDED_GATE_LOG="$work/cli/loop-$reader.log"
+      : >"$BOUNDED_GATE_LOG"
+      case "$reader" in
+        native-trace-check) native_trace_check "$work/cli/loop" "$answer_rel" ;;
+        emitter-run) dual_route_verify_checked "$answer_rel" "$answer_src" "$work/cli/loop" both ;;
+      esac
+    ) >"$work/cli/loop-$reader.out" 2>&1 || reader_rc=$?
+    if [ "$reader_rc" = 3 ] && has_match -E "^tool-failed dual:$reader tool-failure " <"$work/cli/loop-$reader.log"; then
+      ok "$reader: a published file that cannot be read is a tool failure, not a failed check"
+    else
+      dual_route_show "$reader on an unreadable directory" "$work/cli/loop-$reader.out"
+      no "$reader: an unreadable published file gave status $reader_rc, not a tool failure"
+    fi
+  done
   # The trace check binds the directory to the files on disk and to the source it is given (both
   # accepted on 1ccd0d32): a copy of the answer build with one executable replaced, and the answer
   # build checked against another program's source, are each the check's failed verdict (answer 1).

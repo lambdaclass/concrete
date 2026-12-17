@@ -8,6 +8,7 @@ import Concrete.Memory.Evaluate
 import Concrete.BIR.Evaluate
 import Concrete.BIR.Text
 import Concrete.CheckAnswer
+import ConcreteChecks.ReturnsCode
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -169,12 +170,6 @@ def fixtureTrapKind : ConcreteSpec.Trap → String
 def coreTrapKind : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
-
-/-- Whether a Core outcome is an ordinary return with exit code `n`. -/
-def returnsCode (o : ConcreteSpec.Outcome) (n : Nat) : Bool :=
-  match o with
-  | .done (.returned code) => code.val == n
-  | _ => false
 
 -- For planted fixture controls, these exit codes distinguish a rejected observation from a
 -- schema error, compilation failure, timeout or harness failure.
@@ -596,7 +591,7 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
   | "refuse" :: _, _ | "pending-refusal" :: _, _ => return 13
   | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], result =>
     let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless status.toNat?.any (returnsCode (Concrete.Core.run p (p.body.length + 1))) do
+    unless status.toNat?.any (ConcreteChecks.returnsCode (Concrete.Core.run p (p.body.length + 1))) do
       return 10
     -- One registered LLVM run: its success, and its Memory carrier for the Memory oracle.
     let .ok llvmCarriers := registeredLLVMCarriers .checked target src
@@ -626,9 +621,9 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
     let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
+    unless ConcreteChecks.returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
-    unless returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
+    unless ConcreteChecks.returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
     -- The Memory oracle on the same registered run's Memory carrier.
     let memoryStatus ← checkMemoryExit path carriers.memory n

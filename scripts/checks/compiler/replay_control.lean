@@ -23,7 +23,10 @@ tool leaves on disk: after a link job ends, one zero byte is appended to one fil
   already recorded. In the replay only, the replay's retained-file check must refuse; in the build
   only, the build's own must.
 
-Each refusal is required whole, so another check that refuses the same run does not count.
+Each refusal is required whole, so another check that refuses the same run does not count. A build that
+ends in any other refusal (a full disk, a tool that fails) gives no answer (`outcome`), so it is never
+read as a failed check: `replay_control.lean WORK SOURCE disk-full` runs the undisturbed build on a disk
+that is full at its LLVM link, and `tests.sh rows` requires a tool failure of it.
 `scripts/checks/compiler/tests.sh rows` compiles this file in its own workspace
 (`replay_control.toml`, as `native_image_census.toml`).
 -/
@@ -49,21 +52,42 @@ def disturbed (p : Policy) (image file : FilePath) (when_ : When) (links : IO.Re
           IO.FS.writeBinFile path ((← IO.FS.readBinFile path).push 0)
       return result }
 
-/-- What a run of `buildSelection` ended with: `accepted`, or its refusal as the CLI renders it. -/
+/-- The runner's process effects on a disk that is full when the link that writes `image` starts. -/
+def diskFull (p : Policy) (image : FilePath) : RunnerOps IO p :=
+  { runnerIO p with
+    start := fun job => do
+      if job.val.outputs.contains image then
+        throw (.resourceExhausted (some image.toString) 28 "No space left on device")
+      (runnerIO p).start job }
+
+/-- The refusal of the retained-file check for `file`. -/
+def retained (file : String) : Refusal :=
+  .toolFailure s!"verify retained build files: retained build file changed during native build: {file}"
+
+/-- The refusal of the replay comparison for `backend`. -/
+def unreproduced (backend : String) : Refusal :=
+  .toolFailure s!"{backend} native build differs from its pinned replay"
+
+/-- Every refusal of the two checks under control: the only refusals of a build that say something
+about the compiler here. -/
+def checkRefusals : List Refusal :=
+  ["llvm", "lcb"].flatMap fun backend => unreproduced backend :: (backendNames backend).map retained
+
+/-- What a run of `buildSelection` ended with: `accepted`, or the refusal of one of the two checks, as
+the CLI renders it. `buildSelection` reports a failed disk, process or tool as a refusal of the same
+code (`Driver.toolIO`). Any refusal that is not one of the two checks' is a failure of this control's
+environment, never its verdict: it is an exception of `IO`, so the control gives no answer. -/
 def outcome (p : Policy) (stage : FilePath) (selection : Selection) (ops : RunnerOps IO p) : IO String := do
   IO.FS.createDirAll stage
   match ← (buildSelection p stage selection ops).run with
   | .ok _ => return "accepted"
-  | .error refusal => return refusal.render
-
-def retained (file : String) : String :=
-  (Refusal.toolFailure s!"verify retained build files: retained build file changed during native build: {file}").render
-
-def unreproduced (backend : String) : String :=
-  (Refusal.toolFailure s!"{backend} native build differs from its pinned replay").render
+  | .error refusal =>
+    unless checkRefusals.contains refusal do
+      throw (IO.userError s!"no verdict on the build in {stage}: {refusal.render}")
+    return refusal.render
 
 /-- The controls: name, image whose link is disturbed, file that gets the byte, run, expected refusal. -/
-def controls : List (String × FilePath × FilePath × When × String) := [
+def controls : List (String × FilePath × FilePath × When × Refusal) := [
   ("an LLVM linker that does not reproduce its output", "llvm.exe", "llvm.exe", .replay, unreproduced "llvm"),
   ("an LCB linker that does not reproduce its output", "lcb.exe", "lcb.exe", .replay, unreproduced "lcb"),
   ("a linker that overwrites an object, in the replay", "llvm.exe", "component.o", .replay, retained "component.o"),
@@ -73,7 +97,10 @@ def controls : List (String × FilePath × FilePath × When × String) := [
 unusable one is a tool's failure, never the check's verdict. The compiler's refusal of the source is
 the verdict (`CheckAnswer.accepted`). -/
 def main (args : List String) : IO UInt32 := do
-  let [work, source] := args | throw (IO.userError "expected an absent work directory and the source")
+  let (work, source, full) ← match args with
+    | [work, source] => pure (work, source, false)
+    | [work, source, "disk-full"] => pure (work, source, true)
+    | _ => throw (IO.userError "expected an absent work directory, the source and optionally disk-full")
   let work := FilePath.mk work
   if ← work.pathExists then throw (IO.userError s!"{work} exists")
   let some targetName ← IO.getEnv "CONCRETE_NATIVE_TARGET"
@@ -86,9 +113,9 @@ def main (args : List String) : IO UInt32 := do
     let selected ← (selectBuild source none (pure target.lcb) (fun _ => pure ()) (fun _ => pure ())).run
     let selection ← CheckAnswer.accepted source Refusal.render selected
       (tool := (·.code == "TOOL-FAILURE"))
-    let plain ← outcome p (work / "plain") selection (runnerIO p)
+    let plain ← outcome p (work / "plain") selection (if full then diskFull p "llvm.exe" else runnerIO p)
     CheckAnswer.require (plain == "accepted") s!"the undisturbed build: {plain}"
     for ((name, image, file, when_, expected), i) in controls.zipIdx do
       let got ← outcome p (work / s!"control-{i}") selection (disturbed p image file when_ (← IO.mkRef 0))
-      CheckAnswer.require (got == expected) s!"{name}: {got}, not `{expected}`"
-      IO.println s!"ok   {name}: {expected}"
+      CheckAnswer.require (got == expected.render) s!"{name}: {got}, not `{expected.render}`"
+      IO.println s!"ok   {name}: {got}"

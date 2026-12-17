@@ -2208,9 +2208,9 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   cp -- lean-toolchain "$replay_dir/lean-toolchain"
   build tests:replay-control-exe -c lake_class replay-control-exe "$work/replay-control-exe.log" \
     bounded 1800 lake -d "$replay_dir" build
-  replay_control() { # replay_control WORK SOURCE
+  replay_control() { # replay_control WORK SOURCE [disk-full]
     bounded_tool -c bounded_answer_class tests:replay-control bounded 300 \
-      "$replay_dir/.lake/build/bin/replay-control" "$1" "$2"
+      "$replay_dir/.lake/build/bin/replay-control" "$@"
   }
   replay_rc=0
   replay_control "$work/replay-stages" tests/slice0/answer.con || replay_rc=$?
@@ -2233,6 +2233,23 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     cat "$work/ctl/replay-refused.out"
     echo "FAIL replay control on a refused source: expected a failed check naming it, got status $replay_rc"
     check_failed "replay control: refused source"
+  fi
+  # A build that a full disk stops is a tool failure (exit 3 and the site's `tool-failed` record, here
+  # in a log of the control's own), never a failed check, which would count as a mutant's kill.
+  replay_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/ctl/replay-disk-full.log"
+    : >"$BOUNDED_GATE_LOG"
+    replay_control "$work/replay-disk-full" tests/slice0/answer.con disk-full
+  ) >"$work/ctl/replay-disk-full.out" 2>&1 || replay_rc=$?
+  if [ "$replay_rc" = 3 ] &&
+      has_match -E '^tool-failed tests:replay-control tool-failure ' <"$work/ctl/replay-disk-full.log" &&
+      has_match -F 'No space left on device' <"$work/ctl/replay-disk-full.out"; then
+    echo "ok   replay control: a build stopped by a full disk is a tool failure, not a failed check"
+  else
+    cat "$work/ctl/replay-disk-full.out"
+    echo "FAIL replay control on a full disk: expected a tool failure naming it, got status $replay_rc"
+    check_failed "replay control: full disk"
   fi
 fi
 

@@ -282,7 +282,8 @@ refuse low-byte-then-wider-read '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\
 refuse addressed-through-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tmov\tdword ptr [rbp - 0x8], ecx\n    1016:\tpop\trbp\n    1017:\tret\n'
 refuse data-frame-pointer-returned '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tadd\trsp, 0x8\n    1017:\tret\n'
 refuse stack-pointer-from-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tmov\trsp, rbp\n    1016:\tpop\trbp\n    1017:\tret\n'
-refuse narrow-pop-of-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tpop\tbp\n    1015:\tret\n'
+# The narrow pop is the only fault: without that line the function is accepted.
+refuse narrow-pop-of-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tpop\tbp\n    1015:\tpop\trbp\n    1016:\tret\n'
 refuse loop-instruction '    1010:\tmov\tecx, 0x2\n    1015:\tloop\t0x1018 <main+0x8>\n    1017:\tret\n    1018:\tsub\trsp, 0x100\n    101f:\tadd\trsp, 0x100\n    1026:\tret\n'
 refuse saved-frame-pointer-popped '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tpush\trbp\n    1015:\tpop\trax\n    1016:\tmov\tdword ptr [rax - 0x100], ecx\n    101c:\tpop\trbp\n    101d:\tret\n'
 refuse stack-address-taken '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tlea\trax, [rbp - 0x10]\n    1018:\tpop\trbp\n    1019:\tret\n'

@@ -6,8 +6,8 @@ inventory (`<backend>.link.sha256`) must list exactly the plan's files in order 
 each job's outputs), each root's digest must be the digest of the bytes the selection of the given
 source produces (so another program's directory is refused), each listed file on disk must be a
 regular file whose SHA-256 is its inventory digest, and each trace record must match its plan step
-and the inventory. On x86-64 each function of the two published LCB assembly files must reserve its
-whole stack frame and keep the stack pointer aligned (`checkFrames`).
+and the inventory. On x86-64 each function of the two published LCB assembly files must hold every
+byte of its stack slots in its frame and keep the stack pointer aligned at its calls (`checkFrames`).
 
 Scope: the roots are bound to the given source; the job outputs (the linked executables and other
 tool outputs) are bound only to the inventory and the trace, which must agree with each other. A
@@ -124,13 +124,31 @@ private def functions (assembly : String) : Except String (List (String × List 
     require (body.length > inside.length) s!"{name}: no label or no end"
     return (name, inside)
 
-/-- The frame a function reserves and its deepest slot, in bytes below the frame pointer. After
-the prologue (`pushq %rbp`, `movq %rsp, %rbp`, and one `subq $FRAME, %rsp` unless the frame is empty)
-nothing but `leave` may move the stack pointer, and the frame pointer is named only in an operand
-`-OFFSET(%rbp)`: LCB's code for slice 0 has no other form, and another one is refused. -/
-private def frameOf (body : List String) : Except String (Nat × Nat) := do
+/-- A function's frame in bytes, and the slots it addresses from the frame pointer, each as its offset
+below it and its width in bytes: the slot at `-OFFSET(%rbp)` is the `width` bytes from there up. -/
+private structure Frame where
+  size : Nat
+  slots : List (Nat × Nat)
+
+/-- The width of the access a `movq` or a `movl` makes, the two instructions with which LCB's code for
+slice 0 reads and writes slots. -/
+private def slotWidth : String → Option Nat
+  | "movq" => some 8
+  | "movl" => some 4
+  | _ => none
+
+/-- The instruction of a line, without its operands; empty for a label. -/
+private def mnemonic (line : String) : String :=
+  if line.startsWith "\t" then ((line.drop 1).takeWhile (· != ' ')).toString else ""
+
+/-- The frame of a function. After the prologue (`pushq %rbp`, `movq %rsp, %rbp`, and one
+`subq $FRAME, %rsp` unless the frame is empty) nothing but `leave` may move the stack pointer, `leave`
+must be followed by `ret`, so nothing runs between them, and the frame pointer is named only in the
+one slot `-OFFSET(%rbp)` of a `movq` or `movl`: LCB's code for slice 0 has no other form, and another
+one is refused. -/
+private def frameOf (body : List String) : Except String Frame := do
   let "\tpushq %rbp" :: "\tmovq %rsp, %rbp" :: rest := body | throw "not the expected prologue"
-  let (frame, rest) ← match rest with
+  let (size, rest) ← match rest with
     | [] => throw "an empty function"
     | first :: more =>
       if first.startsWith "\tsubq $" && first.endsWith ", %rsp" then
@@ -138,64 +156,94 @@ private def frameOf (body : List String) : Except String (Nat × Nat) := do
         | some n => pure (n, more)
         | none => throw s!"a frame that is not a number: {first}"
       else pure (0, rest)
-  let mut deepest := 0
-  for line in rest do
-    require (["%rsp", "%esp", "push", "pop"].all fun w => (line.splitOn w).length == 1)
+  let mut slots := []
+  for (line, next) in rest.zip (rest.drop 1 ++ [""]) do
+    let instruction := mnemonic line
+    require (["%rsp", "%esp", "%sp"].all (fun r => (line.splitOn r).length == 1) &&
+        !["push", "pop", "enter"].any (instruction.startsWith ·))
       s!"the stack pointer moves after the prologue: {line}"
-    let operands := (line.splitOn "(%rbp)").dropLast
-    require ((line.splitOn "%rbp").length == operands.length + 1) s!"the frame pointer outside a slot: {line}"
-    for before in operands do
-      let digits := (before.takeEndWhile Char.isDigit).toString
+    if instruction.startsWith "leave" then
+      require (line == "\tleave" && next == "\tret") s!"`leave` is not followed by `ret`: {next}"
+    require (["%ebp", "%bp"].all fun r => (line.splitOn r).length == 1)
+      s!"the frame pointer outside a slot: {line}"
+    match line.splitOn "%rbp" with
+    | [_] => pure ()
+    | [before, after] =>
+      let some width := slotWidth instruction | throw s!"a slot of unknown width: {line}"
+      require (before.endsWith "(" && after.startsWith ")") s!"the frame pointer outside a slot: {line}"
+      let operand := (before.dropEnd 1).toString
+      let digits := (operand.takeEndWhile Char.isDigit).toString
       let some offset := digits.toNat? | throw s!"a slot without an offset: {line}"
-      require ((before.dropEnd digits.length).toString.endsWith "-") s!"a slot above the frame pointer: {line}"
-      deepest := max deepest offset
-  return (frame, deepest)
+      let sign := (operand.dropEnd digits.length).toString
+      require (sign.endsWith " -" || sign.endsWith ",-") s!"a slot above the frame pointer: {line}"
+      slots := (offset, width) :: slots
+    | _ => throw s!"the frame pointer outside a slot: {line}"
+  return ⟨size, slots⟩
 
-/-- **The x86-64 frames LCB printed**: in each function the frame is a multiple of 16 bytes, so the
-stack pointer is aligned at every call as the System V ABI requires (it is 8 past a multiple of 16
-at entry, and the prologue pushes 8 bytes), and it covers the deepest slot, so a call's return
-address never lands on one. No theorem states either on this target: the AMD64 printer is under
-`P_lcb_compatibility` and `P_lcb_runtime_lowering`, and an image that breaks them can still run
-correctly until a callee uses aligned vector moves or a slot lives across a call. The final-image
-checker reads aarch64-linux images only. Controls: every function whose frame is not empty is judged
-again with a frame 8 bytes short, refused for its alignment, and, when it has a slot, with the largest
-multiple of 16 that stops short of its deepest slot, refused for its coverage. -/
+/-- The check of one function (`checkFrames`). -/
+private def checkFrame (body : List String) : Except String Unit := do
+  let frame ← frameOf body
+  require (frame.size % 16 == 0) s!"the frame of {frame.size} bytes misaligns the stack pointer"
+  for (offset, width) in frame.slots do
+    require (offset ≤ frame.size) s!"a slot at {offset} bytes is outside the frame of {frame.size}"
+    require (width ≤ offset) s!"a slot of {width} bytes at {offset} reaches the saved frame pointer"
+
+/-- **The x86-64 frames LCB printed**: in each function the frame is a multiple of 16 bytes and no
+instruction between the prologue and the `ret` after a `leave` moves the stack pointer, so it is
+aligned at every call as the System V ABI requires (it is 8 past a multiple of 16 at entry, and the
+prologue pushes 8 bytes); and every byte of every slot is inside the frame, so a call's return
+address never lands on one, and none reaches the saved frame pointer. No theorem states either on
+this target: the AMD64 printer is under `P_lcb_compatibility` and `P_lcb_runtime_lowering`, and an
+image that breaks them can still run correctly until a callee uses aligned vector moves or a slot
+lives across a call. The final-image checker reads aarch64-linux images only.
+
+Controls: every function that has what a control changes is judged again with one change, which breaks
+one rule and keeps the others: a frame 8 bytes longer (alignment); the largest multiple of 16 that
+stops short of the deepest slot as its frame (coverage); one slot moved to one byte less than its width
+(the saved frame pointer); a call between a `leave` and its `ret`. Each is refused for that rule. -/
 private def checkFrames (file assembly : String) : Except String Unit := do
-  let judge (name : String) (frame deepest : Nat) : Except String Unit := do
-    require (frame % 16 == 0) s!"{file}: {name}: the frame of {frame} bytes misaligns the stack pointer"
-    require (deepest ≤ frame) s!"{file}: {name}: a slot at {deepest} bytes is outside the frame of {frame}"
-  let refuses (name : String) (body : List String) (frame short : Nat) (reason : String) : Except String Unit := do
-    let altered := body.map fun l =>
-      if l == s!"\tsubq ${frame}, %rsp" then s!"\tsubq ${short}, %rsp" else l
-    let (frame', deepest') ← frameOf altered
-    match judge name frame' deepest' with
-    | .ok () => throw s!"{file}: {name}: the control accepts a frame of {short} bytes"
-    | .error why => require ((why.splitOn reason).length == 2) s!"{file}: {name}: the control refuses with {why}"
+  let refuses (name : String) (altered : List String) (reason : String) : Except String Unit :=
+    match checkFrame altered with
+    | .ok () => throw s!"{file}: {name}: the control for `{reason}` is accepted"
+    | .error why => require ((why.splitOn reason).length == 2)
+        s!"{file}: {name}: the control for `{reason}` is refused with {why}"
   for (name, body) in ← functions assembly do
-    let (frame, deepest) ← (frameOf body).mapError (s!"{file}: {name}: {·}")
-    judge name frame deepest
-    unless frame == 0 do
-      refuses name body frame (frame - 8) "misaligns"
-      unless deepest == 0 do refuses name body frame ((deepest - 1) / 16 * 16) "outside the frame"
+    (checkFrame body).mapError (s!"{file}: {name}: {·}")
+    let frame ← frameOf body
+    let resized (size : Nat) := body.map fun l =>
+      if l == s!"\tsubq ${frame.size}, %rsp" then s!"\tsubq ${size}, %rsp" else l
+    let deepest := frame.slots.foldl (fun n slot => max n slot.1) 0
+    unless frame.size == 0 do
+      refuses name (resized (frame.size + 8)) "misaligns"
+      unless deepest == 0 do refuses name (resized ((deepest - 1) / 16 * 16)) "outside the frame"
+    let (above, rest) := body.span fun l => (l.splitOn "(%rbp)").length == 1
+    if let slot :: below := rest then
+      let some width := slotWidth (mnemonic slot) | throw s!"{file}: {name}: no slot in {slot}"
+      let [before, after] := slot.splitOn "(%rbp)" | throw s!"{file}: {name}: no slot in {slot}"
+      let moved := s!"{before.dropEndWhile Char.isDigit}{width - 1}(%rbp){after}"
+      refuses name (above ++ moved :: below) "reaches the saved frame pointer"
+    let (running, ending) := body.span (· != "\tleave")
+    if let leave :: ret := ending then
+      refuses name (running ++ leave :: s!"\tcall {name}" :: ret) "`leave` is not followed by `ret`"
 
 /-- The published trace of `backend` against its inventory and the files on disk: a published file
 that is absent or not a regular file, a digest that differs, or a trace that does not match, is the
-check's verdict; a file that exists but cannot be read is a tool's failure
-(`Concrete.CheckAnswer`). -/
+check's verdict; a file that cannot be read for any other reason is a tool's failure
+(`Concrete.CheckAnswer.present?`). -/
 private def checkTrace (stage : FilePath) (backend : String) (plan : Plan) :
     Concrete.CheckAnswer.Check Unit := do
   let steps := plan.steps
-  for file in [s!"{backend}.trace", s!"{backend}.link.sha256"] do
-    Concrete.CheckAnswer.require (← (stage / file).pathExists) s!"missing published {file}"
-  let trace ← IO.FS.readFile (stage / s!"{backend}.trace")
-  let inventory ← IO.FS.readFile (stage / s!"{backend}.link.sha256")
+  let published (file : String) : Concrete.CheckAnswer.Check String := do
+    let some text ← Concrete.CheckAnswer.present? (IO.FS.readFile (stage / file))
+      | Concrete.CheckAnswer.fail s!"missing published {file}"
+    return text
+  let trace ← published s!"{backend}.trace"
+  let inventory ← published s!"{backend}.link.sha256"
   let files ← MonadExcept.ofExcept (checkInventory plan inventory)
   for (file, digest) in files do
     let path := stage / file
-    let present ← match ← path.symlinkMetadata.toBaseIO with
-      | .ok entry => pure (entry.type == .file)
-      | .error _ => pure false
-    Concrete.CheckAnswer.require present s!"published {file} is absent or not a regular file"
+    let entry? ← Concrete.CheckAnswer.present? path.symlinkMetadata
+    Concrete.CheckAnswer.require (entry?.any (·.type == .file)) s!"published {file} is absent or not a regular file"
     let (_, actual) ← readWithDigest path false
     Concrete.CheckAnswer.require (actual == some digest) s!"published {file} differs from its inventory digest"
   MonadExcept.ofExcept do

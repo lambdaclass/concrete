@@ -443,12 +443,12 @@ private def emitUncheckedAfterAdmission (mode relPath srcPath outDir targetName 
     IO.eprintln s!"emit-unchecked-after-admission: unknown mode {mode}"
     return 2
 
+/-- The bytes of a file the operation needs: an absent one is its failure; one that cannot be read is
+the emitter's (`CheckAnswer.present?`). -/
 private def readRequiredBytes (context : String) (path : System.FilePath) : IO (Option ByteArray) := do
-  try
-    return some (← IO.FS.readBinFile path)
-  catch e =>
-    IO.eprintln s!"{context}: cannot read {path}: {e}"
-    return none
+  let bytes? ← Concrete.CheckAnswer.present? (IO.FS.readBinFile path)
+  if bytes?.isNone then IO.eprintln s!"{context}: no file {path}"
+  return bytes?
 
 private def readRequiredText (context : String) (path : System.FilePath) :
     IO (Option (ByteArray × String)) := do
