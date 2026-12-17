@@ -456,9 +456,9 @@ def notCovered : List Gap := [
     "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux), whose " ++
     "checks are made by code the Lean compiler built, not by the kernel",
     "ISS-0159, R-0754"⟩,
-  ⟨"what the emitted LLVM modules mean", "what the emitted LLVM modules mean: the LLVM theorems assume the " ++
+  ⟨"what emitted LLVM modules mean", "what the emitted LLVM modules mean: the LLVM theorems assume the " ++
     "printer contract over an opaque interpretation of the modules' bytes", "R-0755"⟩,
-  ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
+  ⟨"run-time exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
   ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
     "`Driver.run`, which `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting " ++
@@ -958,7 +958,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
     wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
-      s!"assuming the LLVM printer: {short (others.filter underPrinter)}.") ++
+      s!"under {Premises.Key.id (.image .llvmPrinter)}: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
