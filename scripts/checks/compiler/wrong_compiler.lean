@@ -3228,10 +3228,11 @@ def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
     IO.FS.removeDirAll dir
   return if failed > 0 then 1 else if unfinished > 0 then 2 else 0
 
-/-- A scratch worktree of the checkout at `rev`, created once and reused. -/
+/-- A scratch worktree of the checkout at `rev`, created once and reused. `-f` because a runner that
+cleans its checkout deletes the directory and leaves git's registration of it. -/
 def worktree (base slot : FilePath) (rev : String) : IO Unit := do
   unless ← slot.pathExists do
-    let r ← sh base s!"git worktree add -q --detach {quote slot.toString} {rev}"
+    let r ← sh base s!"git worktree add -f -q --detach {quote slot.toString} {rev}"
     if r.code != some 0 then throw (IO.userError s!"git worktree add failed\n{r.out}")
   let r ← sh slot s!"git checkout -q -f --detach {rev}"
   if r.code != some 0 then throw (IO.userError s!"checkout of {rev} failed\n{r.out}")
