@@ -7,9 +7,9 @@ import Concrete.Backend.EmitLLVM
 proof device. The items determine it by definition, and `LLVMDetermines.lean` proves that a safe
 BIR's execution is the machine's run of the items emitted for it, so two such BIRs with the same
 items have the same behaviors. It is not a semantics of LLVM: it covers the items the registered
-emitter writes, has no undefined behavior, poison or memory, and nothing states that LLVM agrees
-with it. That the LLVM toolchain does is the printer contract's assumption
-(`Concrete.Premises.P_registered_print`), which this file does not change.
+emitter writes, has no undefined behavior, poison or memory, and nothing states or assumes that
+LLVM agrees with it. The printer contract (`Concrete.Premises.P_registered_print`) does not mention
+it: that premise bounds what the opaque `llvmBehaviors` may give the bytes of a safe BIR.
 -/
 
 namespace Concrete.Backend.LLVMMachine

@@ -1,5 +1,8 @@
 import Concrete.Backend.LLVMDetermines
+import Concrete.BIR.Build
+import Concrete.BIR.Evaluate
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
+import ConcreteChecks.StageInterfaces.SSAFixtures
 
 /-!
 Non-vacuity of the LLVM chain's claim (ISS-0156; docs/decisions.md, before-slice-1 item 3).
@@ -15,10 +18,11 @@ nothing here is evidence for `P_registered_print`. An instance at LLVM's own mea
 semantics of R-0755.
 
 Two clauses keep it exact. Only safe BIRs count, because the printer contract says nothing of an
-unsafe one, and the emitter does not tell one from a safe one: it prints the plain addition, which is
-stuck on overflow, and the wrapping one, which goes on, as the same `add`
-(`Concrete/Backend/EmitLLVM.lean`). And some BIR must print as the bytes, so bytes that nothing prints
-have no behavior.
+unsafe one, and the bytes do not tell one from a safe one: the emitter prints plain and wrapping
+addition as the same `add` (`Concrete/Backend/EmitLLVM.lean`), and the slice-0 BIR semantics gives
+only the plain one a meaning, so a BIR that wraps is stuck at the addition and unsafe.
+`same_bytes_one_stuck` is such a pair: one output, one BIR that returns and one that is stuck. And
+some BIR must print as the bytes, so bytes that nothing prints have no behavior.
 
 **What holds at it.** The registered printer contract holds with its full quantifier, at every
 well-formed BIR the bundle emits (`reference_prints`). That is immediate from the definition; the
@@ -60,6 +64,7 @@ open Concrete.Backend.LLVMDetermines (Behaves behaviors_of_bytes)
 open Concrete.Slice0EndToEnd (LLVMInterpretation LLVMProfile RegisteredPrintsUnder
   registered_refines_llvm_under)
 open Concrete.Chain (SourceToLLVMUnder)
+open StageInterfaceControls
 open NativeNonvacuity (pin reference models stateSafe viewRefines imagePremises tools resolve
   sourceExecution Observes Exhibits exhibits_of_sourceImage pipeline_ran)
 
@@ -109,9 +114,66 @@ theorem reference_iff {bir : Program} {bytes : LLVMPackageBytes} (printed : Prin
   obtain ⟨wf', safe', output', emitted', same⟩ := also
   have within := Backend.ValidateEmit.emitGuarded_llvm_within emitted
   have within' := Backend.ValidateEmit.emitGuarded_llvm_within emitted'
-  exact behaviors_of_bytes wf wf' safe safe' within within'
+  exact behaviors_of_bytes wf wf' safe safe' within
     ((Backend.ValidateEmit.emitGuarded_emit_llvm bir within).symm.trans emitted)
     ((Backend.ValidateEmit.emitGuarded_emit_llvm other within').symm.trans emitted') same.symm behaves
+
+/-- `1 op 2` at `u8`, returned. -/
+def addition (op : MachineOp) : SSA (sliceLoweringLanguage slice0) profile :=
+  SSAFixtures.ssa profile ⟨⟨0⟩, #[⟨⟨0⟩, [], [.located SSAFixtures.addOrigin
+    (.op (opcode := .arithmetic op) (types := [SSAFixtures.byteTy, SSAFixtures.byteTy]) (ty := SSAFixtures.byteTy)
+      (.reg ⟨0⟩) () (.cons (SSAFixtures.byteRead 1) (.cons (SSAFixtures.byteRead 2) .nil)))],
+    .ret (some ⟨SSAFixtures.byteTy, .value ⟨0⟩⟩), []⟩]⟩
+
+private theorem addition_built (op : MachineOp) : (bundle.buildBIR (addition op)).toOption.isSome = true := rfl
+
+/-- **Equal bytes do not give equal behaviors without safety.** The registered emitter prints two
+well-formed BIRs, the registered builder's output on `1 + 2` with plain and with wrapping addition,
+as the same modules. The plain one returns 3; the wrapping one is stuck and has no result. So
+`behaviors_of_bytes` fails without its safety hypotheses. -/
+theorem same_bytes_one_stuck :
+    ∃ (plain wrapping : Program) (output : LLVMInput profile),
+      bundle.buildBIR (addition (.plain .add)) = .ok plain ∧
+      bundle.buildBIR (addition (.wrapping .add)) = .ok wrapping ∧
+      plain.WF (language := sliceLanguage slice0) ∧ wrapping.WF (language := sliceLanguage slice0) ∧
+      (registry bundle).emit.run plain = .ok output ∧ (registry bundle).emit.run wrapping = .ok output ∧
+      (∃ trace, Behaves plain (.terminates (.returned 3 ByteArray.empty) trace)) ∧
+      Behaves wrapping .wrong ∧ ∀ o trace, ¬ Behaves wrapping (.terminates o trace) := by
+  have wf {op bir} (formed : Concrete.SSA.checkHandoff (language := sliceLanguage slice0) (addition op) = true)
+      (ok : bundle.buildBIR (addition op) = .ok bir) : bir.WF (language := sliceLanguage slice0) :=
+    Concrete.BIR.Build.build_wf_register (ssa := addition op) ok ((Concrete.SSA.checkHandoff_iff _).mp formed)
+  let plain := (bundle.buildBIR (addition (.plain .add))).toOption.get (addition_built _)
+  let wrapping := (bundle.buildBIR (addition (.wrapping .add))).toOption.get (addition_built _)
+  let view := wrapping.regView (language := sliceLanguage slice0)
+  let body := (view.bodyAt view.entryState.frame view.entryState.block).get (by decide +kernel)
+  have first : body[view.entryState.instruction]? = some (body[0]'(by decide +kernel)) := by
+    with_unfolding_all rfl
+  have blocked : ∀ next exhausting, ¬ view.StepOutcome view.entryState next exhausting := by
+    rintro next exhausting ⟨_, block, fetched, _, action⟩
+    cases Option.some.inj (fetched.symm.trans (show _ = some body from rfl))
+    rw [first] at action
+    change view.opStep _ _ _ _ at action
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, operation, _⟩ := action
+    exact nomatch (show Res.stuck = .ok _ from operation.2.1)
+  have stuck : execution.stuck wrapping view.entryState := by
+    refine ⟨⟨_, rfl, .nil _⟩, fun next tick => ?_, fun o result => ?_⟩
+    · have step := BIR.execution_step_iff.mp tick
+      unfold RegView.Step at step
+      split at step
+      · exact step
+      · split at step
+        · exact step.2.elim fun _ => blocked _ _
+        · exact blocked _ _ step
+    · have silent : view.hostedResult view.entryState = none := Option.isNone_iff_eq_none.mp (by decide +kernel)
+      exact nomatch silent.symm.trans (BIR.execution_result_iff.mp result)
+  obtain ⟨q, finite, result⟩ := Concrete.BIR.Evaluate.evaluate_sound (bir := plain) (fuel := 3)
+    (o := .returned 3 ByteArray.empty) (by with_unfolding_all rfl)
+  refine ⟨plain, wrapping, _, rfl, rfl, wf (by decide +kernel) rfl, wf (by decide +kernel) rfl, rfl, rfl,
+    ⟨_, q, finite, result, rfl⟩, ⟨_, stuck⟩, ?_⟩
+  rintro o trace ⟨q, ⟨_, rfl, path⟩, result, _⟩
+  cases path with
+  | nil => exact stuck.2.2 _ result
+  | cons tick _ => exact stuck.2.1 _ tick
 
 /-- From every finite state of a program that is never stuck and never diverges, a result is
 reachable: otherwise the state starts an infinite execution, which its path from the start
@@ -228,41 +290,48 @@ def Witnesses {route : Route} (run : Run route) (o : Observation) : Prop :=
     Premises.RegistryLLVMPremisesUnder referenceBehaviors n run.llvm build ∧
     Exhibits n build.image o
 
+/-- A BIR that prints as a run's modules never diverges: the modules would then diverge at the
+reference interpretation, hence the source program, whose execution is finite. -/
+theorem never_diverges {route : Route} (run : Run route) {bir : Program}
+    (printed : Printed bir run.llvm.packageBytes) : ∀ divergent, ¬ execution.diverges bir divergent := by
+  intro divergent diverges
+  have ⟨_, _, _, _, _, _, _, _, _, _, _, refines⟩ :=
+    registered_refines_llvm_under route reference_prints run.ran
+  have ⟨_, source, _⟩ := refines _ ((reference_iff printed (.diverges _)).mpr ⟨divergent, diverges, fun _ => Iff.rfl⟩)
+  exact ConcreteSpec.Slice0Source.not_diverges _ _ source
+
 /-- The BIR of a run whose source program observes exactly `o`: the registered emitter prints it as
-the run's modules, it never diverges, and it has the behavior `o`. -/
+the run's modules, and it has the behavior `o`. -/
 theorem printed_of_run {route : Route} (run : Run route) {o : Observation}
     (observed : Observes bundle run.input o) :
-    ∃ bir, Printed bir run.llvm.packageBytes ∧ (∀ divergent, ¬ execution.diverges bir divergent) ∧
-      ∃ trace, Behaves bir (.terminates o trace) := by
+    ∃ bir, Printed bir run.llvm.packageBytes ∧ ∃ trace, Behaves bir (.terminates o trace) := by
   obtain ⟨bir, emitted, wf, _, source⟩ := Concrete.Slice0EndToEnd.registered_refines_bir route run.ran
   obtain ⟨program, refines, only⟩ := observed source
-  obtain ⟨terminating, divergent, safe⟩ := refines.2 refines.1
-  have total : ∀ r, ¬ execution.diverges bir r := fun r diverges =>
-    have ⟨_, source, _⟩ := divergent r diverges
-    ConcreteSpec.Slice0Source.not_diverges _ _ source
-  obtain ⟨o', q, finite, result⟩ := Chain.observes_of_safe_of_not_diverges _ _ safe total
+  obtain ⟨terminating, _, safe⟩ := refines.2 refines.1
+  have printed : Printed bir run.llvm.packageBytes := ⟨wf, safe, _, emitted, rfl⟩
+  obtain ⟨o', q, finite, result⟩ :=
+    Chain.observes_of_safe_of_not_diverges _ _ safe (never_diverges run printed)
   obtain ⟨p, reached, finished, _⟩ := terminating q o' finite result
   cases (only o').mp ⟨p, reached, finished⟩
-  exact ⟨bir, ⟨wf, safe, _, emitted, rfl⟩, total, _, q, finite, result, rfl⟩
+  exact ⟨bir, printed, _, q, finite, result, rfl⟩
 
-/-- The test models of the run's BIR exhibit exactly `o` at every image the models launch, through
+/-- The test models of a BIR that prints as the run's modules exhibit exactly `o` at every image the models launch, through
 `registered_refines_llvm_under` and `Chain.llvm_sourceImage`. -/
 theorem exhibits {route : Route} (run : Run route) {o : Observation}
-    (observed : Observes bundle run.input o) {bir : Program} (printed : Printed bir run.llvm.packageBytes)
-    (total : ∀ divergent, ¬ execution.diverges bir divergent) :
+    (observed : Observes bundle run.input o) {bir : Program} (printed : Printed bir run.llvm.packageBytes) :
     Exhibits (admitting (fun _ _ => True) bir) build.image o := by
   obtain ⟨program, refines, only⟩ := observed (registered_refines_llvm_under route reference_prints run.ran)
-  exact exhibits_of_sourceImage (Chain.llvm_sourceImage refines (premises _ printed total)) only
+  exact exhibits_of_sourceImage (Chain.llvm_sourceImage refines (premises _ printed (never_diverges run printed))) only
     (env := ()) ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩
 
 /-- Every run of the bundle whose source program observes exactly `o` is a witness with `o`. -/
 theorem witnesses {route : Route} (run : Run route) {o : Observation}
     (observed : Observes bundle run.input o) : Witnesses run o := by
-  obtain ⟨bir, printed, total, trace, behaves⟩ := printed_of_run run observed
+  obtain ⟨bir, printed, trace, behaves⟩ := printed_of_run run observed
   exact ⟨reference_prints, ⟨trace, (reference_iff printed _).mpr behaves⟩,
     registered_refines_llvm_under route reference_prints run.ran, build, Unit, _,
-    admitting (fun _ _ => True) bir, tools, resolve, handoffs _, premises _ printed total,
-    exhibits run observed printed total⟩
+    admitting (fun _ _ => True) bir, tools, resolve, handoffs _,
+    premises _ printed (never_diverges run printed), exhibits run observed printed⟩
 
 /-! ## The two production runs -/
 
@@ -315,9 +384,10 @@ theorem suppressed_launch :
       ∀ image env, ¬ RunReady (suppressed n) image env := by
   have observed : Observes bundle answerRun.input (.returned 42 ByteArray.empty) :=
     NativeNonvacuity.answer_observes profile
-  obtain ⟨bir, printed, total, _⟩ := printed_of_run answerRun observed
+  obtain ⟨bir, printed, _⟩ := printed_of_run answerRun observed
+  have total := never_diverges answerRun printed
   exact ⟨build, Unit, _, admitting (fun _ _ => True) bir, tools, resolve, handoffs _, premises _ printed total,
-    exhibits answerRun observed printed total, premises (fun _ _ => False) printed total,
+    exhibits answerRun observed printed, premises (fun _ _ => False) printed total,
     fun _ _ ⟨⟨_, _, _, never⟩, _⟩ => never⟩
 
 /-- The registered bundle with another LLVM emitter. -/
@@ -375,7 +445,7 @@ theorem wrong_printer_refused :
     registered_refines_llvm_under .unchecked reference_prints trapRun.ran, ?_⟩
   have observed : Observes bundle answerRun.input (.returned 42 ByteArray.empty) :=
     NativeNonvacuity.answer_observes profile
-  obtain ⟨_, printed, _, trace, behaves⟩ := printed_of_run trapRun (NativeNonvacuity.trap_observes profile)
+  obtain ⟨_, printed, trace, behaves⟩ := printed_of_run trapRun (NativeNonvacuity.trap_observes profile)
   have traps := (reference_iff printed _).mpr behaves
   have differ : NativeNonvacuity.trapObservation ≠ .returned 42 ByteArray.empty := by
     obtain ⟨_, _, same, _⟩ := NativeNonvacuity.trapObservation_overflow

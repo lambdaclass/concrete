@@ -242,10 +242,10 @@ private theorem render_end (fn : Global) : Piece.render (.functionEnd fn) = defi
 
 /-! ## The renderer is injective
 
-Every item renders to one newline-terminated line (`Item.line_ends`), so a module's text splits into its
-items' lines, and a line determines its item: its words end at the first character that no word
-contains (`token`), and the keywords at fixed positions separate the item forms. Two item lists
-with the same text are therefore equal (`render_injective`). -/
+The text of an item followed by more text determines both (`item_closed`): each word ends at the
+first character that no word contains (`token`), and the keywords at fixed positions separate the
+item forms. Two item lists with the same text are therefore equal, item by item
+(`render_injective`). -/
 
 /-- The characters of a rendered document. -/
 private def chars (doc : Doc) : List Char := doc.flatMap (·.render.toList)

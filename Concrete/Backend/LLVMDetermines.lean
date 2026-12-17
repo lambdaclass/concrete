@@ -7,16 +7,18 @@ import Concrete.NativeImage.Arm64Process
 /-!
 # The emitted LLVM bytes determine a BIR's behaviors
 
-`behaviors_of_bytes`: two safe, well-formed BIRs within the trap capacity whose emitted module pairs
-are the same bytes have the same behaviors (`Behaves`): the same results with the same traces, the
-same divergences, and neither goes wrong. The emitter forgets a BIR's signedness, block ids and
+`behaviors_of_bytes`: two safe, well-formed BIRs, the first within the trap capacity, whose emitted
+module pairs are the same bytes have the same behaviors (`Behaves`): the same results with the same
+traces, the same divergences, and neither goes wrong. The emitter forgets a BIR's signedness, block ids and
 origins, so equal bytes do not give equal BIRs; the theorem says that nothing observable is lost.
 
 The proof has three parts. The bytes determine the two item lists (`packageBytes_items`, from
 `LLVMText.render_injective`). A safe BIR's execution is the run of `LLVMMachine` on its component's
 items, step for steps (`Rel.step`), and a result is read off the returned word and the launcher's
 diagnostic lines (`Shows`). The machine is deterministic, so equal items halt on equal words or on
-none. Safety is needed: an unsafe BIR can be stuck where the module it is emitted as goes on.
+none. Safety is needed: plain and wrapping addition are emitted as the same `add`, and the slice-0 BIR
+semantics gives only the plain one a meaning, so a BIR that wraps is stuck where one that adds
+plainly returns (`same_bytes_one_stuck` in `ConcreteChecks/StageInterfaces/LLVMNonvacuity.lean`).
 
 Nothing here is about LLVM: the machine is a proof device over the emitted items. The theorem is
 what makes the reference interpretation of the bytes that the LLVM theorems are exercised at
@@ -1651,14 +1653,6 @@ section Runs
 
 variable {profile : Profile} {bir : BIR (sliceLoweringLanguage slice) profile} {items : List Item}
 
-private theorem steps_snoc {a b c : MemoryRegisters (sliceLanguage slice) profile}
-    (path : Steps ((BIR.Execution (language := sliceLanguage slice)).step bir) a b)
-    (tick : (BIR.Execution (language := sliceLanguage slice)).step bir b c) :
-    Steps ((BIR.Execution (language := sliceLanguage slice)).step bir) a c := by
-  induction path with
-  | nil => exact .cons tick (.nil _)
-  | cons first _ ih => exact .cons first (ih tick)
-
 private theorem finite_rel (l : Layout bir items) {q : MemoryRegisters (sliceLanguage slice) profile}
     (finite : (BIR.Execution (language := sliceLanguage slice)).finite bir q) :
     ∃ k s, Moves (LLVMMachine.body items) k (start (LLVMMachine.body items)) s ∧ Rel l q s := by
@@ -1672,7 +1666,7 @@ private theorem finite_rel (l : Layout bir items) {q : MemoryRegisters (sliceLan
   | nil => exact related
   | cons tick _ ih =>
     obtain ⟨start', initial', path'⟩ := reached
-    have reached' : (BIR.Execution (language := sliceLanguage slice)).finite bir _ := ⟨start', initial', steps_snoc path' tick⟩
+    have reached' : (BIR.Execution (language := sliceLanguage slice)).finite bir _ := ⟨start', initial', path'.snoc tick⟩
     obtain ⟨k, s, moves, rel⟩ := related
     obtain ⟨k', s', _, moves', rel'⟩ := rel.step tick (NoExhaustion.finite_running l.wf l.supported reached')
     exact ih reached' ⟨_, _, moves.trans moves', rel'⟩
@@ -1746,7 +1740,7 @@ private theorem terminates_or_diverges (safe : ProgramSafe (BIR.Execution (langu
       intro blocked
       refine safe q ⟨finite, fun next tick => blocked ⟨⟨next, ?_⟩, tick⟩, fun o result => ends ⟨q, o, finite, result⟩⟩
       obtain ⟨a, initial, path⟩ := finite
-      exact ⟨a, initial, steps_snoc path tick⟩
+      exact ⟨a, initial, path.snoc tick⟩
     obtain ⟨first, initial⟩ := source.initialized bir
     let walk : Nat → {q // source.finite bir q} := fun n =>
       Nat.rec ⟨first, first, initial, .nil _⟩ (fun _ q => Classical.choose (onward q)) n
@@ -1792,13 +1786,14 @@ theorem packageBytes_items {profile : Profile} {a b : LLVMInput profile} (same :
     exact LLVMText.render_injective ((String.append_right_inj header).mp (String.toByteArray_inj.mp h))
   exact ⟨text .component (congrArg LLVMPackageBytes.component same), text .launcher (congrArg LLVMPackageBytes.launcher same)⟩
 
-/-- **The emitted bytes determine the behaviors.** Two safe, well-formed BIRs within the trap
-capacity whose emitted module pairs are the same bytes have the same behaviors. -/
+/-- **The emitted bytes determine the behaviors.** Two safe, well-formed BIRs whose emitted module
+pairs are the same bytes have the same behaviors when the first is within the trap capacity; the
+second then is too, since the launcher has one diagnostic line per trap site. -/
 theorem behaviors_of_bytes {profile : Profile} {a b : BIR (sliceLoweringLanguage slice) profile} {outA outB : LLVMInput profile}
     (wfA : a.WF (language := sliceLanguage slice)) (wfB : b.WF (language := sliceLanguage slice))
     (safeA : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) a)
     (safeB : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) b)
-    (withinA : ¬ LCBInput.trapCapacity < a.sites.size) (withinB : ¬ LCBInput.trapCapacity < b.sites.size)
+    (within : ¬ LCBInput.trapCapacity < a.sites.size)
     (emittedA : emitBIR (language := sliceLanguage slice) a = .ok outA)
     (emittedB : emitBIR (language := sliceLanguage slice) b = .ok outB)
     (same : outA.packageBytes = outB.packageBytes) {behavior : Behavior (sliceLanguage slice).operands.Event}
@@ -1810,8 +1805,12 @@ theorem behaviors_of_bytes {profile : Profile} {a b : BIR (sliceLoweringLanguage
   obtain ⟨_, _, lines, diagnosticsA, _, launcherA, _⟩ := emitBIR_metadataMatches emittedA
   obtain ⟨_, _, lines', diagnosticsB, _, launcherB, _⟩ := emitBIR_metadataMatches emittedB
   cases launcher_lines (launcherA.symm.trans (launcher.trans launcherB))
-  have withinA := Nat.le_of_not_lt withinA
-  have withinB := Nat.le_of_not_lt withinB
+  have withinA := Nat.le_of_not_lt within
+  have sites : a.sites.size = b.sites.size := by
+    obtain ⟨_, itemsA, sizeA⟩ := emitBIR_launcher_sites emittedA
+    obtain ⟨_, itemsB, sizeB⟩ := emitBIR_launcher_sites emittedB
+    rw [← sizeA, ← sizeB, launcher_lines (itemsA.symm.trans (launcher.trans itemsB))]
+  have withinB := sites ▸ withinA
   cases behavior with
   | terminates o trace =>
     obtain ⟨q, finite, result, rfl⟩ := occurs
