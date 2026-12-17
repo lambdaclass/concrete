@@ -227,7 +227,7 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     for stack_case in answer:42 deep:40; do
       IFS=: read -r name expect <<<"$stack_case"
       out="$verify_project/stack-$name"
-      bounded_tool -c cli_class -l "$out.log" tests:stack-policy \
+      bounded_tool -c cli_class -l "$out.log" tests:stack-bound-build \
         bounded 300 bash -c 'cd "$1" && exec "$2" build "$3" -o "$4"' _ \
         "$verify_project" "$root/.lake/build/bin/concrete" "$name.con" "stack-$name" >"$out.log" 2>&1
       for backend in llvm lcb; do
