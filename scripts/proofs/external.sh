@@ -343,13 +343,17 @@ check_export() {
       END { if (grammar != 1 || compiler != 190 || preparation != 2) exit 1 }
     ' tests/golden/slice0_trusted_base.txt > "$TMP/trusted-names.txt" \
       || { no "expected 192 unique compiler theorem rows and one spec grammar row in the Slice 0 trusted base"; finish; }
-    # The image theorem is named in the composed claim, outside the theorem ledger.
+    # The two composed claims (source to LCB, source to LLVM) each name their image theorem, outside
+    # the theorem ledger.
     awk '
       /^composed / {
         composed++
-        pattern = "\\[Concrete[.]Premises[.]Slice0LCBImage proved by Concrete[.][[:alnum:]_.]+\\]"
+        pattern = "\\[Concrete[.]Premises[.]Slice0(LCB|LLVM)Image proved by Concrete[.][[:alnum:]_.]+\\]"
         if (match($0, pattern)) {
           image = substr($0, RSTART, RLENGTH)
+          statement = image
+          sub(/ proved by .*/, "", statement)
+          if (statements[statement]++) exit 1
           sub(/^.* proved by /, "", image)
           sub(/]$/, "", image)
           print image
@@ -357,9 +361,9 @@ check_export() {
           if (substr($0, RSTART + RLENGTH) ~ pattern) exit 1
         }
       }
-      END { if (composed != 1 || images != 1) exit 1 }
+      END { if (composed != 2 || images != 2) exit 1 }
     ' tests/golden/slice0_trusted_base.txt > "$TMP/image-name.txt" \
-      || { no "expected exactly one Slice 0 image theorem in the composed claim"; finish; }
+      || { no "expected exactly one image theorem in each Slice 0 composed claim (LCB and LLVM)"; finish; }
     sort -u "$TMP/golden-names.txt" "$TMP/trusted-names.txt" "$TMP/image-name.txt" > "$TMP/anchor-names.txt" \
       || { no "could not combine compiler theorem anchors"; finish; }
   else

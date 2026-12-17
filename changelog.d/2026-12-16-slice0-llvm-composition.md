@@ -44,3 +44,5 @@ contract.
   whose interpretation is chosen after the run, a wrong printer (the two modules swapped), a dropped
   endpoint and any registered gap on LLVM. The catalog lists the printer premise as a hypothesis of the
   LLVM theorem, and the trust report's summary names the theorems that assume it.
+- The external re-check anchors the image theorem of each composed claim, LCB and LLVM, and refuses a
+  ledger that drops, repeats or swaps either one.
