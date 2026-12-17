@@ -3,7 +3,7 @@ import ConcreteSpec.Proofs.SliceGrammar
 import Concrete.Interfaces.SurfaceElaboration
 import Concrete.Frontend.Validate
 import Concrete.Lex
-import Concrete.Lex.StreamProofs
+import Concrete.Lex.SourceTokens
 import Concrete.Refusal
 import ConcreteSpec.Spec.SliceGrammar
 import ConcreteSpec.StageInterface
@@ -30,11 +30,6 @@ open Concrete.LL1
 def ofLexRefusal : Concrete.Interfaces.LexRefusal → Refusal
   | .missingFile fileId => .internal s!"unknown project file ID {fileId.index}"
   | .source cause => .source cause
-
-/-- Project a retained `TokenStream` to its `Surface0.Token` list, matching
-`ConcreteSpec.StageGrammar.toSurface0Token`. -/
-def surfaceTokens (stream : TokenStream) : List Token :=
-  stream.parserView.tokens.toList.map toSurface0Token
 
 /-- Run a certified early parser engine and decode its Slice 0 CST with the frozen
 `Elab.surfaceProgram`, retaining the exact registry `ParseRefusal` on refusal. -/
@@ -92,100 +87,6 @@ def sourceOfBytes (bytes : ByteArray) : Source :=
 def parseBytes (bytes : ByteArray) : Except Refusal Program :=
   parseForDriver (sourceOfBytes bytes)
 
-/-! ## Lex-stream token projection agreement -/
-
-private theorem runs_prepend_tokens (p : Lex.Bridge.RetainedPiece) (runs : Lex.Bridge.Runs) :
-    (runs.prepend p).entries.map Prod.snd =
-      match p with
-      | .inl _ => runs.entries.map Prod.snd
-      | .inr t => t :: runs.entries.map Prod.snd := by
-  cases p with
-  | inr t => rfl
-  | inl raw =>
-    cases runs with
-    | mk entries trailing =>
-      cases entries <;> rfl
-
-private theorem group_tokens (pieces : List Lex.Bridge.RetainedPiece) :
-    (Lex.Bridge.group pieces).entries.map Prod.snd =
-      pieces.filterMap fun
-        | .inl _ => none
-        | .inr t => some t := by
-  induction pieces with
-  | nil => rfl
-  | cons p rest ih =>
-    change ((Lex.Bridge.group rest).prepend p).entries.map Prod.snd = _
-    rw [runs_prepend_tokens, ih]
-    cases p <;> rfl
-
-private theorem retainPiece_surfaceToken (ref : Lex.LosslessStream)
-    (piece : {p // p ∈ ref.pieces}) :
-    (match Lex.Bridge.retainPiece ref piece with
-      | .inl _ => none
-      | .inr t => some (toSurface0Token t.decoded)) = piece.val.parserToken := by
-  rcases piece with ⟨p, hp⟩
-  cases p with
-  | whitespace s => rfl
-  | lineComment s => rfl
-  | token val s =>
-    cases val with
-    | parsed v =>
-      cases v with
-      | fixed kind plain =>
-        cases s
-        rfl
-      | name name => rfl
-      | integer n radix suffix => rfl
-    | stringLiteral text => rfl
-    | byteLiteral byte => rfl
-    | label name => rfl
-
-private theorem filterMap_attach_eq {α β : Type} (xs : List α)
-    (f : {x // x ∈ xs} → Option β) (g : α → Option β)
-    (h : ∀ p : {x // x ∈ xs}, f p = g p.val) :
-    xs.attach.filterMap f = xs.filterMap g := by
-  induction xs with
-  | nil => rfl
-  | cons x rest ih =>
-    simp only [List.attach_cons, List.filterMap_cons, List.filterMap_map, Function.comp_def]
-    rw [h ⟨x, List.mem_cons_self⟩]
-    have hrest := ih (fun p => f ⟨p.val, List.mem_cons_of_mem _ p.property⟩)
-      (fun p => h ⟨p.val, List.mem_cons_of_mem _ p.property⟩)
-    cases g x <;> simp [hrest]
-
-private theorem retain_surfaceTokens (source : Source) (ref : Lex.LosslessStream) :
-    surfaceTokens (Lex.Bridge.retain source ref) = ref.parserView := by
-  unfold surfaceTokens TokenStream.parserView Lex.Bridge.retain Lex.Bridge.Runs.stream
-    Lex.LosslessStream.parserView
-  simp only [List.map_map, Function.comp_def]
-  have hgrp :
-      ((Lex.Bridge.group (ref.pieces.attach.map (Lex.Bridge.retainPiece ref))).entries.map Prod.snd) =
-        (ref.pieces.attach.map (Lex.Bridge.retainPiece ref)).filterMap (fun
-          | .inl _ => none
-          | .inr t => some t) :=
-    group_tokens _
-  calc
-    List.map (fun x => toSurface0Token x.2.decoded)
-        (Lex.Bridge.group (ref.pieces.attach.map (Lex.Bridge.retainPiece ref))).entries
-      = ((Lex.Bridge.group (ref.pieces.attach.map (Lex.Bridge.retainPiece ref))).entries.map Prod.snd).map
-          (fun t => toSurface0Token t.decoded) := by
-            rw [List.map_map]; rfl
-    _ = ((ref.pieces.attach.map (Lex.Bridge.retainPiece ref)).filterMap (fun
-          | .inl _ => none
-          | .inr t => some t)).map (fun t => toSurface0Token t.decoded) := by
-            rw [hgrp]
-    _ = ref.pieces.attach.filterMap (fun piece =>
-          match Lex.Bridge.retainPiece ref piece with
-          | .inl _ => none
-          | .inr t => some (toSurface0Token t.decoded)) := by
-            rw [List.map_filterMap, List.filterMap_map]
-            congr 1
-            funext piece
-            dsimp only [Function.comp_def]
-            cases Lex.Bridge.retainPiece ref piece <;> rfl
-    _ = ref.pieces.filterMap Lex.Piece.parserToken :=
-          filterMap_attach_eq ref.pieces _ Lex.Piece.parserToken (retainPiece_surfaceToken ref)
-
 /-- `Lex.lexStream` preserves the input `Source` verbatim. -/
 theorem lexStream_source_eq {source : Source} {stream : TokenStream}
     (hlex : Concrete.Lex.lexStream source = .ok stream) :
@@ -204,32 +105,6 @@ theorem lexStream_source_eq {source : Source} {stream : TokenStream}
         | parser _ _ | surface _ | core _ _ _ _ => exact False.elim hf
       | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | sourceLimit _ _ _ | backendProfile _ _
       | toolFailure _ | manifest _ | usageError _ | internal _ => exact False.elim hf
-
-/-- For any loaded project file, `Lex.lexStream` produces the exact same
-`Surface0.Token` stream as `Lex.lex`. -/
-theorem lexStream_surfaceTokens_eq {source : Source} {file : File} {stream : TokenStream}
-    (hfile : source.project.fileAt source.entryFile = some file)
-    (hlex : Concrete.Lex.lexStream source = .ok stream) :
-    Concrete.Lex.lex ⟨file.source.toBytes.toArray⟩ source.entryFile = .ok (surfaceTokens stream) := by
-  unfold Concrete.Lex.lexStream at hlex
-  rw [hfile] at hlex
-  dsimp only at hlex
-  split at hlex
-  · rename_i ref hloss
-    cases Except.ok.inj hlex
-    rw [retain_surfaceTokens]
-    unfold Concrete.Lex.lex
-    rw [hloss]
-    rfl
-  · rename_i e herr
-    have hf := Concrete.Lex.lexLossless_failure herr
-    cases e with
-    | source c =>
-      cases c with
-      | lexical _ _ => cases hlex
-      | parser _ _ | surface _ | core _ _ _ _ => exact False.elim hf
-    | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | sourceLimit _ _ _ | backendProfile _ _
-    | toolFailure _ | manifest _ | usageError _ | internal _ => exact False.elim hf
 
 /-! ## Certified parser soundness and driver-registry parity -/
 

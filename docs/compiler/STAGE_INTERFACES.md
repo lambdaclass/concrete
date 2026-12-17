@@ -1539,7 +1539,7 @@ parse decodes to a program that is the unique program the token stream derives:
 checked LL(1) table. It also proves that every retained location is an exact interval of the
 entry file (`SpanInFile`, `surface1_derives_spansIn`).
 
-`Concrete/Parse.lean:307` (`lexed_slice1_decodes`) proves the two stream premises from the
+`Concrete/Parse.lean:182` (`lexed_slice1_decodes`) proves the two stream premises from the
 lexer contract: `Lexes.tokensOrdered`, and the new `Lexes.tokensInEntry`
 (`Interfaces/Pipeline.lean:318`, proved from `reconstruct`).
 

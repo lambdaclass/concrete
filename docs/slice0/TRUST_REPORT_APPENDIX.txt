@@ -851,7 +851,7 @@ Quot.sound.
                                       aarch64),
                                   Concrete.NativeImage.Arm64Claim.ImageReturnWords views output file
 
-- `Concrete.Driver.Refusals.refusal_sound` [17d2000968ae] (library Concrete)
+- `Concrete.Driver.Refusals.refusal_sound` [56971da483a5] (library Concrete)
   **Refusal soundness at the driver entry.** Every refusal of the production run, on either route
   and at every profile, is classified by `Verdict`. The input is outside the slice-0 domain; or the
   specification forbids it under exactly the reported rule (for an input in the domain, every
@@ -866,7 +866,7 @@ Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.error f →
         Concrete.Driver.Refusals.Verdict profile route input f
 
-- `Concrete.Driver.Refusals.refusal_complete` [b14b712c9cd8] (library Concrete)
+- `Concrete.Driver.Refusals.refusal_complete` [3b90c1476d03] (library Concrete)
   **Refusal completeness at the driver entry.** Every source the specification forbids under `rule`
   is refused by the production run, on either route and at every profile, with a source cause
   reporting exactly `rule`, unless the run stops first at the scanner's digit limit (`DigitLimited`,
@@ -881,7 +881,7 @@ Quot.sound.
               f.sourceCause = Option.some cause ∧ cause.rule = rule) ∨
           Concrete.Driver.Refusals.DigitLimited profile route input
 
-- `Concrete.Driver.Refusals.forbids_unique` [b30bcc0974c8] (library Concrete)
+- `Concrete.Driver.Refusals.forbids_unique` [eb3461ac2dd6] (library Concrete)
   **On a fixed route, the specification forbids a source under at most one rule** (the two routes
   can forbid it under different rules): stage order, the parser stage's first out-of-slice event,
   and the surface stage's first violation in source order fix it.
@@ -893,7 +893,7 @@ Quot.sound.
       Concrete.Driver.Refusals.Forbids route input rule →
         Concrete.Driver.Refusals.Forbids route input rule' → rule = rule'
 
-- `Concrete.Driver.Refusals.forbidsAt_unique` [61f6c6ad1b64] (library Concrete)
+- `Concrete.Driver.Refusals.forbidsAt_unique` [df327b626d18] (library Concrete)
   **A verdict has one location.** On a fixed route, the specification forbids a source under at most
   one rule (`forbids_unique`) at one location, with an unused local located at the return and a
   lexical refusal at the source's one `Concrete.Lex.LexicalStop` (`LexicalStop.unique`).
@@ -909,7 +909,7 @@ Quot.sound.
             rule' location' →
           rule = rule' ∧ location = location'
 
-- `Concrete.Driver.Refusals.not_forbids_of_ok` [cbfbfae261a0] (library Concrete)
+- `Concrete.Driver.Refusals.not_forbids_of_ok` [1337915c8ce1] (library Concrete)
   A source the production run accepts on a route is forbidden under no rule there.
   Hypotheses: ran (=).
   Statement:
@@ -919,7 +919,7 @@ Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.ok output →
         ∀ {rule : ConcreteSpec.Core.RuleId}, ¬Concrete.Driver.Refusals.Forbids route input rule
 
-- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [9ec6236e7be5] (library Concrete)
+- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [0390792aadbd] (library Concrete)
   **A slice-0 program no rule forbids is accepted or stops at a named budget**, on either route and
   at every profile.
   Hypotheses: wf (`Concrete.Interfaces.Source.WF`), slice (=), allowed (→).

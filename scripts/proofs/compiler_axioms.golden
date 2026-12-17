@@ -3032,11 +3032,7 @@ Concrete.Driver.Refusals.forbids_unique	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.instDecidableEqBackendClass._proof_1	
 Concrete.Driver.Refusals.instDecidableEqBackendClass._proof_2	
 Concrete.Driver.Refusals.last	
-Concrete.Driver.Refusals.lexStream_of_lexesTo	Classical.choice Quot.sound propext
-Concrete.Driver.Refusals.lexesTo_of_lexStream	Classical.choice Quot.sound propext
-Concrete.Driver.Refusals.lexesTo_unique	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.lexical_forbids	Classical.choice Quot.sound propext
-Concrete.Driver.Refusals.measured_of_lexStream	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.no_slice0_of_trace	Quot.sound propext
 Concrete.Driver.Refusals.not_forbids_of_ok	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.not_parseForbids_of_parsed	Classical.choice Quot.sound propext
@@ -6404,8 +6400,11 @@ Concrete.Lex.lexLossless_refuses_not_lexes	Classical.choice Quot.sound propext
 Concrete.Lex.lexLossless_roundTrip	Classical.choice Quot.sound propext
 Concrete.Lex.lexLossless_stop	Classical.choice Quot.sound propext
 Concrete.Lex.lexStream._proof_1	Classical.choice Quot.sound propext
+Concrete.Lex.lexStream_of_lexesTo	Classical.choice Quot.sound propext
 Concrete.Lex.lex_correct	Classical.choice Quot.sound propext
 Concrete.Lex.lex_projection	Classical.choice Quot.sound propext
+Concrete.Lex.lexesTo_of_lexStream	Classical.choice Quot.sound propext
+Concrete.Lex.lexesTo_unique	Classical.choice Quot.sound propext
 Concrete.Lex.lexes_relabel	Classical.choice Quot.sound propext
 Concrete.Lex.lexes_unique	Classical.choice Quot.sound propext
 Concrete.Lex.lineComment._sparseCasesOn_3.else_eq	propext
@@ -6426,6 +6425,7 @@ Concrete.Lex.longestMatch_complete	propext
 Concrete.Lex.longestMatch_cons_of_no_match	propext
 Concrete.Lex.longestMatch_sound	propext
 Concrete.Lex.longestMatch_unique	propext
+Concrete.Lex.measured_of_lexStream	Classical.choice Quot.sound propext
 Concrete.Lex.prefixRest.eq_1	
 Concrete.Lex.prefixRest.eq_2	
 Concrete.Lex.prefixRest.eq_3	
@@ -16142,7 +16142,6 @@ _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_eq	Classical.ch
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_of_digitLimit	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_of_parse	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_parse	Classical.choice Quot.sound propext
-_private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.scanned_of_lexStream	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.stage_sourceCause	propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.unsupported_of_trace	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.ConcreteSpec.StageGrammar.earlyProductionFirstSlice.match_1.eq_1	propext
@@ -17927,6 +17926,16 @@ _private.Concrete.Lex.0.Except.map.match_1.eq_2
 _private.Concrete.Lex.0.Option.bind.match_1.eq_1	
 _private.Concrete.Lex.0.Option.bind.match_1.eq_2	
 _private.Concrete.Lex.0.PSigma.casesOn._arg_pusher	
+_private.Concrete.Lex.SourceTokens.0.Concrete.Lex.lexStream.match_3.eq_1	Classical.choice Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Lex.lexStream.match_3.eq_2	Classical.choice Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Lex.scanned_of_lexStream	Classical.choice Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Parse.filterMap_attach_eq	Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Parse.group_tokens	propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Parse.retainPiece_surfaceToken	Classical.choice Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Parse.retain_surfaceTokens	Classical.choice Quot.sound propext
+_private.Concrete.Lex.SourceTokens.0.Concrete.Parse.runs_prepend_tokens	propext
+_private.Concrete.Lex.SourceTokens.0.List.filterMap.match_1.eq_1	
+_private.Concrete.Lex.SourceTokens.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Lex.StreamProofs.0.Concrete.Interfaces.LexRefuses.match_1.eq_1	
 _private.Concrete.Lex.StreamProofs.0.Concrete.Interfaces.LexRefuses.match_1.eq_2	
 _private.Concrete.Lex.StreamProofs.0.Concrete.Lex.Bridge.SpanOk.eq_1	
@@ -21424,19 +21433,12 @@ _private.Concrete.Parse.0.Concrete.Parse.KernelEval.stmtsEq.match_1.eq_1	propext
 _private.Concrete.Parse.0.Concrete.Parse.KernelEval.stmtsEq.match_1.eq_2	propext
 _private.Concrete.Parse.0.Concrete.Parse.KernelEval.stmtsEq.match_1.eq_3	propext
 _private.Concrete.Parse.0.Concrete.Parse.KernelEval.stmtsEq_sound	Quot.sound propext
-_private.Concrete.Parse.0.Concrete.Parse.filterMap_attach_eq	Quot.sound propext
-_private.Concrete.Parse.0.Concrete.Parse.group_tokens	propext
-_private.Concrete.Parse.0.Concrete.Parse.retainPiece_surfaceToken	Classical.choice Quot.sound propext
-_private.Concrete.Parse.0.Concrete.Parse.retain_surfaceTokens	Classical.choice Quot.sound propext
-_private.Concrete.Parse.0.Concrete.Parse.runs_prepend_tokens	propext
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.ParserEngine.run.match_1.eq_1	
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.ParserEngine.run.match_1.eq_2	
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.ParserEngine.run.match_3.eq_1	
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.ParserEngine.run.match_3.eq_2	
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.parseSymbol.match_3.eq_1	propext
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.parseSymbol.match_3.eq_2	propext
-_private.Concrete.Parse.0.List.filterMap.match_1.eq_1	
-_private.Concrete.Parse.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.inj	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.injEq	propext
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.sizeOf_spec	

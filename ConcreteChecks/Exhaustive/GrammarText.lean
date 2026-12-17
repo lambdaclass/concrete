@@ -1,6 +1,6 @@
 import ConcreteChecks.Exhaustive.GrammarDerives
 import ConcreteChecks.Exhaustive.Space
-import Concrete.Driver.Refusals
+import Concrete.Lex.SourceTokens
 
 /-!
 # The text of an enumerated program, and the enumeration theorem
@@ -579,19 +579,19 @@ theorem text_lexes (h : A.Readable) {p : Program} (hp : A.ProgramIn p) :
   have bytes : (File.load Core.mainSourcePath
       (Core.SourceText.ofBytes p.text.toUTF8.data.toList)).source.toBytes = p.text.toUTF8.data.toList :=
     Core.SourceText.toBytes_ofBytes _
-  have lexes : Concrete.Driver.Refusals.LexesTo (source p.text) tokens := by
+  have lexes : Concrete.Lex.LexesTo (source p.text) tokens := by
     refine ⟨_, found, _, ?_, ?_, lexed⟩
     · rw [bytes]; exact decodes
     · intro c hc
       have := ascii c hc
       omega
-  rcases Concrete.Driver.Refusals.lexStream_of_lexesTo lexes with ⟨stream, ok, projected⟩ | ⟨limit, span, refused⟩
+  rcases Concrete.Lex.lexStream_of_lexesTo lexes with ⟨stream, ok, projected⟩ | ⟨limit, span, refused⟩
   · refine ⟨stream, ok, values_of_projection p ?_⟩
     have := congrArg (List.map Surface0.Token.value) projected
     rw [values] at this
     simpa [surfaceTokens_eq, toSurface0Token, Function.comp_def] using this
   · -- The scanner's digit limit needs a digit run longer than any token of the text.
-    obtain ⟨rfl, file, found', exceeds⟩ := Concrete.Driver.Refusals.measured_of_lexStream refused
+    obtain ⟨rfl, file, found', exceeds⟩ := Concrete.Lex.measured_of_lexStream refused
     rw [found] at found'
     cases found'
     obtain ⟨_, decodes', -, before, radix, input, digits, rest, split, -, run, long, -, -⟩ := exceeds

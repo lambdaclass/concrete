@@ -323,7 +323,7 @@ and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-bu
 | Backend | Current proof status | Day-one endpoint |
 | --- | --- | --- |
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
-| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes it from source to the module pair. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
 On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-receipt`) has a
 proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes

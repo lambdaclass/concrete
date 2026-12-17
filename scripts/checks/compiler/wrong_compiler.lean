@@ -2001,7 +2001,7 @@ structure Plant where
 keeps the proof of `add_ok` (a successful addition is the sum), which stays true, so the evaluator's
 own module builds. No compiler stage runs the evaluator; the source-to-Core simulation
 (`Concrete/SourcePreparationProof.lean`) is proved against it and no longer builds, so `lake build`
-refuses this bug too. The harness does not import that proof. -/
+refuses this bug too. The harness does not import that proof, and refuses to build if it does. -/
 def evaluatorBug : Mutant :=
   { id := "X1-evaluator-traps-at-128", stage := "specification", intent := "planted: the source evaluator's addition traps on 127 + 1"
     patches := [
