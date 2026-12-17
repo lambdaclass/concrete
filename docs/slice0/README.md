@@ -246,9 +246,9 @@ The check of an AArch64 Linux image grows faster than the image, and it does not
 that `concrete build` accepts. Measured on accepted programs that only add numbers (2026-12-17, the same
 x86_64 server, image check alone):
 
-* 12 additions: about 3 minutes and 10 GB;
-* 24 additions, each bound by its own `let`: 7 min 30 s and 22 GB;
-* 32 additions in one expression: 11 min 23 s and 34 GB;
+* 12 additions: about 3 minutes and 10 GiB;
+* 24 additions, each bound by its own `let`: 7 min 30 s and 22 GiB;
+* 32 additions in one expression: 11 min 23 s and 33 GiB;
 * 32 additions, each bound by its own `let`: not decided. The check stopped at its budget.
 
 For a program of about that size or larger, expect `concrete verify` to be incomplete (exit 2) or to run
