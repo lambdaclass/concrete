@@ -43,6 +43,7 @@ import Concrete.Refusal
 import Concrete.CheckAnswer
 import Concrete.Profile
 import Concrete.Parse
+import Concrete.ParserWork
 import Concrete.Core
 import Concrete.Elab
 import Concrete.ExceptLemmas
