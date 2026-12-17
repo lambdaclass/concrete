@@ -7,9 +7,9 @@ Each control runs the production chain (`Concrete.Driver.run`) and the charged f
 (`Concrete.Driver.RefusalWork.frontEndWork`) on the same source, by compiled evaluation:
 
 * one refusal at each front-end stage, on both routes, with every stage's computed charge;
-* a family of growing files for each stage, within `refusalBound`; where the bound is linear, doubling
-  the file at most doubles the charge, and for the Core checker it does more, so a linear bound
-  for that stage would have to be wrong about this family or about its charge (ISS-0201);
+* a family of growing files for each stage, within `refusalBound`: where the bound is linear, doubling
+  the file at most doubles the total charge, and for the Core checker it more than doubles that stage's
+  charge at each size run here (ISS-0201);
 * the string arm before ISS-0200 (`Lex.rescanSpell`), planted in the same lexer: same tokens, and a charge
   over the lexer's linear bound on the family of empty strings, where the production arm stays under it.
 -/
@@ -53,6 +53,8 @@ private def zeros (n : Nat) : String := "0" ++ String.join (List.replicate n "+0
 
 private def strings (n : Nat) : Source := sourceOf (String.join (List.replicate n "\"\"") ++ "@")
 private def unclosed (n : Nat) : Source := sourceOf (r"fn main() -> u8 { return " ++ zeros n)
+private def otherSlice (n : Nat) : Source :=
+  { sourceOf (r"fn main() -> u8 { return " ++ zeros n ++ r"; }") with slice := sliceOne }
 private def unbound (n : Nat) : Source := sourceOf (r"fn main() -> u8 { return " ++ zeros n ++ r"+x; }")
 private def tooWide (n : Nat) : Source := sourceOf (r"fn main() -> u8 { let x: u8 = " ++ zeros n ++ r"; return 256; }")
 
@@ -70,6 +72,7 @@ private def linear (stage : FrontStage) (family : Nat → Source) : Bool :=
 
 #guard linear .lexer strings
 #guard linear .parser unclosed
+#guard linear .elaborator otherSlice
 #guard linear .preparation unbound
 
 /-- The charge of the Core checker alone. -/
