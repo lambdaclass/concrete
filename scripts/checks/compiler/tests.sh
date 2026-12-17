@@ -26,8 +26,8 @@
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
 # split builds); `tests.sh rows` runs the manifest controls, every manifest row, the replay controls, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
-# `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
-# aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
+# `concrete verify` controls and the image census's kernel controls (`--kernel`), whose kernel runs take
+# most of a job (CI runs it on x86-64 and aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
 # whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
 # module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
 # comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows` and
@@ -146,6 +146,19 @@ fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
+# R-0754 image census (native_image_census.lean), compiled in its own workspace: interpreted, it takes
+# minutes. `gates` runs its census of the images and `verify` its kernel controls; a run of both builds it once.
+census_exe() {
+  census_dir="$work/native-image-census"
+  [[ ! -e $census_dir ]] || return 0
+  mkdir -p "$census_dir"
+  ln -s -- "$PWD" "$census_dir/workspace"
+  cp -- scripts/checks/compiler/native_image_census.lean "$census_dir/Main.lean"
+  cp -- scripts/checks/compiler/native_image_census.toml "$census_dir/lakefile.toml"
+  cp -- lean-toolchain "$census_dir/lean-toolchain"
+  build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
+    bounded 1800 lake -d "$census_dir" build
+}
 # The `concrete verify` controls (verify shard) on the answer program of a project whose manifest is
 # the language pin alone: each publication as built is accepted by every layer (the kernel's term, the
 # compiled reproduction and, for an image with an image-validated receipt, the kernel's check of the
@@ -177,6 +190,14 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
     *) exit "$verify_rc" ;;
   esac
+  # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
+  # kernelControls), after the controls above have ended, so that no two kernel runs share the runner's
+  # memory: three accepted images and nine refusals, 340 s of kernel time and 5.6 GB on the x86-64
+  # development host (2026-12-17). A host that builds no aarch64-linux image skips it.
+  census_exe
+  build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
+    "$census_dir/.lake/build/bin/native-image-census" --kernel
+  cat "$work/native-image-kernel.log"
   # The bound of the stack fact `concrete build` publishes, against a run on aarch64-linux hardware (the
   # one target with a final-image checker): stepped from the process's first instruction to its exit
   # under gdb (lib/stack_measure.py, a whole run), the stack pointer and every byte addressed must
@@ -276,22 +297,10 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   build tests:stage-end-to-end-audit -c lake_class stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   # R-0754 M1 opcode census of the images the tree builds, against the committed images and
-  # llvm-objdump, with controls. Compiled in its own workspace: interpreted, it takes minutes.
-  census_dir="$work/native-image-census"
-  mkdir -p "$census_dir"
-  ln -s -- "$PWD" "$census_dir/workspace"
-  cp -- scripts/checks/compiler/native_image_census.lean "$census_dir/Main.lean"
-  cp -- scripts/checks/compiler/native_image_census.toml "$census_dir/lakefile.toml"
-  cp -- lean-toolchain "$census_dir/lean-toolchain"
-  build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
-    bounded 1800 lake -d "$census_dir" build
+  # llvm-objdump, with controls. Its kernel controls run in the verify shard.
+  census_exe
   build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 600 \
     "$census_dir/.lake/build/bin/native-image-census"
-  # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
-  # kernelControls): three accepted images and eight refusals, about 6 min and 6 GB on x86-64. A host
-  # that builds no aarch64-linux image skips it.
-  build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
-    "$census_dir/.lake/build/bin/native-image-census" --kernel
   # R-0746 ISA-model conformance, local leg: the generator, the vector images, the model side and
   # the comparison, replayed against the committed recording, with its controls. The processor leg
   # is the `isa-conformance` job on an aarch64-linux runner.
@@ -519,7 +528,9 @@ LEAN
   build tests:lexer-digit-limit -c bounded_helper_class lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
-  build tests:ssa-zero-budget -c bounded_helper_class ssa-zero-budget "$work/ssa-zero-budget.log" bounded 120 \
+  # 54 s on the development host and 91-97 s on ubuntu-latest (2026-12-17). A slower runner passed 120 s,
+  # the former budget, and the retry ran it all again (239 s, CI run 50006127554).
+  build tests:ssa-zero-budget -c bounded_helper_class ssa-zero-budget "$work/ssa-zero-budget.log" bounded 300 \
     lake lean scripts/checks/compiler/ssa_zero_budget.lean -- --run scripts/checks/compiler/ssa_zero_budget.lean
   echo "ok   SSA incoming check and its closure table refuse before building the binding cache"
   build tests:lexer-stream -c bounded_helper_class lexer-stream "$work/lexer-stream.log" bounded 120 \

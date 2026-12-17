@@ -1046,11 +1046,11 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile workspaceEntry ["lake:import-fidelity", "lake:stage-interface-controls",
     "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
     "lake:stage-plant-glob"] ++
-  at_ "tests" testsFile verifyEntry ["lake:verify-controls"] ++
+  at_ "tests" testsFile verifyEntry ["lake:verify-controls", "native-image-kernel"] ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",
-    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census", "native-image-kernel",
+    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
     "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
