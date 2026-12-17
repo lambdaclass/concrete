@@ -42,7 +42,9 @@
 # before builds hashed the library: the builders' job took 9 min on concrete-ci-2 (CI run 48800076313)
 # and 18 min on ubuntu-24.04-arm (48657135889), a shard of 8 at most 54 min and 110 min. `tokens` at 19
 # (820,444 cases, 17,065 of them built) is estimated at 48 min and 94 min a shard, plus its build. The
-# limits below hold about twice the longest measured job. No `tokens` run on these runners is measured.
+# limits below hold about twice the longest measured job. Measured for `tokens` at 19 on aarch64 (run
+# 49806893732, d9bbc55db, all 8 shards passed): builders 12 min, longest shard 143 min, whole run
+# 9 h 38 min with two shards at once. No x86-64 `tokens` run at 19 is measured yet.
 name: slice0-exhaustive
 
 on:
@@ -122,8 +124,10 @@ jobs:
 
       - name: A crash ends at once (no crash reporter holds the process while it reads the core)
         run: |
-          cat /proc/sys/kernel/core_pattern
-          sudo sysctl -w kernel.core_pattern=core
+          # The x86-64 server already has this setting and refuses sudo.
+          if [ "$(cat /proc/sys/kernel/core_pattern)" != core ]; then
+            sudo sysctl -w kernel.core_pattern=core
+          fi
 
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
