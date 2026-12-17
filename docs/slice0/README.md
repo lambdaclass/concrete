@@ -6,9 +6,11 @@ Release claims are pending qualification on the integrated revision.
 ## Build and run
 
 The day-one targets are x86_64 Linux, AArch64 Linux and Apple Silicon macOS.
-Installation is through Nix. The release will pin clang, the linker, the sysroot,
-startup objects and libraries. Linux executables will link statically against
-pinned musl.
+Installation is through Nix, which pins clang, the linker, the sysroot, startup
+objects and libraries. The [package page](../../nix/README.md) has the commands that install
+the current checkout. Linux executables are static. On AArch64 Linux they link no libc: they start
+at Concrete's own `_start` and make only `write` and `exit_group` system calls. On x86_64 Linux they
+link pinned musl. On macOS they link the system library, `libSystem`, dynamically.
 
 <!-- TODO-GENERATED: Release Nix install and signature/provenance verification commands from the signed release manifest. -->
 
@@ -26,18 +28,22 @@ echo "$?"
 echo "$?"
 ```
 
-Each program exits with status 42 and prints nothing. The source path must be a
+Each built program exits with status 42 and prints nothing; `concrete build` itself
+prints `language-rules version 0.1`. The source path must be a
 canonical project-relative `.con` path. Omit `--backend` to build both backends.
 
 ## Verify a build
 
 ```sh
-.lake/build/bin/concrete build tests/slice0/answer.con -o build/answer
-.lake/build/bin/concrete verify build/answer tests/slice0/answer.con
+.lake/build/bin/concrete build tests/slice0/answer.con -o build/answer-both
+.lake/build/bin/concrete verify build/answer-both tests/slice0/answer.con
 ```
 
+The output path is a new one: `concrete build` never replaces a published directory, and refuses an
+existing path with exit status 2.
+
 For each backend, `concrete build` writes a receipt (`llvm.receipt`, `lcb.receipt`)
-and its certificate (`llvm.certificate`, `lcb.certificate`) beside the executable.
+and its pre-link certificate (`llvm.certificate`, `lcb.certificate`) beside the executable.
 They are written in the same transaction as the executable: if any part fails,
 nothing is published. The receipt records digests of the exact source bytes and
 path, the project manifest, the route, the backend, the target, the profile and
@@ -46,7 +52,8 @@ assembly or modules, the native objects, the link inputs and the executable.
 The trace, the link inventory, `runtime-premises.txt`, the image certificate and the
 image-validated receipt have no digest in the receipt: `concrete verify` compares them with its reproduction.
 
-The image certificate is another file than the receipt's certificate. On aarch64
+The image certificate (`<backend>.cert`) is another file than the pre-link certificate
+(`<backend>.certificate`). On aarch64
 Linux, `concrete build` writes `<backend>.cert`, the final-image checker's certificate
 of the executable, or `<backend>.cert-refused`, a note of the reason there is none; on
 other targets it always writes the note. `concrete verify-image SOURCE.con IMAGE
@@ -138,8 +145,7 @@ conjunction of them all:
    its text with the published file, requires the image's code to show the LCB
    backend, reruns the registered compiler and checks the image against its
    output. `lcbImage_sound` states what follows: the source program corresponds
-   with that image, whose code shows the LCB backend. It takes 41 s for
-   `tests/slice0/answer.con` and 56 s for the largest program there. The kernel
+   with that image, whose code shows the LCB backend. Its cost is given below. The kernel
    does not read `lcb.image-receipt`, which layer 2 compares. That receipt was
    written by compiled code, so it records the image as compiler-checked; the
    kernel's verdict is the command's own, not the receipt's.
@@ -219,18 +225,39 @@ A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
 bound, it cannot import the compiler's environment, or the kernel exceeds its
 budget.
 
-Measured on `tests/slice0/answer.con` on x86_64 Linux:
+Measured on `tests/slice0/answer.con` on an x86_64 Linux server that was running other jobs
+(2026-12-17, compiler at commit `361b55c79`):
 
-* the LLVM declaration takes about 28 s, and the LCB declaration about 36 s;
-* the whole command takes about 1 min 16 s for both backends, and the process
-  peaks at about 9.1 GB;
-* `concrete build` of both backends, with the library identity, takes about 8.5 s.
+* the LLVM declaration took 30 s, and the LCB declaration 43 s;
+* the whole command took 1 min 23 s for both backends, and the process peaked at 10.1 GB;
+* `concrete build` of both backends took 8 s and peaked at 0.5 GB.
+
+An x86_64 Linux build has no image-validated receipt, so those figures include no image check. The
+kernel's check of an AArch64 Linux `lcb.exe`:
+
+* 41 s and 3.7 GB for `answer.con`, and 56 s and 3.8 GB for `bindings.con`, each alone in a process on
+  an x86_64 Linux server (2026-12-16, [module header](../../Concrete/Native/LcbImageCommand.lean));
+* 54 s in `concrete verify-image`, and 58 s inside `concrete verify` of both backends, on a GitHub
+  `ubuntu-24.04-arm` runner, for `return 42;` (CI run 50029506107, at the same commit). In that
+  `concrete verify` the LLVM declaration took 39 s and the LCB declaration 52 s. The run records no
+  memory figure and no time for either whole command.
+
+The check of an image grows faster than the image, and it does not finish for every valid one. The
+largest image of an accepted program measured so far has 3,240 bytes (twelve additions): its check took
+148 s and 9.2 GB. On an image of 11,376 bytes, from a program `concrete build` refuses, the check stopped
+undecided at its budget after 15 min 27 s and 54 GB. No accepted program between those sizes has been
+measured, so `concrete verify` may be incomplete (exit 2) or run out of memory on one. An undecided check
+never counts as a pass (ISS-0201).
+
+CI runs `concrete verify` on both Linux targets and not on macOS, whose runner has less memory than
+the command needs.
 
 The budget is 1,200,000,000 heartbeats for each declaration, about four times the
-larger cost measured. `concrete verify` supports checked-route publications. It
-needs the compiler's `.olean` files, so it runs from a development checkout. The
-installed package's `concrete` has no `verify` command, and records its
-executable's digest for both identity digests.
+larger cost measured for the two declarations of a build. `concrete verify` supports checked-route
+publications. It needs the compiler's `.olean` files, so it runs from a development checkout. The
+installed package's `concrete` has no `verify` command (it has `build`, `verify-image`, `facts`,
+`check-native-policy`, `help` and `--version`), and records its executable's digest for both identity
+digests.
 
 The trusted CLI is the installed one, the Nix package's `concrete`
 (`nix/PackageMain.lean`). On Linux it is a static PIE with no program
@@ -333,8 +360,8 @@ and its [landing note](../decisions.md#landed-2026-12-16-stack-budget).
 
 | Backend | Current proof status | Day-one endpoint |
 | --- | --- | --- |
-| LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
-| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes it from source to the module pair. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+| LCB | The registered refinement theorem `Concrete.Driver.bytes_refines` starts at the bytes `concrete build` reads and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
+| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes it from source to the module pair, and `Concrete.Driver.bytes_refines_llvm` starts at the bytes `concrete build` reads. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
 On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-receipt`) has a
 proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes
@@ -486,11 +513,31 @@ lexer refuses is not measured, and the limits preempt every later refusal of the
 refuse. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
-CI independently re-checks all theorems of `ConcreteSpec`,
-`ConcreteSpecEvidence` and `Concrete` with con-leche in verified mode and
-nanoda. The [re-check](../../scripts/proofs/external.sh) includes every
+Outside the theorems, every program of the slice-0 grammar with at most 19 tokens, over a fixed
+set of names and literals, was given to the compiler on both routes, and the result compared with the
+specification's. This is a test, not a proof. On each Linux target every comparison agreed:
+
+* 820,444 cases were given to the compiler: 410,222 programs, each on the two routes;
+* 803,379 of them should be refused. Each was refused, with the rule and at the place the specification
+  gives. No executable is built for these;
+* 17,065 should be accepted. Each was built by both backends, both executables ran, and their exit
+  status, stdout and stderr were compared.
+
+| Target | Host | Commit | Longest of 8 shards | From the start of the builders' job to the end of the last shard |
+|---|---|---|---|---|
+| AArch64 Linux | GitHub `ubuntu-24.04-arm` | `d9bbc55db` | 2 h 24 min | 9 h 38 min |
+| x86_64 Linux | `concrete-ci-2` | `8b081a3fc` | 1 h 06 min | 4 h 38 min |
+
+These are CI runs 49806893732 and 49931517281, started on 2026-12-16. Neither is of the final release
+candidate, on which the run is repeated ([R-0756](../../ROADMAP.md#r-0756)).
+
+CI independently re-checks all theorems of `ConcreteSpec` and
+`ConcreteSpecEvidence` on every pull request, and those of `Concrete` before each merge and on main,
+with con-leche in verified mode and nanoda. The [re-check](../../scripts/proofs/external.sh) includes every
 theorem's transitive declaration dependencies and verifies that the exported
-declarations match Lean's environment.
+declarations match Lean's environment. Eight checkers have also run on slice 0's main theorems on x86-64
+and AArch64. Seven accept them; the eighth, kefir, gives no verdict, because an allocation fails under
+the run's 12 GiB address-space limit ([record and commits](../../scripts/proofs/README.md)).
 
 <!-- TODO-GENERATED: Report proof replay, native conformance and stack-policy results separately from the integrated claim registry, replay checks and release qualification. -->
 
@@ -516,7 +563,7 @@ statements and statuses in the generated
   aarch64-linux image's first instruction, which depends on the stack rlimit and the
   argument sizes; `ImageClaim.checkedStackAdequate` concludes only the image-stack
   proposition `ImageStackAdequate` from a checked proved-stack claim.
-  Real OS fidelity remains an open assumption. On macOS, the release must name
+  That the process model describes the real operating system is a premise of its own. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
 - A build orchestration premise binds the driver's actual invocations and retained
   inputs to the build handoffs: the Lean runner records the native invocations
@@ -541,5 +588,6 @@ statements and statuses in the generated
 Windows, Intel macOS, freestanding targets and non-Nix installation are outside
 the day-one scope. Language features outside the subset above are unsupported,
 including other types and arithmetic, mutable bindings, branches, loops,
-function calls, modules, borrowing and I/O. The current LCB proof provides no
-guarantee about runtime resource exhaustion.
+function calls, modules, borrowing and I/O. On aarch64-linux the stack an image needs is
+bounded and checked as described above; that the system provides that much stack is a premise. No other
+guarantee covers runtime resource exhaustion.
