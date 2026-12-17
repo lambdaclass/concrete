@@ -146,10 +146,13 @@ structure Built where
   lcb : Native.AcceptedBuild
   llvm : Native.AcceptedBuild
 
+/-- A refusal that reports an unusable file or tool, not the program or its image. -/
+def toolFailure (refusal : Concrete.Refusal) : Bool := refusal.code == "TOOL-FAILURE"
+
 /-- What the compiler returned on the program at `path`. Its refusal is the census's verdict
 (`CheckAnswer.accepted`); a tool's failure is not. -/
 def accepted {α : Type} (path : String) (result : Except Concrete.Refusal α) : CheckAnswer.Check α :=
-  CheckAnswer.accepted path Concrete.Refusal.render result (tool := (·.code == "TOOL-FAILURE"))
+  CheckAnswer.accepted path Concrete.Refusal.render result (tool := toolFailure)
 
 /-- The selection `concrete build` makes of the program at `path` on `route`, under the project manifest
 `manifest` or none: both outputs at the production profile the manifest gives, and the LCB body. -/
@@ -164,7 +167,7 @@ def selectionOf (target : LCB.Target) (route : Interfaces.Route) (path : String)
   let lcb ← output .lcb
   let body ← match h : Backend.EmitLCB.assemble lcb with
     | .ok body => pure (⟨body, h⟩ : {body : String // Backend.EmitLCB.assemble lcb = .ok body})
-    | .error _ => fail s!"{path}: the LCB body does not assemble"
+    | .error e => accepted path (.error (LCB.assembleRefusal e))
   return ⟨route, loaded, target, some llvm, some ⟨lcb, body⟩⟩
 
 /-- Build one program's two images in `stage` the way `concrete build` does. -/
@@ -391,12 +394,13 @@ def termParts (p : Native.Verify.LCBImageRead) : IO String := do
 def peakMB : IO Nat := do
   for line in (← IO.FS.readFile "/proc/self/status").splitOn "\n" do
     if line.startsWith "VmHWM:" then
-      return ((line.splitOn " ").filterMap String.toNat?).headD 0 / 1024
+      return (String.ofList (line.toList.filter Char.isDigit)).toNat?.getD 0 / 1024
   return 0
 
 /-- Have the kernel check the published image `p` with the hints `h`, as `concrete verify` does
 (`VerifyCommand.kernelVerifyImage`), printing each piece's cost: the verdict, and for a refusal the piece
-and the compiled reason. -/
+and the compiled reason. A piece the kernel did not decide has no verdict: it is an exception of `IO`, as it
+is a tool failure of that command. -/
 def kernelVerdict (env : Lean.Environment) (p : Native.Verify.LCBImageRead) (h : Native.Verify.LCBImageHints) :
     IO String := do
   let verdict ← Native.LcbImageCommand.check env p h fun piece cost => do
@@ -407,7 +411,7 @@ def kernelVerdict (env : Lean.Environment) (p : Native.Verify.LCBImageRead) (h :
     IO.println s!"     kernel: checked in {cost.milliseconds} ms, {cost.heartbeats} heartbeats ({← peakMB} MB peak)"
     return "checked"
   | .refused piece => return s!"refused {piece.components.getLast!}: {Native.LcbImageCommand.reason p}"
-  | .undecided reason => return s!"undecided: {reason}"
+  | .undecided reason => fail s!"kernel: {reason}"
 
 /-- **The kernel-path controls on the real aarch64-linux builds** (header). -/
 def kernelControls (env : Lean.Environment) (answer trap zero : Built) : IO Bool := do
@@ -512,7 +516,7 @@ def stackControls (policy : NativePolicy.Policy) (answer trap : Built) (work : F
     | .error e => fail e.render
   let refusal (r : Concrete.Refusal) := s!"{r.code}, exit {r.exitCode}: {r.message}"
   -- `concrete build`'s publication of one backend, with the images it linked damaged or not: what it
-  -- gives, and what it leaves.
+  -- gives, and what it leaves. A failure of a tool is no verdict, so it is an exception of `IO`.
   let publish (selection : Driver.Selection) (damage : Bool) : IO String := do
     let ops := Native.publicationIO policy selection env
     let ops := if damage then
@@ -523,7 +527,8 @@ def stackControls (policy : NativePolicy.Policy) (answer trap : Built) (work : F
     IO.FS.createDirAll work
     let verdict ← match ← (Native.buildIntoWith ops (work / "out")).run with
       | .ok () => pure "published"
-      | .error r => pure (refusal r)
+      | .error r =>
+        if toolFailure r then fail s!"{selection.input.path}: {r.render}" else pure (refusal r)
     let left := (← work.readDir).toList.map (·.fileName)
     IO.FS.removeDirAll work
     return s!"{verdict}; left: {", ".intercalate left}"
