@@ -386,26 +386,28 @@ whole build.
 | Exit status of `concrete build` | Meaning |
 | --- | --- |
 | 0 | The build is published. |
-| 1 | The source, its path, `Concrete.toml` or the stack limit is refused. |
-| 2 | The build did not finish: a size or work limit, something the backend does not support, or a failure of a tool or of the file system. |
-| 3 | The command line is wrong. |
+| 1 | The source, the form of its path, or `Concrete.toml` is refused, including a `Concrete.toml` that is too large or cannot be read; or the stack limit is not met. |
+| 2 | The build did not finish: the source exceeds a size limit, a work or backend limit is reached, the backend does not support something, or a tool or another file operation fails. |
+| 3 | The command line is wrong, for example a source file whose name does not end in `.con`. |
 | 4 | An internal error of the compiler. |
 
-The fixture list [tests/manifest.tsv](../../tests/manifest.tsv) has the expected result of every test
-program, and [Refusal.lean](../../Concrete/Refusal.lean) defines the kinds and the exit statuses.
+The fixture list [tests/manifest.tsv](../../tests/manifest.tsv) has the expected result of each program
+the compiler tests run, the [specification's list](../grammar/slice0-fixtures.json) has the expected
+result of every program under `tests/slice0`, and [Refusal.lean](../../Concrete/Refusal.lean) defines the kinds and the exit statuses.
 
 ## Proof boundary
 
-Each row is one theorem that the Lean kernel checks. Every row covers both routes. Where the *Assumes*
-column names premises, the claim is conditional on them; see [Assumptions](#assumptions).
+Each row is one theorem that the Lean kernel checks. Every row covers both routes, and every row is
+about a build that succeeds. Where the *Assumes* column names premises, the claim is conditional on
+them; see [Assumptions](#assumptions).
 
 | Backend | Target | From | To | Theorem | Assumes |
 | --- | --- | --- | --- | --- | --- |
-| LCB | all three | the bytes `concrete build` reads | the compiler's LCB output (`LCBInput`), before it becomes machine code | `Concrete.Driver.bytes_refines` | only that the compiler run succeeds |
-| LCB, with an image-validated receipt | AArch64 Linux | the bytes `concrete build` reads | the linked image | `Concrete.NativeImage.Receipt.issue_bytes_image` | the launch conditions, and the premises the receipt lists |
-| LCB, any other image | all three | the LCB output | the linked image | `Concrete.Slice0EndToEnd.registered_lcb_image` | the LCB premises |
-| LLVM | all three | the bytes `concrete build` reads | the two LLVM modules, `component.ll` and `launcher.ll`, as the trusted interpretation of LLVM reads them | `Concrete.Driver.bytes_refines_llvm` | the LLVM printer premise |
-| LLVM, every image | all three | the source program's observations (exit status, trap and stderr) | the linked image, which is not independently checked | `Concrete.Slice0EndToEnd.registered_llvm_image` | the printer premise and the LLVM premises |
+| LCB | all three | the bytes `concrete build` reads | the compiler's LCB output (`LCBInput`), before it becomes machine code | `Concrete.Driver.bytes_refines` | the compiler run succeeds; nothing else |
+| LCB, with an image-validated receipt | AArch64 Linux | the bytes `concrete build` reads | the linked image | `Concrete.NativeImage.Receipt.issue_bytes_image` | the source loads and the build issues the receipt. The conclusion itself holds only under the launch conditions, and a real run also needs the premises the receipt lists |
+| LCB, any other image | all three | the LCB output | the linked image | `Concrete.Slice0EndToEnd.registered_lcb_image` | the compiler run succeeds, the native steps consume its output exactly, and the LCB premises |
+| LLVM | all three | the bytes `concrete build` reads | the two LLVM modules, `component.ll` and `launcher.ll`, as the trusted interpretation of LLVM reads them | `Concrete.Driver.bytes_refines_llvm` | the compiler run succeeds, and the LLVM printer premise |
+| LLVM, every image | all three | the source program's observations (exit status, trap and stderr) | the linked image, which is not independently checked | `Concrete.Slice0EndToEnd.registered_llvm_image` | the compiler run succeeds, the native steps consume its output exactly, the printer premise and the LLVM premises |
 
 To apply any row to a run of the `concrete` executable, you also trust the Lean kernel, compiler and
 runtime. The [trust report](TRUST_REPORT.txt) states on one page what is proved, assumed, tested only
@@ -589,9 +591,8 @@ These are tests, not proofs. CI runs the first four before every merge:
 * **A second semantics.** The rules of slice 0 were written a second time, independently, and the two
   versions are compared on a fixed set of files. They accept the same files there, with the same
   results. They do not agree on every refusal: six differences are known, F1 to F6. In each, both
-  refuse the file, but they name a different rule or point to a different place. Slice 0 closes with
-  the current messages, and the imprecise ones are fixed before slice 2
-  ([owner, 2026-12-17](../decisions.md#decided-2026-12-17-current-messages),
+  refuse the file, but they differ in the rule, the place, or the slice they say the program needs.
+  Slice 0 closes with the current messages ([owner, 2026-12-17](../decisions.md#decided-2026-12-17-current-messages),
   [the six differences](../../ConcreteChecks/IndependentSpec/Compare.lean)).
 * **The processor model.** The image checker uses a model of AArch64 instructions. It is compared with
   an AArch64 Linux processor on a fixed subset of instructions ([report](isa-conformance.md)).
