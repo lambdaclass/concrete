@@ -304,15 +304,44 @@ if (cd -- "$answer_root" &&
     ok "native trace check: an unreadable policy file is a tool failure, not a failed validation"
   else
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
-    no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
+    # A status that is no answer (0 or 1) is a tool's failure: the harness gives none either.
+    case "$trace_rc" in
+      0 | 1) no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure" ;;
+      *) cat "$work/cli/trace-exception.log" >>"$BOUNDED_GATE_LOG"; exit "$trace_rc" ;;
+    esac
   fi
+  # An absent published file is a failed check; one that cannot be read is a tool failure. Both
+  # helpers that read a published directory are given one behind a symbolic link to itself.
+  ln -s -- loop "$work/cli/loop"
+  for reader in native-trace-check emitter-run; do
+    reader_rc=0
+    (
+      BOUNDED_GATE_LOG="$work/cli/loop-$reader.log"
+      : >"$BOUNDED_GATE_LOG"
+      case "$reader" in
+        native-trace-check) native_trace_check "$work/cli/loop" "$answer_rel" ;;
+        emitter-run) dual_route_verify_checked "$answer_rel" "$answer_src" "$work/cli/loop" both ;;
+      esac
+    ) >"$work/cli/loop-$reader.out" 2>&1 || reader_rc=$?
+    if [ "$reader_rc" = 3 ] && has_match -E "^tool-failed dual:$reader tool-failure " <"$work/cli/loop-$reader.log"; then
+      ok "$reader: a published file that cannot be read is a tool failure, not a failed check"
+    else
+      dual_route_show "$reader on an unreadable directory" "$work/cli/loop-$reader.out"
+      # A status that is no answer (0 or 1) is a tool's failure: the harness gives none either.
+      case "$reader_rc" in
+        0 | 1) no "$reader: an unreadable published file gave status $reader_rc, not a tool failure" ;;
+        *) cat "$work/cli/loop-$reader.log" >>"$BOUNDED_GATE_LOG"; exit "$reader_rc" ;;
+      esac
+    fi
+  done
   # The trace check binds the directory to the files on disk and to the source it is given (both
   # accepted on 1ccd0d32): a copy of the answer build with one executable replaced, and the answer
   # build checked against another program's source, are each the check's failed verdict (answer 1).
+  # So is the compiler's refusal of the source, which the check names with the refusal (ISS-0195).
   cp -R -- "$cli_answer" "$work/cli/tampered"
   printf '#!/bin/sh\nexit 77\n' >"$work/cli/tampered/llvm.exe"
   other_rel="$(dirname -- "$answer_rel")/bindings.con"
-  for trace_control in tampered other-source; do
+  for trace_control in tampered other-source refused-source; do
     trace_rc=0
     (
       BOUNDED_GATE_LOG="$work/cli/trace-$trace_control.log"
@@ -320,9 +349,11 @@ if (cd -- "$answer_root" &&
       case "$trace_control" in
         tampered) native_trace_check "$work/cli/tampered" "$answer_rel" ;;
         other-source) native_trace_check "$cli_answer" "$other_rel" ;;
+        refused-source) native_trace_check "$cli_answer" "$first_rel" ;;
       esac
     ) >"$work/cli/trace-$trace_control.out" 2>&1 || trace_rc=$?
-    if [ "$trace_rc" = 1 ]; then
+    if [ "$trace_rc" = 1 ] && { [ "$trace_control" != refused-source ] ||
+        has_match -F "the compiler refuses $first_rel: CORE-CHECK: " <"$work/cli/trace-$trace_control.out"; }; then
       ok "native trace check: refuses the $trace_control directory"
     else
       dual_route_show "native trace check, $trace_control" "$work/cli/trace-$trace_control.out"

@@ -1,4 +1,5 @@
 import Concrete.Driver.NoOverRefusal
+import Concrete.Driver.Slice0Registration
 import Concrete.Stages
 import Concrete.Native.Runner
 
@@ -11,7 +12,8 @@ mutant's witnesses (recorded in `docs/slice0/WRONG_COMPILER.md`) is a counterexa
 the roadmap row it belongs to. The statements are not proved here. Two left this list when they were
 proved: `Driver.defaultBudgetIsDecided`, which stops R3 (`budgetCut_not_decided` is its control), and
 `Driver.NoOverRefusal.no_internal_failure`, stated below for the sources `concrete build` loads.
-`InventoryDigestsRetainedFiles` has no control here. The default `lake build`
+`cliRouteKey_inert` is not about a missing theorem: it shows that mutant E2 changes neither phase
+`concrete build` runs. `InventoryDigestsRetainedFiles` has no control here. The default `lake build`
 elaborates this module, which checks the statements against the current definitions.
 
 The image checker's soundness (R-0754), which would stop N2, N4, N5, N7, V1, V2 and V6, is not
@@ -41,6 +43,20 @@ is. -/
 theorem budgetCut_not_decided :
     ¬ Driver.BudgetIsDecided fun settings => settings.ssaWorkTicks.getD 640000 :=
   fun h => absurd (h ⟨none, none, none, []⟩) (by decide)
+
+/-- **E2 changes nothing.** For either backend and every profile, `concrete build`'s registration
+(`Driver.cliClaims`) selects an instance at the checked route's key and one at the unchecked route's,
+and the two run the same source phase and the same target phase on every input. `selectBuild` uses a
+selection only for these two phases (read in its source, not proved). -/
+theorem cliRouteKey_inert (b : BackendKind) (p : Driver.ProfileFor b) :
+    ∃ checked unchecked,
+      Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩ p
+        (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩) = .ok checked ∧
+      Driver.selectClaim Driver.cliClaims ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩ p
+        (Driver.cliClaim ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩) = .ok unchecked ∧
+      checked.sourcePhase = unchecked.sourcePhase ∧ checked.finish = unchecked.finish := by
+  refine ⟨_, _, Driver.cliClaims_select b .checked p, Driver.cliClaims_select b .unchecked p, ?_⟩
+  cases b <;> exact ⟨rfl, rfl⟩
 
 /-- **The published inventory digests the retained files** (7d.4 of R-0743, under
 `P_digest_binding`). The `sha256sum` inventory of a run lists the SHA-256 of exactly the

@@ -38,9 +38,10 @@ def moduleOf (file : String) : Name :=
   ((file.dropSuffix ".lean").toString.splitOn "/").foldl (fun n s => .str n s) .anonymous
 
 unsafe def main (args : List String) : IO UInt32 := do
-  enableInitializersExecution
   initSearchPath (← findSysroot)
   for file in args do
+    -- Every import resets the permission, so each file asks for it again.
+    enableInitializersExecution
     let input ← IO.FS.readFile file
     let inputCtx := Parser.mkInputContext input file
     let (header, parserState, messages) ← Parser.parseHeader inputCtx

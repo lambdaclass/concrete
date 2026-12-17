@@ -24,7 +24,8 @@
 #     kept in REPORT/disassembly/. REPORT/stack.tsv. Controls: the analysis must refuse an unmodelled
 #     stack-pointer write, an indirect call, recursion, a call to an unknown function, two depths
 #     meeting, a stack pointer used as a value or written through a partial register, a partial
-#     frame-pointer write, an indexed stack address, a saved frame pointer popped into another
+#     frame-pointer write, the frame pointer read as a value unless it holds data (x86-64, seven
+#     shapes), an indexed stack address, a saved frame pointer popped into another
 #     register, a stack address taken, an overwritten return address, an AArch64 frame pointer
 #     stored, a register-directed return, a return after a call without the link register
 #     restored, a freed or restored saved slot reread, a callee's leftover saved slot reread by
@@ -32,7 +33,7 @@
 #     a store through main's argv, a PC-relative base kept across a call, walked by repeated adds or
 #     beyond the reach premise, an absolute address (memory only through sp/fp, PC-relative or fs/gs), a callee that does not restore the frame pointer, a frame record away from sp, an unmodelled
 #     instruction (x86 `loop`) and frame- or link-register writeback (AArch64), and give the
-#     expected bound on known functions (x86 frame, red-zone store, two AArch64 frame-record
+#     expected bound on known functions (x86 frame, red-zone store, rbp used as an ordinary register, two AArch64 frame-record
 #     shapes, a read of bytes written on both paths, an adrp-based load, LCB's single link-register
 #     save with a Mach-O stub call in a loop); also refuse the link register loaded from another
 #     slot, a stub call with no indirect-symbol entry, into a stub entry's middle or to the bare stub
@@ -274,6 +275,15 @@ refuse stack-pointer-escape '    1010:\tmov\trax, rsp\n    1013:\tret\n'
 refuse indexed-stack-address '    1010:\tmov\teax, dword ptr [rsp + 4*rcx - 0x8]\n    1014:\tret\n'
 refuse partial-stack-pointer '    1010:\tpush\trax\n    1011:\tpop\tsp\n    1013:\tret\n'
 refuse partial-frame-pointer '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tmov\tbp, 0x0\n    1018:\tmov\teax, dword ptr [rbp - 0x100]\n    101e:\tpop\trbp\n    101f:\tret\n'
+# rbp as an ordinary register: read only while it holds data (stack_bound.py x86_fp_data).
+refuse frame-pointer-copied '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tmov\trax, rbp\n    1017:\tpop\trbp\n    1018:\tret\n'
+refuse caller-frame-pointer-copied '    1010:\tmov\trax, rbp\n    1013:\tret\n'
+refuse low-byte-then-wider-read '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tsetb\tbpl\n    1018:\tmov\trax, rbp\n    101b:\tpop\trbp\n    101c:\tret\n'
+refuse addressed-through-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tmov\tdword ptr [rbp - 0x8], ecx\n    1016:\tpop\trbp\n    1017:\tret\n'
+refuse data-frame-pointer-returned '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tadd\trsp, 0x8\n    1017:\tret\n'
+refuse stack-pointer-from-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tmov\trsp, rbp\n    1016:\tpop\trbp\n    1017:\tret\n'
+# The narrow pop is the only fault: without that line the function is accepted.
+refuse narrow-pop-of-data '    1010:\tpush\trbp\n    1011:\tmov\tebp, eax\n    1013:\tpop\tbp\n    1015:\tpop\trbp\n    1016:\tret\n'
 refuse loop-instruction '    1010:\tmov\tecx, 0x2\n    1015:\tloop\t0x1018 <main+0x8>\n    1017:\tret\n    1018:\tsub\trsp, 0x100\n    101f:\tadd\trsp, 0x100\n    1026:\tret\n'
 refuse saved-frame-pointer-popped '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tpush\trbp\n    1015:\tpop\trax\n    1016:\tmov\tdword ptr [rax - 0x100], ecx\n    101c:\tpop\trbp\n    101d:\tret\n'
 refuse stack-address-taken '    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tlea\trax, [rbp - 0x10]\n    1018:\tpop\trbp\n    1019:\tret\n'
@@ -347,6 +357,8 @@ bound_is a64-pc-relative-load aarch64-macos 'bound 0' '0000000000001000 <_main>:
 bound_is a64-single-lr-save-and-stub aarch64-macos 'bound 48 external write 48' '0000000000001000 <_main>:\n    1000:\tsub\tsp, sp, #0x30\n    1004:\tstr\tx30, [sp, #0x20]\n    1008:\tmov\tw0, #0x2\n    100c:\tbl\t0x1040 <_write+0x1040>\n    1010:\tcbnz\tw0, 0x1008 <_main+0x8>\n    1014:\tldr\tx30, [sp, #0x20]\n    1018:\tadd\tsp, sp, #0x30\n    101c:\tret\n\nDisassembly of section __TEXT,__stubs:\n\n0000000000001040 <__stubs>:\n    1040:\tadrp\tx16, 0x2000\n    1044:\tldr\tx16, [x16]\n    1048:\tbr\tx16\nstub 0x0000000000001040 _write\n'
 # A read of bytes the function wrote on both paths into it is accepted.
 bound_is both-path-write x86_64-linux 'bound 16' '0000000000001010 <main>:\n    1010:\tpush\trbp\n    1011:\tmov\trbp, rsp\n    1014:\tje\t0x101c <main+0xc>\n    1016:\tmov\tqword ptr [rbp - 0x8], rax\n    101a:\tjmp\t0x1020 <main+0x10>\n    101c:\tmov\tqword ptr [rbp - 0x8], rcx\n    1020:\tmov\trax, qword ptr [rbp - 0x8]\n    1024:\tpop\trbp\n    1025:\tret\n'
+# rbp saved, used as an ordinary register (its low byte, then all of it), and restored.
+bound_is frame-pointer-as-data x86_64-linux 'bound 8' '0000000000001010 <main>:\n    1010:\tpush\trbp\n    1011:\tadd\tal, 0x1\n    1013:\tsetb\tbpl\n    1017:\tor\tbpl, cl\n    101a:\tmovzx\tebp, bpl\n    101e:\tadd\tebp, ecx\n    1020:\tmov\teax, ebp\n    1022:\tpop\trbp\n    1023:\tret\n'
 if [ -n "$measuring" ]; then
   # A run that does not end as expected gives no measurement.
   wrong=$(( ($(head -c 16 "$(dirname "$last_exe")/status") + 1) % 256 ))

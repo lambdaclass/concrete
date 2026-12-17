@@ -133,27 +133,27 @@ structure Built where
   images : List (String × ByteArray)
   lcb : Native.AcceptedBuild
 
-/-- Build one program's two images in `stage` the way `concrete build` does. -/
+/-- Build one program's two images in `stage` the way `concrete build` does. The compiler's refusal
+of the program is the census's verdict (`CheckAnswer.accepted`); a tool's failure is not. -/
 def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
-    (route : Interfaces.Route) (stage : FilePath) : IO Built := do
+    (route : Interfaces.Route) (stage : FilePath) : CheckAnswer.Check Built := do
   let path := s!"tests/slice0/{program}.con"
   let bytes ← IO.FS.readBinFile path
   let target := (policyTarget t).lcb
-  let loaded ← IO.ofExcept ((Driver.BuildBytes.load ⟨path.toUTF8, none, bytes⟩).mapError
-    Concrete.Refusal.render)
+  let built {α : Type} (result : Except Concrete.Refusal α) : CheckAnswer.Check α :=
+    CheckAnswer.accepted path Concrete.Refusal.render result (tool := (·.code == "TOOL-FAILURE"))
+  let loaded ← built (Driver.BuildBytes.load ⟨path.toUTF8, none, bytes⟩)
   let output (backend : Interfaces.BackendKind) :=
-    IO.ofExcept ((Driver.run (Driver.production (Driver.productionProfile backend target
-      (Driver.ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError fun e =>
-        (Driver.Failure.toRefusal backend e).render)
+    built ((Driver.run (Driver.production (Driver.productionProfile backend target
+      (Driver.ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError
+        (Driver.Failure.toRefusal backend))
   let llvm ← output .llvm
   let lcb ← output .lcb
-  let llvmPlan ← IO.ofExcept ((Native.llvmPlan policy stage llvm).mapError Concrete.Refusal.render)
-  let lcbPlan ← IO.ofExcept ((Native.lcbPlan policy stage lcb).mapError Concrete.Refusal.render)
+  let llvmPlan ← built (Native.llvmPlan policy stage llvm)
+  let lcbPlan ← built (Native.lcbPlan policy stage lcb)
   let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
   IO.FS.createDirAll stage
-  let accepted ← match ← (Native.runAccepted policy stage plans).run with
-    | .error r => fail s!"{path}: native build refused: {r.render}"
-    | .ok accepted => pure accepted
+  let accepted ← built (← (Native.runAccepted policy stage plans).run)
   let some lcbBuild := accepted.find? (·.backend == "lcb") | fail s!"{path}: no LCB build"
   let body ← match h : Backend.EmitLCB.assemble lcb with
     | .ok body => pure (⟨body, h⟩ : {body : String // Backend.EmitLCB.assemble lcb = .ok body})
@@ -441,7 +441,7 @@ def kernelControls (env : Lean.Environment) (answer trap zero : Built) : IO Bool
 /-- The kernel-path controls on fresh builds, or with `program` only the kernel's check of that program's
 published image on that route, for its cost. They need the aarch64-linux policy, as the fresh build of
 those images does. -/
-def kernelMode (program : Option (String × Interfaces.Route)) : IO Bool := do
+def kernelMode (program : Option (String × Interfaces.Route)) : CheckAnswer.Check Bool := do
   let some (t, policy) := (← builtTargets).find? (·.1 == .aarch64Linux)
     | IO.println "skip kernel: this host builds no aarch64-linux image"
       return true
@@ -462,7 +462,7 @@ def kernelMode (program : Option (String × Interfaces.Route)) : IO Bool := do
 
 /-- Rebuild the images of every target this host builds and compare them with (or, under
 `--update`, write them over) the committed ones. -/
-def freshBuild (update : Bool) : IO Bool := do
+def freshBuild (update : Bool) : CheckAnswer.Check Bool := do
   let built ← builtTargets
   if built.isEmpty then
     IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
@@ -957,7 +957,11 @@ def imageControls (t : Target) : IO Bool := do
 
 def main (args : List String) : IO UInt32 := do
   let kernel (program : Option (String × Interfaces.Route)) : IO UInt32 := do
-    Concrete.CheckAnswer.report (if ← kernelMode program then 0 else 1)
+    match ← (kernelMode program).run with
+    | .ok passed => Concrete.CheckAnswer.report (if passed then 0 else 1)
+    | .error why =>
+      IO.eprintln s!"FAIL kernel: {why}"
+      Concrete.CheckAnswer.report 1
   match args with
   | ["--kernel"] => return ← kernel none
   | ["--kernel", program, "checked"] => return ← kernel (some (program, .checked))
@@ -975,7 +979,11 @@ def main (args : List String) : IO UInt32 := do
       ok := false
   for t in targets do
     ok := (← imageControls t) && ok
-  ok := (← freshBuild update) && ok
+  match ← (freshBuild update).run with
+  | .ok passed => ok := passed && ok
+  | .error why =>
+    IO.eprintln s!"FAIL fresh build: {why}"
+    ok := false
   let mut defs := ""
   for t in targets do
     let (text, fixtures, errors) ← renderTarget t

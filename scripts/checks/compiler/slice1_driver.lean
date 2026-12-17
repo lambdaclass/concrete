@@ -107,14 +107,16 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
 
 #eval show IO Unit from do
   let source := r"fn main() -> u8 { return 42; }"
-  let .ok input := Concrete.Stages.Input.load "answer.con" source.toUTF8
-    | throw (IO.userError "fixture source did not load")
+  -- A refusal of the source is a failed control that names the refusal (ISS-0195).
+  let accepted {α : Type} (step : String) : Except Concrete.Refusal α → IO α
+    | .ok value => pure value
+    | .error refusal => throw (IO.userError
+        s!"slice 1 driver control failed: the compiler refuses answer.con ({step}): {refusal.render}")
+  let input ← accepted "loading" (Concrete.Stages.Input.load "answer.con" source.toUTF8)
   -- `Project.mirFacts` reads the scalar MIR, which the admitted Core of this source lowers to.
-  let .ok ast := Concrete.Parse.parseBytes input.source
-    | throw (IO.userError "real source did not parse")
-  let .ok mir := Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>=
-      Concrete.MIR.lower
-    | throw (IO.userError "real source did not lower to MIR")
+  let ast ← accepted "parsing" (Concrete.Parse.parseBytes input.source)
+  let mir ← accepted "lowering to MIR"
+    (Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>= Concrete.MIR.lower)
   let actual := Project.mirFacts function mir
   let .ok [coverage] := Project.checkScope [] (.resolved (predictable []) [actual] [])
     | throw (IO.userError "compiled function did not satisfy predictable")
@@ -1176,20 +1178,19 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let registered (route : Concrete.Interfaces.Route) (text : String) :
       Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
     loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
-  let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
-    | Concrete.CheckAnswer.fail ("answer source refused")
-  let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
-    | Concrete.CheckAnswer.fail ("trap control source refused")
+  let good ← Concrete.CheckAnswer.accepted "the answer source" Concrete.Refusal.render
+    (registered .checked "fn main() -> u8 { return 20 + 22; }\n")
+  let trapping ← Concrete.CheckAnswer.accepted "the trap source" Concrete.Refusal.render
+    (registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n")
   expectCheck "a refused source has no link inputs"
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
   -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
   -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
   let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
-  let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
-      "fn main() -> u8 { return 20 + 22; }\n".toUTF8
-    | Concrete.CheckAnswer.fail ("answer source did not load")
-  let .ok carriers := carriers llvmPasses .checked answerInput.stageSource
-    | Concrete.CheckAnswer.fail ("answer source refused")
+  let answerInput ← Concrete.CheckAnswer.accepted "the answer source" Concrete.Refusal.render
+    (Concrete.Stages.Input.load "tests/slice0/sum.con" "fn main() -> u8 { return 20 + 22; }\n".toUTF8)
+  let carriers ← Concrete.CheckAnswer.accepted "the answer source" Concrete.Refusal.render
+    ((carriers llvmPasses .checked answerInput.stageSource).mapError (Failure.toRefusal .llvm))
   let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
   expectCheck "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
   let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=

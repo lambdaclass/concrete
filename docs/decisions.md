@@ -61,6 +61,8 @@ Findings on point 3, for the coordinator (not rulings):
   does: a registered row that traps at slot 2 or later, or an R-0756 mismatch. By the enumerator's
   definition the latter needs a bound of at least 4 leaves (a trap at the third addition). These
   would be listed as stopped by tests, not by proofs.
+  Done later the same day: the registered row `source_twelve_site_last_trap` stops V6
+  ([round 12](slice0/WRONG_COMPILER.md#the-mutants-nothing-stopped-round-12)).
 - *R-0756.* It compares native runs with the specification and needs none of the moved work.
 - *Witnesses.* The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) (item 3) asks for
   checked-exit and unchecked-trap witnesses on both backends before slice 0 closes. The question did

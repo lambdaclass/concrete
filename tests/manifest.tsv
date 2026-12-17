@@ -51,6 +51,7 @@ source_reserved_binder_trap	con:tests/slice0/reserved_binder_trap.con	refuse 1 r
 source_legal_binder_trap	con:tests/slice0/legal_binder_trap.con	trap arithmeticOverflow 0 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f6c6567616c5f62696e6465725f747261702e636f6e3a313a35352028736974652031290a	slice0
 source_two_site_first_trap	con:tests/slice0/two_site_first_trap.con	trap arithmeticOverflow 0 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f74776f5f736974655f66697273745f747261702e636f6e3a323a32312028736974652030290a	slice0
 source_two_site_second_trap	con:tests/slice0/two_site_second_trap.con	trap arithmeticOverflow 1 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f74776f5f736974655f7365636f6e645f747261702e636f6e3a333a31342028736974652031290a	slice0
+source_twelve_site_last_trap	con:tests/slice0/twelve_site_last_trap.con	trap arithmeticOverflow 11 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f7477656c76655f736974655f6c6173745f747261702e636f6e3a31333a3134202873697465203131290a	slice0
 source_zero	con:tests/slice0/zero.con	exit 0 -	slice0
 source_syntax	con:tests/slice0/syntax_error.con	pending-refusal 1 syntax	slice0
 source_unsupported	con:tests/slice0/unsupported.con	pending-refusal 1 unsupported_form	slice0
@@ -58,6 +59,7 @@ source_bindings	con:tests/slice0/bindings.con	exit 42 -	slice0
 source_unannotated	con:tests/slice0/unannotated.con	pending-refusal 1 syntax	slice0
 source_suffix	con:tests/slice0/suffix.con	refuse 1 integer_suffix ExpectedTypeLiteral@1 25:29:1:26 -	slice0
 source_boundary	con:tests/slice0/boundary.con	exit 255 -	slice0
+source_exit_200	con:tests/slice0/exit_200.con	exit 200 -	slice0
 source_reserved	con:tests/slice0/reserved.con	pending-refusal 1 syntax	slice0
 source_reserved_move	con:tests/slice0/reserved_move.con	pending-refusal 1 syntax	slice0
 source_reserved_struct	con:tests/slice0/reserved_struct.con	pending-refusal 1 syntax	slice0

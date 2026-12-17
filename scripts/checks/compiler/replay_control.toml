@@ -1,0 +1,15 @@
+name = "replay-control"
+defaultTargets = ["replay-control"]
+
+[[require]]
+name = "concrete"
+path = "workspace"
+
+[[require]]
+name = "lean-compiler-backend"
+path = "workspace/.lake/packages/lean-compiler-backend"
+
+[[lean_exe]]
+name = "replay-control"
+root = "Main"
+leanOptions = { autoImplicit = false, warningAsError = true }
