@@ -13,8 +13,14 @@ Revision **6fd5ff4c35a84ec915ec37c1cd62efd72d3c586d**, the one both independent 
 - `pending` names each question of [`pending_rulings`](#questions-for-the-owner) that the row depends on. Such a row records today's behavior. Each question says in its `applies` which rows depend on it: a cited rule, a refusal after the first byte of its `unit`, a `later` form, or a trap's site number and number of `+`. The check requires exactly those markers.
 - `uncited_rules` gives the reason for each registered slice-0 rule that no row cites.
 
-A ruling is entered in this file's data alone: remove the question and its markers, and change the rows whose result it changes. A ruling that confirms today's behavior changes nothing else. A ruling that changes behavior also needs the specification and the compiler changed; the check then compares them with the new rows, and no code of the check changes.
 - `scanner` and `lcb` are resource limits of the compiler, on top of the source result, which they do not change. `review/digits_over_limit.con` has the result `LiteralTyped@1`, and the scanner stops before it at digit 1,025. `lcb_value_limit.con` returns 42, and the LCB backend stops at a different limit on each route.
+
+`unit` and `later` are written by hand, and the check does not derive them. It requires a `unit` on exactly the encoding and lexical refusals, no later than the refusal's place, and a `later` form that is text of a program refused as malformed. A wrong `unit` within those bounds, or a `later` form left out together with its marker, is not reported ([ISS-0197](../../ISSUES.tsv)).
+
+For the inventory check, a ruling is data. Remove the question and its markers from the inventory, and where the ruling changes a result, change its rows and the same result in the [test manifest](../../tests/manifest.tsv). No comparison or control of the check is written for one answer. A ruling that changes a result also needs the specification or the compiler changed, as its option says; the check then compares them with the new rows. Outside the inventory check, two files also record questions as undecided and must be edited by hand after a ruling, one that confirms today's behavior included:
+
+- [IndependentSpec/Compare.lean](../../ConcreteChecks/IndependentSpec/Compare.lean), for `unused-local` (its finding F1), `later-form` (F2), `lexical-offset` (F3) and `suffix` (F6).
+- [Driver/Refusals.lean](../../Concrete/Driver/Refusals.lean), for `unused-local`, `lexical-offset`, `entry-name`, `duplicate-binder`, `suffix` and `literal-location` (its list of locations the decided record does not fix, and for the first two `OpenLocations` and `reportedLocations`).
 
 **How the expectations were worked out.** For each refusal the reviewer took the stage and the rule from the decision record, named the piece of source text the decision cites (the first unexpected token, the statement after `return`, the closing brace on fallthrough, the first scalar that cannot continue the unit being read), and computed the byte range, line and column from the position of that text in the file. The `required` slices come from the [slice schedule](../../ROADMAP.md#vertical-slices) and the dated grammar. Values and trapping operators come from evaluating the program by hand, left to right. No entry was copied from a run. The first comparison with the specification found no difference. The numbers in `lcb` are the exception: the decisions do not fix them, and they record what the backend reports.
 
@@ -97,7 +103,7 @@ A negative control can be a refusal or an admitted source whose observation disc
 
 ## Questions for the owner
 
-No decision answers these eight questions. Each can be answered on its own. "Today" is what the specification, the compiler and the inventory do now; confirming it changes only the inventory's markers. None is recommended here.
+No decision answers these eight questions. Each can be answered on its own. "Today" is what the specification, the compiler and the inventory do now; in the inventory check, confirming it removes the question and its markers and changes nothing else. The statements to edit outside that check are named [above](#slice-0-source-rule-review). None is recommended here.
 
 <a id="question-site-number"></a>
 ### `site-number`: what does the number after `site` count?
@@ -227,6 +233,6 @@ Every finding of the two reviews, blocking and not, and its state on the branch 
 | The header of `Expect.lean` described removed code | N5 | N4 | Addressed |
 | The grammar approval lists `0x2A` as "not supported" | N6 | | No change needed: [item 2 of the same decision](../decisions.md#decided-2026-11-25-freeze-and-grammar) corrects that example, so `0x2A` is a lexical error and `0x2a` is not supported. `review/bad_hex_digit.con` and `unsupported.con` hold the two |
 | Numeric limits no decision sets: 1,024 digits, 64 KiB and depth 16 for the manifest | N7 | N3 | Recorded: they are limits of the implementation, not language rules. No ruling is asked |
-| Random programs never reach the specification | N8 | | Open, and not part of this check: R-0272 (the generator's differential against the specification) and R-0698 (the specification as oracle) in [ROADMAP](../../ROADMAP.md), listed as integration work in the [generator's README](../../scripts/checks/compiler/diff_fuzz/README.md#integration-dependencies). It is the closure condition [differential random testing](../decisions.md#closure-2026-12-07-differential). `Exhaustive.specification` takes the bytes of any file, so it can serve as that oracle |
+| The generated corpus of `diff_fuzz` does not reach the specification's interpreter | N8 | | Open, and not part of this check. The [frontend fuzz campaign](../../scripts/checks/compiler/frontend_fuzz.lean) already evaluates the programs it accepts, randomly mutated ones included, through the specification's source semantics (`specObservation`). What is left: R-0272 (the generator's differential against the specification) and R-0698 (the specification as oracle) in [ROADMAP](../../ROADMAP.md), listed as integration work in the [generator's README](../../scripts/checks/compiler/diff_fuzz/README.md#integration-dependencies). It is the closure condition [differential random testing](../decisions.md#closure-2026-12-07-differential). `Exhaustive.specification` takes the bytes of any file, so it can serve as that oracle |
 
 Final sign-off belongs to one integrated closure revision, reviewed as a whole.

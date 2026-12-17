@@ -100,6 +100,7 @@ private def controls (root : System.FilePath) (text : String) (manifest : List S
     "no row cites the registered rule ConcreteSpec.Core.Slice0Rules.Predictive@1, and uncited_rules gives no reason"
   rejects (plant ["uncited_rules", "Returns@1"] (.str "unused"))
     "uncited_rules: a row cites ConcreteSpec.Core.Slice0Rules.Returns@1"
+  rejects (plant ["uncited_rules", "Predictive@1"] (.str " \n")) "uncited_rules: Predictive@1: the text is blank"
   -- The scanner's boundary: the limit the row records, and one changed program at a time.
   let limited := ["fixtures", Inventory.overLimit, "scanner", "limit"]
   rejects (plant limited 1023) s!"{Inventory.atLimit}: expected a decimal return literal of 1023 digits"
@@ -153,6 +154,19 @@ private def controls (root : System.FilePath) (text : String) (manifest : List S
       (json% {"trap_site_over": 0}, set ["fixtures", "overflow.con", "unchecked", "traps", "site"] 1),
       (json% {"trap_pluses_over": 1}, id)] do
     rejects (asks applies change) "the expectation depends on the pending ruling \"planted\""
+  -- A planted question with the markers it demands is accepted, so each change to it is refused for itself:
+  -- a blank text, and beside the rule that selects the rows a revision that is not registered.
+  let asked (question : String) (applies : Json) : String :=
+    let marked := inventory.fixtures.foldl (init := settled) fun data f => match f.checked with
+      | .refuses r => if r.rule.name.getString! == "Returns" then
+          set ["fixtures", f.name, "pending"] (.arr #[.str "planted"]) data else data
+      | _ => data
+    (set ["pending_rulings", "planted"] (.mkObj [("question", .str question), ("applies", applies)]) marked).compress
+  let returns := json% [{"rule": "Returns@1"}]
+  discard (check root (asked "Planted?" returns) manifest)
+  rejects (asked " \n" returns) "pending_rulings: planted: question: the text is blank"
+  rejects (asked "Planted?" (json% [{"rule": "Returns@1"}, {"rule": "Returns@99"}]))
+    "pending_rulings: planted: ConcreteSpec.Core.Slice0Rules.Returns@99 is not the registered revision"
   rejects (asks (json% {"rule": "LiteralTyped@1", "later_form": true}) id) "expected one known property"
   rejects (asks (json% {"color": "red"}) id) "expected one known property"
   rejects (asks (json% {"rule": "NamedBinding@1"}) id) "no row depends on the pending ruling \"planted\""

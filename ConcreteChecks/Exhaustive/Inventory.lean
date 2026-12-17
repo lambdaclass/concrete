@@ -7,10 +7,12 @@ import ConcreteChecks.Exhaustive.Outcome
 docs/grammar/slice0-fixtures.json states, for every program under `tests/slice0` and for both routes,
 the source result the decisions require: the `Exhaustive.Outcome` a reviewer works out from the
 decision record and the bytes of the file. `parse` reads it, strictly: a repeated, missing or unknown
-key, a number that is not a plain natural number and an unregistered rule are refused. `Inventory.check`
+key, a number that is not a plain natural number, a blank question or reason and an unregistered rule
+name are refused. `Inventory.check`
 compares it with the source files, which needs no evaluator: the same files, every place inside its
 file with the line and column its offset has, every registered slice-0 rule cited by a row or listed
-with the reason none cites it, and on each row exactly the open rulings the inventory's own data says
+with the reason none cites it, every rule an open question names at its registered revision, and on each
+row exactly the open rulings the inventory's own data says
 it depends on.
 
 Which questions are open, and which rows depend on one, is data: each entry of `pending_rulings` gives
@@ -126,6 +128,12 @@ private def string (what : String) (value : Json) : Except String String :=
   | .str s => return s
   | _ => throw s!"{what}: expected a string"
 
+/-- Text a reviewer reads, so it has a letter: an empty or blank string states nothing. -/
+private def prose (what : String) (value : Json) : Except String String := do
+  let text ← string what value
+  require (text.any Char.isAlpha) s!"{what}: the text is blank"
+  return text
+
 private def nat (what : String) (value : Json) : Except String Nat :=
   match value with
   | .num ⟨n, 0⟩ => if n ≥ 0 then return n.toNat else throw s!"{what}: expected a natural number"
@@ -205,8 +213,10 @@ structure Fixture where
   /-- The open questions whose ruling can change this row; it records today's behavior. -/
   pending : List String
   /-- On an encoding or lexical refusal, the first byte of the unit the source fails to complete: the
-  UTF-8 sequence, scalar, comment or token. -/
+  UTF-8 sequence, scalar, comment or token. Written by hand; only its presence and its order with the
+  refusal's place are checked (ISS-0197). -/
   unit : Option Nat
+  /-- Written by hand; that a row which needs one has it is not checked (ISS-0197). -/
   later : Option LaterForm
   scanner : Option ScannerCutoff
   lcb : Option BackendCutoffs
@@ -297,7 +307,7 @@ private def ruling (name : String) (value : Json) : Except String Ruling := do
   let what := s!"pending_rulings: {name}"
   let field ← object what ["question", "applies"] [] value
   let .arr applies := field "applies" | throw s!"{what}: applies: expected an array"
-  return ⟨name, ← string what (field "question"), ← applies.toList.mapM (selector what)⟩
+  return ⟨name, ← prose s!"{what}: question" (field "question"), ← applies.toList.mapM (selector what)⟩
 
 /-- Read the inventory. This checks its form only; `check` compares it with the source files. -/
 def parse (text : String) : Except String Inventory := do
@@ -307,7 +317,7 @@ def parse (text : String) : Except String Inventory := do
   let .obj rows := field "fixtures" | throw "fixtures must be an object"
   return ⟨← string "spec_revision" (field "spec_revision"),
     ← rulings.toList.mapM fun (name, value) => ruling name value,
-    ← uncited.toList.mapM fun (name, reason) => return (← rule "uncited_rules" name, ← string name reason),
+    ← uncited.toList.mapM fun (name, reason) => return (← rule "uncited_rules" name, ← prose s!"uncited_rules: {name}" reason),
     ← rows.toList.mapM fun (name, row) => fixture name row⟩
 
 /-- `value` with the member at `path` replaced by `change` of it (`none`: removed). Controls plant
@@ -388,6 +398,15 @@ private def checkFixture (inventory : Inventory) (f : Fixture) (source : ByteArr
       s!"{f.name}: scanner: {ruleText cutoff.rule} is not the registered revision"
   checkPending inventory.rulings f source
 
+/-- A question names the rules its rows cite at their registered revisions: another revision selects no
+row, so it would be a condition that never holds. -/
+private def checkSelectors (inventory : Inventory) : Except String Unit := do
+  for ruling in inventory.rulings do
+    for selector in ruling.applies do
+      if let .rule cited := selector then
+        require (slice0Rules.contains cited)
+          s!"pending_rulings: {ruling.name}: {ruleText cited} is not the registered revision"
+
 /-- Every registered slice-0 rule is cited by a row or listed in `uncited_rules`, and not both, so a
 newly registered judgment needs a program or a reason. -/
 private def checkRules (inventory : Inventory) : Except String Unit := do
@@ -445,6 +464,7 @@ def check (inventory : Inventory) (root : System.FilePath) : ExceptT String IO (
   require (missing.isEmpty && extra.isEmpty)
     s!"programs without an expectation: {missing}; expectations without a program: {extra}"
   checkRules inventory
+  checkSelectors inventory
   let checked ← inventory.fixtures.mapM fun f => do
     let path := root / f.name
     require ((← path.symlinkMetadata).type == .file) s!"{f.name}: the program must be a regular file"

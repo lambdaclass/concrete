@@ -707,7 +707,8 @@ def judgeStop (o : ObservationTrace) (status : Nat) (ok : String → Bool) : Ver
 
 /-- Whether the line the compiler prints opens as a refusal at `stage` by `rule` at byte `start` does
 (`Concrete.Refusal.renderIn`): `encoding` and `lex` cite the same rule and differ only
-here. The rule, cited at the end of the line, tells apart the stages that open alike. -/
+here. The rule, cited at the end of the line, tells apart the stages that open alike. The entry point's
+own message is recognized by the rule's name, at whatever revision `rule` cites. -/
 def opensAs (stage : Stage) (rule : String) (start : Nat) (line : String) : Bool :=
   let syntax_ := "SYNTAX: syntax error: "
   let encoding := s!"{syntax_}invalid source at byte "
@@ -716,7 +717,7 @@ def opensAs (stage : Stage) (rule : String) (start : Nat) (line : String) : Bool
   | .lex | .parse => line.startsWith syntax_ && !line.startsWith encoding
   | .eligibility => line.startsWith "SLICE-0: not supported in slice 0: "
   | .surface =>
-    line.startsWith (if rule == ruleText ⟨``ConcreteSpec.Core.Slice0Rules.EntryName, 1⟩ then
+    line.startsWith (if rule.startsWith s!"{``ConcreteSpec.Core.Slice0Rules.EntryName}@" then
       "SLICE-0: expected the entry point 'main' " else "CORE-CHECK: checker refusal: ")
   | .core => line.startsWith "CORE-CHECK: checker refusal: "
 
@@ -1576,26 +1577,27 @@ def selftest (args : List String) : IO UInt32 := do
   let program (rhs : List String) : Program := ⟨'A', (header ++ ret rhs ++ ["}"]).toArray⟩
   let accepted := program ["20", "+", "22"]
   let overflow := program ["200", "+", "100"]
-  let wide := program ["256"]
+  let unbound := program ["x"]
   let work ← IO.FS.createTempDir
   let failures ← IO.mkRef 0
   let check (label : String) (ok : Bool) : IO Unit := do
     IO.println s!"  {if ok then "ok  " else "FAIL"} {label}"
     unless ok do failures.modify (· + 1)
   let additionFits := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.AdditionFits, 1⟩
-  let literalTyped := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.LiteralTyped, 1⟩
+  let localBound := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.LocalBound, 1⟩
   let trapBytes := "concrete: trap: overflow at main.con:2:16 (site 0)\n".toUTF8
-  -- The specification's answers, against literals.
+  -- The specification's answers, against literals. No open question of the fixture inventory
+  -- (docs/grammar/slice0-fixtures.json, `pending_rulings`) can change one of them.
   let ea ← IO.ofExcept (expect ⟨.checked, accepted⟩)
   let er ← IO.ofExcept (expect ⟨.checked, overflow⟩)
   let eu ← IO.ofExcept (expect ⟨.unchecked, accepted⟩)
   let et ← IO.ofExcept (expect ⟨.unchecked, overflow⟩)
-  let ew ← IO.ofExcept (expect ⟨.unchecked, wide⟩)
+  let ex ← IO.ofExcept (expect ⟨.unchecked, unbound⟩)
   check s!"spec, checked: return 20 + 22 → {ea.render}" (ea == .exit 42)
   check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse .core additionFits 35 36 2 16)
   check s!"spec, unchecked: return 20 + 22 → {eu.render}" (eu == .exit 42)
   check s!"spec, unchecked: return 200 + 100 → {et.render}" (et == .trap 134 trapBytes)
-  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse .core literalTyped 31 34 2 12)
+  check s!"spec, unchecked: return x → {ex.render}" (ex == .refuse .surface localBound 31 32 2 12)
   -- An observation's verdict as `run` gives it: `judge` on its trace as a log line records it
   -- (`Observation.trace`); `none` when it has no such trace.
   let judged (e : Expected) (o : Observation) : Option Verdict := o.trace.toOption.map (judge e)
@@ -1607,8 +1609,8 @@ def selftest (args : List String) : IO UInt32 := do
   let or_ ← observe cfg work ⟨.checked, overflow⟩
   let ou ← observe cfg work ⟨.unchecked, accepted⟩
   let ot ← observe cfg work ⟨.unchecked, overflow⟩
-  let ow ← observe cfg work ⟨.unchecked, wide⟩
-  for (e, o) in [(ea, oa), (er, or_), (eu, ou), (et, ot), (ew, ow)] do
+  let ox ← observe cfg work ⟨.unchecked, unbound⟩
+  for (e, o) in [(ea, oa), (er, or_), (eu, ou), (et, ot), (ex, ox)] do
     check s!"observed {o.render} matches {e.render}" (judged e o == some .pass)
   -- Planted wrong answers on the expectation side.
   for (label, planted, o) in [("exit 43 for the accepted program", Expected.exit 43, oa),
@@ -1616,7 +1618,7 @@ def selftest (args : List String) : IO UInt32 := do
       ("another byte range for the refused program", .refuse .core additionFits 31 34 2 16, or_),
       ("another column for the refused program", .refuse .core additionFits 35 36 2 17, or_),
       ("another line for the refused program", .refuse .core additionFits 35 36 1 16, or_),
-      ("another rule for the refused program", .refuse .core literalTyped 35 36 2 16, or_),
+      ("another rule for the refused program", .refuse .core localBound 35 36 2 16, or_),
       ("another stage alone for the refused program", .refuse .eligibility additionFits 35 36 2 16, or_),
       ("exit 44 for the refused program", .exit 44, or_),
       ("exit 134 for the trapping program", .exit 134, ot),
@@ -1626,6 +1628,12 @@ def selftest (args : List String) : IO UInt32 := do
         .trap 134 "concrete: trap: overflow at main.con:2:16 (site 1)\n".toUTF8, ot),
       ("trap status 135 for the trapping program", .trap 135 trapBytes, ot)] do
     check s!"planted expectation: {label} is a mismatch" (judged planted o == some .mismatch)
+  -- The entry point's message is recognized at any revision of its rule, and for no other rule.
+  let entryLine := "SLICE-0: expected the entry point 'main' at byte 3"
+  for rev in [1, 2] do
+    let entryName := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.EntryName, rev⟩
+    check s!"the entry point's message opens a refusal by {entryName}" (opensAs .surface entryName 3 entryLine)
+  check s!"the entry point's message opens no refusal by {localBound}" (!opensAs .surface localBound 3 entryLine)
   -- Planted faults on the observation side: one field of a real observation changed (an ending
   -- with the wait status that gives it, `none` where no status is read).
   let setImage (o : Observation) (b : String) (f : Run → Run) : Observation :=

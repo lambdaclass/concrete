@@ -220,14 +220,16 @@ def sourceOf (path : String) (bytes : ByteArray) : Except String (SourcePath × 
   let .ok path := SourcePath.parse (.ofBytes path.toUTF8.data.toList) | throw s!"not a source path: {path.quote}"
   return (path, ⟨Project.singleton path (.ofBytes bytes.data.toList), ⟨0⟩, slice0⟩)
 
-/-- The specification's answer for the bytes of a file at the project-relative `path`. An error is a
-path the specification refuses, or a file `lexical` cannot decide. -/
+/-- The specification's answer for the bytes of a file at the project-relative `path`. A lexical refusal
+cites `Lexed` at its registered revision. An error is a path the specification refuses, or a file
+`lexical` cannot decide. -/
 def specification (path : String) (bytes : ByteArray) (route : Route) : Except String Answer := do
   let (path, source) ← sourceOf path bytes
   match lexical source with
   | .undetermined => throw "the lexical stage is undetermined (ConcreteChecks/Exhaustive/Lexical.lean, Limits)"
   | .refused encoding span =>
-    return .refused (if encoding then .encoding else .lex) ⟨``Slice0Rules.Lexed, 2⟩ (surfaceFileSpan span)
+    let some lexed := slice0Rules.find? (·.name == ``Slice0Rules.Lexed) | throw "Lexed is not registered"
+    return .refused (if encoding then .encoding else .lex) lexed (surfaceFileSpan span)
   | .tokens tokens => evaluate path bytes tokens.toArray route
 
 end Exhaustive

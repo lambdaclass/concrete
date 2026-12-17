@@ -5,8 +5,9 @@ each route, the full expected result: value and exit status, or the trap's kind,
 refusal's stage, rule with revision, place and required slice. The places were worked out from the
 decision record and the text of each program, not from a run. Rows that depend on a question the
 decisions leave open name it under `pending`. The questions, and the property of a row that makes it
-depend on one, are data of the same file, so entering a ruling needs no change to the check. The file
-also gives the reason for every registered slice-0 rule that no program shows.
+depend on one, are data of the same file, so no comparison or control of the check is written for one
+answer. A question or reason without text, and a question that names an unregistered rule revision, are
+refused. The file also gives the reason for every registered slice-0 rule that no program shows.
 
 `slice0_exhaustive.lean inventory` compares every row with the specification, run on the file's exact
 bytes, and then with `concrete build`, the unchecked builder and both native images. The two resource
@@ -25,4 +26,5 @@ nightly planted evaluator bug breaks; the harness refuses to build if it does.
 
 The review record `docs/grammar/slice0-spec-review.md` is current with main and holds both independent
 reviews of `6fd5ff4c`, each REJECT, with the state of every finding and eight questions for the owner. ISS-0150 and ISS-0152 are closed. ISS-0196 is new: the unchecked
-build of `lcb_value_limit.con` takes about four minutes to reach its limit.
+build of `lcb_value_limit.con` takes about four minutes to reach its limit. ISS-0197 is new: the
+inventory's `unit` and `later` fields are written by hand and not derived.
