@@ -2244,7 +2244,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   ) >"$work/ctl/replay-disk-full.out" 2>&1 || replay_rc=$?
   if [ "$replay_rc" = 3 ] &&
       has_match -E '^tool-failed tests:replay-control tool-failure ' <"$work/ctl/replay-disk-full.log" &&
-      has_match -F 'No space left on device' <"$work/ctl/replay-disk-full.out"; then
+      has_match -F 'run the llvm native build: resource exhausted (error code: 28' <"$work/ctl/replay-disk-full.out"; then
     echo "ok   replay control: a build stopped by a full disk is a tool failure, not a failed check"
   else
     cat "$work/ctl/replay-disk-full.out"
