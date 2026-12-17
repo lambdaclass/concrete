@@ -550,7 +550,7 @@ for image_edit in '/^composed /d' '/^composed /p'; do
 done
 sed '/^theorem ConcreteSpec.*preservesLocated /d' "$TMP/trusted-base" > "$TRUSTED"
 : > "$PHASE_LOG"
-FIXTURE_TARGET=compiler run_driver 'expected 190 unique compiler theorem rows'
+FIXTURE_TARGET=compiler run_driver 'expected 192 unique compiler theorem rows'
 assert_no_phase '^exporter$'
 mv "$TMP/trusted-base" "$TRUSTED"
 # Losing a whole compiler module from the root also removes its theorem from the
