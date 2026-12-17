@@ -17,6 +17,9 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+# A path that names nothing is a defect of the manifest. Any other OSError (a disk, a permission) is
+# this script's failure: it escapes, and no answer is reported.
+ABSENT = (FileNotFoundError, NotADirectoryError)
 HEADER = ["id", "program", "expect", "slice"]
 ID_RE = re.compile(r"[a-z0-9_]+")
 CLI_CASES = {
@@ -153,7 +156,7 @@ def resolve_manifest_dirs(path, line, *, strict_dir=False):
         fail(path, line, f"manifest directory {manifest_dir} must not be a symlink")
     try:
         tests_dir = manifest_dir.resolve(strict=strict_dir)
-    except OSError:
+    except ABSENT:
         fail(path, line, f"manifest directory {manifest_dir} does not exist")
     except RuntimeError as error:
         fail(path, line, f"manifest directory {manifest_dir} cannot be resolved: {error}")
@@ -183,7 +186,7 @@ def resolve_con_source(path, line, program):
     source = cur
     try:
         resolved = source.resolve(strict=True)
-    except OSError:
+    except ABSENT:
         fail(path, line, f"con: file {relative!r} does not exist")
     except RuntimeError as error:
         fail(path, line, f"con: file {relative!r} cannot be resolved: {error}")
@@ -262,7 +265,7 @@ def load(manifest):
         raise ManifestError(f"{path}: manifest must not be a symlink")
     try:
         text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
+    except (*ABSENT, UnicodeError) as error:
         raise ManifestError(f"{path}: cannot read manifest: {error}") from error
     return parse(path, text)
 
@@ -418,6 +421,16 @@ def self_test():
                 pass
             else:
                 raise AssertionError(f"materialize_expect accepted bad manifest {bad_manifest}")
+        # A manifest that cannot be read is this script's failure (no answer), not a refused manifest.
+        (root / "loop").symlink_to("loop")
+        try:
+            load(root / "loop" / "manifest.tsv")
+        except ManifestError as error:
+            raise AssertionError("an unreadable manifest is reported as a refused one") from error
+        except OSError:
+            pass
+        else:
+            raise AssertionError("load read a manifest through a symlink loop")
         for bad_id in ("missing", "b", "c", "l"):
             try:
                 materialize_expect(manifest_file, bad_id, root / f"out-{bad_id}")

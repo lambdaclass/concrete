@@ -1,6 +1,7 @@
 import Concrete.Stages
 import Concrete.Driver.Registry
 import Concrete.Backend.LCBWordLemmas
+import ConcreteChecks.ReturnsCode
 
 /-!
 # How much of slice 0's accepted language the source rows cover (owner, 2026-12-09)
@@ -242,7 +243,7 @@ def verifyExit (src : Source) (status : Nat) : Except String Unit := do
   let .ok ast := Concrete.Parse.parseForDriver src | throw "the parser refuses it"
   let .ok core := Concrete.Admission.prepareParsed .admission ast | throw "admission refuses it"
   let p := Concrete.Core.toCore core.program
-  unless Concrete.Core.run p (p.body.length + 1) == .exit status do
+  unless ConcreteChecks.returnsCode (Concrete.Core.run p (p.body.length + 1)) status do
     throw s!"the Core evaluator does not exit with {status}"
 
 /-- Check an accepted row's claim against the registered compiler: an exit status against the

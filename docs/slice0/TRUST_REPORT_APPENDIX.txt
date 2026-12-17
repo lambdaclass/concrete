@@ -867,7 +867,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [fb91fb6d91b8], assumed
+- `P_build_orchestration` (implementation) [4bb2b9d7071d], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -886,7 +886,8 @@ of those declarations and of the structure fields their definitions read.
     directory.
   `Concrete.Native.buildSelection`: Run the selection's plans in `stage`, replay them in a private
     subdirectory, and require the same bytes at every output. The catalog's output-directory
-    exclusivity premise keeps other processes from editing `stage` meanwhile.
+    exclusivity premise keeps other processes from editing `stage` meanwhile. Both runs use the
+    process effects `ops` (`runOne`), which every build leaves at the runner's own.
   `Concrete.Native.Publication.publishNew`: The checked path still resolves to its absent
     destination when the runtime executes the rename, under the catalog's output-directory
     exclusivity premise.
@@ -1022,7 +1023,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [1b7850950964], assumed
+- `P_lean_runtime` (environment) [02e56be19dfc], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1049,7 +1050,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [6befa41ef09b], assumed
+- `P_output_directory_exclusive` (environment) [c3831d3b98c3], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1084,7 +1085,8 @@ of those declarations and of the structure fields their definitions read.
     Lean runtime and output-directory exclusivity premises.
   `Concrete.Native.buildSelection`: Run the selection's plans in `stage`, replay them in a private
     subdirectory, and require the same bytes at every output. The catalog's output-directory
-    exclusivity premise keeps other processes from editing `stage` meanwhile.
+    exclusivity premise keeps other processes from editing `stage` meanwhile. Both runs use the
+    process effects `ops` (`runOne`), which every build leaves at the runner's own.
   `Concrete.Native.publicationIO`: The concrete operations interpreted by `LeanRuntimePublication`,
     under the catalog's output-directory exclusivity premise.
   `Concrete.Native.LeanRuntimePublication`: The publication clause of the catalog's Lean runtime
@@ -1222,12 +1224,13 @@ E. TESTED only (tests, never proofs)
   tokens every landing; larger bounds nightly and on demand in
   `.github/workflows/slice0-exhaustive.yml`, with no run result recorded here; every landing, CI
   "Slice 0 exhaustive (x86-64, 14 tokens)".
-- R-0757: 41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at
-  `b25c56ad3` and not re-measured since (round 9 changed how a theorem-build kill is attributed, so
-  they are not current verdicts): 21 stopped by the theorem build; 1 survivor, V6 (the LLVM trap
-  word saturates at slot 1: a miscompile every check of the catalogue passes; the R-0756 enumeration
-  catches it at 17 tokens or more, a test and not a proof); 6 not stopped with no witness change;
-  the rest stopped by the seal, fixtures or rows; on demand
+- R-0757: 41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), all measured in round 13 at
+  `47173760` on x86-64 Linux: 22 stopped by the theorem build; 1 by the seal (the theorem build also
+  fails). The rest are stopped by no theorem there: 6 make the compiler refuse valid programs and
+  are stopped by fixtures, 5 of them by rows too (with R-0759's later theorems the theorem build
+  stops all 6, rerun at `595ccc865`); 3 by the seal, fixtures and rows; 7 by registered rows or
+  their checks only, among them the three wrong LLVM outputs V1, V2 and V6; 2 not stopped, which
+  change no output of a slice-0 build; no survivor; on demand
   (`scripts/checks/compiler/wrong_compiler.lean`).
 - R-0758: `ConcreteChecks.IndependentSpec.Compare.Equivalent` is not proved: the corpus check finds
   disagreements, each explained by findings F1-F6. The weaker

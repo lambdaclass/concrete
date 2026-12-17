@@ -24,7 +24,7 @@
 #
 # Shards (the CI Tests matrix, one job per shard and platform it runs on): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
-# split builds); `tests.sh rows` runs the manifest controls, every manifest row, the
+# split builds); `tests.sh rows` runs the manifest controls, every manifest row, the replay controls, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
 # `concrete verify` controls, whose kernel runs take most of a job (CI runs it on x86-64 and
 # aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
@@ -901,13 +901,36 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     fi
   done
   rc=0
-  "${emitter[@]}" control-comment-offsets "$target" || rc=$?
+  "${emitter[@]}" control-comment-offsets "$target" unchecked || rc=$?
   if [ "$rc" = 0 ]; then
     echo "ok   comment offsets: the moved trap origin leaves link inputs and runtime input unchanged; each BIR run gives the specified overflow observation and the slot-0 trap word"
   else
     echo "FAIL comment offsets control: expected status 0, got $rc"
     check_failed "comment offsets control"
   fi
+  # The compiler's refusal of a program a control needs accepted is that control's failed check, and
+  # its message names the program and the refusal; it is never a failure of the emitter (ISS-0195).
+  # Three of the controls, each on a program the checked route refuses.
+  refused_control() { # refused_control PROGRAM CONTROL ARGS...
+    local program=$1
+    shift
+    rc=0
+    "${emitter[@]}" "$@" >"$work/ctl/refused-$1.out" 2>"$work/ctl/refused-$1.err" || rc=$?
+    if [ "$rc" = 19 ] &&
+        has_match -F "the registered compiler refuses $program: CORE-CHECK: " <"$work/ctl/refused-$1.err"; then
+      echo "ok   $1: a refused program is a failed check that names the program and the refusal"
+    else
+      cat "$work/ctl/refused-$1.out" "$work/ctl/refused-$1.err"
+      echo "FAIL $1 on a refused program: expected status 19 naming $program and its refusal, got $rc"
+      check_failed "$1: refused program"
+    fi
+  }
+  overflowing=tests/slice0/two_site_second_trap.con
+  refused_control 'src/a.con (// x)' control-comment-offsets "$target" checked
+  refused_control "$overflowing" control-memory-oracle "$overflowing" \
+    "$fixture_dir/${overflowing#tests/}" "$target" 0
+  refused_control "$overflowing" control-bir-oracle "$overflowing" \
+    "$fixture_dir/${overflowing#tests/}" "$target" checked exit 0 -
   rc=0
   "${emitter[@]}" control-mixed-residual "$target" || rc=$?
   if [ "$rc" = 0 ]; then
@@ -2171,6 +2194,72 @@ for unavailable in runner-failed launch-failed interrupted; do
     echo "ok   judge rejects $unavailable even when the expected status matches"
   fi
 done
+
+# The controls of the native build's replay comparison and retained-file check (R-0757,
+# replay_control.lean): the production build with a linker that does not reproduce its output, and
+# with one that overwrites an object, is refused by exactly that check. Compiled in its own
+# workspace: interpreted, hashing the pinned tools takes minutes.
+if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
+  replay_dir="$work/replay-control"
+  mkdir -p "$replay_dir"
+  ln -s -- "$PWD" "$replay_dir/workspace"
+  cp -- scripts/checks/compiler/replay_control.lean "$replay_dir/Main.lean"
+  cp -- scripts/checks/compiler/replay_control.toml "$replay_dir/lakefile.toml"
+  cp -- lean-toolchain "$replay_dir/lean-toolchain"
+  build tests:replay-control-exe -c lake_class replay-control-exe "$work/replay-control-exe.log" \
+    bounded 1800 lake -d "$replay_dir" build
+  replay_control() { # replay_control WORK SOURCE [disk-full]
+    bounded_tool -c bounded_answer_class tests:replay-control bounded 300 \
+      "$replay_dir/.lake/build/bin/replay-control" "$@"
+  }
+  replay_rc=0
+  replay_control "$work/replay-stages" tests/slice0/answer.con || replay_rc=$?
+  case "$replay_rc" in
+    0) ;;
+    1) echo "FAIL replay control"; check_failed "replay control" ;;
+    *) exit "$replay_rc" ;;
+  esac
+  # A source the compiler refuses is the control's failed check, not a tool failure (exit 3).
+  replay_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/ctl/replay-refused.log"
+    : >"$BOUNDED_GATE_LOG"
+    replay_control "$work/replay-refused" tests/slice0/two_site_second_trap.con
+  ) >"$work/ctl/replay-refused.out" 2>&1 || replay_rc=$?
+  if [ "$replay_rc" = 1 ] && has_match -F \
+      'the compiler refuses tests/slice0/two_site_second_trap.con: CORE-CHECK: ' <"$work/ctl/replay-refused.out"; then
+    echo "ok   replay control: a refused source is a failed check that names the source and the refusal"
+  else
+    cat "$work/ctl/replay-refused.out"
+    echo "FAIL replay control on a refused source: expected a failed check naming it, got status $replay_rc"
+    # A status that is no answer (0 or 1) is a tool's failure: this gate gives none either.
+    case "$replay_rc" in
+      0 | 1) check_failed "replay control: refused source" ;;
+      *) cat "$work/ctl/replay-refused.log" >>"$BOUNDED_GATE_LOG"; exit "$replay_rc" ;;
+    esac
+  fi
+  # A build that a full disk stops is a tool failure (exit 3 and the site's `tool-failed` record, here
+  # in a log of the control's own), never a failed check, which would count as a mutant's kill.
+  replay_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/ctl/replay-disk-full.log"
+    : >"$BOUNDED_GATE_LOG"
+    replay_control "$work/replay-disk-full" tests/slice0/answer.con disk-full
+  ) >"$work/ctl/replay-disk-full.out" 2>&1 || replay_rc=$?
+  if [ "$replay_rc" = 3 ] &&
+      has_match -E '^tool-failed tests:replay-control tool-failure ' <"$work/ctl/replay-disk-full.log" &&
+      has_match -F 'run the llvm native build: resource exhausted (error code: 28' <"$work/ctl/replay-disk-full.out"; then
+    echo "ok   replay control: a build stopped by a full disk is a tool failure, not a failed check"
+  else
+    cat "$work/ctl/replay-disk-full.out"
+    echo "FAIL replay control on a full disk: expected a tool failure naming it, got status $replay_rc"
+    # A status that is no answer (0 or 1) is a tool's failure: this gate gives none either.
+    case "$replay_rc" in
+      0 | 1) check_failed "replay control: full disk" ;;
+      *) cat "$work/ctl/replay-disk-full.log" >>"$BOUNDED_GATE_LOG"; exit "$replay_rc" ;;
+    esac
+  fi
+fi
 
 # The dual-route native process-run harness (checked and unchecked routes, LLVM and LCB, bound
 # builds, pinned replay, runtime receipts and their controls) runs on every native leg against the
