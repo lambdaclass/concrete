@@ -235,9 +235,10 @@ kernel's check of an AArch64 Linux `lcb.exe`:
 
 * 41 s and 3.7 GB for `answer.con`, and 56 s and 3.8 GB for `bindings.con`, each alone in a process on
   an x86_64 Linux server (2026-12-16, [module header](../../Concrete/Native/LcbImageCommand.lean));
-* 58 s inside `concrete verify` on a GitHub `ubuntu-24.04-arm` runner, for `return 42;`, where the LLVM
-  declaration took 39 s and the LCB declaration 52 s (CI run 50029506107, at the same commit). The
-  run records no memory figure and no time for the whole command.
+* 54 s in `concrete verify-image`, and 58 s inside `concrete verify` of both backends, on a GitHub
+  `ubuntu-24.04-arm` runner, for `return 42;` (CI run 50029506107, at the same commit). In that
+  `concrete verify` the LLVM declaration took 39 s and the LCB declaration 52 s. The run records no
+  memory figure and no time for either whole command.
 
 CI runs `concrete verify` on both Linux targets and not on macOS, whose runner has less memory than
 the command needs.
@@ -495,16 +496,21 @@ refuse. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard bin
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
 Outside the theorems, every program of the slice-0 grammar with at most 19 tokens, over a fixed
-set of names and literals, was built by both backends on both routes and run, and its result compared
-with the specification's. This is a test, not a proof. There are 410,222 such programs, and every
-comparison agreed on both Linux targets:
+set of names and literals, was given to the compiler on both routes, and the result compared with the
+specification's. This is a test, not a proof. On each Linux target every comparison agreed:
 
-| Target | Host | Commit | Longest of 8 shards | Whole run |
+* 820,444 cases were given to the compiler: 410,222 programs, each on the two routes;
+* 803,379 of them should be refused. Each was refused, with the rule and at the place the specification
+  gives. No executable is built for these;
+* 17,065 should be accepted. Each was built by both backends, both executables ran, and their exit
+  status, stdout and stderr were compared.
+
+| Target | Host | Commit | Longest of 8 shards | From the start of the builders' job to the end of the last shard |
 |---|---|---|---|---|
 | AArch64 Linux | GitHub `ubuntu-24.04-arm` | `d9bbc55db` | 2 h 24 min | 9 h 38 min |
 | x86_64 Linux | `concrete-ci-2` | `8b081a3fc` | 1 h 06 min | 4 h 38 min |
 
-These are CI runs 49806893732 and 49931517281 of 2026-12-16. Neither is of the final release
+These are CI runs 49806893732 and 49931517281, started on 2026-12-16. Neither is of the final release
 candidate, on which the run is repeated ([R-0756](../../ROADMAP.md#r-0756)).
 
 CI independently re-checks all theorems of `ConcreteSpec` and

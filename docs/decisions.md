@@ -112,17 +112,30 @@ records both. The figures in `.github/workflows/slice0-exhaustive.yml` are extra
 measurement.
 
 Note, 2026-12-17 (a status note; the decision above stands as written): two full runs at 19 tokens are
-measured, each with two of its eight shards at a time. Each covers 410,222 programs on both routes
-(820,444 cases), and every case passed.
+measured, each with two of its eight shards at a time, and every case passed. The logs of the two runs
+give the same counts:
 
-| Target | Run and commit | Host | Longest shard | Whole run |
+- 820,444 cases were given to the two builders: 410,222 programs, each on the checked and the unchecked
+  route.
+- 803,379 of them have a refusal as the expected result (407,067 checked, 396,312 unchecked). A case
+  passes if the build exits with status 1, writes nothing to stdout, leaves no output directory, and
+  prints one line that ends with the rule, its revision and the place the specification gives (path,
+  line, column and byte range).
+- 17,065 were accepted, built by both backends, run and compared (3,155 checked, 13,910 unchecked). A
+  case passes if both images give the expected exit status, an empty stdout and the expected stderr:
+  empty for an exit (6,310 cases), the exact trap line for a trap (10,755 cases).
+
+| Target | Run and commit | Host | Longest shard | Builders' start to last shard's end |
 |---|---|---|---|---|
 | aarch64-linux | 49806893732, `d9bbc55dbcbb784323af051886eb25521b3e0488` | GitHub `ubuntu-24.04-arm`, 4 jobs a shard | 2 h 24 min | 9 h 38 min |
 | x86_64-linux | 49931517281, `8b081a3fc8f3f8fefa3db49df0a26853b77d7561` | `concrete-ci-2`, 6 jobs a shard | 1 h 06 min | 4 h 38 min |
 
 How many hours one night is, and on which hosts, is still not settled, so this note does not say that 19
 is the bound the rule gives. 19 was chosen from estimates for 8 hours; the aarch64-linux run took longer.
-No run at 20 tokens (1,200,944 programs) is measured.
+No run at 20 tokens (1,200,944 programs) is measured. The last column leaves out x86_64-linux's planted-bug
+job, which ran after the shards, failed, and passed when it was run again; that workflow ended 5 h 22 min
+after it started. The aarch64-linux run has no such job. Both runs used harness v5. The current harness,
+v6, also compares the stage of a refusal and refuses v5 logs.
 
 <a id="decided-2026-12-16-heavy-runs"></a>
 ## Decided 2026-12-16 — Up to four heavy runs at once on the development server

@@ -2,8 +2,9 @@
 #
 # Nightly on main, and on demand: every case of a space of slice-0 programs
 # (ConcreteChecks/Exhaustive/Space.lean), each program on the checked route (`concrete build`) and on
-# the unchecked route (the unchecked builder `prepare` compiles), is built for both backends; both
-# native images run, and each observation is compared with the specification's answer
+# the unchecked route (the unchecked builder `prepare` compiles), is given to its builder, which runs
+# both backends. Both native images of an accepted program run. Each observation, a refusal's rule and
+# place included, is compared with the specification's answer
 # (ConcreteChecks/Exhaustive/Expect.lean). The harness is ConcreteChecks/Exhaustive/Harness.lean,
 # entered through scripts/checks/compiler/slice0_exhaustive.lean. A shard fails unless every one of
 # its cases has a `pass` line: a MISMATCH, GAP, TIMEOUT or INFRA line fails it, and so does a case
@@ -13,10 +14,12 @@
 #
 # Spaces. `tokens`: the programs of the slice-0 grammar with at most `bound` tokens over a fixed set of
 # names and literals (`Grammar.enumeration_correct` states which). `atoms`: four hand-chosen families.
-# The nightly run is `tokens` at 19, one run for each architecture: 410,222 programs, each on both
-# routes. A full run passed on each architecture ("Time" below). The owner's rule is the largest size
-# whose full run fits in one night (docs/decisions.md#decided-2026-12-16-exhaustive-bound); how many hours
-# a night is, and on which hosts, is not decided. 19 was chosen from estimates for a night of 8 hours
+# The nightly run is `tokens` at 19, one run for each architecture: 820,444 cases (410,222 programs, each
+# on both routes). 803,379 of them have a refusal as the expected result, compared by rule and place;
+# 17,065 are accepted, built by both backends, run and compared. A full run passed on each architecture
+# ("Time" below). The owner's rule is the largest size whose full run fits in one night
+# (docs/decisions.md#decided-2026-12-16-exhaustive-bound); how many hours a night is, and on which hosts,
+# is not decided. 19 was chosen from estimates for a night of 8 hours
 # (changelog.d/2026-12-16-slice0-enumeration-theorem.md); the aarch64 run took longer than that. No
 # run at 20 is measured.
 #
@@ -45,12 +48,13 @@
 # and 18 min on ubuntu-24.04-arm (48657135889), a shard of 8 at most 54 min and 110 min.
 # Measured for `tokens` at 19, two shards at once; in each run all 820,444 cases passed:
 # - aarch64, ubuntu-24.04-arm, 4 jobs a shard (run 49806893732, commit d9bbc55db): builders 12 min,
-#   longest shard 2 h 24 min, whole run 9 h 38 min.
+#   longest shard 2 h 24 min, 9 h 38 min from the start of the builders to the end of the last shard.
 # - x86-64, concrete-ci-2, 6 jobs a shard (run 49931517281, commit 8b081a3fc): builders 10 min, longest
 #   shard 1 h 06 min, 4 h 38 min from the start of the builders to the end of the last shard. The
 #   planted-bug job failed in attempt 1 (a stale worktree registration, since repaired) and passed in
 #   attempt 2 in 7 min; attempt 2 ran no shard again.
-# Both runs predate harness version v6. The shard limit below is about 1.5 times the longest measured shard.
+# Both runs used harness v5. The current v6 also compares the stage of a refusal and refuses v5 logs.
+# The shard limit below is about 1.5 times the longest measured shard.
 name: slice0-exhaustive
 
 on:
