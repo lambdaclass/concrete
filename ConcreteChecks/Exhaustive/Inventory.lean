@@ -214,9 +214,9 @@ structure Fixture where
   pending : List String
   /-- On an encoding or lexical refusal, the first byte of the unit the source fails to complete: the
   UTF-8 sequence, scalar, comment or token. Written by hand; only its presence and its order with the
-  refusal's place are checked (ISS-0197). -/
+  refusal's place are checked (ISS-0199). -/
   unit : Option Nat
-  /-- Written by hand; that a row which needs one has it is not checked (ISS-0197). -/
+  /-- Written by hand; that a row which needs one has it is not checked (ISS-0199). -/
   later : Option LaterForm
   scanner : Option ScannerCutoff
   lcb : Option BackendCutoffs

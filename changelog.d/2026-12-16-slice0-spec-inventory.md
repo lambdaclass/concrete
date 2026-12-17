@@ -26,5 +26,5 @@ nightly planted evaluator bug breaks; the harness refuses to build if it does.
 
 The review record `docs/grammar/slice0-spec-review.md` is current with main and holds both independent
 reviews of `6fd5ff4c`, each REJECT, with the state of every finding and eight questions for the owner. ISS-0150 and ISS-0152 are closed. ISS-0196 is new: the unchecked
-build of `lcb_value_limit.con` takes about four minutes to reach its limit. ISS-0197 is new: the
+build of `lcb_value_limit.con` takes about four minutes to reach its limit. ISS-0199 is new: the
 inventory's `unit` and `later` fields are written by hand and not derived.
