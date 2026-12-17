@@ -6839,9 +6839,17 @@ ConcreteSpec.StageInterface.AdmissionView.render_work_le._proof_1_4	Quot.sound p
 ConcreteSpec.StageInterface.AdmissionView.slice.eq_1	
 ConcreteSpec.StageInterface.AdmissionView.slice.eq_2	
 ConcreteSpec.StageInterface.AdmissionView.unique	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize.eq_1	
 ConcreteSpec.StageInterface.AdmissionView.workSize_cardinalities	Quot.sound propext
 ConcreteSpec.StageInterface.AdmissionView.workSize_cardinalities._proof_1_1	Quot.sound propext
 ConcreteSpec.StageInterface.AdmissionView.workSize_cardinalities._proof_1_2	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_1	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_14	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_15	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_16	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_22	Quot.sound propext
+ConcreteSpec.StageInterface.AdmissionView.workSize_zero._proof_1_6	Quot.sound propext
 ConcreteSpec.StageInterface.AdmissionView.zero.inj	
 ConcreteSpec.StageInterface.AdmissionView.zero.injEq	propext
 ConcreteSpec.StageInterface.AdmissionView.zero.sizeOf_spec	
@@ -8064,6 +8072,7 @@ ConcreteSpec.StageInterface.instDecidableEqWrittenOccurrence.decEq._proof_7
 ConcreteSpec.StageInterface.instDecidableEqWrittenOccurrence.decEq._proof_8	
 ConcreteSpec.StageInterface.instDecidableEqWrittenOccurrence.decEq._proof_9	
 ConcreteSpec.StageInterface.instSubsingletonPackedBody	propext
+ConcreteSpec.StageInterface.literalWidths.eq_1	
 ConcreteSpec.StageInterface.locationRefusalRule._proof_1	Quot.sound propext
 ConcreteSpec.StageInterface.occurrenceAt.eq_1	
 ConcreteSpec.StageInterface.occurrenceAt.eq_2	
@@ -9611,6 +9620,7 @@ _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.earlyO
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.integratedExpression_safetyWidth	Quot.sound propext
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.length_le_total	Quot.sound propext
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.length_le_total._proof_1_1	Quot.sound propext
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.locatedBindingSize.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.rowCost_le_total	Quot.sound propext	+1 simp auxiliaries
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.rowCost_le_total._proof_1_2	Quot.sound propext
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.StageInterface.rowCost_le_total._proof_1_3	Quot.sound propext
@@ -9629,12 +9639,24 @@ _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.WorkM.loopFrom.match_
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.WorkM.loopFrom.match_1.eq_2	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.checkProgramIndexed.match_1.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.checkProgramIndexed.match_1.eq_2	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarAtomWidth.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarAtomWidth.eq_2	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarAtomWidth.match_1.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarAtomWidth.match_1.eq_2	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarExpressionSize.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarExpressionSize.eq_2	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarExpressionSize.match_1.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.scalarExpressionSize.match_1.eq_2	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.eq_2	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.eq_3	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.match_1.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.match_1.eq_2	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightBindingSize.match_1.eq_3	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightEndSize.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightEndSize.eq_2	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightEndSize.match_1.eq_1	
+_private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.straightEndSize.match_1.eq_2	
 _private.ConcreteSpec.Admission.CheckerWork.0.ConcreteSpec.variableWidth.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.Except.map.match_1.eq_1	
 _private.ConcreteSpec.Admission.CheckerWork.0.Except.map.match_1.eq_2	

@@ -132,7 +132,6 @@ def extraClaims : List Claim :=
    `Concrete.Driver.Refusals.refusal_sound, `Concrete.Driver.Refusals.refusal_complete,
    `Concrete.Driver.Refusals.forbids_unique, `Concrete.Driver.Refusals.forbidsAt_unique,
    `Concrete.Driver.Refusals.not_forbids_of_ok, `Concrete.Driver.NoOverRefusal.accepted_or_stopped,
-   `Concrete.Driver.RefusalWork.refusal_work,
    `Concrete.Driver.ManifestRefusals.decodeManifest_refused, `Concrete.Driver.defaultBudgetIsDecided,
    `ConcreteChecks.IndependentSpec.Agreement.decode_agrees,
    `ConcreteChecks.IndependentSpec.Agreement.run_agree,

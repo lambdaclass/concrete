@@ -30,6 +30,14 @@ charges count (`AdmissionInput.prepareWithWork`, `CoreInput.checkStaticWithWork`
 `Admission.checkInputWithWork`). The numerals are not tight. What compiled code does differently is
 in the header of `Concrete.LexWork`; that the units cover it is a reading of the definitions, not a theorem.
 
+**What the metering audit does not read** (`scripts/checks/compiler/ssa_metering.lean`). Its roots include the
+preparation and both Core checkers, so their charges are audited. `Lex.lexStreamWork`,
+`ParserWork.parserStageWork` and `ElaborationWork.elaborateWork` are not roots: the audit refuses every
+recursion outside its list of reviewed operations, and these functions are themselves the recursions that
+charge (`mapWork`, `stringBodyWork`, `tokensWork`, `decodeExprWork` and the others), with constant-size tests
+whose charge is a numeral. Admitting them would exempt each from the scan, which checks nothing. So for these three
+the equality of results is proved and the place of each charge is read, not audited.
+
 **What is outside.** Every stage after the Core checker: lowering, the SSA check and its budget stop
 (ISS-0154, ISS-0147), BIR and the emitters. So is the work of a run whose front end accepts, and what the
 CLI does around the run: reading the manifest and the files, the source limits (which scan the file once more),
