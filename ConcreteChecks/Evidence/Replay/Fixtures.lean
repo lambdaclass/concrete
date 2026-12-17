@@ -118,9 +118,10 @@ theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
   exact decided (Replay.Regraphs.of_same hashed cert digest)
 
 /-- The registration records a claim in the library's record format for the LCB key of each route,
-and the project's manifest resolves to the default SSA work limit. -/
+and the project's manifest resolves to the default SSA work limit and image stack budget. -/
 theorem claimFor_format : (claimFor .checked).format = Records.format ∧ (claimFor .unchecked).format = Records.format ∧
-    (manifestSelection (some manifest)).map (·.2.2.1) = some Driver.productionSSAWork := by
+    (manifestSelection (some manifest)).map (·.2.2) =
+      some (Driver.productionSSAWork, Driver.productionImageStackBytes) := by
   decide +kernel
 
 /-- What a successful registered run gives `withRun`: the selection, the run through the sparse
@@ -186,7 +187,7 @@ theorem recordFor_check {route : Interfaces.Route} {target : Backend.LCB.Target}
   rw [eval]
   rw [← ssaFieldsOf_other (passes := sel.inst.passes sel.profile) c (by unfold key; exact (by decide : ConcreteSpec.StageInterface.slice0 ≠ ConcreteSpec.StageInterface.sliceOne))] at recorded
   exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl (claimFor_format_of route)
-    claimFor_format.2.2 ⟨rfl, rfl, rfl, rfl⟩ recorded within
+    claimFor_format.2.2 ⟨rfl, rfl, rfl⟩ recorded within
 
 /-- A recorded receipt records the claim of its route and the profile of its target. -/
 theorem recordFor_certificate {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}

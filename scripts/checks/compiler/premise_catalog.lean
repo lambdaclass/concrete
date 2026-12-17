@@ -588,7 +588,7 @@ private def routeReturnWordsWith
         ∀ views : Concrete.NativeImage.Arm64Claim.Models (Concrete.Native.Receipt.profile s plan) aarch64,
           Concrete.NativeImage.Arm64Claim.ImageReturnWords views
             (c.output : Concrete.Interfaces.LCBInput
-              (Concrete.Driver.productionProfile .lcb s.target s.ssaWork)) trace.lcbBuild.image
+              (Concrete.Driver.productionProfile .lcb s.target s.ssaWork s.imageStack)) trace.lcbBuild.image
 
 private def routeReturnWordsContract : Prop :=
   routeReturnWordsWith fun env policy cwd s trace text file =>

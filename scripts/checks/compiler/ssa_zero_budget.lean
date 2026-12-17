@@ -314,7 +314,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
       | Concrete.CheckAnswer.fail (s!"{file}: not a source path")
     let some input := (Stages.Input.ofPath path bytes).toOption
       | Concrete.CheckAnswer.fail (s!"{file}: the loader refused the source")
-    let profile := productionProfile .llvm .x86_64Linux productionSSAWork
+    let profile := productionProfile .llvm .x86_64Linux productionSSAWork productionImageStackBytes
     let .ok carriers := carriers (production profile) .checked input.stageSource
       | Concrete.CheckAnswer.fail (s!"{file}: the pipeline refused the fixture")
     if carriers.memory.functions.isEmpty then

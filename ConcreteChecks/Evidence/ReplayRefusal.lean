@@ -78,14 +78,15 @@ program the production build compiles). -/
 
 /-- The LCB profile on `aarch64-macos` with no BIR slot, at the default SSA work limit. -/
 private def noSlot : Interfaces.Profile :=
-  { Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork with maxBIRSlots := 0 }
+  { Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork Driver.productionImageStackBytes with
+    maxBIRSlots := 0 }
 
 /-- The answer program in single-file mode, which `concrete build` compiles. -/
 private def answer : Replay.RefusalBuildInputs := build Sanity.answerInput none
 
 /-- The refusal certificate the producer's recorder writes for the answer program's target phase
 at the no-slot profile: it refuses at BIR construction. -/
-private def forgedStage : Option RefusalCertificate := Produce.refusalAt answer noSlot Driver.productionImageStackBytes
+private def forgedStage : Option RefusalCertificate := Produce.refusalAt answer noSlot
 
 -- The checked term refuses it. The recorded refusal replays at its recorded stage, the record is within
 -- the limits, and every check but the stage's selection passes: only the binding of the stage to the
@@ -145,7 +146,8 @@ example : replay shared { sharedCertificate with evidenceGraph := [] } = false �
 -- and pre-link certificates, format `5` changes the encoding of manifest values and schema refusals;
 -- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image;
 -- format `7` merges the two, format `8` adds the malformed bare manifest value, format `9` the
--- compiler-checked evidence of receipts, and format `10` the stack-policy stage, `Records.format`); every other field is the produced
+-- compiler-checked evidence of receipts, and format `10` the stack-policy stage and the budget in the
+-- profile instead of beside it, `Records.format`); every other field is the produced
 -- certificate's.
 example : Records.format = 10 ∧ sharedCertificate.schemaVersion = 10 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧

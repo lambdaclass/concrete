@@ -343,41 +343,41 @@ def parseRefusal (fileId : ConcreteSpec.Core.FileId) (kind rule primary related 
   else return ⟨kind, name, rev, ← parseOrigin fileId primary, origins⟩
 
 private abbrev LCBOut (target : LCB.Target) :=
-  Concrete.Interfaces.LCBInput (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)
+  Concrete.Interfaces.LCBInput (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
 
 private abbrev LLVMOut (target : LCB.Target) :=
-  Concrete.Interfaces.LLVMInput (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork)
+  Concrete.Interfaces.LLVMInput (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
 
 /-- The registered LCB output of `route` on the pipeline `concrete build` runs (`Driver.build`
 on the checked route), with its refusal map. -/
 private def registeredLCB (route : Concrete.Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LCBOut target) :=
-  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork))
+  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
     route src).mapError (Concrete.Driver.Failure.toRefusal .lcb)
 
 private def registeredLLVM (route : Concrete.Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LLVMOut target) :=
-  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork))
+  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
     route src).mapError (Concrete.Driver.Failure.toRefusal .llvm)
 
 private abbrev LCBCarriers (target : LCB.Target) :=
-  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)
+  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
 
 /-- Every carrier of the same registered LCB run: `Driver.carriers`, whose final output is the
 run's output (`Driver.carriers_output`), so its refusals are `registeredLCB`'s. -/
 private def registeredLCBCarriers (route : Concrete.Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LCBCarriers target) :=
-  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork))
+  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
     route src).mapError (Concrete.Driver.Failure.toRefusal .lcb)
 
 private abbrev LLVMCarriers (target : LCB.Target) :=
-  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork)
+  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
 
 /-- Every carrier of the same registered LLVM run (`Driver.carriers`), whose final output is
 `registeredLLVM`'s (`Driver.carriers_output`). -/
 private def registeredLLVMCarriers (route : Concrete.Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LLVMCarriers target) :=
-  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork))
+  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
     route src).mapError (Concrete.Driver.Failure.toRefusal .llvm)
 
 private def registeredTrapKind : ConcreteSpec.Core.TrapKind → String
@@ -706,7 +706,7 @@ def dispatch (args : List String) : IO UInt32 := do
       let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
         | IO.eprintln s!"invalid project path: {path}"; return 1
       let some n := status.toNat? | return 2
-      let some memory := registeredMemory (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork) input.stageSource
+      let some memory := registeredMemory (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes) input.stageSource
         | IO.eprintln s!"{path}: the registered run has no Memory carrier"; return 1
       let other := (n + 1) % 256
       -- The registered carrier meets its expectation; a different expectation, or the same
@@ -829,8 +829,8 @@ def dispatch (args : List String) : IO UInt32 := do
             ("fn main() -> u8 {\n  let a: u8 = 1 + 2;\n  return " ++ text ++ ";\n}\n").toUTF8
           | throw (IO.userError "control source did not load")
         pure input.stageSource
-      let lcbPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)
-      let llvmPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork)
+      let lcbPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
+      let llvmPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
       -- `fits` is admitted with both additions discharged; `overflows` differs only in the last
       -- digit of the second addition, which overflows, so admission refuses it.
       let fits ← load "a + 252"

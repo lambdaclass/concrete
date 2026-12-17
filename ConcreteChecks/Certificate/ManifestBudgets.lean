@@ -30,35 +30,35 @@ private def inlineEmpty : Option ByteArray := pinned r#"budgets = {}
 "#
 
 example : ProjectMatches (pinned "") (recorded (pinned "")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "[budgets]\n") (recorded (pinned "[budgets]\n"))
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64000000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64_000_000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64_000_000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0x3D09000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0x3D09000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = +64000000\n")
     (recorded (pinned "budgets.ssa-work-ticks = +64000000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 set_option maxRecDepth 2048 in
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0o364110000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0o364110000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 set_option maxRecDepth 2048 in
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0b11110100001001000000000000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0b11110100001001000000000000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches inlineEmpty (recorded inlineEmpty)
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8)
     (recorded (some "language-rules-version = '0.1'\n".toUTF8)) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork Driver.productionImageStackBytes := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 
 end ConcreteChecks.Certificate

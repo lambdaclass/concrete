@@ -78,11 +78,12 @@ def LCBImageRead.claim (p : LCBImageRead) (loaded : Driver.Loaded) : Certificate
 /-- The LCB production profile of a loaded project at a target. -/
 abbrev lcbProfileOf (target : Backend.LCB.Target) (loaded : Driver.Loaded) : Interfaces.Profile :=
   Driver.productionProfile .lcb target (Driver.ssaWorkOf loaded.resolution.settings)
+    (Driver.imageStackBytesOf loaded.resolution.settings)
 
 /-- The image checks' native profile, with tool pins `tools`, which no image check reads. -/
 abbrev imageProfileOf (target : Backend.LCB.Target) (loaded : Driver.Loaded) (tools : List ToolInvocation) :
     ImageTheorem.Profile :=
-  ⟨target, Driver.productionBIRSlots, Driver.productionImageStackBytes,
+  ⟨target, Driver.productionBIRSlots, Driver.imageStackBytesOf loaded.resolution.settings,
     Driver.ssaWorkOf loaded.resolution.settings, tools⟩
 
 /-- **The term `concrete verify` has the kernel check of a published LCB image** (header). -/
@@ -231,12 +232,13 @@ def imageDerived (p : LCBImageRead) (h : LCBImageHints) : Bool :=
 /-- The final-image checker accepts the image with the hinted certificate. -/
 def imageChecked (p : LCBImageRead) (h : LCBImageHints) : Bool := Arm64Check.check p.image h.certificate
 
-/-- The target, the certificate's ending, window, expected observation and reference launch. -/
+/-- The target, the certificate's ending, its window within the project's image stack budget, its expected
+observation and the reference launch. -/
 def imageClaimed (p : LCBImageRead) (h : LCBImageHints) : Bool :=
   decide (p.target = .aarch64Linux) && CertificateFile.endingAgrees .lcb h.certificate.ending &&
-    decide (h.certificate.window ≤ Driver.productionImageStackBytes) &&
     provisioned Elf64.aarch64Linux p.image h.certificate referenceLaunch &&
     p.whenLoaded fun loaded =>
+      decide (h.certificate.window ≤ Driver.imageStackBytesOf loaded.resolution.settings) &&
       match Certificate.frontend loaded.input with
       | some program => sourceReads loaded.input program h.certificate
       | none => false
@@ -393,7 +395,7 @@ theorem lcbImage_of {p : LCBImageRead} {h : LCBImageHints} (k : Pieces p h) : lc
   unfold imageRun at run
   rw [whenLoaded_ok load] at written digests claimed run
   simp only [Bool.and_eq_true, decide_eq_true_eq] at digests claimed
-  obtain ⟨⟨⟨⟨aarch64, ending⟩, window⟩, launch⟩, observed⟩ := claimed
+  obtain ⟨⟨⟨aarch64, ending⟩, launch⟩, window, observed⟩ := claimed
   have derived := of_decide_eq_true k.derived
   have checked : Arm64Check.check p.image h.certificate = true := k.checked
   split at observed

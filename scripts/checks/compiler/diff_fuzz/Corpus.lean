@@ -21,7 +21,7 @@ private inductive Observation where
 
 private def observe (backend : Interfaces.BackendKind) (route : Interfaces.Route)
     (src : ConcreteSpec.StageInterface.Source) : Except String Observation := do
-  let profile := Driver.productionProfile backend .x86_64Linux Driver.productionSSAWork
+  let profile := Driver.productionProfile backend .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes
   match Driver.carriers (Driver.production profile) route src with
   | .ok carriers =>
     match Memory.Evaluate.evaluate carriers.memory 100000 with

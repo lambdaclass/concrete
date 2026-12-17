@@ -24,7 +24,7 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
     let offset := 9 + radixPrefix.utf8ByteSize + limit
     let expected := Refusal.source (.lexical (.digitLimit limit) ⟨offset, offset + 1, 2, offset - 8, ⟨0⟩⟩)
     -- The checked route of the pipeline `concrete build` runs, with its refusal map.
-    let compiled := Driver.loadRun .lcb (Driver.production (Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork))
+    let compiled := Driver.loadRun .lcb (Driver.production (Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
       .checked "digit-limit.con" source
     match Lex.lexLossless source, compiled with
     | .error lexer, .error compiler =>

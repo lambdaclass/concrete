@@ -36,17 +36,17 @@ surface program, its safety and behavioral refinement by the emitted LCB output
 (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`). -/
 theorem bytes_refines {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
     {resolution : Project.Resolution}
-    {output : LCBInput (productionProfile .lcb target (ssaWorkOf resolution.settings))}
+    {output : LCBInput (productionProfile .lcb target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))}
     (ran : bytes.run .lcb route target = .ok ⟨resolution, output⟩) :
     ∃ path,
       SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
       ∃ stream ast tree program,
-        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).lexer.run
+        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings)))).lexer.run
           (bytes.stageSource path) = .ok stream ∧
         Lexes (bytes.stageSource path) stream ∧
-        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).parser.run
+        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings)))).parser.run
           stream = .ok ast ∧
         ParsesWith (sliceParser slice0) stream.parserView ast ∧
         cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
@@ -65,16 +65,16 @@ The printer premise is stated at the profile the manifest selects, so it does no
 the bytes. -/
 theorem bytes_realizes_llvm {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
     {resolution : Project.Resolution}
-    {output : LLVMInput (productionProfile .llvm target (ssaWorkOf resolution.settings))}
+    {output : LLVMInput (productionProfile .llvm target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))}
     (print : Premises.P_registered_print
-      (production (productionProfile .llvm target (ssaWorkOf resolution.settings))))
+      (production (productionProfile .llvm target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))))
     (ran : bytes.run .llvm route target = .ok ⟨resolution, output⟩) :
     ∃ path,
       SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
       (Chain.routeSlots route).Realizes
-        (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings))))
+        (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))))
         (bytes.stageSource path) output := by
   obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
   exact ⟨path, parsed, con, resolved, run_realizes_llvm route print run⟩

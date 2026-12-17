@@ -17,7 +17,7 @@ open ConcreteChecks.StageInterfaces.ZSTCertificate
 
 private abbrev language := sliceLanguage sliceOne
 private abbrev profile : Profile :=
-  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
+  Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork Driver.productionImageStackBytes
 
 private abbrev passes : Passes sliceOne profile := Driver.Slice1.passes profile
 

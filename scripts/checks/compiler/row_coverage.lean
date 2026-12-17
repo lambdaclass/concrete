@@ -137,7 +137,7 @@ def shapes : List (String × (Row → Bool)) := [
 
 /-- The production LCB passes at a fixed target; the front end does not depend on the profile. -/
 def passes := Concrete.Driver.production
-  (Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux Concrete.Driver.productionSSAWork)
+  (Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
 
 /-- The slice-0 program of `src` through the registered unchecked route's front end
 (`Driver.uncheckedCore`: lexer, parser, elaborator, eligibility and typing). -/
@@ -227,7 +227,7 @@ def claim : List String → Except String Claim
 LCB body and its trap table do not depend on the target; LCB's assembly, which this measure does
 not use, does (a resource row's refusal comes from LCB's job admission, before assembly). -/
 def profile := Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux
-  Concrete.Driver.productionSSAWork
+  Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes
 
 /-- The name a manifest row gives a trap kind: `arithmeticOverflow` for overflow, the trap line's
 name otherwise. The same mapping as `registeredTrapKind` in `slice0_bir.lean`, which tests.sh

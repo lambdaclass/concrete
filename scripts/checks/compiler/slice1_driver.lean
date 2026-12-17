@@ -122,7 +122,7 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
     (decide (coverage.function = function ∧ coverage.requirements = predictable []))
   requireRefusal .stackBound actual .function .unknown
 
-private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes
 
 example :
     let bytes := r"fn main() -> u8 { return '!x'; }".toUTF8
@@ -351,30 +351,28 @@ open ConcreteSpec.Core.Exec in
     match Project.resolve manifest with
     | .ok r =>
       some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux
-        (Concrete.Driver.ssaWorkOf r.settings), Concrete.Driver.imageStackBytesOf r.settings)
+        (Concrete.Driver.ssaWorkOf r.settings) (Concrete.Driver.imageStackBytesOf r.settings))
     | .error _ => none
   let standalone := selected none
   expect "single-file mode selects the supported version and the default limits"
     (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
-      standalone.map (·.2.1.maxSSAWork) == some 64000000 &&
-      standalone.map (·.2.1.maxImageStackBytes) == some 8388608 &&
-      standalone.map (·.2.2) == some 8388608)
+      standalone.map (·.2.maxSSAWork) == some 64000000 &&
+      standalone.map (·.2.maxImageStackBytes) == some 8388608)
   for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n",
       pin ++ "[policy]\n", pin ++ "policy = {}\n", pin ++ "[policy]\nmax-stack-bytes = 8388608\n"] do
     let chosen := selected (some text.toUTF8)
     expect s!"{repr text} selects the single-file version and profile"
       (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
-        chosen.map (·.2.1.maxSSAWork) == standalone.map (·.2.1.maxSSAWork) &&
-        chosen.map (·.2.1.maxBIRSlots) == standalone.map (·.2.1.maxBIRSlots) &&
-        chosen.map (·.2.1.maxImageStackBytes) == standalone.map (·.2.1.maxImageStackBytes) &&
-        chosen.map (·.2.2) == standalone.map (·.2.2))
-  -- By item 4 of the 2026-12-09 ruling, a custom `[policy] max-stack-bytes` updates
-  -- `Driver.imageStackBytesOf` while keeping `productionProfile.maxImageStackBytes` at 8 MiB
-  -- so `P_image_stack` is never instantiated with the user's policy budget.
+        chosen.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
+        chosen.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots) &&
+        chosen.map (·.2.maxImageStackBytes) == standalone.map (·.2.maxImageStackBytes))
+  -- `[policy] max-stack-bytes` is the profile's image stack budget, which the image claim compares the
+  -- image's demand with (docs/decisions.md, ruling of 2026-12-11 on an image's stack demand, item 3).
   let smallStack := selected (some (pin ++ "[policy]\nmax-stack-bytes = 32\n").toUTF8)
-  expect "custom policy.max-stack-bytes = 32 does not overwrite productionProfile.maxImageStackBytes (8 MiB)"
-    (smallStack.map (·.2.2) == some 32 &&
-      smallStack.map (·.2.1.maxImageStackBytes) == some 8388608)
+  expect "policy.max-stack-bytes = 32 is the profile's image stack budget and changes no other limit"
+    (smallStack.map (·.2.maxImageStackBytes) == some 32 &&
+      smallStack.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
+      smallStack.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots))
   -- Every TOML string form of the canonical text is the pin.
   for quoted in ["'0.1'", "\"\"\"0.1\"\"\"", "'''0.1'''", "\"\\u0030.1\""] do
     expect s!"the pin {quoted} selects the supported version"
@@ -1174,8 +1172,8 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let some target := Concrete.Backend.LCB.Target.ofName host
     | throwThe IO.Error (IO.userError s!"native helper returned an unknown target: {host}")
   let registered (route : Concrete.Interfaces.Route) (text : String) :
-      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
-    loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
+      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)) :=
+    loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)) route "tests/slice0/sum.con" text.toUTF8
   let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
     | Concrete.CheckAnswer.fail ("answer source refused")
   let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
@@ -1184,7 +1182,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
   -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
   -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
-  let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
+  let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
   let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
       "fn main() -> u8 { return 20 + 22; }\n".toUTF8
     | Concrete.CheckAnswer.fail ("answer source did not load")
@@ -1192,7 +1190,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
     | Concrete.CheckAnswer.fail ("answer source refused")
   let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
   expectCheck "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
-  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=
+  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)) : Bool :=
     match emitLLVM bir with
     | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
     | _ => false
@@ -1206,7 +1204,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   -- `(bytesAt .component, bytesAt .launcher)` at which the LLVM-path premises are stated
   -- (`Premises.RegistryLLVMPremises`). Each output's own pair binds; a pair mixing the two
   -- outputs' modules binds to neither.
-  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork))
+  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes))
       (component launcher : ByteArray) : Bool :=
     out.bytesAt .component == component && out.bytesAt .launcher == launcher
   expectCheck "the written launcher and component bind to their output"

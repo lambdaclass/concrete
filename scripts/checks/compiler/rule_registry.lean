@@ -213,7 +213,7 @@ private def nulSource : ByteArray := ByteArray.mk (#[0] ++ "fn main() -> u8 { re
 private def badUtf8Source : ByteArray := ByteArray.mk (#[0xFF] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 
 private abbrev lcbProfile : Concrete.Interfaces.Profile :=
-  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes
 
 /-- The run of `concrete build`'s pipeline on `bytes` as `main.con`, with its refusal map. -/
 private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=

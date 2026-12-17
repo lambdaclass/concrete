@@ -13,7 +13,8 @@ a failure of any part refuses the build and removes the stage, so nothing is pub
 * **The receipt** is the record the producer returns (`Produce.lcbPublish`, `Produce.llvmReceipt`)
   under the receipts' registration (`registry`: the Slice 0 claims in the library's record format)
   for the claim of the selection's key (`claim`: Slice 0, the backend, the selection's route), at
-  the production profile of the selection's target and SSA work limit with the plan's tool
+  the production profile of the selection's target, SSA work limit and image stack budget (the manifest's
+  `[policy] max-stack-bytes`, or the 8 MiB default) with the plan's tool
   invocations (`profile`), with the tool pins the accepted trace resolves (`pinsOf`), on the
   run's inputs: the exact source the selection loaded, the root manifest's exact bytes, the
   target, the published `lcb_rt.s` (LCB), the replay environment of the running executable
@@ -122,10 +123,10 @@ theorem pinsOf_toolPinsMatch {invocations : List ToolInvocation} {resolve : Tool
   subst tools resolver
   exact ⟨map.trans listed.symm, all⟩
 
-/-- The production profile of a selection's target and SSA work limit with the plan's tool
+/-- The production profile of a selection's target, SSA work limit and image stack budget with the plan's tool
 invocations (`Plan.profile` of `Driver.productionProfile`). -/
 def profile (s : Driver.Selection) (plan : Plan) : ImageTheorem.Profile :=
-  ⟨s.target, Driver.productionBIRSlots, Driver.productionImageStackBytes, s.ssaWork, plan.pins⟩
+  ⟨s.target, Driver.productionBIRSlots, s.imageStack, s.ssaWork, plan.pins⟩
 
 /-! ## LCB -/
 

@@ -147,7 +147,7 @@ where
 profile. -/
 theorem selectionPlans_lcb {selection : Selection} {p : Policy} {stage : FilePath} {plans : List (String × Plan)}
     {plan : Plan} (planned : selectionPlans selection p stage = .ok plans) (mem : ("lcb", plan) ∈ plans) :
-    ∃ output : Interfaces.LCBInput (productionProfile .lcb selection.target selection.ssaWork),
+    ∃ output : Interfaces.LCBInput (productionProfile .lcb selection.target selection.ssaWork selection.imageStack),
       lcbPlan p stage output = .ok plan := by
   obtain ⟨route, loaded, target, llvm, lcb⟩ := selection
   unfold selectionPlans at planned
@@ -787,6 +787,45 @@ theorem admitStack_error_iff {selection : Selection} {p : Policy} {stage : FileP
       simpa [AcceptedBuild.stackRefusal, found] using refused⟩
   · rintro ⟨before, build, after, backend, image, same, none, found, refused⟩
     exact ⟨before, build, after, same, by simpa [AcceptedBuild.stackRefusal, found] using refused, none⟩
+
+/-- **A refusal of the publication is the stack policy refusal replay recomputes**: the refusal `admitStack`
+gives of a selection's builds is `Driver.stackPolicyRefusal` of one of them, at its backend, on its image, or
+on no image for a target without a final-image checker, whose refusal is the same for every image
+(`Driver.targetStackRefusal_eq`). -/
+theorem admitStack_policy {selection : Selection} {p : Policy} {stage : FilePath}
+    (built : PlannedBuilds selection p stage) {refusal : Refusal}
+    (refused : admitStack selection built.val = .error refusal) :
+    ∃ build ∈ built.val, ∃ backend image, build.image? = some (backend, image) ∧
+      stackPolicyRefusal selection.manifestBytes selection.target backend
+        (if checksImages selection.target then some image else none) = some refusal := by
+  obtain ⟨before, build, after, backend, image, same, -, found, refused⟩ := (admitStack_error_iff built).mp refused
+  refine ⟨build, same ▸ by simp, backend, image, found, ?_⟩
+  cases checks : checksImages selection.target with
+  | true => simpa [stackPolicyRefusal, checks] using refused
+  | false =>
+    simpa [stackPolicyRefusal] using (targetStackRefusal_eq checks _ _ image).trans refused
+
+/-- **What the producer records of a publication's refusal**: for the build `admitStack` refuses, at the
+profile the selection ran its backend at, the refusal producer's stack-policy record is the certificate of
+exactly that refusal with that image's digest (none only for an image outside SHA-256's domain, or a project
+or source it cannot identify). `concrete build` does not write it. -/
+theorem admitStack_recorded {selection : Selection} {p : Policy} {stage : FilePath}
+    (built : PlannedBuilds selection p stage) {refusal : Refusal}
+    (refused : admitStack selection built.val = .error refusal) (env : Evidence.Replay.Environment) :
+    ∃ build ∈ built.val, ∃ backend image, build.image? = some (backend, image) ∧
+      let inputs : Evidence.Replay.RefusalBuildInputs :=
+        ⟨backend, selection.target, selection.input, selection.manifestBytes, env,
+          if checksImages selection.target then some image else none⟩
+      let profile := productionProfile backend selection.target selection.ssaWork selection.imageStack
+      Evidence.Produce.stackRefusalAt inputs profile =
+        (Evidence.Produce.refusedImageDigest inputs.image).bind fun digest =>
+          Evidence.Produce.refusalRecord inputs (.stack profile digest) refusal := by
+  obtain ⟨build, mem, backend, image, found, policy⟩ := admitStack_policy built refused
+  refine ⟨build, mem, backend, image, found, ?_⟩
+  dsimp only [Evidence.Produce.stackRefusalAt, bind]
+  refine congrArg _ (funext fun digest => ?_)
+  rw [policy]
+  rfl
 
 def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with

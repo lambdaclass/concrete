@@ -180,7 +180,7 @@ example : ∀ n ∈ earlier,
     exact absurd old (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
-  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl, rfl⟩))),
+  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl⟩))),
     congrArg some (decide_eq_false refused)⟩
 
 /-- Format `8`'s layout of edge evidence: no compiler-checked kind (`Records.format`). -/

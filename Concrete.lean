@@ -170,6 +170,7 @@ import Concrete.Premises.Statements
 import Concrete.FinalRoots
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
+import Concrete.Driver.BuildRefusal
 import Concrete.Driver.Bytes
 import Concrete.Driver.BytesRefines
 import Concrete.Driver.BytesFront

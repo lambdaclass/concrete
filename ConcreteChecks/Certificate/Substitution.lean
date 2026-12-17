@@ -120,11 +120,11 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
       .ok overflow) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOverflow :
-      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOverflow :
+      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, _, ranA, _, outputA, birA, -⟩ := answerPairLCB
@@ -142,11 +142,11 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
       .ok overflow) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOverflow :
-      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOverflow :
+      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with siteTable := inputs'.siteTable }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, _, ranA, _, outputA, birA, -⟩ := answerPairLCB
@@ -201,11 +201,11 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, -, functions, -⟩ := answerPairLCB
@@ -222,11 +222,11 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with function := inputs'.function }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, -, -, body, -⟩ := answerPairLCB
@@ -242,11 +242,11 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with job := inputs'.job }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, -, -, -, job⟩ := answerPairLCB
@@ -263,11 +263,11 @@ example {answer renamed : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
     (ranRenamed : Driver.carriers (Driver.production lcbSample) .checked answerRenamedInput.stageSource =
       .ok renamed) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedRenamed :
-      lcbCertificateOf ⟨.checked, answerRenamedInput, renamed, ranRenamed⟩ assembly' = some (lcbShape .checked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedRenamed :
+      lcbCertificateOf ⟨.checked, answerRenamedInput, renamed, ranRenamed⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, -, project⟩ := renamedPairLCB
@@ -285,8 +285,8 @@ example {first other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSam
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked otherLocalInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (_certified : lcbCertificateOf ⟨.checked, firstInput, first, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.checked, otherLocalInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs' stack')) :
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.checked, otherLocalInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs')) :
     PreLinkEnvelope receiptContext firstInput { c with bir := b' } first.bir first.output
       (registeredBuild first.output assembly) → Sha256Collision := by
   intro h
@@ -333,17 +333,17 @@ example :
     obtain ⟨c, certified, recorded⟩ := Option.bind_eq_some_iff.mp receipt
     obtain ⟨r', receipt'⟩ := Option.isSome_iff_exists.mp free
     obtain ⟨c', certified', recorded'⟩ := Option.bind_eq_some_iff.mp receipt'
-    obtain ⟨-, stack₀, id₀, b₀, inputs₀, -, -, -, -, rfl⟩ := lcbCertificateOf_spec certified
+    obtain ⟨-, id₀, b₀, inputs₀, -, -, -, -, rfl⟩ := lcbCertificateOf_spec certified
     have issued := certified'
     simp only [freeRoute, Option.map_eq_some_iff] at issued
     obtain ⟨c'', produced', rfl⟩ := issued
-    obtain ⟨-, stack, id, b, inputs, -, -, -, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec produced'
+    obtain ⟨-, id, b, inputs, -, -, -, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec produced'
     refine ⟨run, route, input, assembly, assembled,
       ⟨_, r, certified, by rw [route], recorded, receiptChecksAt run assembled rfl certified recorded⟩,
       ⟨_, r', certified', rfl, recorded', ?_⟩⟩
     obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded'
     rintro ⟨_, h⟩
-    have claimed := congrArg (·.key.route) h.2.2.2.2.2.2.2.2.1
+    have claimed := congrArg (·.key.route) h.2.2.2.2.2.2.2.2
     rw [route] at claimed
     exact absurd claimed nofun
 
@@ -355,11 +355,11 @@ example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with siteTable := inputs'.siteTable }) c) = some r) :
     checksOf .unchecked overflowInput overflow.bir overflow.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, sites, -⟩ := overflowPairLCB
@@ -376,11 +376,11 @@ example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
     {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ran⟩ assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} {stack' : Nat} (certifiedOther :
-      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs' stack'))
+    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
+      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .unchecked overflowInput overflow.bir overflow.output assembly r → Sha256Collision := by
-  obtain ⟨id, b, inputs, stack, rfl, -⟩ := lcbCertificateOf_sha certified
+  obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   obtain ⟨a, b, ranA, ranB, -, -, -, bir⟩ := overflowPairLCB
@@ -405,7 +405,7 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
     PreLinkEnvelope receiptContext answerInput { c with bir := hybrid.bir } answer.bir answer.output
       (registeredBuild answer.output assembly) → Sha256Collision := by
   intro h
-  obtain ⟨-, stack', id', b', inputs', -, -, hybridBIR, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec certifiedHybrid
+  obtain ⟨-, id', b', inputs', -, -, hybridBIR, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec certifiedHybrid
   obtain ⟨a, _, ranA, _, outputA, birA, -⟩ := answerPairLCB
   obtain ⟨o, _, ranO, _, birO, outputO, -⟩ := overflowPairLCB
   obtain rfl := carriers_unique ran ranA

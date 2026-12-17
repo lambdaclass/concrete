@@ -136,7 +136,7 @@ refinement by the output. -/
 abbrev Slice0BytesToLCB : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
-    {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings))},
+    {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))},
     bytes.run .lcb route target = .ok ⟨resolution, output⟩ →
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
@@ -144,10 +144,10 @@ abbrev Slice0BytesToLCB : Prop :=
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
       ∃ stream ast tree program,
         (registry (Driver.production (Driver.productionProfile .lcb target
-          (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
         Lexes (bytes.stageSource path) stream ∧
         (registry (Driver.production (Driver.productionProfile .lcb target
-          (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+          (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).parser.run stream = .ok ast ∧
         ParsesWith (sliceParser slice0) stream.parserView ast ∧
         cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
         Concrete.Elab.surfaceProgram tree = some program ∧
@@ -161,16 +161,16 @@ stage source of that path and the file's bytes up to its exact LLVM output. -/
 abbrev Slice0BytesLLVMRealizes : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
-    {output : LLVMInput (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))},
+    {output : LLVMInput (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))},
     P_registered_print (Driver.production
-      (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))) →
+      (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))) →
     bytes.run .llvm route target = .ok ⟨resolution, output⟩ →
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       Driver.conFile path = true ∧
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
       (Chain.routeSlots route).Realizes (registry (Driver.production
-        (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))))
+        (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))))
         (bytes.stageSource path) output
 
 /-- The LCB output-to-image step of the production bundle, on every route and native profile:

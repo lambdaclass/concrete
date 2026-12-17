@@ -84,7 +84,7 @@ source of that path and the file's bytes. -/
 example : Slice0BytesToLCB =
     ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
       {resolution : Driver.Project.Resolution}
-      {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings))},
+      {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings))},
       bytes.run .lcb route target = .ok ⟨resolution, output⟩ →
       ∃ path,
         ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
@@ -92,10 +92,10 @@ example : Slice0BytesToLCB =
         Driver.Project.resolve bytes.manifest = .ok resolution ∧
         ∃ stream ast tree program,
           (registry (Driver.production (Driver.productionProfile .lcb target
-            (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+            (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
           Lexes (bytes.stageSource path) stream ∧
           (registry (Driver.production (Driver.productionProfile .lcb target
-            (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+            (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings)))).parser.run stream = .ok ast ∧
           ParsesWith (sliceParser slice0) stream.parserView ast ∧
           cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
           Concrete.Elab.surfaceProgram tree = some program ∧

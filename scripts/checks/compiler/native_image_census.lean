@@ -146,7 +146,7 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
     Concrete.Refusal.render)
   let output (backend : Interfaces.BackendKind) :=
     IO.ofExcept ((Driver.run (Driver.production (Driver.productionProfile backend target
-      (Driver.ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError fun e =>
+      (Driver.ssaWorkOf loaded.resolution.settings) (Driver.imageStackBytesOf loaded.resolution.settings))) route loaded.input.stageSource).mapError fun e =>
         (Driver.Failure.toRefusal backend e).render)
   let llvm ← output .llvm
   let lcb ← output .lcb

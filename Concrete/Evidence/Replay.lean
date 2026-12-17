@@ -54,10 +54,10 @@ objects and executable, `P_lean_runtime` with `P_lean_compiler`):
   `ReceiptEnvelope`, `ReceiptGraphChecks`, the admission of SSA-pass nodes in both graphs
   (`ReceiptSSAPassAdmission`), and `RegistryLLVMPreLinkChecks` whenever the
   certificate's tool pins pass `ToolPinsMatch` (a premise of the native handoff);
-* refusal: the replayed refusal (`RegistryRefusalAt`), that it is the refusal of `concrete build`
-  at the verifier's backend and target and the project's effective SSA work limit
-  (`Driver.build`), and `RegistryRefusalChecks` for every evidence reader that reads the recorded
-  refusal evidence digest as that replay.
+* refusal: the replayed refusal (`RegistryRefusalAt`), that it is what `concrete build` refuses at the
+  verifier's backend and target and the project's effective limits (`BuildRefuses`: before the stack
+  policy, or by the stack policy on the image the verifier is given), and `RegistryRefusalChecks` for
+  every evidence reader that reads the recorded refusal evidence digest as that replay.
 
 None of these is a source-level statement. The source-level theorems a receipt's run connects to
 are `Driver.run_refines` (LCB) and `Driver.run_realizes_llvm` (LLVM), both stated for the
@@ -301,7 +301,7 @@ def Checks (i : BuildInputs) (r : Receipt) {slice : ConcreteSpec.StageInterface.
   ReceiptGraphChecks r ∧
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-    r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
+    r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes ∧
   ProductionProfile lcbRoles r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = lcbPath r.certificate.profile.target ∧
@@ -551,8 +551,7 @@ theorem registryReceiptChecks_of {i : BuildInputs} {r : Receipt}
     (envelope : EnvelopeChecks i.env i.native.executable r) (graph : ReceiptGraphChecks r)
     (identity : IdentityChecks i.env i.input r.certificate.identity)
     (project : ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-      r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes)
-    (stackFixed : r.certificate.profile.maxImageStackBytes = Driver.productionImageStackBytes)
+      r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes)
     (lowering : r.certificate.loweringPath = lcbPath r.certificate.profile.target)
     (birDigest : Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir)
     (inputs : LCBInputsAt i r.certificate.claim output r.certificate.inputs)
@@ -568,7 +567,7 @@ theorem registryReceiptChecks_of {i : BuildInputs} {r : Receipt}
   ⟨envelope.envelope env_id reads.2.2.2.2,
     preLinkEnvelope_of envelope.1 identity lowering birDigest inputs env_id reads handoff.2.2.1
       handoff.2.2.2.1,
-    handoff, ⟨note.digest, placed⟩, graph, admitted, ran, project, claim, stackFixed⟩
+    handoff, ⟨note.digest, placed⟩, graph, admitted, ran, project, claim⟩
 
 /-- **The checks give every conjunct of `RegistryReceiptChecks` but the native tools' and the
 note's placement** at every replay context the environment identifies and every native build the
@@ -589,20 +588,20 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
     (handoff : PreLinkToolsMatch ctx tools r.certificate output build)
     (placed : NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note) :
     RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe :=
-  let ⟨envelope, _, graph, identity, project, production, _, lowering, birDigest, inputs, _, note⟩ := checks
-  registryReceiptChecks_of envelope graph identity project production.2.1 lowering birDigest inputs note admitted ran
+  let ⟨envelope, _, graph, identity, project, _, _, lowering, birDigest, inputs, _, note⟩ := checks
+  registryReceiptChecks_of envelope graph identity project lowering birDigest inputs note admitted ran
     claim env_id reads handoff placed
 
-/-- **LCB replay soundness.** A passing check decodes the receipt file within the record limits to
-a receipt whose recorded claim selects an instance at the verifier's slice and route
-(`Driver.selectClaim`), whose recorded profile is the production profile of its target and SSA work
-limit with its tool pins (`ProductionProfile`, so the first conjunct of the tool handoff's
-`ToolPinsMatch` holds, `ToolPinsMatch.iff_pinned`) and whose recorded target is the verifier's;
-that instance's run at the recorded profile gives a BIR carrier and output, on the verified LCB path of the verifier's target
-the published body is the kernel's assembly of that output (`KernelBody`), and at every replay
-context the environment identifies, every native build the verifier read, and every native tools
-and note format under which the certificate passes the tool handoff and the note is placed, the
-receipt passes `RegistryReceiptChecks` at that selection, run and build. -/
+/-- **LCB replay soundness.** A passing check decodes the receipt file within the record limits to a
+receipt whose recorded claim selects an instance at the verifier's slice and route
+(`Driver.selectClaim`), whose recorded profile is the production profile of its target, SSA work limit
+and image stack budget with its tool pins (`ProductionProfile`, so the first conjunct of the tool
+handoff's `ToolPinsMatch` holds, `ToolPinsMatch.iff_pinned`) and whose recorded target is the
+verifier's; that instance's run at the recorded profile gives a BIR carrier and output, on the verified
+LCB path of the verifier's target the published body is the kernel's assembly of that output
+(`KernelBody`), and at every replay context the environment identifies, every native build the verifier
+read, and every native tools and note format under which the certificate passes the tool handoff and the
+note is placed, the receipt passes `RegistryReceiptChecks` at that selection, run and build. -/
 theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i = true) :
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
     ∃ sel, Driver.selectClaim registry i.key
@@ -713,7 +712,7 @@ def LLVMChecks (i : LLVMBuildInputs) (r : Receipt) {slice : ConcreteSpec.StageIn
   ReceiptGraphChecks r ∧
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-    r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
+    r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes ∧
   ProductionProfile llvmRoles r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = .llvm ∧
@@ -885,8 +884,7 @@ theorem registryLLVMPreLinkChecks_of {i : LLVMBuildInputs} {c : PreLinkCertifica
     (format : c.claim.format = Evidence.Records.format)
     (identity : IdentityChecks i.env i.input c.identity)
     (project : ProjectMatches i.manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork
-      c.policyMaxStackBytes)
-    (stackFixed : c.profile.maxImageStackBytes = Driver.productionImageStackBytes)
+      c.profile.maxImageStackBytes)
     (lowering : c.loweringPath = .llvm)
     (birDigest : Digest.shaList .bir (Canonical.encode bir) = some c.bir)
     (inputs : LLVMInputsAt i c.claim output c.inputs)
@@ -898,7 +896,7 @@ theorem registryLLVMPreLinkChecks_of {i : LLVMBuildInputs} {c : PreLinkCertifica
     RegistryLLVMPreLinkChecks ctx i.input i.manifest c sel bir output build := by
   obtain ⟨componentObject, launcherObject, linkInputs, _⟩ := reads
   refine ⟨format, identity.matches env_id, lowering, Digest.shaList_eq .bir _ ▸ birDigest, ?_, pins,
-    links ▸ linkInputs, ran, project, claim, stackFixed⟩
+    links ▸ linkInputs, ran, project, claim⟩
   unfold RegistryLLVMInputsMatch
   revert inputs
   cases c.inputs with
@@ -937,7 +935,7 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
     note⟩ := checks
   exact ⟨r, decoded, sel, selected, attested, production, target, note.digest, bir, output,
     fun ctx env_id build exe reads => ⟨envelope.envelope env_id reads.2.2.2, graph, admitted, fun pins =>
-      registryLLVMPreLinkChecks_of envelope.1 identity project production.2.1 lowering birDigest inputs links ran
+      registryLLVMPreLinkChecks_of envelope.1 identity project lowering birDigest inputs links ran
         (Driver.selectClaim_ok selected).2.2.1.symm env_id reads pins⟩⟩
 
 /-! ## Refusal certificates -/
@@ -963,23 +961,22 @@ canonical encoding of the recorded stage and refusal, which the kernel replays. 
 def refusalEvidence (c : RefusalCertificate) : Option (Digest .evidence) :=
   Digest.shaList .evidence (Canonical.encode (c.stage, c.refusal))
 
-/-- The refusal replayed through the sparse parse: at a `shared` stage the source phase refuses
-with the refusal; at a target stage the source phase admits and the target phase at the recorded
-profile fails at the recorded stage with the refusal (`Driver.KernelEval.phasesSparse`); at a
-stack-policy stage both phases succeed, the image's digest is the recorded one, and the policy,
-recomputed from the manifest and the image, refuses with the refusal. What `concrete build` does between
-the phases and the policy is not replayed: LCB's body assembly (`EmitLCB.assemble`) and the native jobs,
-so the replay does not show that they succeed or that they link this image. -/
+/-- The refusal replayed through the sparse parse, in `concrete build`'s order
+(`Driver.KernelEval.phasesSparse`): at a `shared` stage the source stage refuses with the refusal; at a
+target stage the source stage admits and the target phase at the recorded profile fails at the recorded stage
+with the refusal; at a stack-policy stage both succeed and so does LCB's body assembly, the image's digest is
+the recorded one, and the policy, recomputed from the manifest and the image, refuses with the refusal. The
+native jobs `concrete build` runs between the assembly and the policy are not replayed, so the replay does
+not show that they succeed or that they link this image. -/
 def replayRefusal (input : Stages.Input) (manifest image : Option ByteArray) : RefusalStage → Refusal → Bool
   | .shared, refusal =>
-    Driver.KernelEval.phasesSparse (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork)
-      input.stageSource == some (.error refusal)
-  | .target profile stage _, refusal =>
-    Driver.KernelEval.phasesSparse profile input.stageSource == some (.ok (some (stage, refusal)))
-  | .stack profile digest _, refusal =>
+    Driver.KernelEval.phasesSparse (Driver.sourceProfile .lcb).1 input == some (.error refusal)
+  | .target profile stage, refusal =>
+    Driver.KernelEval.phasesSparse profile input == some (.ok (.error (stage, refusal)))
+  | .stack profile digest, refusal =>
     decide (image.map (Digest.sha .executable) = digest.map some) &&
       Driver.stackPolicyRefusal manifest profile.backendTarget profile.backend image == some refusal &&
-      Driver.KernelEval.phasesSparse profile input.stageSource == some (.ok none)
+      Driver.KernelEval.phasesSparse profile input == some (.ok (.ok none))
 
 theorem replayRefusal_sound {input : Stages.Input} {manifest image : Option ByteArray}
     {stage : RefusalStage} {refusal : Refusal}
@@ -987,8 +984,8 @@ theorem replayRefusal_sound {input : Stages.Input} {manifest image : Option Byte
     RegistryRefusalAt input manifest image stage refusal := by
   cases stage with
   | shared => exact Driver.KernelEval.source_refusal_of_sparse (beq_iff_eq.mp replayed)
-  | target profile stage _ => exact Driver.KernelEval.target_refusal_of_sparse (beq_iff_eq.mp replayed)
-  | stack profile digest _ =>
+  | target profile stage => exact Driver.KernelEval.target_refusal_of_sparse (beq_iff_eq.mp replayed)
+  | stack profile digest =>
     simp only [replayRefusal, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at replayed
     exact ⟨Driver.KernelEval.target_ok_of_sparse replayed.2, replayed.1.1, replayed.1.2⟩
 
@@ -997,8 +994,7 @@ instance (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdenti
     Decidable (stage.ProjectMatches manifest identity version) :=
   match stage with
   | .shared => inferInstanceAs (Decidable (_ = _))
-  | .target _ _ _ | .stack _ _ _ =>
-    inferInstanceAs (Decidable (Certificate.ProjectMatches _ _ _ _ _ ∧ _ = _))
+  | .target _ _ | .stack _ _ => inferInstanceAs (Decidable (Certificate.ProjectMatches _ _ _ _ _))
 
 /-- The evidence graph of a refusal certificate whose refusal evidence digest is `d`: one
 kernel-checked refusal node. -/
@@ -1013,21 +1009,18 @@ theorem refusalGraph_checks (d : Digest .evidence) :
     ⟨_, List.mem_singleton_self _, rfl, rfl⟩⟩
 
 /-- The recorded stage is one `concrete build --backend i.backend` on `i.target` can record
-(`RefusalStage.Selects`) at the SSA work limit its profile records and the `[policy]
-max-stack-bytes` budget it records, which `RefusalStage.ProjectMatches` binds to the project's: the
-source phase, or a target-phase or stack-policy stage at the production profile of the verifier's
-backend and target. -/
+(`RefusalStage.Selects`) at the SSA work limit and image stack budget its profile records, which
+`RefusalStage.ProjectMatches` binds to the project's: the source stage, or a target-phase or
+stack-policy stage at the production profile of the verifier's backend and target. -/
 def StageSelected (i : RefusalBuildInputs) : RefusalStage → Prop
   | .shared => True
-  | .target profile stage stack =>
-    (RefusalStage.target profile stage stack).Selects i.backend i.target profile.maxSSAWork stack
-  | .stack profile image stack =>
-    (RefusalStage.stack profile image stack).Selects i.backend i.target profile.maxSSAWork stack
+  | .target profile _ | .stack profile _ =>
+    profile = Driver.productionProfile i.backend i.target profile.maxSSAWork profile.maxImageStackBytes
 
 instance (i : RefusalBuildInputs) (stage : RefusalStage) : Decidable (StageSelected i stage) :=
   match stage with
   | .shared => inferInstanceAs (Decidable True)
-  | .target _ _ _ | .stack _ _ _ => inferInstanceAs (Decidable (_ = _ ∧ _ = _))
+  | .target _ _ | .stack _ _ => inferInstanceAs (Decidable (_ = _))
 
 /-- What the refusal term checks of a decoded certificate, besides the replay: the format, the
 identity, an evidence graph that is exactly the one kernel-checked node of the replayed refusal (the
@@ -1066,10 +1059,10 @@ theorem StageSelected.selects {i : RefusalBuildInputs} {stage : RefusalStage}
     cases resolved : manifestSelection i.manifest with
     | none => rw [resolved] at project; cases project
     | some s => exact ⟨s.2.2.1, s.2.2.2, rfl, trivial⟩
-  | target profile _ stack | stack profile _ stack =>
-    have resolved : manifestSelection i.manifest = some (identity, version, profile.maxSSAWork, stack) :=
-      project.1
-    exact ⟨profile.maxSSAWork, stack, by rw [resolved]; rfl, selected⟩
+  | target profile _ | stack profile _ =>
+    have resolved : manifestSelection i.manifest =
+      some (identity, version, profile.maxSSAWork, profile.maxImageStackBytes) := project
+    exact ⟨profile.maxSSAWork, profile.maxImageStackBytes, by rw [resolved]; rfl, selected⟩
 
 /-- **The refusal checks of a certificate file read by `read`** (`checkRefusal` reads within the
 record limits). Decode the file, check (`RefusalChecks`, which binds the recorded stage's backend and
@@ -1107,18 +1100,19 @@ theorem registryRefusalChecks_of {i : RefusalBuildInputs} {c : RefusalCertificat
   ⟨version, identity.matches env_id, graph ▸ ordered, ⟨d, graph ▸ node, replayed, reading⟩,
     graph ▸ refusals, project⟩
 
-/-- **Refusal replay soundness.** A passing check decodes the file within the record limits to a
-refusal certificate whose refusal the registered driver gives at the recorded stage and profile
+/-- **Refusal replay soundness.** A passing check decodes the file within the record limits to a refusal
+certificate whose refusal the registered driver gives at the recorded stage and profile
 (`RegistryRefusalAt`), which is what `concrete build` with the verifier's backend and target refuses at
-the project's effective SSA work limit (`Certificate.BuildRefuses`: the two phases' refusal, or, when
-they succeed, the stack policy's refusal of the verifier's image), and at every replay context the
-environment identifies, the certificate passes `RegistryRefusalChecks` for every evidence reader
-that reads its recorded refusal evidence digest (`refusalEvidence`) as that replay. -/
+the project's effective SSA work limit and image stack budget (`Certificate.BuildRefuses`: what it
+refuses before the stack policy, or, when that is nothing, the stack policy's refusal of the verifier's
+image), and at every replay context the environment identifies, the certificate passes
+`RegistryRefusalChecks` for every evidence reader that reads its recorded refusal evidence digest
+(`refusalEvidence`) as that replay. -/
 theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
     ∃ c, Records.refusalFile.readBounded Records.within i.file = some c ∧
       RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal ∧
-      (∃ work, (manifestSelection i.manifest).map (·.2.2.1) = some work ∧
-        BuildRefuses i.input i.manifest i.image i.backend i.target work c.refusal) ∧
+      (∃ work stack, (manifestSelection i.manifest).map (·.2.2) = some (work, stack) ∧
+        BuildRefuses i.input i.manifest i.image i.backend i.target work stack c.refusal) ∧
       ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph d ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
       ∀ (read : Digest .evidence → Prop → Prop), read d (RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal) →
@@ -1131,14 +1125,8 @@ theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
     obtain ⟨version, identity, ⟨d, evidence, graph⟩, project, selected⟩ :=
       @of_decide_eq_true _ (RefusalChecks.decidable i.toRefusalBuildInputs c) checks
     have at_ := replayRefusal_sound replayed
-    obtain ⟨work, stack, limit, selects⟩ := selected.selects project
-    have work_limit : (manifestSelection i.manifest).map (·.2.2.1) = some work := by
-      cases resolved : manifestSelection i.manifest with
-      | none => rw [resolved] at limit; cases limit
-      | some s =>
-        rw [resolved] at limit
-        exact congrArg (fun p => some p.1) (Option.some.inj limit)
-    exact ⟨c, decoded, at_, ⟨work, work_limit, at_.build selects⟩, d, evidence, graph, fun _ env_id _ reading =>
+    obtain ⟨work, stack, limits, selects⟩ := selected.selects project
+    exact ⟨c, decoded, at_, ⟨work, stack, limits, at_.build selects⟩, d, evidence, graph, fun _ env_id _ reading =>
       registryRefusalChecks_of version identity graph project at_ env_id reading⟩
 
 end Concrete.Evidence.Replay

@@ -63,7 +63,7 @@ def select (read : IO.Ref FilesRead) (source : FilePath) :
     IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
   let unchecked (backend : Interfaces.BackendKind) :=
     (Driver.run (production (productionProfile backend target.lcb
-      (ssaWorkOf loaded.resolution.settings))) .unchecked
+      (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))) .unchecked
       input.stageSource).mapError (Driver.Failure.toRefusal backend)
   let lcb ← liftExcept (unchecked .lcb)
   let body ← match result : EmitLCB.assemble lcb with

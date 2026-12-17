@@ -128,25 +128,18 @@ structure PreLinkCertificate where
   /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
   version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
   claim : Driver.ClaimId
-  /-- The project's resolved `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`),
-  recorded separately from `profile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning
-  allowance for `P_image_stack`; 2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
-  policyMaxStackBytes : Nat := Driver.productionImageStackBytes
 
-/-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
+/-- Where `concrete build`'s checked route refused: in the source stage (`Driver.sourceStage`: the source limits and the source phase), which is the same at
 every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
 at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
-which fixes the backend, the target and every resource limit, together with the project's
-resolved `[policy] max-stack-bytes` budget (`policyMaxStackBytes`, kept separate from
-`profile.maxImageStackBytes`); or the stack policy after both phases succeed (`stack`), with the same
-profile and budget and the digest of the linked image it refused, `none` when the build was refused
+which fixes the backend, the target and every limit, the project's `[policy] max-stack-bytes` budget
+(`profile.maxImageStackBytes`) among them; or the stack policy after both phases succeed (`stack`), with
+the same profile and the digest of the linked image it refused, `none` when the build was refused
 before its native jobs (`Driver.targetStackRefusal`). -/
 inductive RefusalStage where
   | shared
   | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
-      (policyMaxStackBytes : Nat := Driver.productionImageStackBytes)
   | stack (profile : Interfaces.Profile) (image : Option (Digest .executable))
-      (policyMaxStackBytes : Nat)
 
 /-- A refused compilation's evidence binds the exact source, the stage and profile at which it
 refused, and the typed refusal. It has no successful BIR or image attachment. -/

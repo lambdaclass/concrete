@@ -90,7 +90,7 @@ private def checkLexer : Concrete.CheckAnswer.Check Unit := do
     Concrete.CheckAnswer.fail (s!"lexer reported unexpected spans: {repr tokens}")
 
 private abbrev lcbProfile : Concrete.Interfaces.Profile :=
-  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes
 
 /-- The trap table of the unchecked run of `concrete build`'s pipeline on `input`, which keeps
 every addition origin. -/

@@ -121,6 +121,7 @@ structure Builds (s : Driver.Selection) (route : Interfaces.Route) (input : Stag
   input : s.input = input
   target : s.target = .aarch64Linux
   work : s.ssaWork = Driver.productionSSAWork
+  stack : s.imageStack = Driver.productionImageStackBytes
 
 /-- The checks `issue` makes of an image on a traced build of such a selection are the checks against
 the registered run of its source. -/
@@ -133,20 +134,21 @@ theorem imageChecks_builds {s : Driver.Selection} {route : Interfaces.Route} {in
     imageChecks (Native.Receipt.profile s plan) s.input
         (c'.output : Interfaces.LCBInput (Receipt.lcbProfile s)) image =
       imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image := by
-  -- The statement at any target and work limit, of which the selection's are the named ones.
-  have at_profile : ∀ {t : Backend.LCB.Target} {w : Nat} (_ : t = .aarch64Linux) (_ : w = Driver.productionSSAWork)
-      {c' : Driver.Carriers slice0 (Driver.productionProfile .lcb t w)},
-      Driver.carriers (Driver.production (Driver.productionProfile .lcb t w)) route input.stageSource = .ok c' →
-      imageChecks ⟨t, Driver.productionBIRSlots, Driver.productionImageStackBytes, w, plan.pins⟩ input
-          (c'.output : Interfaces.LCBInput (Driver.productionProfile .lcb t w)) image =
+  -- The statement at any target and limits, of which the selection's are the named ones.
+  have at_profile : ∀ {t : Backend.LCB.Target} {w stack : Nat} (_ : t = .aarch64Linux)
+      (_ : w = Driver.productionSSAWork) (_ : stack = Driver.productionImageStackBytes)
+      {c' : Driver.Carriers slice0 (Driver.productionProfile .lcb t w stack)},
+      Driver.carriers (Driver.production (Driver.productionProfile .lcb t w stack)) route input.stageSource = .ok c' →
+      imageChecks ⟨t, Driver.productionBIRSlots, stack, w, plan.pins⟩ input
+          (c'.output : Interfaces.LCBInput (Driver.productionProfile .lcb t w stack)) image =
         imageChecks productionProfile input (c.output : Interfaces.LCBInput lcbProfile) image := by
-    rintro _ _ rfl rfl c' same
+    rintro _ _ _ rfl rfl rfl c' same
     cases Except.ok.inj (ran.symm.trans same)
     rfl
   have same := (traced_ok ht).1
   rw [builds.route, builds.input] at same
   rw [builds.input]
-  exact at_profile builds.target builds.work same
+  exact at_profile builds.target builds.work builds.stack same
 
 /-- The producer accepts the builds of `input` on `route` that link `image` (header). -/
 def Accepted (route : Interfaces.Route) (input : Stages.Input) (image : ByteArray) : Prop :=
@@ -308,7 +310,7 @@ theorem issued_source {env : Evidence.Replay.Environment} {policy : NativePolicy
   obtain ⟨_, _, _, _, -, -, -, produced⟩ := Evidence.Produce.lcbPublish_spec published
   obtain ⟨-, -, -, -, -, hr₀, -⟩ := Evidence.Produce.lcbOn_spec produced
   obtain ⟨_, _, certified, _, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
-  obtain ⟨_, _, _, _, _, _, identity, _, _, rfl⟩ := Evidence.Produce.lcbCertificate_spec certified
+  obtain ⟨_, _, _, _, _, identity, _, _, rfl⟩ := Evidence.Produce.lcbCertificate_spec certified
   exact ⟨_, rfl, identity.1⟩
 
 /-- **Stale receipt.** A receipt issued for a selection of `zeroInput` is never the bytes issued for a

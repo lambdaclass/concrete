@@ -433,18 +433,18 @@ theorem frameSlots_le {profile : Profile} {route : Route} {input : Source} {stre
   exact Nat.le_trans few (Nat.mul_le_mul written (Nat.add_le_add_right written 3))
 
 /-- **No slice-0 source within the source limits reaches the production frame-slot budget**
-(`Driver.productionBIRSlots`): on either route, backend, target and SSA work budget, the production run
+(`Driver.productionBIRSlots`): on either route, backend and target, at every SSA work and stack budget, the production run
 of a source `sourceLimitRefusal` does not refuse never ends in the BIR frame-slot refusal. -/
-theorem frameSlots_unreached {backend : BackendKind} {target : Backend.LCB.Target} {ssaWork : Nat}
+theorem frameSlots_unreached {backend : BackendKind} {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     {route : Route} {input : Source} (slice : input.slice = slice0)
     (within : sourceLimitRefusal input = none) (measured limit : Nat) :
-    run (production (productionProfile backend target ssaWork)) route input ≠
+    run (production (productionProfile backend target ssaWork imageStack)) route input ≠
       .error (.stage (.resource (BIR.Build.frameSlotRefusal measured limit))) := by
   intro ran
-  have accepted : FrontAccepts (productionProfile backend target ssaWork) route input := by
+  have accepted : FrontAccepts (productionProfile backend target ssaWork imageStack) route input := by
     cases refusal_sound ran with
     | outsideDomain outside =>
-      cases lexed : (registry (production (productionProfile backend target ssaWork))).lexer.run input with
+      cases lexed : (registry (production (productionProfile backend target ssaWork imageStack))).lexer.run input with
       | error refusal =>
         unfold run at ran
         rw [lexed] at ran

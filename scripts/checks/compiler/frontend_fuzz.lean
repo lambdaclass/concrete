@@ -351,7 +351,7 @@ def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String × O
   match bytes.load with
   | .error r => let v := .refused r; (v, features route none v, none)
   | .ok loaded =>
-    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
     let src := loaded.input.stageSource
     let lexed := (registry passes).lexer.run src
     let view := lexed.toOption.map (·.parserView)
@@ -389,7 +389,7 @@ def reference (bytes : BuildBytes) (route : Route) : Verdict × Option Exhaustiv
   match bytes.load with
   | .error r => (.refused r, none)
   | .ok loaded =>
-    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+    let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
     let src := loaded.input.stageSource
     match KernelEval.runSparse passes route src with
     | none => (.noVerdict "the sparse engine stopped", none)
@@ -932,7 +932,7 @@ def runKnownSSA (o : Options) : ExceptT String IO String := do
       match (⟨⟨utf8 "main.con"⟩, none, ⟨source⟩⟩ : BuildBytes).load with
       | .error r => r.render
       | .ok loaded =>
-        let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+        let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))
         match carriers passes .unchecked loaded.input.stageSource with
         | .ok _ => "accepted"
         | .error f => (f.toRefusal .lcb).render)

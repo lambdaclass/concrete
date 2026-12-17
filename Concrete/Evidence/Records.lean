@@ -58,9 +58,13 @@ attestation (`.driverAttested`), which every driver-attested receipt carries, an
 does not decode in format `9` (`ConcreteChecks.Evidence.Replay`), and kernel-checked evidence keeps its
 encoding. No earlier schema used `9` (the CLI's registration records
 `0`, `Driver.cliClaims`). Format `10` adds the stack-policy refusal stage (`RefusalStage.stack`: the
-profile, the refused image's digest and the budget) and records a stack-budget refusal's reason
+profile and the refused image's digest) and records a stack-budget refusal's reason
 (`StackShortfall`) and the span of the manifest key that sets the limit; format `9` recorded an
-optional number and a text there, which are another encoding of `Refusal.stackBudget`. -/
+optional number and a text there, which are another encoding of `Refusal.stackBudget`. It records the
+project's image stack budget in the profile (`Profile.maxImageStackBytes`), where the image claim reads it,
+and not a second time beside it: formats `4` to `9` recorded the 8 MiB default in the profile and the budget
+as a field of its own in the pre-link certificate and the target-phase stage, so their certificates do not
+decode in format `10`. -/
 def format : Nat := 10
 
 /-! ## Components -/
@@ -133,14 +137,13 @@ instance : Canonical BackendInputs :=
     (fun | .llvm i => .inl i | .lcb i => .inr i) (fun i => by cases i <;> rfl)
 instance : Canonical Driver.TargetStage :=
   ofEnum (·.ctorIdx) [.lowering, .birSlots, .emission] (fun s => by cases s <;> rfl)
-/-- A refusal stage: the source phase; a target-phase stage with its profile, the stage and the
-recorded `[policy] max-stack-bytes` budget; or the stack policy with its profile, the refused image's
-digest, if there is one, and that budget. -/
+/-- A refusal stage: the source stage; a target-phase stage with its profile; or the stack policy with its
+profile and the refused image's digest, if there is one. -/
 instance : Canonical RefusalStage :=
-  ofEquiv (β := Unit ⊕ (Interfaces.Profile × Driver.TargetStage × Nat) ⊕
-      (Interfaces.Profile × Option (Digest .executable) × Nat))
-    (fun | .inl () => .shared | .inr (.inl (p, s, b)) => .target p s b | .inr (.inr (p, i, b)) => .stack p i b)
-    (fun | .shared => .inl () | .target p s b => .inr (.inl (p, s, b)) | .stack p i b => .inr (.inr (p, i, b)))
+  ofEquiv (β := Unit ⊕ (Interfaces.Profile × Driver.TargetStage) ⊕
+      (Interfaces.Profile × Option (Digest .executable)))
+    (fun | .inl () => .shared | .inr (.inl (p, s)) => .target p s | .inr (.inr (p, i)) => .stack p i)
+    (fun | .shared => .inl () | .target p s => .inr (.inl (p, s)) | .stack p i => .inr (.inr (p, i)))
     (fun s => by cases s <;> rfl)
 instance : Canonical ImageClaim :=
   ofEnum (·.ctorIdx) [.conditionalStack, .provedStack] (fun c => by cases c <;> rfl)
@@ -166,15 +169,14 @@ instance : Canonical ReplayCommand :=
 /-! ## The four records -/
 
 /-- A pre-link certificate: its claim first, then identity, profile, lowering path, BIR digest,
-backend inputs, ordered link inputs, tools, evidence graph and the recorded `[policy]
-max-stack-bytes` budget. -/
+backend inputs, ordered link inputs, tools and evidence graph. -/
 instance : Canonical PreLinkCertificate :=
   ofEquiv (β := Driver.ClaimId × BuildIdentity × ImageTheorem.Profile × LoweringPath × Digest .bir ×
-      BackendInputs × List (Digest .linkInput) × List PinnedInvocation × List EvidenceNode × Nat)
-    (fun (claim, i, p, l, b, inputs, link, tools, graph, stack) =>
-      ⟨i, p, l, b, inputs, link, tools, graph, claim, stack⟩)
+      BackendInputs × List (Digest .linkInput) × List PinnedInvocation × List EvidenceNode)
+    (fun (claim, i, p, l, b, inputs, link, tools, graph) =>
+      ⟨i, p, l, b, inputs, link, tools, graph, claim⟩)
     (fun c => (c.claim, c.identity, c.profile, c.loweringPath, c.bir, c.inputs, c.orderedLinkInputs, c.tools,
-      c.evidenceGraph, c.policyMaxStackBytes))
+      c.evidenceGraph))
     (fun _ => rfl)
 
 /-- A refusal certificate: schema version, identity, stage, typed refusal, evidence graph. -/

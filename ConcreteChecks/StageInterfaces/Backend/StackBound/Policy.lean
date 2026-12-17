@@ -7,8 +7,7 @@ import ConcreteChecks.StageInterfaces.Backend.StackBound.BodyFrame
 
 Control 5 of `ConcreteChecks.StageInterfaces.Backend.StackBound`. `[policy] max-stack-bytes` of `1`,
 `31`, `32` and `8388608` resolves through `Driver.Project.resolve` and `Driver.imageStackBytesOf`;
-`Driver.productionProfile` keeps `maxImageStackBytes` at `Driver.productionImageStackBytes` (8 MiB)
-on both backends; `Driver.build` succeeds on both for `fn main() -> u8 { return 20 + 22; }`; and on a
+`Driver.build` at those budgets succeeds on both backends for `fn main() -> u8 { return 20 + 22; }`; and on a
 target without a final-image checker every such manifest is refused (`Driver.targetStackRefusal`).
 The controls of the linked image are `ConcreteChecks.Evidence.ReplayStackPolicy`'s.
 -/
@@ -23,17 +22,17 @@ open LeanCompilerBackend.Verified
 
 /-- Extract `Driver.build` success directly from `Driver.KernelEval.runSparse`. -/
 private theorem driverBuild_ok_of_sparse (backend : BackendKind) (target : Concrete.Backend.LCB.Target)
-    (ssaWork : Nat) (src : Source)
+    (ssaWork imageStack : Nat) (src : Source)
     (h : ((Driver.KernelEval.runSparse
-        (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src).bind
+        (Driver.production (Driver.productionProfile backend target ssaWork imageStack)) .checked src).bind
           Except.toOption).isSome = true) :
-    Driver.build backend target ssaWork src =
+    Driver.build backend target ssaWork imageStack src =
       .ok (((Driver.KernelEval.runSparse
-        (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src).bind
+        (Driver.production (Driver.productionProfile backend target ssaWork imageStack)) .checked src).bind
           Except.toOption).get h) := by
   revert h
   cases hSp : Driver.KernelEval.runSparse
-      (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src with
+      (Driver.production (Driver.productionProfile backend target ssaWork imageStack)) .checked src with
   | none => intro h; cases h
   | some res =>
     cases res with
@@ -58,37 +57,22 @@ private def manifest8M : ByteArray :=
 private def manifestPin : ByteArray := "language-rules-version = \"0.1\"\n".toUTF8
 
 set_option maxRecDepth 8192 in
-private theorem prodLCBSparse_ok :
+private theorem runs_at_every_budget : ∀ backend ∈ [BackendKind.lcb, .llvm], ∀ stack ∈ [1, 31, 32, 8388608],
     ((Driver.KernelEval.runSparse
-        (Driver.production (Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork))
+        (Driver.production (Driver.productionProfile backend .aarch64Macos Driver.productionSSAWork stack))
         .checked Slice0EndToEnd.source).bind Except.toOption).isSome = true := by
   decide +kernel
 
-set_option maxRecDepth 8192 in
-private theorem prodLLVMSparse_ok :
-    ((Driver.KernelEval.runSparse
-        (Driver.production (Driver.productionProfile .llvm .aarch64Macos Driver.productionSSAWork))
-        .checked Slice0EndToEnd.source).bind Except.toOption).isSome = true := by
-  decide +kernel
-
-/-- Both `Driver.build .lcb` and `Driver.build .llvm` succeed on `fn main() -> u8 { return 20 + 22; }`
-at the fixed 8 MiB OS-provisioning profile (`Driver.productionImageStackBytes`), never refusing
-or accepting on the basis of LCB's internal 32-byte `planFrame` body-frame size alone. -/
-theorem b2_both_backends_build_and_keep_8mib_profile :
-    (Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork).maxImageStackBytes =
-      Driver.productionImageStackBytes ∧
-    (Driver.productionProfile .llvm .aarch64Macos Driver.productionSSAWork).maxImageStackBytes =
-      Driver.productionImageStackBytes ∧
-    Driver.productionImageStackBytes = 8 * 1024 * 1024 ∧
-    (Driver.build .lcb .aarch64Macos Driver.productionSSAWork Slice0EndToEnd.source).isOk = true ∧
-    (Driver.build .llvm .aarch64Macos Driver.productionSSAWork Slice0EndToEnd.source).isOk = true := by
-  have hLcb := driverBuild_ok_of_sparse .lcb .aarch64Macos Driver.productionSSAWork
-    Slice0EndToEnd.source prodLCBSparse_ok
-  have hLlvm := driverBuild_ok_of_sparse .llvm .aarch64Macos Driver.productionSSAWork
-    Slice0EndToEnd.source prodLLVMSparse_ok
-  refine ⟨rfl, rfl, rfl, ?_, ?_⟩
-  · rw [hLcb]; rfl
-  · rw [hLlvm]; rfl
+/-- **No pass reads the image stack budget**: at each of the four limits `Driver.build` succeeds on both
+backends on `fn main() -> u8 { return 20 + 22; }`, so a limit below the program's stack, even below LCB's
+32-byte `planFrame` body frame, refuses only at the stack policy. -/
+theorem b2_both_backends_build_at_every_budget : ∀ backend ∈ [BackendKind.lcb, .llvm],
+    ∀ stack ∈ [1, 31, 32, 8388608],
+      (Driver.build backend .aarch64Macos Driver.productionSSAWork stack Slice0EndToEnd.source).isOk = true := by
+  intro backend member stack budget
+  rw [driverBuild_ok_of_sparse backend .aarch64Macos Driver.productionSSAWork stack Slice0EndToEnd.source
+    (runs_at_every_budget backend member stack budget)]
+  rfl
 
 private theorem limits :
     (∀ entry ∈ [(manifest1, 1), (manifest31, 31), (manifest32, 32), (manifest8M, 8388608)],

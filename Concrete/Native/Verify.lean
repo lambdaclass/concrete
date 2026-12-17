@@ -398,10 +398,9 @@ def common (roles : List ImageTheorem.ToolRole) (env : Environment) (executable 
   require (decide (c.identity.spec = env.spec))
     "the receipt was recorded with another library than the one the kernel imported"
   require (decide (ProjectMatches manifest c.identity.manifest c.identity.languageRules
-      c.profile.maxSSAWork c.policyMaxStackBytes))
+      c.profile.maxSSAWork c.profile.maxImageStackBytes))
     "the receipt's project (manifest, language rules or budgets) is not the source's"
-  require (decide (c.profile.maxBIRSlots = Driver.productionBIRSlots ∧
-      c.profile.maxImageStackBytes = Driver.productionImageStackBytes))
+  require (decide (c.profile.maxBIRSlots = Driver.productionBIRSlots))
     "the receipt's profile is not the production profile"
   require (decide (c.tools.map (·.invocation) = c.profile.tools))
     "the receipt's tool pins are not its profile's tool invocations"

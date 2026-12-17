@@ -4,6 +4,7 @@ import Concrete.Driver.Registry
 import Concrete.Driver.SourceLimits
 import Concrete.Driver.Bytes
 import Concrete.Driver.StackPolicy
+import Concrete.Driver.BuildRefusal
 
 /-!
 # The selection of one `concrete build`
@@ -19,8 +20,9 @@ stack demand (`Concrete.Driver.StackPolicy`, header, with the records it follows
 final-image checker the comparison needs the linked image, so it is made after the link and before
 publication (`Native.publicationIO`). On a target without one no image has a bound, so `selectBuild`
 refuses the build (`targetStackRefusal`), after the source and target phases and before any native
-job. `productionProfile`'s `maxImageStackBytes` stays the 8 MiB OS-provisioning allowance, and the
-policy budget is kept apart from it (`Selection.policyMaxStackBytes`; ruling of 2026-12-09, item 4).
+job. The limit, or the 8 MiB default, is the budget of the outputs' profile (`Selection.imageStack`), which
+the image claim compares the image's demand with (ruling of 2026-12-11 on an image's stack demand, item 3).
+`Concrete.Driver.BuildRefusal` states the order of these refusals, which refusal replay follows.
 -/
 
 open System
@@ -37,7 +39,7 @@ def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String
     stream.flush
 
 /-- The registered outputs one `concrete build` selects for what it loaded, at the target and the
-effective SSA work limit of the loaded manifest. An LCB output carries the body assembly
+effective SSA work limit and image stack budget of the loaded manifest. An LCB output carries the body assembly
 `EmitLCB.assemble` produces from it, so assembly refusals precede publication. `route` is the
 registered route the outputs were run on (`concrete build` selects `.checked`).
 
@@ -45,14 +47,16 @@ registered route the outputs were run on (`concrete build` selects `.checked`).
 language-rules version, its SSA work limit and its policy budget are all read from it (the
 definitions below), and `Loaded.resolved` ties the last four to those bytes. So the project a
 receipt binds (`manifestBytes`, `Concrete.Native.Receipt`), the project a certificate names
-(`manifest`) and the profile the outputs were run at (`ssaWork`) are one project's
+(`manifest`) and the profile the outputs were run at (`ssaWork`, `imageStack`) are one project's
 (`Selection.identity`). -/
 structure Selection where
   route : Interfaces.Route
   loaded : Loaded
   target : LCB.Target
-  llvm : Option (Interfaces.LLVMInput (productionProfile .llvm target (ssaWorkOf loaded.resolution.settings)))
-  lcb : Option ((output : Interfaces.LCBInput (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))) ×
+  llvm : Option (Interfaces.LLVMInput (productionProfile .llvm target (ssaWorkOf loaded.resolution.settings)
+    (imageStackBytesOf loaded.resolution.settings)))
+  lcb : Option ((output : Interfaces.LCBInput (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings)
+    (imageStackBytesOf loaded.resolution.settings))) ×
     {body : String // EmitLCB.assemble output = .ok body})
 
 namespace Selection
@@ -67,10 +71,8 @@ abbrev manifest (s : Selection) : Project.ManifestIdentity := s.loaded.resolutio
 abbrev version (s : Selection) : ConcreteSpec.Project.LanguageRulesVersion := s.loaded.resolution.version
 /-- The SSA work limit those bytes select. -/
 abbrev ssaWork (s : Selection) : Nat := ssaWorkOf s.loaded.resolution.settings
-/-- The `[policy] max-stack-bytes` budget those bytes select, kept separate from
-`productionProfile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning allowance for
-`P_image_stack`; interim ruling of 2026-12-09, item 4). -/
-abbrev policyMaxStackBytes (s : Selection) : Nat := imageStackBytesOf s.loaded.resolution.settings
+/-- The image stack budget those bytes select: `[policy] max-stack-bytes`, or the 8 MiB default. -/
+abbrev imageStack (s : Selection) : Nat := imageStackBytesOf s.loaded.resolution.settings
 
 /-- **The project a selection names is the one whose bytes it holds.** -/
 theorem identity (s : Selection) : Project.ManifestIdentity.of? s.manifestBytes = some s.manifest :=
@@ -96,14 +98,14 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- load through (`BuildBytes.load`, `BuildBytes.loadCli_reads`): admission of the argument's
   -- bytes (path admission and the `.con` rule), the canonical-path check, the root manifest read
   -- and resolved once before compilation (`Driver.Project.resolve`, the function certificate
-  -- replay binds: the language-rules version, the effective SSA work limit and the resolved
-  -- `[policy] max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`), then
-  -- the source file's bytes as the project's only file.
+  -- replay binds: the language-rules version, the effective SSA work limit and the image stack
+  -- budget), then the source file's bytes as the project's only file.
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   let input := loaded.input
   onLoad input
   let ssaWork := Driver.ssaWorkOf loaded.resolution.settings
+  let imageStack := Driver.imageStackBytesOf loaded.resolution.settings
   -- Token count and delimiter nesting are resource limits checked before the parser runs, whose
   -- stack grows with both (`Driver.sourceLimitRefusal`, `Slice0Rules.WithinLimit@1`, exit 2).
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
@@ -124,17 +126,17 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   let admitted ← liftExcept (front.sourcePhase input.stageSource)
   let target ← target
   let lcb ← if backend == some .llvm then pure none else do
-    let sel ← selectAt .lcb ⟨productionProfile .lcb target ssaWork, rfl⟩
-    let output : Interfaces.LCBInput (productionProfile .lcb target ssaWork) ←
+    let sel ← selectAt .lcb ⟨productionProfile .lcb target ssaWork imageStack, rfl⟩
+    let output : Interfaces.LCBInput (productionProfile .lcb target ssaWork imageStack) ←
       liftExcept (sel.finish admitted)
     let body ← match h : EmitLCB.assemble output with
       | .ok body => pure (⟨body, h⟩ : {body : String // EmitLCB.assemble output = .ok body})
       | .error e => throw (LCB.assembleRefusal e)
     pure (some (⟨output, body⟩ :
-      (output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
+      (output : Interfaces.LCBInput (productionProfile .lcb target ssaWork imageStack)) ×
         {body : String // EmitLCB.assemble output = .ok body}))
   let llvm ← if backend == some .lcb then pure none else do
-    let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
+    let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork imageStack, rfl⟩
     some <$> liftExcept (sel.finish admitted)
   -- Source and target refusals precede the stack policy, which precedes every native job.
   if let some refusal := targetStackRefusal loaded.manifest target first then throw refusal

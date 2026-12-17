@@ -14,15 +14,21 @@ backends (`answerLcbFile`, demand 64; `answerLlvmFile`, demand 32):
 * an image the final-image checker does not accept (the LCB image with the first byte of its ELF magic
   zeroed) is refused at
   the largest limit, and the refusal replays;
-* a certificate is refused when only its recorded budget, only its refusal's limit, only its
+* a certificate is refused when only its profile's budget, only its refusal's limit, only its
   refusal's number, only its image digest, only the verifier's image, only the verifier's manifest or only its format
-  number differs from what the producer records. The first two take the certificate of the producer's recorder
-  (`Produce.refusalRecord`), so its evidence is recorded for the change, and evaluate each part of the
-  term: only the part that binds what changed refuses it;
-* on x86_64-linux, which has no final-image checker, every limit is refused without an image.
+  number differs from what the producer records. Where the change is in the record, the certificate is the
+  producer's recorder's (`Produce.refusalRecord`), so its evidence is recorded for the change, and each part
+  of the term is evaluated: only the part that binds what changed refuses it;
+* another image with the same demand, which the policy refuses with the same refusal, is refused, so the
+  recorded digest alone names the image;
+* on a target without a final-image checker every limit is refused without an image;
+* an earlier refusal of `concrete build` wins (`Concrete.Driver.BuildRefusal`): for a program over the nesting
+  limit, and for a source without the `.con` extension, the producer records that refusal and the stack
+  policy's certificate, which the recorder makes, does not replay.
 
-The last is evaluated by the kernel. The others hash and check image files of several kilobytes, which
-compiled code evaluates here (`#guard`).
+The refusals without an image are evaluated by the kernel, except LCB's on x86_64-linux, whose assembly the
+kernel does not reduce (`Concrete.Evidence.Codecs`). That one, and the controls that hash and check image
+files of several kilobytes, are evaluated by compiled code (`#guard`).
 -/
 
 namespace ConcreteChecks.Evidence.ReplayStackPolicy
@@ -74,9 +80,9 @@ private def changed (stage : RefusalStage → RefusalStage := id) (refusal : Ref
 -- The recorder gives back the produced certificate when nothing changes.
 #guard changed.any (replay lcb63)
 
--- Only the recorded budget: the project binding alone refuses it.
+-- Only the recorded profile's budget: the project binding alone refuses it.
 #guard
-  let c := changed (stage := fun | .stack p i _ => .stack p i 64 | s => s)
+  let c := changed (stage := fun | .stack p i => .stack { p with maxImageStackBytes := 64 } i | s => s)
   c.any fun c => Replay.replayRefusal lcb63.input lcb63.manifest lcb63.image c.stage c.refusal &&
     decide (Replay.StageSelected lcb63 c.stage) && decide (Replay.IdentityChecks env lcb63.input c.identity) &&
     !decide (c.stage.ProjectMatches lcb63.manifest c.identity.manifest c.identity.languageRules) &&
@@ -89,7 +95,7 @@ private def changed (stage : RefusalStage → RefusalStage := id) (refusal : Ref
 
 -- Only the image digest, only the verifier's image (the LLVM image, another demand; the damaged image), only
 -- the verifier's manifest (another limit that refuses the image too), and only the format number.
-#guard (changed (stage := fun | .stack p _ b => .stack p (some (fixture .executable 3)) b | s => s)).any
+#guard (changed (stage := fun | .stack p _ => .stack p (some (fixture .executable 3)) | s => s)).any
   fun c => !replay lcb63 c
 #guard (refused lcb63 lcbRefusal).any fun c =>
   !replay { lcb63 with image := some answerLlvmFile } c && !replay { lcb63 with image := some damaged } c &&
@@ -97,16 +103,64 @@ private def changed (stage : RefusalStage → RefusalStage := id) (refusal : Ref
   !replay { lcb63 with manifest := some (manifest 62) } c &&
   !replay lcb63 { c with schemaVersion := 9 }
 
+/-- The LCB image with one more byte at the end of the file, which no segment or section holds. -/
+private def longer : ByteArray := answerLcbFile.push 0
+
+-- Another image the policy refuses with the same refusal: every check passes but the digest's.
+#guard (refused lcb63 lcbRefusal).any fun c =>
+  let i := { lcb63 with image := some longer }
+  Driver.imageStackDemand .aarch64Linux longer == some 64 &&
+    Driver.stackPolicyRefusal i.manifest i.target i.backend i.image == some c.refusal &&
+    @decide _ (Replay.RefusalChecks.decidable i c) && !replay i c
+
 /-! ## A target without a final-image checker -/
 
-private def unchecked : Replay.RefusalBuildInputs :=
-  ⟨.lcb, .x86_64Linux, Sanity.answerInput,
-    some "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 8388608\n".toUTF8, env, none⟩
+private def unchecked (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
+    (input : Stages.Input := Sanity.answerInput) : Replay.RefusalBuildInputs :=
+  ⟨backend, target, input, some (manifest 8388608), env, none⟩
+
+private def outcome (i : Replay.RefusalBuildInputs) : Option (Refusal × Bool) :=
+  (Produce.refusal i).map fun c => (c.refusal, replay i c)
 
 set_option maxRecDepth 100000
 
-example : (Produce.refusal unchecked).map (fun c => (c.refusal, replay unchecked c)) =
-    some (.stackBudget "LCB" (.noChecker .x86_64Linux) 8388608 ⟨40, 55⟩, true) := by
+example : outcome (unchecked .llvm .x86_64Linux) =
+    some (.stackBudget "LLVM" (.noChecker .x86_64Linux) 8388608 ⟨40, 55⟩, true) := by
   decide +kernel
+example : outcome (unchecked .lcb .aarch64Macos) =
+    some (.stackBudget "LCB" (.noChecker .aarch64Macos) 8388608 ⟨40, 55⟩, true) := by
+  decide +kernel
+#guard outcome (unchecked .lcb .x86_64Linux) ==
+  some (.stackBudget "LCB" (.noChecker .x86_64Linux) 8388608 ⟨40, 55⟩, true)
+
+/-! ## Earlier refusals win -/
+
+/-- `42` in 256 pairs of parentheses, which the nesting limit refuses. -/
+private def nested : Stages.Input :=
+  (Stages.Input.load "tests/slice0/nested.con" ("fn main() -> u8 { return " ++ "".pushn '(' 256 ++ "42" ++
+    "".pushn ')' 256 ++ "; }").toUTF8).toOption.get (by decide +kernel)
+
+/-- The answer program in a file without the `.con` extension. -/
+private def unnamed : Stages.Input :=
+  (Stages.Input.load "tests/slice0/answer.txt" "fn main() -> u8 { return 20 + 22; }".toUTF8).toOption.get
+    (by decide +kernel)
+
+/-- The producer records exactly `earlier`, at the source stage, and the certificate replays; the stack
+policy refuses the inputs too (its recorder makes a certificate for them), every check of that certificate
+but the replay passes, and it does not replay. -/
+private def earlierWins (i : Replay.RefusalBuildInputs) (earlier : Refusal) : Bool :=
+  ((Produce.refusal i).any fun c => (c.stage matches .shared) && c.refusal == earlier && replay i c) &&
+  (Produce.stackRefusalAt i (Driver.productionProfile i.backend i.target Driver.productionSSAWork
+      ((manifestSelection i.manifest).elim 0 (·.2.2.2)))).any fun c =>
+    @decide _ (Replay.RefusalChecks.decidable i c) && !replay i c
+
+private def nesting : Refusal := (Driver.earlyRefusal nested).getD (.internal "no early refusal")
+
+#guard nesting.code == "RESOURCE" && nesting.exitCode == 2 && nesting.message.contains "byte 280"
+#guard earlierWins (unchecked .llvm .x86_64Linux nested) nesting
+#guard earlierWins (unchecked .lcb .x86_64Linux nested) nesting
+#guard earlierWins { llvm31 with input := nested } nesting
+#guard earlierWins { lcb63 with input := nested } nesting
+#guard earlierWins { llvm31 with input := unnamed } Driver.notConFile
 
 end ConcreteChecks.Evidence.ReplayStackPolicy
