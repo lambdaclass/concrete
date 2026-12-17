@@ -1688,15 +1688,9 @@ partial def constBody (c : Expr) : Expr → Expr
 /-- The same with the body replaced by `True` (a proposition's body, so well typed there). -/
 def trivialBody : Expr → Expr := constBody (mkConst ``True)
 
-/-- `e` with its first parameter fixed to `false` in its body: a function of the same type that
-ignores its first, `Bool`, argument. -/
-def firstFalse : Expr → Expr
-  | .lam n t b bi => .lam n t (b.instantiate1 (mkConst ``Bool.false)) bi
-  | e => e
-
-/-- A private declaration of the compiler a claim reaches: `Concrete.Lex.decodeFuel`, whose first
-argument says whether source-mode restrictions apply. -/
-def privateDecode : Name := mkPrivateNameCore `Concrete.Lex `Concrete.Lex.decodeFuel
+/-- A private declaration a claim reaches: `ConcreteSpec.Project.Manifest.bareKeyChar`, the characters a
+bare key of the manifest may hold. -/
+def privateKeyChar : Name := mkPrivateNameCore `ConcreteSpec.Spec.Manifest `ConcreteSpec.Project.Manifest.bareKeyChar
 
 /-- The leanchecker invocation and the same invocation without `ConcreteSpecEvidence`. -/
 def changedReplay : String × String :=
@@ -1746,9 +1740,9 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("staleness rejects a changed function a statement reaches (`Compare.verdict` always `.same`)", ← stale
     (withLookup ``ConcreteChecks.IndependentSpec.Compare.verdict fun d =>
       { d with value := d.value.map (constBody (mkConst ``ConcreteChecks.IndependentSpec.Compare.Verdict.same)) }))]
-  out := out ++ [("staleness rejects a changed private definition a claim reaches (`Concrete.Lex.decodeFuel` " ++
-      "ignoring source mode)", (← getEnv).contains privateDecode && (← stale
-    (withLookup privateDecode fun d => { d with value := d.value.map firstFalse })))]
+  out := out ++ [("staleness rejects a changed private definition a claim reaches (`Manifest.bareKeyChar` " ++
+      "always true)", (← getEnv).contains privateKeyChar && (← stale
+    (withLookup privateKeyChar fun d => { d with value := d.value.map (constBody (mkConst ``Bool.true)) })))]
   out := out ++ [("staleness rejects a changed later paragraph of a docstring a premise explains (`StderrReady`)", ← stale
     (withLookup ``Concrete.NativeImage.Arm64Run.StderrReady fun d => { d with doc := d.doc.map (· ++ "\n\nAppended.") }))]
   out := out ++ [("staleness rejects a changed body of a reported guard's function (`acceptedAgree` always true)", ← stale
