@@ -967,7 +967,9 @@ def refusalEvidence (c : RefusalCertificate) : Option (Digest .evidence) :=
 with the refusal; at a target stage the source phase admits and the target phase at the recorded
 profile fails at the recorded stage with the refusal (`Driver.KernelEval.phasesSparse`); at a
 stack-policy stage both phases succeed, the image's digest is the recorded one, and the policy,
-recomputed from the manifest and the image, refuses with the refusal. -/
+recomputed from the manifest and the image, refuses with the refusal. What `concrete build` does between
+the phases and the policy is not replayed: LCB's body assembly (`EmitLCB.assemble`) and the native jobs,
+so the replay does not show that they succeed or that they link this image. -/
 def replayRefusal (input : Stages.Input) (manifest image : Option ByteArray) : RefusalStage → Refusal → Bool
   | .shared, refusal =>
     Driver.KernelEval.phasesSparse (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork)

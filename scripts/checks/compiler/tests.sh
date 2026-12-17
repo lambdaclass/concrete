@@ -1224,8 +1224,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     shift 5
     local rc=0
     local left
+    # bounded_tool counts a status 2 as a run that gave no answer; here it can be the expected one.
+    local run=(bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy)
+    [ "$status" != 2 ] || run=()
     printf '%s' "$expected" >"$project_dir/expected-stderr"
-    bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+    "${run[@]}" \
       bounded "$native_secs" env "$@" "${cli[@]}" build "$stack_source" -o "$output" --backend "$backend" \
       >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
     count=$((count + 1))
