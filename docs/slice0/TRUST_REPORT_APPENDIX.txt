@@ -238,7 +238,7 @@ Quot.sound.
                       Concrete.Elab.surfaceProgram tree = Option.some program ∧
                         Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output
 
-- `Concrete.Driver.bytes_refines_llvm` : `Concrete.Premises.Slice0BytesToLLVM` [9f95e4e9ecf3]
+- `Concrete.Driver.bytes_refines_llvm` : `Concrete.Premises.Slice0BytesToLLVM` [73dc4ab8e94d]
   (library Concrete)
   **Slice 0 bytes-to-LLVM theorem.** Under the exact printer premise of the production bundle at the
   LLVM production profile the manifest's resolution selects, every successful run of either Slice 0
@@ -462,16 +462,11 @@ Quot.sound.
                 Concrete.Interfaces.SSA.Execution Concrete.Interfaces.Memory.Execution.result
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
-- `Concrete.NativeImage.Receipt.checkReceipt_returnWords` :
-  `Concrete.NativeImage.Receipt.RouteReturnWords` [e7193424714f] (library Concrete)
-  **O-IW at every image the receipt checker accepts** (plan step 6). For every input, policy, stage
-  directory, trace, file and evidence `checkReceipt` accepts, the registered checked run of the
-  input succeeds, its output's native plan accepts the trace, and the image the trace links
-  satisfies O-IW for that output (`Arm64Claim.ImageReturnWords`) under the registered aarch64-linux
-  policy at the receipt's profile, with any intermediate views: the checker's own O-IW checks
-  (`checkReceipt_sound`) give `ReturnCheck.imageReturnWords` its two acceptances. The premise
-  catalog pairs this theorem with `RouteReturnWords`.
-  Hypotheses: checked (=). Carried by its arguments: input.loaded (=).
+- `Concrete.NativeImage.Receipt.issue_returnWords` : `Concrete.NativeImage.Receipt.RouteReturnWords`
+  [612c8ba2ebea] (library Concrete)
+  **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`):
+  `imageChecks_returnWords` of the producer's own checks.
+  Hypotheses: none.
   Statement:
     Concrete.NativeImage.Receipt.RouteReturnWords
 
@@ -573,7 +568,7 @@ Quot.sound.
                                                     n.process.observes (trace.lcbBuild.image, env)
                                                       o)
 
-- `Concrete.NativeImage.Receipt.issue_bytes_image` [3898dc5aca3b] (library Concrete)
+- `Concrete.NativeImage.Receipt.issue_bytes_image` [3c9b50e57cac] (library Concrete)
   **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
   bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
   gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve
@@ -703,7 +698,7 @@ Quot.sound.
                                                                       views).process.observes
                                                                 (trace.lcbBuild.image, env) o)
 
-- `Concrete.Native.Verify.lcbImage_sound` [165c35c91af1] (library Concrete)
+- `Concrete.Native.Verify.lcbImage_sound` [fdf82f1dc7c4] (library Concrete)
   **An accepted term is the end-to-end claim of the published image, from the bytes read.** For
   every file whose bytes the term read: the path is admitted, the manifest's bytes resolve, the
   registered run from those bytes succeeds, the published certificate is the one the producer writes
@@ -1420,7 +1415,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [e7eec74ecfd6], assumed
+- `P_lean_runtime` (environment) [10707cf2e05b], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1447,7 +1442,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [cd9bab710088], assumed
+- `P_output_directory_exclusive` (environment) [df6e6260245d], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.

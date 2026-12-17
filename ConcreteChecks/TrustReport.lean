@@ -958,7 +958,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
     wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
-      s!"under {Premises.Key.id (.image .llvmPrinter)}: {short (others.filter underPrinter)}.") ++
+      s!"given the printer: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
