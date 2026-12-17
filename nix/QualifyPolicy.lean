@@ -566,8 +566,10 @@ private def checkStackLimit (p : Policy) (cli work : FilePath) (env : Array (Str
         s!"{bound} bytes exceeds `policy.max-stack-bytes` = {bound - 1} bytes"
       ensure ((← generation) == published) s!"the stack-policy refusal [{backend}] changed the prior generation"
     else
+      -- The compiler names its target; the policy names its Nix system.
+      let target := if p.target == .armDarwin then "aarch64-macos" else p.target.name
       refused 8388608 backend display
-        s!"not established (no final-image checker for {p.target.name}) against `policy.max-stack-bytes` = 8,388,608 bytes"
+        s!"not established (no final-image checker for {target}) against `policy.max-stack-bytes` = 8,388,608 bytes"
 
 private def installedControls (p : Policy) (cli control copy redirfd ln : FilePath) (raw : String)
     (work : FilePath) : IO Unit := do

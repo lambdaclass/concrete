@@ -188,7 +188,7 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
       IFS=: read -r name expect <<<"$stack_case"
       out="$verify_project/stack-$name"
       bounded_tool -c cli_class -l "$out.log" tests:stack-policy \
-        bounded "$native_secs" bash -c 'cd "$1" && exec "$2" build "$3" -o "$4"' _ \
+        bounded 300 bash -c 'cd "$1" && exec "$2" build "$3" -o "$4"' _ \
         "$verify_project" "$root/.lake/build/bin/concrete" "$name.con" "stack-$name" >"$out.log" 2>&1
       for backend in llvm lcb; do
         bound=$(awk '$1 == "bound:" {print $2}' "$out/$backend.stack-fact")
