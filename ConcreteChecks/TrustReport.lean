@@ -124,10 +124,11 @@ def registeredClaims : List Claim :=
 
 /-- Proved claims no statement registry pairs with a statement: the traced LCB source-to-image
 composition (the last of `Native.tracedLinks .lcb`), the image step of a build with an
-image-validated receipt, the refusal theorems and the decided default of the SSA work budget
+image-validated receipt and of a published image the kernel checked, the refusal theorems and the decided default of the SSA work budget
 (R-0759), and the proved parts of the independent-semantics comparison (R-0758). -/
 def extraClaims : List Claim :=
   [``Concrete.Native.lcb_tracedImage, `Concrete.NativeImage.Receipt.issue_bytes_image,
+   `Concrete.Native.Verify.lcbImage_sound,
    `Concrete.Driver.Refusals.refusal_sound, `Concrete.Driver.Refusals.refusal_complete,
    `Concrete.Driver.Refusals.forbids_unique, `Concrete.Driver.Refusals.forbidsAt_unique,
    `Concrete.Driver.Refusals.not_forbids_of_ok, `Concrete.Driver.NoOverRefusal.accepted_or_stopped,
@@ -457,18 +458,20 @@ def notCovered : List Gap := [
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` bounds an image's stack demand only on aarch64-linux (elsewhere a manifest that " ++
     "sets it is refused), and no theorem shows that the system provides that stack", "R-0754"⟩,
-  ⟨"valid programs never refused, some primary spans", "that a valid program is refused only for a resource " ++
-    "limit (the SSA renaming check, on both backends, or LCB's admission of the function body may refuse " ++
-    "one for another reason), and where a refusal under `LocalsUsed@1`, `Lexed@2`, " ++
-    "`EntryName@1`, `FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
-    "theorems state the reported span, and no decision fixes it", "ISS-0193, R-0759"⟩,
+  ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
+    "`Driver.run`, which `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting " ++
+    "limits before it, nor the target, assembly, native tool and stack-policy steps around and after it", "R-0759"⟩,
+  ⟨"some primary spans", "where a refusal under `LocalsUsed@1`, `Lexed@2`, `EntryName@1`, " ++
+    "`FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
+    "theorems state the reported span, and no decision fixes it", "R-0759"⟩,
   ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
     "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
     "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++
     "Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler built) and takes the native " ++
-    "object, link-input and executable digests from compiled hashing; the image's detached certificate and " ++
-    "image-validated receipt (`lcb.cert`, `lcb.image-receipt`) are made by compiled code and recomputed by it in " ++
-    "`concrete verify` (`Native.Reproduce.checkImageRecords`), never by the kernel", "ISS-0160, R-0743 7d.4"⟩
+    "object, link-input and executable digests from compiled hashing; `lcb.image-receipt` is made by compiled " ++
+    "code, records the image as compiler-checked, and is compared by it in `concrete verify` " ++
+    "(`Native.Reproduce.checkImageRecords`), where the kernel checks the acceptance of the published `lcb.exe` " ++
+    "and `lcb.cert` (`Native.Verify.lcbImage`, `lcbImage_sound`) and does not read the receipt", "ISS-0160, R-0743 7d.4"⟩
 ]
 
 /-- An audit finding's standing after the coordinator's confirmation. -/

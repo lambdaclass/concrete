@@ -7,7 +7,7 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 -- A continuing chunk contributes exactly 32 payload bits. The final
 -- (scalar) chunk uses the short representation, so small keys stay small.
-private def chunkBits (n : Nat) : Nat → List Bool → List Bool
+def chunkBits (n : Nat) : Nat → List Bool → List Bool
   | 0, tail => tail
   | width + 1, tail => (n % 2 == 1) :: chunkBits (n / 2) width tail
 
@@ -27,7 +27,7 @@ private theorem chunkBits_inj {width a b : Nat} {xs ys : List Bool}
     obtain ⟨quotient, tail⟩ := ih (by omega) (by omega) rest
     exact ⟨by omega, tail⟩
 
-private def shortKey (n : Nat) (tail : List Bool) : List Bool :=
+def shortKey (n : Nat) (tail : List Bool) : List Bool :=
   if n = 0 then false :: tail
   else true :: (n % 2 == 1) :: shortKey (n / 2) tail
 termination_by n
@@ -50,7 +50,7 @@ private theorem shortKey_inj {a b : Nat} {xs ys : List Bool}
     exact ⟨by omega, tail⟩
 termination_by a
 
-private def natKey (n : Nat) (tail : List Bool) : List Bool :=
+def natKey (n : Nat) (tail : List Bool) : List Bool :=
   if n < 2 ^ 32 then false :: shortKey n tail
   else true :: chunkBits (n % 2 ^ 32) 32 (natKey (n / 2 ^ 32) tail)
 termination_by n
@@ -71,7 +71,7 @@ private theorem natKey_inj {a b : Nat} {xs ys : List Bool}
 termination_by a
 decreasing_by exact Nat.div_lt_self (by omega) (by decide)
 
-private def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
+def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
     CheckM { path // path = natKey n tail } := do
   -- `Nat.log2` reads the operand's width, one unit reserved before it runs.
   tick site
@@ -91,7 +91,7 @@ private def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
 termination_by n
 decreasing_by exact Nat.div_lt_self (by omega) (by decide)
 
-private def listKey {α : Type} (encode : α → List Bool → List Bool) :
+def listKey {α : Type} (encode : α → List Bool → List Bool) :
     List α → List Bool → List Bool
   | [], tail => false :: tail
   | x :: rest, tail => true :: encode x (listKey encode rest tail)
@@ -110,7 +110,7 @@ private theorem listKey_inj {α : Type} {encode : α → List Bool → List Bool
       obtain ⟨rfl, rfl⟩ := ih rest
       exact ⟨rfl, rfl⟩
 
-private def listKeyM {α : Type} (site : Occurrence)
+def listKeyM {α : Type} (site : Occurrence)
     (encode : α → List Bool → List Bool)
     (encodeM : (a : α) → (tail : List Bool) → CheckM { path // path = encode a tail }) :
     (values : List α) → (tail : List Bool) → CheckM { path // path = listKey encode values tail }
@@ -123,17 +123,17 @@ private def listKeyM {α : Type} (site : Occurrence)
     let path ← encodeM a suffix.val
     return ⟨true :: path.val, by rw [path.property, suffix.property]; rfl⟩
 
-private def charKey (c : Char) := natKey c.toNat
+def charKey (c : Char) := natKey c.toNat
 
 private theorem charKey_inj {a b : Char} {xs ys : List Bool}
     (same : charKey a xs = charKey b ys) : a = b ∧ xs = ys :=
   let ⟨codes, tails⟩ := natKey_inj same
   ⟨Char.toNat_inj.mp codes, tails⟩
 
-private def textKey (name : ConcreteSpec.Name) (tail : List Bool) : List Bool :=
+def textKey (name : ConcreteSpec.Name) (tail : List Bool) : List Bool :=
   listKey charKey name.text.toList tail
 
-private def textKeyM (site : Occurrence) (name : ConcreteSpec.Name) (tail : List Bool) :
+def textKeyM (site : Occurrence) (name : ConcreteSpec.Name) (tail : List Bool) :
     CheckM { path // path = textKey name tail } := do
   let chars ← meteredNameChars site name
   let path ← listKeyM site charKey (fun c => natKeyM site c.toNat) chars.val tail
@@ -147,11 +147,11 @@ private theorem textKey_inj {a b : ConcreteSpec.Name} {xs ys : List Bool}
   cases b
   simpa using String.toList_injective texts
 
-private def fnKey (fn : FnId) (tail : List Bool) : List Bool :=
+def fnKey (fn : FnId) (tail : List Bool) : List Bool :=
   textKey fn.module.package.name (textKey fn.module.package.version.token
     (listKey textKey fn.module.path (textKey fn.name tail)))
 
-private def fnKeyM (site : Occurrence) (fn : FnId) (tail : List Bool) :
+def fnKeyM (site : Occurrence) (fn : FnId) (tail : List Bool) :
     CheckM { path // path = fnKey fn tail } := do
   let name ← textKeyM site fn.name tail
   let path ← listKeyM site textKey (textKeyM site) fn.module.path name.val
@@ -169,7 +169,7 @@ private theorem fnKey_inj {a b : FnId} {xs ys : List Bool}
   obtain ⟨⟨⟨pkgB, ⟨verB⟩⟩, pathB, _⟩, nameB⟩ := b
   simp_all
 
-private def slotKey : OccurrenceSlot → List Bool
+def slotKey : OccurrenceSlot → List Bool
   | .instruction index => false :: natKey index []
   | .boundary index => true :: false :: natKey index []
   | .trap => [true, true]
@@ -179,7 +179,7 @@ private theorem slotKey_inj {a b : OccurrenceSlot} (same : slotKey a = slotKey b
     Bool.true_eq_false, false_and, true_and] at same
   all_goals first | contradiction | rfl | exact congrArg _ (natKey_inj same).1
 
-private def slotKeyM (site : Occurrence) (slot : OccurrenceSlot) :
+def slotKeyM (site : Occurrence) (slot : OccurrenceSlot) :
     CheckM { path // path = slotKey slot } := do
   tick site
   match known : slot with
@@ -250,13 +250,13 @@ instance : DistinctKey Occurrence where
 
 /-- A prefix code both identifies its value and preserves the appended suffix.
 Composing these codes avoids equating distinct identifiers with a shared prefix. -/
-private structure PathCodec (α : Type) where
+structure PathCodec (α : Type) where
   prepend : α → List Bool → List Bool
   injective : ∀ {a b xs ys}, prepend a xs = prepend b ys → a = b ∧ xs = ys
   prependM : (site : Occurrence) → (a : α) → (tail : List Bool) →
     CheckM { encoded // encoded = prepend a tail }
 
-private def PathCodec.project {α β : Type} (codec : PathCodec β) (project : α → β)
+def PathCodec.project {α β : Type} (codec : PathCodec β) (project : α → β)
     (injective : ∀ {a b}, project a = project b → a = b) : PathCodec α where
   prepend a := codec.prepend (project a)
   injective eq :=
@@ -264,7 +264,7 @@ private def PathCodec.project {α β : Type} (codec : PathCodec β) (project : �
     ⟨injective value, tail⟩
   prependM site a := codec.prependM site (project a)
 
-private def PathCodec.pair {α β : Type} (first : PathCodec α) (second : PathCodec β) :
+def PathCodec.pair {α β : Type} (first : PathCodec α) (second : PathCodec β) :
     PathCodec (α × β) where
   prepend pair tail := first.prepend pair.1 (second.prepend pair.2 tail)
   injective eq :=
@@ -276,7 +276,7 @@ private def PathCodec.pair {α β : Type} (first : PathCodec α) (second : PathC
     let left ← first.prependM site pair.1 right.val
     return ⟨left.val, by rw [left.property, right.property]⟩
 
-private def PathCodec.sum {α β : Type} (left : PathCodec α) (right : PathCodec β) :
+def PathCodec.sum {α β : Type} (left : PathCodec α) (right : PathCodec β) :
     PathCodec (Sum α β) where
   prepend
     | .inl a, tail => false :: left.prepend a tail
@@ -300,7 +300,7 @@ private def PathCodec.sum {α β : Type} (left : PathCodec α) (right : PathCode
       let rest ← right.prependM site b tail
       return ⟨true :: rest.val, by rw [rest.property]⟩
 
-private def PathCodec.list {α : Type} (codec : PathCodec α) : PathCodec (List α) :=
+def PathCodec.list {α : Type} (codec : PathCodec α) : PathCodec (List α) :=
   ⟨listKey codec.prepend, listKey_inj codec.injective,
     fun site => listKeyM site codec.prepend (codec.prependM site)⟩
 
@@ -308,11 +308,11 @@ private def PathCodec.list {α : Type} (codec : PathCodec α) : PathCodec (List 
   ⟨fun a => codec.prepend a [], fun eq => (codec.injective eq).1,
     fun site a => codec.prependM site a []⟩
 
-private def natCodec : PathCodec Nat := ⟨natKey, natKey_inj, natKeyM⟩
-private def nameCodec : PathCodec ConcreteSpec.Name := ⟨textKey, textKey_inj, textKeyM⟩
-private def fnCodec : PathCodec FnId := ⟨fnKey, fnKey_inj, fnKeyM⟩
+def natCodec : PathCodec Nat := ⟨natKey, natKey_inj, natKeyM⟩
+def nameCodec : PathCodec ConcreteSpec.Name := ⟨textKey, textKey_inj, textKeyM⟩
+def fnCodec : PathCodec FnId := ⟨fnKey, fnKey_inj, fnKeyM⟩
 
-private def spanCodec : PathCodec FileSpan :=
+def spanCodec : PathCodec FileSpan :=
   (natCodec.pair (natCodec.pair (natCodec.pair (natCodec.pair natCodec)))).project
     (fun span => (span.file.index, span.startOffset, span.endOffset, span.line, span.col)) (by
       intro a b eq
@@ -320,12 +320,12 @@ private def spanCodec : PathCodec FileSpan :=
       obtain ⟨⟨fileB⟩, startB, stopB, lineB, colB⟩ := b
       simp_all)
 
-private def segmentNameCode : SegmentName → Sum ConcreteSpec.Name (Sum ConcreteSpec.Name Nat)
+def segmentNameCode : SegmentName → Sum ConcreteSpec.Name (Sum ConcreteSpec.Name Nat)
   | .named name => .inl name
   | .pinned label => .inr (.inl label)
   | .ordinal index => .inr (.inr index)
 
-private def segmentCodec : PathCodec KeySegment :=
+def segmentCodec : PathCodec KeySegment :=
   (natCodec.pair ((nameCodec.sum (nameCodec.sum natCodec)).project segmentNameCode (by
     intro a b eq
     cases a <;> cases b <;> simp_all [segmentNameCode]))).project
@@ -338,12 +338,12 @@ private def segmentCodec : PathCodec KeySegment :=
       have kinds : kindA.ctorIdx = kindB.ctorIdx := (Prod.mk.inj eq).1
       cases kindA <;> cases kindB <;> first | rfl | contradiction)
 
-private def ownerCode : StableOwner → Sum FnId (Sum FnId FnId)
+def ownerCode : StableOwner → Sum FnId (Sum FnId FnId)
   | .function fn => .inl fn
   | .declaration decl => .inr (.inl ⟨decl.module, decl.name⟩)
   | .constant const => .inr (.inr ⟨const.module, const.name⟩)
 
-private def ownerCodec : PathCodec StableOwner :=
+def ownerCodec : PathCodec StableOwner :=
   (fnCodec.sum (fnCodec.sum fnCodec)).project ownerCode (by
     intro a b eq
     cases a <;> cases b <;> simp_all [ownerCode]
@@ -356,7 +356,7 @@ private def ownerCodec : PathCodec StableOwner :=
       cases b
       simp_all)
 
-private def originCodec : PathCodec Origin :=
+def originCodec : PathCodec Origin :=
   (natCodec.pair (spanCodec.pair (ownerCodec.pair segmentCodec.list))).project
     (fun origin => (origin.operation.id, origin.lexical, origin.evidenceKey.owner,
       origin.evidenceKey.relative.path)) (by
@@ -394,16 +394,16 @@ namespace KeyTrie
 
 variable {α : Type}
 
-private def value : KeyTrie α → Option α
+def value : KeyTrie α → Option α
   | .empty => none
   | .node value _ _ => value
 
-private def child (trie : KeyTrie α) (bit : Bool) : KeyTrie α :=
+def child (trie : KeyTrie α) (bit : Bool) : KeyTrie α :=
   match trie with
   | .empty => .empty
   | .node _ zero one => if bit then one else zero
 
-private def lookup (trie : KeyTrie α) : List Bool → Option α
+def lookup (trie : KeyTrie α) : List Bool → Option α
   | [] => trie.value
   | bit :: rest => (trie.child bit).lookup rest
 
@@ -411,7 +411,7 @@ private theorem lookup_empty (key : List Bool) :
     (empty : KeyTrie α).lookup key = none := by
   induction key <;> simp [lookup, value, child, *]
 
-private def putChild (trie : KeyTrie α) (bit : Bool) (new : KeyTrie α) : KeyTrie α :=
+def putChild (trie : KeyTrie α) (bit : Bool) (new : KeyTrie α) : KeyTrie α :=
   if bit then .node trie.value (trie.child false) new
   else .node trie.value new (trie.child true)
 
@@ -422,7 +422,7 @@ private theorem putChild_child (trie : KeyTrie α) (bit query : Bool) (new : Key
     (trie.putChild bit new).child query = if bit = query then new else trie.child query := by
   cases bit <;> cases query <;> rfl
 
-private def find (site : Occurrence) (trie : KeyTrie α) :
+def find (site : Occurrence) (trie : KeyTrie α) :
     (key : List Bool) → CheckM { found // found = trie.lookup key }
   | [] => do
     tick site
@@ -432,14 +432,14 @@ private def find (site : Occurrence) (trie : KeyTrie α) :
     let hit ← find site (trie.child bit) rest
     return ⟨hit.val, hit.property⟩
 
-private structure Updated (trie : KeyTrie α) (key : List Bool) (value : α) where
+structure Updated (trie : KeyTrie α) (key : List Bool) (value : α) where
   old : Option α
   old_eq : old = trie.lookup key
   result : KeyTrie α
   lookup_eq : ∀ query, result.lookup query = if key = query then some value else trie.lookup query
 
 /-- Insert and return the previous entry in one visit to the key's path. -/
-private def put (site : Occurrence) (trie : KeyTrie α) (value : α) :
+def put (site : Occurrence) (trie : KeyTrie α) (value : α) :
     (key : List Bool) → CheckM (Updated trie key value)
   | [] => do
     tick site
@@ -544,11 +544,11 @@ def KeyBuckets.find {κ α : Type} [DecidableEq κ] [DistinctKey κ] (site : Occ
   return ⟨hit.val.getD [], by rw [hit.property, path.property, buckets.lookup_eq]⟩
 
 /-- A first-match association list indexed by the encodings of its keys. -/
-private structure TrieIndex {κ α : Type} [DecidableEq κ] [DistinctKey κ] (rows : AList κ α) where
+structure TrieIndex {κ α : Type} [DecidableEq κ] [DistinctKey κ] (rows : AList κ α) where
   trie : KeyTrie α
   lookup_eq : ∀ key, trie.lookup (DistinctKey.path key) = AList.lookup rows key
 
-private def TrieIndex.buildWith {κ α : Type} [DecidableEq κ] [DistinctKey κ]
+def TrieIndex.buildWith {κ α : Type} [DecidableEq κ] [DistinctKey κ]
     (site : Occurrence) (uniqueRule : Option CheckRule) :
     (rows : AList κ α) → CheckM { _index : TrieIndex rows //
       uniqueRule.isSome → (List.map Prod.fst rows).Nodup }
@@ -583,7 +583,7 @@ private def TrieIndex.buildWith {κ α : Type} [DecidableEq κ] [DistinctKey κ]
         simp [eq, different]⟩,
       fun h => List.nodup_cons.mpr ⟨enough.down h, rest.property h⟩⟩
 
-private def shortTable (site : Occurrence) {α : Type} :
+def shortTable (site : Occurrence) {α : Type} :
     (limit : Nat) → (rows : List α) → CheckM { short : Bool // short = decide (rows.length ≤ limit) }
   | _, [] => pure ⟨true, rfl⟩
   | 0, _ :: _ => do
@@ -670,7 +670,7 @@ def checkDistinctIndexed {α : Type} [DecidableEq α] [DistinctKey α] [Equality
     return ⟨by simpa [rows.property, List.map_map, Function.comp_def] using checked.property rfl⟩
 
 
-private inductive KeyMembers (α : Type) where
+inductive KeyMembers (α : Type) where
   | small (keys : List α) (slots : Nat) (bound : keys.length + slots = 8)
   | paths (table : KeyTrie Unit) (keys : List α)
 
@@ -818,7 +818,7 @@ def KeySet.contains {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
       | none => simp
       | some value => cases value; simp)⟩
 
-private def dedupIndexedLoop {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+def dedupIndexedLoop {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
     [DistinctKey α] [EqualityWork α] (site : Occurrence) :
     (rows : List α) → {seen : List α} → KeySet seen →
     CheckM { result : List α // result = List.eraseDupsBy.loop (· == ·) rows seen }
@@ -864,5 +864,12 @@ def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
       rw [saved, KeyMembers.Has, ← (hit.property.trans (congrArg trie.lookup path.property))]
       obtain ⟨⟨⟩, found⟩ := Option.isSome_iff_exists.mp accepted.down
       exact found)⟩
+
+-- Equation lemmas realized here, for the modules that use them (ISS-0085).
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.natKeyM.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeyIndex.small.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.TrieIndex.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeySet.mk.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.KeySet.contains.congr_simp
 
 end Concrete.Memory.SSARenamingCheck

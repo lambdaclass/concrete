@@ -32,7 +32,8 @@ the policy and the native outputs, and compares bytes.
    `<backend>.cert` or `<backend>.cert-refused`, `<backend>.stack-fact` and, on LCB, `lcb.image-receipt` or `lcb.image-receipt-refused`, are the
    records the build's writer makes of the accepted trace (`Native.imageRecordsOf`), under the names
    their outcomes give. On aarch64-linux the writer runs the final-image checker and the checks of
-   the image-validated receipt, here in compiled code.
+   the image-validated receipt, here in compiled code. The kernel checks the image's acceptance after
+   this comparison (`Concrete.Native.VerifyLcbImage`).
 
 **What passing establishes**: `check_sound` (the files, the accepted trace, the records and the
 receipt), `checkImageRecords_sound` (the image's records), `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's lowering of the selected

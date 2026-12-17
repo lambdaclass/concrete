@@ -14,7 +14,7 @@ route: a payload outside SHA-256's domain has no digest and fails every check. E
 digest hashes the carrier's canonical encoding (`Wire.Canonical.payload`, through
 the fixed carrier codecs of `Concrete.Evidence.Carriers`, ISS-0160), and every record digest or
 note hashes the record's canonical encoding (`Concrete.Evidence.Records`). No registration supplies
-an encoder: a claim registers only the reader of its kernel-checked evidence (`ClaimEvidence`),
+an encoder: a claim registers only the reader of its checked evidence (`ClaimEvidence`),
 and its format is the library's record format (`Evidence.Records.format`).
 -/
 
@@ -29,9 +29,12 @@ open Concrete.Evidence.Wire.Canonical (payload payload_injective payload_ne_of)
 abbrev RegistryBIR (profile : Interfaces.Profile) :=
   Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0) profile
 
-/-- What a claim at `slice` registers besides its instance and statement: the reader of its
-kernel-checked evidence nodes, relating an evidence digest to the proposition it establishes
-(`Checked`). It holds no encoder: the carriers' and the records' encodings are fixed
+/-- What a claim at `slice` registers besides its instance and statement: the reader of its evidence,
+relating an evidence digest to the proposition it establishes. It reads the evidence of kernel-checked
+nodes (`Checked`) and of the final-image node of an image-validated binding (`ImageBindingReplays`),
+which is compiler-checked (`ImageBinding.finalEvidence`): `NativeImage.Receipt.imageEvidence` is the
+reader of those receipts. A reader says what the digest is evidence for, not what checked it; the node's
+`EdgeEvidence` says that. It holds no encoder: the carriers' and the records' encodings are fixed
 (`Evidence.Carriers`, `Evidence.Records`), so no registration can choose another. -/
 structure ClaimEvidence (_slice : ConcreteSpec.StageInterface.Slice) where
   evidence : Digest .evidence → Prop → Prop
@@ -493,8 +496,9 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
 
 /-- The evidence the final-image node of a receipt with `binding` carries: driver attestation, or
 the image-validated claim's evidence, which compiled code checked: `concrete build` makes the image's
-checks (`NativeImage.Receipt.issue`) and `concrete verify` makes them again, and no kernel evaluates
-them for a published image. -/
+checks when it writes the receipt (`NativeImage.Receipt.issue`). The kernel's check of the published
+image is `concrete verify`'s (`Native.Verify.lcbImage`); it comes after the receipt, which does not
+record it. -/
 def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
   | .driverAttested => .driverAttested
   | .imageValidated _ d => .compilerChecked d

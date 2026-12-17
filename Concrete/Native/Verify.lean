@@ -12,7 +12,8 @@ What the compiled executable computed and the term takes as given is listed unde
 establishes" below: the files' bytes, the native digests, and the environment's compiler and
 specification digests. The command is `Concrete.Native.VerifyCommand`; after the kernel accepts a
 backend's term it also reproduces the backend's publication in compiled code
-(`Concrete.Native.Reproduce`), which covers the files this term does not re-derive.
+(`Concrete.Native.Reproduce`), which covers the files this term does not re-derive, and has the kernel
+check the published LCB image that has an image-validated receipt (`Concrete.Native.VerifyLcbImage`).
 
 The term, on LCB (`lcb`):
 

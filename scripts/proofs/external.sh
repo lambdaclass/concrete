@@ -608,6 +608,8 @@ malformed expression-twice decls 'expression index 0 is defined twice' '{"ie":0,
 # a reference that is a boolean or a float (Python's dict identifies true and 1.0 with 1), a record
 # of two kinds, of none, or with a key its kind's value does not have or without one it has, a level
 # `max` of three levels, a list that is an empty object, and a value that is not an object.
+# The objects of fixed shape inside a record are held to theirs too: the metadata and its three
+# objects, and a definition's reducibility hints ("opaque", "abbrev" or {"regular": height}).
 CONTROL_NAME='{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"}}'
 malformed boolean-reference decls "axiom record: the reference True is not a natural number" "$CONTROL_NAME" \
   '{"ie":0,"sort":0}' '{"axiom":{"name":true,"levelParams":[],"type":0,"isUnsafe":false}}'
@@ -625,5 +627,12 @@ malformed object-for-list names 'axiom record: {} is not a list of its form' "$C
   '{"ie":0,"sort":0}' '{"axiom":{"name":1,"levelParams":{},"type":0,"isUnsafe":false}}'
 malformed not-an-object decls 'app record: [0, 0] is not an object' '{"ie":0,"sort":0}' '{"ie":1,"app":[0,0]}'
 malformed version-line-break meta 'a metadata version is not one printable word' \
-  '{"meta":{"lean":{"version":"x\nx"},"exporter":{"version":"3.1.0"},"format":{"version":"3.1.0"}}}'
+  '{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"0","version":"x\nx"}}}'
+malformed metadata-extra-key meta "meta record: holds the keys ['githash', 'other', 'version'], not ['githash', 'version']" \
+  '{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"0","version":"4.35.0","other":0}}}'
+CONTROL_DEF='{"def":{"name":1,"levelParams":[],"type":0,"value":0,"safety":"safe","all":[1],"hints":'
+malformed hints-extra-key decls "def record: holds the keys ['extra', 'regular'], not ['regular']" "$CONTROL_NAME" \
+  '{"ie":0,"sort":0}' "$CONTROL_DEF"'{"regular":1,"extra":0}}}'
+malformed unknown-hint decls "def record: 'other' is not a reducibility hint" "$CONTROL_NAME" \
+  '{"ie":0,"sort":0}' "$CONTROL_DEF"'"other"}}'
 finish

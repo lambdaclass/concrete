@@ -20,9 +20,9 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [21c204e36481]. Hyp
   Carried by its arguments: run.ran (=).
 Proved (appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm, bytes_realizes_llvm,
   registeredSlice0Parsed_refines, registeredMemorySSA_refines, issue_returnWords, lcb_tracedImage,
-  issue_bytes_image, refusal_sound, refusal_complete, forbids_unique, forbidsAt_unique,
-  not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused, defaultBudgetIsDecided,
-  decode_agrees, run_agree, fragment_agrees.
+  issue_bytes_image, lcbImage_sound, refusal_sound, refusal_complete, forbids_unique,
+  forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused,
+  defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
@@ -49,8 +49,8 @@ TESTED ONLY (tests, never proofs; appendix E)
 
 NEITHER PROVED NOR TESTED (appendix F)
 LLVM images: conditional, not independently checked (ISS-0159, R-0754); LLVM from source to modules
-(ISS-0156); run-time resource exhaustion (R-0754); valid programs never refused, some primary spans
-(ISS-0193, R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
+(ISS-0156); run-time resource exhaustion (R-0754); refusals outside the production run (R-0759);
+some primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B2 confirmed; B3, B4, B6, B8 confirmed within a documented scope.

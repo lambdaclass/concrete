@@ -1036,7 +1036,8 @@ where `INVENTORY` is the build's `<backend>.link.sha256`, loads the source as `c
 does and runs `verify`; it takes no backend and no route, and expects the `checked` route.
 It is compiled code, so its verdict rests on `P_lean_compiler`. It is another command than
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` (the 2026-12-09 bar, item 4), which has the kernel
-replay a publication's receipts and reproduces its other files in compiled code, `<backend>.cert`
+replay a publication's driver-attested receipts and check the LCB image that has an image-validated
+receipt (`Native.Verify.lcbImage`), and reproduces the other files in compiled code, `<backend>.cert`
 or `<backend>.cert-refused` among them (`Native.Reproduce.checkImageRecords`).
 
 **Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, the real writer and
@@ -1088,7 +1089,7 @@ before and after this round:
 | (2) the image theorem discharges the image step of the end-to-end claim through `nativeReference`, `ImageClaim` and `imageValidated` receipts | gap: `concrete build` issued no such receipt, and no theorem composed one with the end-to-end claim | `Receipt.issue`, published by `Native.imageReceiptRecord`; `Receipt.issue_sound`, `Receipt.issue_image`, `Receipt.issue_bytes_image`, and for the published `lcb.exe` `Native.lcb_exe_image` |
 | (2) remaining premises classified and named | met | `ImagePremiseUse`, `PremiseCatalog`; an issued receipt lists its own (`Receipt.openPremises_eq`) |
 | (2) the stack bound of each image decoded from that image; the receipt states whether `P_image_stack` is discharged | LCB gap with the receipt above; LLVM: the bound only | LCB: `conditionalStack`, `P_image_stack` listed open (`Receipt.issue_stackStatus`). LLVM: `Arm64Check.stackDemand` reads the LLVM image, and an accepted `llvm.cert` records the bound as its window; its receipt lists `P_image_stack` open and no field carries the bound (slice 1, finding P3) |
-| (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | gap: the certificate did not bind the compilation route, and the planted-call and altered-runtime controls ran on LLVM images (ISS-0185, ISS-0186) | met: the certificate's `route` line is the compilation route (format version 2), and an issued receipt and its certificate name one project, source and route (`Receipt.issue_agrees`). Substituted image `CertificateFileControls.flipped_digest_refused`; another source, project, route, backend or target `CertificateFileControls.other_*_refused`, `unchecked_as_checked_refused`; on LCB images, a planted system call `ImageReceipt.plantedSvc_refused` and altered runtime bytes `ImageReceipt.alteredRuntime_refused`; `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused` |
+| (3) detached certificate per published LCB image, replayed offline, bound to source, project, route, backend and target; the listed refusals | gap: the certificate did not bind the compilation route, and the planted-call and altered-runtime controls ran on LLVM images (ISS-0185, ISS-0186) | met: the certificate's `route` line is the compilation route (format version 2), and an issued receipt and its certificate name one project, source and route (`Receipt.issue_agrees`). Substituted image `CertificateFileControls.flipped_digest_refused`; another source, project, route, backend or target `CertificateFileControls.other_*_refused`, `unchecked_as_checked_refused`; on LCB images, a planted system call `ImageReceipt.plantedSvc_refused` and altered runtime bytes `ImageReceipt.alteredRuntime_refused`. "Kernel-checked": `concrete verify` has the Lean kernel check `Native.Verify.lcbImage p = true` of the exact published `lcb.exe` and `lcb.cert` (`Native.Verify.lcbImage_sound`); the receipt, written before that by compiled code, records the image as compiler-checked. The kernel refuses a planted call, altered runtime bytes, another source and a widened certificate (the census's `--kernel` controls); `ImageClaims.suppressed_admission_refused`, `ImageClaims.suppressed_readiness_refused` |
 | (4) checked-success and unchecked-trap witnesses, both checked directly | gap: the receipt route traced only checked runs | `ImageReceipt.answer_accepted`, `ImageReceipt.trap_accepted`; the census runs the record functions of `concrete build` on both real builds |
 | (5) LLVM claims say conditional and not independently checked | gap in the report and `concrete facts` | `Premises.imageObligation`, the trust report's gap list |
 
@@ -1097,10 +1098,10 @@ checker, so the producer takes the driver's `Selection`, on either route. The ol
 (`checkReceipt`, its evidence argument and its theorems) is gone.
 
 **Finding P1 (a file of its own).** The image-validated receipt is `lcb.image-receipt`, beside the
-driver-attested `lcb.receipt`, not in its place. `concrete verify` has the kernel replay
-`lcb.receipt`; an image check there would cost the kernel a whole run of the image. `concrete verify`
-recomputes `lcb.image-receipt` in compiled code and compares the bytes (`Reproduce.checkImageRecords`),
-so its verdict on that file rests on `P_lean_compiler`. A refused image has
+driver-attested `lcb.receipt`, not in its place: `lcb.receipt` is what `Native.Verify.lcb` replays on
+every target. `concrete verify` compares `lcb.image-receipt` with the bytes compiled code derives
+(`Reproduce.checkImageRecords`), so that the file is this build's receipt rests on `P_lean_compiler`; that
+the image passes the checks the receipt claims is the kernel's verdict (below). A refused image has
 `lcb.image-receipt-refused`, which gives the reason; its claim is the driver-attested receipt's, with
 the LCB-path premises.
 
@@ -1113,8 +1114,28 @@ resolution and the run on the bytes read. The certificate is the one the image's
 (`Arm64Check.certificateOf`), not only one `verify` accepts.
 
 **What the receipt records (record format 9).** The final-image node of an image-validated receipt
-carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the image's checks and no
-kernel evaluates them for a published image. Format 8 said `kernelChecked` there.
+carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the image's checks when
+`concrete build` writes the receipt, so `kernelChecked` would be false of it, and a later kernel check
+does not change the file.
+
+**The kernel's check of the published image (round 3, 2026-12-16).** For a publication that holds
+`lcb.image-receipt`, `concrete verify` has the Lean kernel check the theorem
+`Native.Verify.lcbImage p = true`, where `p` holds the published `lcb.exe`, `lcb.cert` and
+`lcb.link.sha256` and the source, manifest, path, route and target as literals
+(`Concrete/Native/VerifyLcbImage.lean`, `Concrete/Native/LcbImageCommand.lean`). The term says that
+`CertificateFile.issue` writes the published certificate for that image and source, the registered run
+succeeds, and the O-IW checks and the replay check accept the image. `lcbImage_sound` derives from it
+what `issue_bytes_image` and `issue_returnWords` state, with no premise about the compiled producer;
+`lcbImage_of_issue` says that every build with an issued receipt satisfies it. The kernel evaluates all of
+the term, the SHA-256 digests of the image included. It is not given `lcb.image-receipt`: the digests, pins
+and graph of that file are compared in compiled code.
+
+Cost: evaluated as written, the term recomputes each value at every use (`trap` was stopped after eight
+minutes at 78 GB). The proof (`lcbImage_of`) compares each value with a literal once and gives each piece
+its own declaration, whose memory the kernel frees. On `x86_64-linux`, `answer` takes 41 s and the largest
+program of `tests/slice0` that `concrete build` publishes (`bindings`) 56 s, both under 4 GB; the largest
+unchecked images take 178 s (`trap`) and 222 s (`bindings`), at 5.6 and 5.9 GB. So the check is part of
+`concrete verify`, not a command of its own.
 
 **Nothing assumes a check accepted.** `issue` runs `CertificateFile.verify` on the exact text of
 `lcb.cert`, compares its certificate with the one the image determines, and runs the image checks on
@@ -1123,11 +1144,12 @@ the file. The assembler, linker, LCB lowering, runtime, trap rendering and image
 (`Premises.RegistryLCBPremises`) are not premises of it. `P_loader` stays open, as item 5 of round 3
 says: the claim is over the specification's process, not the loader view.
 
-**Finding P2 (what ran where).** The certificate and receipt exist for aarch64-linux images only, and
-`concrete build` makes aarch64-linux images on an aarch64-linux host. On an x86_64 host the census
-cross-builds them and runs the same record functions. The command itself end to end, and the
-publication controls of `verify_controls.lean` on an issued receipt, need the aarch64 CI job. There the
-controls require that `lcb.cert` and `lcb.image-receipt` are issued: a note in their place fails the job.
+**Finding P2 (what ran where).** The certificate and receipt exist for aarch64-linux images only. The
+development CLI takes its target from `CONCRETE_NATIVE_TARGET`, and the freestanding aarch64-linux link
+needs no target libc, so on an x86_64-linux host `verify_controls.lean` runs `concrete build` and
+`concrete verify` end to end at that target: the receipt must be issued and the kernel must check the
+image. The same controls' refusals of a changed or renamed `lcb.image-receipt` run on the host's own
+target, so on an issued receipt they need the aarch64 CI job, where a note in the records' place fails.
 
 **Finding P3 (the LLVM stack status; slice 1).** An LLVM receipt's stack status belongs to slice 1, with
 the LLVM image check it needs

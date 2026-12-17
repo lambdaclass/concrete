@@ -41,8 +41,9 @@ namespace Concrete.Native.Library
 
 open NativePolicy
 
-/-- The module `concrete verify` imports: the term and everything it depends on. -/
-def root : Name := `Concrete.Native.Verify
+/-- The module `concrete verify` imports: the terms of a publication and of its LCB image, and
+everything they depend on. -/
+def root : Name := `Concrete.Native.VerifyLcbImage
 
 /-- The files of a module the importer can read, by extension of the module's path
 (`readModuleDataPartsOfMod`, `readIRPartsOfMod` of `Lean.Environment`). The `.olean` is required;

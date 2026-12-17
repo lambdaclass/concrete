@@ -2,6 +2,9 @@ import Concrete.Driver.Refusals
 import Concrete.Driver.SourceLimits
 import Concrete.BIR.Slice0Supported
 import Concrete.Backend.LCBLimits
+import Concrete.Backend.LCBComplete.Admit
+import Concrete.Backend.LCBComplete.Emit
+import Concrete.Memory.SSARenamingComplete.Program
 
 /-!
 # Slice 0: what the production run does with a program no rule forbids
@@ -12,23 +15,18 @@ source that `Refusals.Forbids` names under no rule
 * succeeds, or
 * stops at a named budget: the scanner's digit limit (`Refusals.DigitLimited`) or one of
   `BudgetStop` (SSA checker work, BIR frame slots, trap sites, an LCB job limit), each with the
-  measurement of the run's own program (`RunMemory`) and that it exceeds the limit, or
-* is refused by one of the two validators whose completeness is not proved (`Unexcluded`): the
-  metered SSA renaming check, for a reason other than its work budget, on a well-formed SSA
-  candidate; or, on LCB only, the job validator's admission of the body
-  (`LeanCompilerBackend.Verified.validateSource`), for a reason other than a job limit, on the body
-  emitted from a well-formed BIR program.
+  measurement of the run's own program (`RunMemory`) and that it exceeds the limit.
 
-So this is not yet "no over-refusal" (ISS-0193): that needs `Unexcluded` empty, that is, a proof that
-on these programs the two validators refuse only for a resource limit. No other refusal is left. MIR and Memory lowering
+So the production run refuses such a program only at a budget. No other refusal is left. MIR and Memory lowering
 refuse nothing; SSA promotion, the residual-check and lifetime preflights, register lowering and
-the `SSA.WF` check accept (`Slice0Shape.buildSSA_refusal_renaming`); the BIR build refuses only
+the `SSA.WF` check accept (`Slice0Shape.buildSSA_refusal_renaming`); the SSA renaming check accepts
+the producer's candidate, given the work it needs (`RenamingWork.accepts`); the BIR build refuses only
 above the frame-slot budget; the feature scan and the linking check accept on both backends
-(`BIR.Slice0Supported`).
+(`BIR.Slice0Supported`); LCB's admission of the emitted body refuses only at a job limit
+(`body_admitted`).
 
-`internal_unexcluded` gives the same for the CLI's exit class: a run the CLI reports as internal
-(exit 4) is `Unexcluded`. The converse is not claimed: the CLI reports an `Unexcluded` refusal as internal, or,
-where LCB's admission names an unsupported feature, as a backend-profile refusal (exit 2).
+`no_internal_failure` gives the same for the CLI's exit class: it reports no failure of the production
+run on a slice-0 source as internal (exit 4).
 
 ## Findings
 
@@ -131,42 +129,49 @@ def LoweredFrom {profile : Profile} (memory : EarlyMem slice0 profile) : Prop :=
     Core.LowerMIR.lowerWith core ds = .ok mir ∧ MIR.HandoffWF (language := sliceLanguage slice0) mir ∧
     Memory.Validate.lowerMemory mir = .ok memory
 
-/-- The refusals of a program no rule forbids that no theorem excludes yet. Each is a registered
-validator refusing what the registered producers computed from a prepared slice-0 program, so
-excluding it is that validator's completeness on slice 0. -/
-inductive Unexcluded (profile : Profile) (memory : EarlyMem slice0 profile) : StageFailure → Prop
-  /-- The metered SSA renaming check rejects the producer's well-formed candidate although its work
-  budget covers all the work the check needs. Its reason is not the work rule
-  (`Unexcluded.notResource`). -/
-  | renaming {units : Nat} {reason : Memory.SSARenamingCheck.CheckFailure} :
-      LoweredFrom memory → RenamingWork memory units (.error reason) → units ≤ profile.maxSSAWork →
-      Unexcluded profile memory (reason.toStageFailure profile)
-  /-- LCB's admission of function bodies refuses the body emitted from the well-formed BIR program, not
-  for a job limit. The rest of the job validator accepts (`LCBLimits.bodyJob_refusal`,
-  `EmitLCB.validateJobs_body`). -/
-  | lcbJob {bir} {output : LCBInput profile} {error : LeanCompilerBackend.Verified.AdmissionError} :
-      LoweredFrom memory → RunBIR memory bir → bir.WF (language := sliceLanguage slice0) →
-      EmitsLCB bir output →
-      LeanCompilerBackend.Verified.validateSource output.body = .error error →
-      (∀ resource measured limit, error ≠ .resourceLimit resource measured limit) →
-      Unexcluded profile memory (.invalidLCBJob (.admission error))
+/-- The renaming check of the candidate lowered from a prepared slice-0 program accepts. -/
+private theorem LoweredFrom.renaming {profile : Profile} {memory : EarlyMem slice0 profile} {functions}
+    (source : LoweredFrom memory) (lowered : lowerFunctions memory.storage memory.functions = .ok functions) :
+    Memory.SSARenamingCheck.Passes
+      (Memory.SSARenamingCheck.producerCheck memory (candidate memory functions) rfl) := by
+  obtain ⟨_, _, _, _, mir, prepared, decoded, coreRan, mirWF, memoryRan⟩ := source
+  exact Memory.SSARenamingCheck.producerCheck_accepts decoded (Frontend.CoreRefusals.scoped_of_prepared prepared)
+    coreRan memoryRan ((Memory.Validate.lowerMemory_validated (production profile) rfl).1 _ memory mirWF memoryRan).1
+    lowered
 
-/-- No `Unexcluded` refusal reports a resource limit of the compiler's own. -/
-theorem Unexcluded.notResource {profile : Profile} {memory : EarlyMem slice0 profile} {bound : ResourceRefusal} :
-    ¬ Unexcluded profile memory (.resource bound) := by
-  generalize same : StageFailure.resource bound = failure
-  intro unexcluded
-  cases unexcluded with
-  | «renaming» _ work _ =>
-    obtain ⟨_, -, -, checked, needs, rejected⟩ := work
-    cases checked with
-    | ok => cases rejected
-    | error =>
-      cases rejected
-      rw [Memory.SSARenamingCheck.CheckFailure.toStageFailure, ite_eq_right (needs.2.2 _ rfl)] at same
-      cases same
-  | lcbJob => cases same
+/-- **The SSA renaming check is complete on slice 0**: whatever work it needs, its result on the
+producer's output is acceptance. So a run it stops has reached its work budget. -/
+theorem RenamingWork.accepts {profile : Profile} {memory : EarlyMem slice0 profile} {units : Nat}
+    {out : Except Memory.SSARenamingCheck.CheckFailure Unit} (source : LoweredFrom memory)
+    (work : RenamingWork memory units out) : out = .ok () := by
+  obtain ⟨functions, lowered, -, checked, needs, rfl⟩ := work
+  obtain ⟨_, rfl, -⟩ := (source.renaming lowered).accepts needs
+  rfl
 
+/-- **LCB's body admission is complete on slice 0**: it refuses the body emitted for a prepared
+slice-0 program only at a job limit. The rest of the job validator accepts
+(`LCBLimits.bodyJob_refusal`, `EmitLCB.validateJobs_body`). -/
+theorem body_admitted {profile : Profile} {memory : EarlyMem slice0 profile}
+    {bir : BIR (sliceLoweringLanguage slice0) profile} {output : LCBInput profile}
+    {error : LeanCompilerBackend.Verified.AdmissionError} (source : LoweredFrom memory)
+    (built : RunBIR memory bir) (emitted : EmitsLCB bir output)
+    (refused : LeanCompilerBackend.Verified.validateSource output.body = .error error) :
+    ∃ resource measured limit, error = .resourceLimit resource measured limit := by
+  obtain ⟨_, _, _, _, mir, prepared, decoded, coreRan, mirWF, memoryRan⟩ := source
+  obtain ⟨ssa, ssaRan, birRan⟩ := built
+  have memoryWF := ((Memory.Validate.lowerMemory_validated (production profile) rfl).1 _ memory mirWF memoryRan).1
+  obtain ⟨_, _, _, trace, segment, functions, -⟩ := Memory.Slice0Shape.buildSSA_segment decoded
+    (Frontend.CoreRefusals.scoped_of_prepared prepared) coreRan memoryRan memoryWF ssaRan
+  obtain ⟨backend, target, maxSlots, maxStack, maxWork⟩ := profile
+  cases backend with
+  | llvm => exact emitted.elim
+  | lcb =>
+    obtain ⟨graph, ⟨_, entry⟩, adapted⟩ := Backend.ValidateEmit.FinalLCB.emitted_adapts (bir := bir)
+      (show Backend.EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice0) bir = .ok output from emitted)
+    exact Backend.LCBComplete.validateSource_body (Backend.LCBComplete.body_of_tree
+      (Backend.LCBComplete.tree_of_built trace segment functions birRan (AList.lookup_mem entry)) adapted) refused
+
+/-- The renaming check stops a prepared slice-0 program only at its work budget. -/
 private theorem renaming_failure {profile : Profile} {memory : EarlyMem slice0 profile}
     {functions} {reason : Memory.SSARenamingCheck.CheckFailure}
     (source : LoweredFrom memory)
@@ -174,21 +179,15 @@ private theorem renaming_failure {profile : Profile} {memory : EarlyMem slice0 p
     (wf : (candidate memory functions).WF (language := sliceLanguage slice0))
     (failed : Memory.SSARenamingCheck.checkProducerRenaming memory
       (candidate memory functions) rfl = .error reason) :
-    BudgetStop profile memory (reason.toStageFailure profile) ∨
-      Unexcluded profile memory (reason.toStageFailure profile) := by
-  obtain ⟨units, out, needs⟩ := Memory.SSARenamingCheck.CheckM.needs
-    (Memory.SSARenamingCheck.producerCheck memory (candidate memory functions) rfl)
-  have work : RenamingWork memory units (out.map fun _ => ()) := ⟨functions, lowered, wf, out, needs, rfl⟩
+    BudgetStop profile memory (reason.toStageFailure profile) := by
+  obtain ⟨units, checked, needs, -⟩ := source.renaming lowered
   change (Memory.SSARenamingCheck.producerCheck memory _ rfl).run profile.maxSSAWork = _ at failed
   by_cases paid : units ≤ profile.maxSSAWork
-  · rw [needs.1 _ paid] at failed
-    cases out with
-    | ok => cases failed
-    | error => cases failed; exact .inr (.renaming source work paid)
+  · cases (needs.1 _ paid).symm.trans failed
   · have over := Nat.lt_of_not_le paid
     obtain ⟨site, stopped⟩ := needs.2.1 _ over
     cases stopped.symm.trans failed
-    exact .inl (.ssaWork work over)
+    exact .ssaWork ⟨functions, lowered, wf, .ok checked, needs, rfl⟩ over
 
 private theorem emit_failure {profile : Profile} {memory : EarlyMem slice0 profile}
     {bir : BIR (sliceLoweringLanguage slice0) profile}
@@ -197,29 +196,27 @@ private theorem emit_failure {profile : Profile} {memory : EarlyMem slice0 profi
     (supported : firstUnsupported (language := sliceLanguage slice0) bir = none)
     (linked : bir.requiresLCBLinking = false)
     (failed : (registry (production profile)).emit.run bir = .error failure) :
-    BudgetStop profile memory failure ∨ Unexcluded profile memory failure := by
+    BudgetStop profile memory failure := by
   have clause := (Backend.ValidateEmit.emit_validated (production profile) rfl).2 _ failure
     (((production profile).emitEntry_inputInvariant bir).mpr wf) failed
   obtain ⟨backend, target, maxSlots, maxStack, maxWork⟩ := profile
   cases backend with
   | llvm =>
     rcases clause with ⟨over, rfl⟩ | ⟨-, cause, found, -⟩
-    · exact .inl (.trapSites built over)
+    · exact .trapSites built over
     · rw [supported] at found; cases found
   | lcb =>
     rcases clause with ⟨over, rfl⟩ | ⟨-, links, -⟩ | ⟨-, -, cause, found, -⟩ |
       ⟨-, -, -, reason, output, emitted, -, refused, rfl⟩
-    · exact .inl (.trapSites built over)
+    · exact .trapSites built over
     · rw [linked] at links; cases links
     · rw [supported] at found; cases found
     · have refused := Backend.EmitLCB.validateJobs_body (language := sliceLanguage slice0) (bir := bir)
         (output := output) emitted refused
       obtain ⟨error, body, rfl⟩ := Backend.LCBLimits.bodyJob_refusal refused
-      by_cases limit : ∃ resource measured limit, error = .resourceLimit resource measured limit
-      · obtain ⟨_, _, _, rfl⟩ := limit
-        obtain ⟨size, over⟩ := Backend.LCBLimits.validateJob_limit refused
-        exact .inl (.lcbJob built emitted size over)
-      · exact .inr (.lcbJob source built wf emitted body fun r m l same => limit ⟨r, m, l, same⟩)
+      obtain ⟨_, _, _, rfl⟩ := body_admitted source built emitted body
+      obtain ⟨size, over⟩ := Backend.LCBLimits.validateJob_limit refused
+      exact .lcbJob built emitted size over
 
 /-- The production chain after Core. -/
 private def afterMIR {profile : Profile} (mir : MIR (sliceLoweringLanguage slice0) profile) :
@@ -244,8 +241,7 @@ private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguag
     (mirWF : MIR.HandoffWF (language := sliceLanguage slice0) mir)
     (h : afterMIR mir = .error f) :
     ∃ memory, (registry (production profile)).lowerMemory.run mir = .ok memory ∧
-      ∃ failure, f = .stage failure ∧
-        (BudgetStop profile memory failure ∨ Unexcluded profile memory failure) := by
+      ∃ failure, f = .stage failure ∧ BudgetStop profile memory failure := by
   have wellScoped := Frontend.CoreRefusals.scoped_of_prepared prepared
   rcases step h with ⟨_, impossible, -⟩ | ⟨mir', passed, h⟩
   · nomatch impossible
@@ -263,13 +259,13 @@ private theorem backend_stop {profile : Profile} {core : CoreInput (sliceLanguag
       decoded wellScoped lowered memoryRan memoryWF failed
     exact ⟨_, memoryRan, _, rfl, renaming_failure source registers wf rejected⟩
   have ssaWF := ((Memory.ReferenceSSA.buildSSA_validated (production profile) rfl).1 _ ssa memoryWF built).1
-  obtain ⟨_, _, _, segment, functions, signatures, -⟩ :=
+  obtain ⟨_, _, _, trace, segment, functions, signatures, -⟩ :=
     Memory.Slice0Shape.buildSSA_segment decoded wellScoped lowered memoryRan memoryWF built
   rcases step h with ⟨_, impossible, -⟩ | ⟨ssa', passed, h⟩
   · nomatch impossible
   obtain rfl : ssa = ssa' := Except.ok.inj (passed : Except.ok ssa = Except.ok ssa')
   rcases step h with ⟨e, failed, rfl⟩ | ⟨bir, birBuilt, h⟩
-  · refine ⟨_, memoryRan, e, rfl, .inl ?_⟩
+  · refine ⟨_, memoryRan, e, rfl, ?_⟩
     change BIR.Build.build ssa.1 = .error e at failed
     by_cases over : profile.maxBIRSlots < ssa.1.frameSlots
     · rw [BIR.Build.build_refusal_of_gt over] at failed
@@ -291,11 +287,9 @@ private theorem first {ε α β : Type _} {x : Except ε α} {g : ε → Failure
   | error e => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-/-- The stage failure `failure` of the run on `input` is a budget stop of that run's own program, or
-`Unexcluded`. -/
+/-- The stage failure `failure` of the run on `input` is a budget stop of that run's own program. -/
 def Stopped (profile : Profile) (route : Route) (input : Source) (failure : StageFailure) : Prop :=
-  ∃ memory, RunMemory profile memory route input ∧
-    (BudgetStop profile memory failure ∨ Unexcluded profile memory failure)
+  ∃ memory, RunMemory profile memory route input ∧ BudgetStop profile memory failure
 
 /-- What the front end's acceptance of a slice-0 source gives: the source's tokens and the program they
 parse to, its preparation, and the MIR both routes lower it to. -/
@@ -395,7 +389,7 @@ private theorem front_lowers {profile : Profile} {route : Route} {input : Source
         rw [lowered]
         rfl
 
-/-- A backend failure of a program the front end accepts is a budget stop or `Unexcluded`. -/
+/-- A backend failure of a program the front end accepts is a budget stop. -/
 theorem backend_stopped {profile : Profile} {route : Route} {input : Source} {f : Failure}
     (slice : input.slice = slice0) (accepted : FrontAccepts profile route input)
     (ran : run (production profile) route input = .error f) :
@@ -429,7 +423,7 @@ theorem frameSlots_le {profile : Profile} {route : Route} {input : Source} {stre
   obtain rfl : stream = a.stream := Except.ok.inj (lexed.symm.trans a.lexed)
   have memoryWF := ((Memory.Validate.lowerMemory_validated (production profile) rfl).1 _ memory a.wf
     memoryRan).1
-  obtain ⟨_, _, _, segment, functions, -, few⟩ := Memory.Slice0Shape.buildSSA_segment a.decoded
+  obtain ⟨_, _, _, -, segment, functions, -, few⟩ := Memory.Slice0Shape.buildSSA_segment a.decoded
     (Frontend.CoreRefusals.scoped_of_prepared a.prepared) a.lowered memoryRan memoryWF built
   have derived := (earlyGrammar_slice0_equiv a.stream.parserView.tokens.toList a.program).mp
     ⟨a.tree, a.parsed.1.choose, a.parsed.1.choose_spec, a.parsed.2⟩
@@ -460,32 +454,29 @@ theorem frameSlots_unreached {backend : BackendKind} {target : Backend.LCB.Targe
     | backendResource h | backendPolicy h | backendValidator h => exact h
   obtain ⟨_, same, memory, memoryRan, stop⟩ := backend_stopped slice accepted ran
   cases same
-  rcases stop with stop | unexcluded
-  · generalize same : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = failure at stop
-    have other {bound : ResourceRefusal}
-        (equal : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = .resource bound)
-        (differs : ``BIR.frameSlots ≠ bound.rule.name) : False := by
-      cases equal
-      exact differs rfl
-    cases stop with
-    | ssaWork => exact other same (by dsimp only; decide)
-    | trapSites => exact other same (by dsimp only [LCBInput.trapCapacityRefusal]; decide)
-    | lcbJob => cases same
-    | frameSlots built over =>
-      obtain ⟨stream, lexed⟩ : ∃ stream, Concrete.Lex.lexStream input = .ok stream := by
-        obtain ⟨_, ⟨a⟩, -⟩ := front_lowers slice accepted
-        exact ⟨_, a.lexed⟩
-      have tokens : stream.tokens.size ≤ tokenLimit :=
-        ((sourceLimitRefusal_spec input).1.mp within stream lexed).2
-      have slots := frameSlots_le slice lexed memoryRan built
-      have most := Nat.mul_le_mul tokens (Nat.add_le_add_right tokens 3)
-      have room : tokenLimit * (tokenLimit + 3) < productionBIRSlots := by decide
-      exact absurd over (Nat.not_lt.mpr (Nat.le_trans slots (Nat.le_trans most (Nat.le_of_lt room))))
-  · exact Unexcluded.notResource unexcluded
+  generalize same : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = failure at stop
+  have other {bound : ResourceRefusal}
+      (equal : StageFailure.resource (BIR.Build.frameSlotRefusal measured limit) = .resource bound)
+      (differs : ``BIR.frameSlots ≠ bound.rule.name) : False := by
+    cases equal
+    exact differs rfl
+  cases stop with
+  | ssaWork => exact other same (by dsimp only; decide)
+  | trapSites => exact other same (by dsimp only [LCBInput.trapCapacityRefusal]; decide)
+  | lcbJob => cases same
+  | frameSlots built over =>
+    obtain ⟨stream, lexed⟩ : ∃ stream, Concrete.Lex.lexStream input = .ok stream := by
+      obtain ⟨_, ⟨a⟩, -⟩ := front_lowers slice accepted
+      exact ⟨_, a.lexed⟩
+    have tokens : stream.tokens.size ≤ tokenLimit :=
+      ((sourceLimitRefusal_spec input).1.mp within stream lexed).2
+    have slots := frameSlots_le slice lexed memoryRan built
+    have most := Nat.mul_le_mul tokens (Nat.add_le_add_right tokens 3)
+    have room : tokenLimit * (tokenLimit + 3) < productionBIRSlots := by decide
+    exact absurd over (Nat.not_lt.mpr (Nat.le_trans slots (Nat.le_trans most (Nat.le_of_lt room))))
 
-/-- **A slice-0 program no rule forbids is accepted, stops at a named budget, or is refused by one
-of the two validators in `Unexcluded`, not for a resource limit**, on either route and at every
-profile. -/
+/-- **A slice-0 program no rule forbids is accepted or stops at a named budget**, on either route and
+at every profile. -/
 theorem accepted_or_stopped {profile : Profile} {route : Route} {input : Source}
     (wf : Source.WF input) (slice : input.slice = slice0) (allowed : ∀ rule, ¬ Forbids route input rule) :
     (∃ output, run (production profile) route input = .ok output) ∨
@@ -543,23 +534,18 @@ private theorem BudgetStop.exitCode {profile : Profile} {memory : EarlyMem slice
   rw [StageFailure.toRefusal_exitCode]
   cases stop <;> rfl
 
-/-- **An internal failure of the production run on a slice-0 source is `Unexcluded`**: a run the
-CLI reports as internal (exit 4) is refused by one of the two validators named there, not for a
-resource limit. -/
-theorem internal_unexcluded {profile : Profile} {route : Route} {input : Source} {f : Failure}
+/-- **No run on a slice-0 source fails internally**: the CLI reports no failure of the production run
+with exit code 4. -/
+theorem no_internal_failure {profile : Profile} {route : Route} {input : Source} {f : Failure}
     (wf : Source.WF input) (slice : input.slice = slice0)
-    (ran : run (production profile) route input = .error f)
-    (internal : (f.toRefusal profile.backend).exitCode = 4) :
-    ∃ failure, f = .stage failure ∧ ∃ memory, RunMemory profile memory route input ∧
-      Unexcluded profile memory failure := by
-  have accepted (h : FrontAccepts profile route input) :
-      ∃ failure, f = .stage failure ∧ ∃ memory, RunMemory profile memory route input ∧
-        Unexcluded profile memory failure := by
-    obtain ⟨failure, rfl, memory, computed, stop | open'⟩ := backend_stopped slice h ran
-    · rw [show (Failure.stage failure).toRefusal profile.backend = failure.toRefusal profile.backend
-        from rfl, stop.exitCode] at internal
-      cases internal
-    · exact ⟨failure, rfl, memory, computed, open'⟩
+    (ran : run (production profile) route input = .error f) :
+    (f.toRefusal profile.backend).exitCode ≠ 4 := by
+  intro internal
+  have accepted (h : FrontAccepts profile route input) : False := by
+    obtain ⟨failure, rfl, memory, computed, stop⟩ := backend_stopped slice h ran
+    rw [show (Failure.stage failure).toRefusal profile.backend = failure.toRefusal profile.backend
+      from rfl, stop.exitCode] at internal
+    cases internal
   cases refusal_sound ran with
   | outsideDomain outside => exact (outside ⟨wf, slice⟩).elim
   | @forbidden _ cause reported forbidden =>

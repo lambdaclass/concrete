@@ -69,9 +69,10 @@ inductive EdgeEvidence where
   /-- The SSA-pass payload of a Slice 1 run (`Driver.Slice1.SSAPassPayload`): the digests of the
   two SSA carriers (`Digest .ssa`, of their canonical encodings) and the work beside each. -/
   | ssaPass (payload : Driver.Slice1.SSAPassPayload (Digest .ssa))
-  /-- A check compiled code evaluates and no kernel does, so the node rests on the Lean compiler and
-  runtime (`P_lean_compiler`, `P_lean_runtime`): the final image of an image-validated binding
-  (`Certificate.ImageBinding.finalEvidence`). -/
+  /-- A check compiled code evaluated when the artifact was produced, and no kernel did, so the node
+  rests on the Lean compiler and runtime (`P_lean_compiler`, `P_lean_runtime`): the final image of an
+  image-validated binding (`Certificate.ImageBinding.finalEvidence`). A later kernel check of the same
+  image (`concrete verify`, `Native.Verify.lcbImage`) does not change the node. -/
   | compilerChecked (evidence : Digest .evidence)
   deriving DecidableEq
 

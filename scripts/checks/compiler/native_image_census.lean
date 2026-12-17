@@ -2,6 +2,8 @@ import Concrete.NativeImage.Census
 import ConcreteChecks.NativeImage.Corpus
 import Concrete.Native.Reproduce
 import Concrete.Native.VerifyImage
+import Concrete.Native.LcbImageCommand
+import Concrete.Native.Library
 import Concrete.NativeImage.Arm64Svc
 import Concrete.CheckAnswer
 
@@ -17,6 +19,8 @@ the repository), which takes seconds where `lake env lean --run` on this file ta
     cp scripts/checks/compiler/native_image_census.toml $D/lakefile.toml
     lake -d $D build && $D/.lake/build/bin/native-image-census            # check
     $D/.lake/build/bin/native-image-census --update                        # regenerate
+    $D/.lake/build/bin/native-image-census --kernel                        # the kernel-path controls
+    $D/.lake/build/bin/native-image-census --kernel bindings unchecked     # one image's kernel cost
 
 For each committed slice-0 fixture image under `tests/golden/native_image/<target>/` it parses the
 image with the proved ELF64 reader (`Concrete.NativeImage.Elf64.parse`), renders its program
@@ -58,6 +62,21 @@ comparison with a publication (`Native.Reproduce.checkImageRecords`). It require
   `answer` image and `answer` linking the `trap` image have no certificate (their observation is
   another program's). `answer` linking its image with `concrete_body`'s symbol renamed, or with a
   branch back into the body, has a certificate, and the O-IW checks alone refuse it.
+
+**The kernel's check of the production images** (`--kernel`, `kernelControls`). On a host that rebuilds the
+aarch64-linux images, the kernel checks `Native.Verify.lcbImage` of real builds through the function
+`concrete verify` calls (`Native.LcbImageCommand.check`), in the library that command imports. It requires
+the kernel to check the published images of `answer` (checked route) and `trap` (unchecked route), and to
+refuse, naming the piece, the `answer` image:
+
+- with a planted system call (no certificate is determined), with altered runtime bytes off the executed
+  path (the checker refuses it) and without a `concrete_body` symbol (no call site), each with a
+  certificate file and an inventory written for the altered image, so no digest is wrong;
+- for `zero.con` as the source, with a certificate file that names that source: the observation differs;
+- with its own certificate's bound, or window, enlarged, which the checker accepts: the certificate is not
+  the one the bytes determine;
+- with altered runtime bytes and every value compiled code computed for the accepted build (its certificate,
+  digests, call site, word and table): the compiled path's acceptance does not make the kernel's.
 
 **The stack policy on the real builds** (`stackControls`). On the same host, for both backends of
 `answer` and `trap`, the admission `concrete build` makes before publishing (`Native.admitStack`)
@@ -277,6 +296,136 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
       IO.eprintln s!"FAIL receipt: {label}: {verdict}, expected {expected}"
       ok := false
   return ok
+
+/-! ## The kernel's check of a published image -/
+
+/-- The library `concrete verify` imports (`Library.root`), from the repository's build, its
+`lean-compiler-backend` package and the toolchain, copied and imported as that command does
+(`Library.snapshot`, `Library.importSnapshot`). -/
+def importLibrary : IO Lean.Environment := do
+  let lake : FilePath := ".lake"
+  let path := [lake / "build" / "lib" / "lean",
+    lake / "packages" / "lean-compiler-backend" / ".lake" / "build" / "lib" / "lean",
+    (← Native.Library.sysroot) / "lib" / "lean"]
+  let copy ← Native.Library.snapshot path
+  try Native.Library.importSnapshot copy
+  finally discard (IO.FS.removeDirAll copy.dir |>.toBaseIO)
+
+/-- The published files of a build's LCB image as `concrete verify` reads them
+(`VerifyCommand.readLCBImage`): its image, the certificate the build writes and the build's inventory. -/
+def readOf (b : Built) : IO Native.Verify.LCBImageRead := do
+  let (true, certificate) := Native.certificateRecord b.selection b.lcb
+    | fail s!"{b.selection.input.path}: the build has no certificate"
+  return {
+    target := b.selection.target, route := b.selection.route
+    sourcePath := .of b.selection.input.path.toUTF8.data.toList
+    source := .of b.selection.input.source.data.toList
+    manifest := b.selection.manifestBytes.map (.of ·.data.toList)
+    inventory := .of b.lcb.inventory.data.toList
+    certificate := .of certificate.data.toList
+    image := .ofByteArray b.lcb.trace.lcbBuild.image }
+
+/-- `p` with the image `image`, or its own, and the certificate `change` gives of the published one, under
+the binding the writer gives that image for `p`'s source: the inventory lists the image, and every digest
+the certificate file records is right. So nothing but the image and the certificate can be refused. -/
+def rebound (p : Native.Verify.LCBImageRead) (image : ByteArray := NativeImage.Arm64Claim.bytesOf p.image)
+    (change : NativeImage.Arm64Check.Certificate → NativeImage.Arm64Check.Certificate := id) :
+    IO Native.Verify.LCBImageRead := do
+  let published ← IO.ofExcept ((NativeImage.CertificateFile.parse p.certificate.bytes).mapError (·.render))
+  let inventory := (NativePolicy.inventoryLine (sha256 image) "lcb.exe").toUTF8.data.toList
+  let loaded ← IO.ofExcept (p.bytes.load.mapError Concrete.Refusal.render)
+  let p := { p with image := .ofByteArray image, inventory := .of inventory }
+  let binding ← IO.ofExcept ((NativeImage.CertificateFile.bindingOf p.image (p.claim loaded)).mapError (·.render))
+  return { p with certificate := .of (NativeImage.CertificateFile.write ⟨binding, change published.certificate⟩) }
+
+/-- The peak resident memory of this process so far, in MB. -/
+def peakMB : IO Nat := do
+  for line in (← IO.FS.readFile "/proc/self/status").splitOn "\n" do
+    if line.startsWith "VmHWM:" then
+      return ((line.splitOn " ").filterMap String.toNat?).headD 0 / 1024
+  return 0
+
+/-- Have the kernel check the published image `p` with the hints `h`, as `concrete verify` does
+(`VerifyCommand.kernelVerifyImage`), printing each piece's cost: the verdict, and for a refusal the piece
+and the compiled reason. -/
+def kernelVerdict (env : Lean.Environment) (p : Native.Verify.LCBImageRead) (h : Native.Verify.LCBImageHints) :
+    IO String := do
+  let verdict ← Native.LcbImageCommand.check env p h fun piece cost => do
+    IO.println s!"       {piece}: {cost.milliseconds} ms, {cost.heartbeats} heartbeats ({← peakMB} MB peak)"
+    (← IO.getStdout).flush
+  match verdict with
+  | .checked cost =>
+    IO.println s!"     kernel: checked in {cost.milliseconds} ms, {cost.heartbeats} heartbeats ({← peakMB} MB peak)"
+    return "checked"
+  | .refused piece => return s!"refused {piece.components.getLast!}: {Native.LcbImageCommand.reason p}"
+  | .undecided reason => return s!"undecided: {reason}"
+
+/-- **The kernel-path controls on the real aarch64-linux builds** (header). -/
+def kernelControls (env : Lean.Environment) (answer trap zero : Built) : IO Bool := do
+  let own (p : Native.Verify.LCBImageRead) := kernelVerdict env p (Native.LcbImageCommand.hintsOf p)
+  let built ← readOf answer
+  let image := answer.lcb.trace.lcbBuild.image
+  let certificate (reason : NativeImage.CertificateFile.Refusal) :=
+    NativeImage.Receipt.Refusal.render (.certificate reason)
+  -- The offsets of `ConcreteChecks.NativeImage.CheckWitnesses.lcbSvcImage` and `lcbUdfAltered`, and of
+  -- `ImageReceipt.unnamed`.
+  let svc ← patchWord image 0x15c 0x14000001 0xd4000001
+  let runtime ← patchWord image 0x334 0 1
+  let unnamed ← patchWord image 0x578 0x1fe 0x1ff
+  let other := { built with
+    source := .of zero.selection.input.source.data.toList
+    sourcePath := .of zero.selection.input.path.toUTF8.data.toList }
+  let altered ← rebound built runtime
+  let cases : List (String × IO String × String) := [
+    ("answer.con's published image (checked route)", own built, "checked"),
+    ("trap.con's published image (unchecked route)", do own (← readOf trap), "checked"),
+    ("a planted system call, certified for the altered image", do own (← rebound built svc),
+      "refused imageDerived: " ++ certificate .uncertified),
+    ("altered runtime bytes, certified for the altered image", own altered,
+      "refused imageChecked: " ++ certificate .check),
+    ("zero.con as the source, certified for it", do own (← rebound other),
+      "refused imageClaimed: " ++ certificate .observation),
+    ("a certificate with a larger bound", do own (← rebound built (change := fun c => { c with bound := c.bound + 1 })),
+      "refused imageDerived: " ++ NativeImage.Receipt.Refusal.undetermined.render),
+    ("a certificate with a larger window", do own (← rebound built (change := fun c => { c with window := c.window + 16 })),
+      "refused imageDerived: " ++ NativeImage.Receipt.Refusal.undetermined.render),
+    ("the image without a concrete_body symbol", do own (← rebound built unnamed),
+      "refused imageSite: " ++ NativeImage.Receipt.Refusal.returnWords.render),
+    -- The compiled path accepted `answer`'s build: every value it computed for it, handed to the kernel
+    -- with the altered image in the place of that build's.
+    ("the altered image with every value compiled code computed for the accepted build",
+      kernelVerdict env { built with image := .ofByteArray runtime } (Native.LcbImageCommand.hintsOf built),
+      "refused imageChecked: " ++ certificate .inventory)]
+  let mut ok := true
+  for (label, run, expected) in cases do
+    let verdict ← run
+    if verdict == expected then IO.println s!"ok   kernel: {label}: {verdict}"
+    else
+      IO.eprintln s!"FAIL kernel: {label}: {verdict}, expected {expected}"
+      ok := false
+  return ok
+
+/-- The kernel-path controls on fresh builds, or with `program` only the kernel's check of that program's
+published image on that route, for its cost. They need the aarch64-linux policy, as the fresh build of
+those images does. -/
+def kernelMode (program : Option (String × Interfaces.Route)) : IO Bool := do
+  let some (t, policy) := (← builtTargets).find? (·.1 == .aarch64Linux)
+    | IO.println "skip kernel: this host builds no aarch64-linux image"
+      return true
+  let env ← importLibrary
+  IO.println s!"     kernel: library imported ({← peakMB} MB peak)"
+  let work ← IO.FS.createTempDir
+  let build (name : String) (route : Interfaces.Route) := buildProgram t policy name route (work / name)
+  try
+    match program with
+    | some (name, route) =>
+      let p ← readOf (← build name route)
+      let verdict ← kernelVerdict env p (Native.LcbImageCommand.hintsOf p)
+      IO.println s!"     kernel: {name}.con's published image, {p.image.length} bytes: {verdict}"
+      return verdict == "checked"
+    | none =>
+      kernelControls env (← build "answer" .checked) (← build "trap" .unchecked) (← build "zero" .checked)
+  finally IO.FS.removeDirAll work
 
 /-- **The stack policy on the real aarch64-linux builds** (header): `Native.admitStack`, the admission
 `concrete build` makes between the link and the publication, of each backend's accepted build under a
@@ -809,10 +958,17 @@ def imageControls (t : Target) : IO Bool := do
   return false
 
 def main (args : List String) : IO UInt32 := do
+  let kernel (program : Option (String × Interfaces.Route)) : IO UInt32 := do
+    Concrete.CheckAnswer.report (if ← kernelMode program then 0 else 1)
+  match args with
+  | ["--kernel"] => return ← kernel none
+  | ["--kernel", program, "checked"] => return ← kernel (some (program, .checked))
+  | ["--kernel", program, "unchecked"] => return ← kernel (some (program, .unchecked))
+  | _ => pure ()
   let update ← match args with
     | [] => pure false
     | ["--update"] => pure true
-    | _ => fail "usage: native_image_census.lean [--update]"
+    | _ => fail "usage: native_image_census.lean [--update | --kernel [PROGRAM checked|unchecked]]"
   let mut ok := true
   for (label, passed) in decoderControls do
     if passed then IO.println s!"ok   decoder control: {label}"

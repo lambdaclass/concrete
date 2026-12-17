@@ -2246,14 +2246,21 @@ What is missing, with estimates (Lean lines unless stated):
        `lcb.image-receipt-refused`, R-0754);
      * the stack fact (`<backend>.stack-fact`).
 
-     The trace, the link inventory, `runtime-premises.txt`, the image certificate, the
-     image-validated receipt and the stack fact are compared here only; the kernel is not given them. What passing establishes is `Reproduce.check_sound`,
+     The trace, `runtime-premises.txt`, the image-validated receipt and the stack fact are compared here
+     only; the kernel is not given them. The image certificate and the link inventory are compared here and, for an
+     LCB image with an image-validated receipt, given to the kernel in the next layer. What passing establishes is `Reproduce.check_sound`,
      `checkImageRecords_sound`, `lcb_body` and `lcb_lowered`.
 
-   The verdict lines are printed only when every backend passes both layers.
+   * **The image in the kernel** (`Concrete/Native/VerifyLcbImage.lean`,
+     `Concrete/Native/LcbImageCommand.lean`, R-0754), for a publication that holds
+     `lcb.image-receipt`: the kernel checks `Verify.lcbImage p = true` of the published `lcb.exe`,
+     `lcb.cert` and `lcb.link.sha256` for the source, project, route and target.
+     `Verify.lcbImage_sound` gives the source-to-image correspondence and O-IW.
+
+   The verdict lines are printed only when every backend passes every layer.
 
    **Library identity.** The specification digest is `Digest.sha .spec` of a manifest of every
-   file the importer can read for each module in the import closure of `Concrete.Native.Verify`
+   file the importer can read for each module in the import closure of `Concrete.Native.VerifyLcbImage`
    (`.olean`, `.olean.server`, `.olean.private`, `.ir.sig`, `.ir`), each with its SHA-256
    (`Native.Library.walk`, `Concrete/Native/Library.lean:110`). `concrete build` computes it of the
    library in place (`Library.environment`, `:145`). `concrete verify` reads each file once,
@@ -2406,7 +2413,8 @@ What is missing, with estimates (Lean lines unless stated):
     publishes for an accepted aarch64-linux LCB image a receipt that passes them
     (`NativeImage.Receipt.issue_sound`). The kernel does not replay that receipt: `concrete verify`
     compares it with its compiled reproduction, and its final-image node records compiler-checked evidence
-    (`EdgeEvidence.compilerChecked`). Item 3 is composing the LLVM receipt with its native tool handoff: replay does
+    (`EdgeEvidence.compilerChecked`). The kernel does check the image's acceptance itself, from the
+    published image and certificate (`Verify.lcbImage`). Item 3 is composing the LLVM receipt with its native tool handoff: replay does
     not consume the 7d.2 trace (`RegistryLLVMHandoffs`). Estimate 800–1,500 lines; image validation
     is R-0505.
 

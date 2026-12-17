@@ -12,7 +12,9 @@ under the absent directory `WORK`, publishes it with the `concrete` executable `
 (`concrete build … --backend lcb`, `--backend llvm`, and both backends, each into its own
 directory), and runs `concrete verify` on each publication and on copies changed in exactly one
 place. Each publication as built is accepted (exit 0, a `verified <backend>: the kernel checked …`
-line per backend). Each change is refused (exit 1) with exactly one diagnostic on stderr and
+line per backend, whose `lcb` line says that the kernel checked the image exactly when the publication
+holds `lcb.image-receipt`, `imageClause`). On `x86_64-linux`, whose own LCB image has no certificate, the
+LCB publication is also built and accepted for `aarch64-linux`, where it has that receipt. Each change is refused (exit 1) with exactly one diagnostic on stderr and
 nothing on stdout, the diagnostic of the one check it targets (`Verify.Refusal` for the kernel's
 term, `Reproduce.check` for the reproduction, the inventory before either):
 
@@ -32,7 +34,9 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   changes of the LCB image's image-validated receipt (`lcb.image-receipt`, or
   `lcb.image-receipt-refused`); the image's stack fact (`lcb.stack-fact`) with a newline appended;
 * on `aarch64-linux`, the build itself: `lcb.cert` and `lcb.image-receipt` must be issued, for both
-  selections that build the LCB image, and the note of a refusal in their place fails the run;
+  selections that build the LCB image, and the note of a refusal in their place fails the run (the kernel's
+  refusals of an altered image are the image census's, `native_image_census.lean --kernel`: here the
+  kernel's term for the build and the reproduction refuse such a publication before its image is checked);
 * the inventory: an extra file; the image's certificate record removed; the image-validated receipt
   or its note removed; the stack fact removed;
 * the selection, before the publication is read: a source and a root manifest that `concrete build`
@@ -47,7 +51,7 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
 The rewritten receipts record the changed certificate, its recomputed digest, and the certificate
 file is its encoding, so only the targeted check fails. Each verification runs the kernel on the
 published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4 GB for one
-backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
+backend, and about 40 s more, at no higher peak, for an image. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
 the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
 the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
 comparison, the extra file, the three removed image records and the library snapshot. Every control runs on Linux. CI runs this file
@@ -62,9 +66,10 @@ def say (line : String) : IO Unit := do
   IO.println line
   (← IO.getStdout).flush
 
-/-- Run `cmd args` in `cwd`: its status, stdout and stderr. -/
-def run (cmd : String) (args : Array String) (cwd : FilePath) : IO (UInt32 × String × String) := do
-  let out ← IO.Process.output { cmd, args, cwd }
+/-- Run `cmd args` in `cwd`, with the variables `env` set: its status, stdout and stderr. -/
+def run (cmd : String) (args : Array String) (cwd : FilePath) (env : Array (String × Option String) := #[]) :
+    IO (UInt32 × String × String) := do
+  let out ← IO.Process.output { cmd, args, cwd, env }
   return (out.exitCode, out.stdout, out.stderr)
 
 /-- Run `cmd args`, failing unless it exits 0. -/
@@ -160,19 +165,31 @@ structure Setup where
   concrete : String
   project : FilePath
   source : String
+  env : Array (String × Option String) := #[]
 
 /-- `concrete verify dir source`, run in `cwd` with the `concrete` executable `exe`. -/
 def verify (s : Setup) (dir : FilePath) (source : String := s.source) (cwd : FilePath := s.project)
     (exe : String := s.concrete) : IO (UInt32 × String × String) :=
-  run exe #["verify", dir.toString, source] cwd
+  run exe #["verify", dir.toString, source] cwd s.env
 
+/-- What the `lcb` line of an accepted publication says of its image: the kernel checked it, when the
+publication holds `lcb.image-receipt`, and otherwise that it makes no claim of it. -/
+def imageClause (dir : FilePath) : IO String := do
+  if ← (dir / Native.imageReceiptName true).pathExists then
+    return "; the kernel checked Concrete.Native.Verify.lcbImage = true of lcb.exe in "
+  return "; lcb.exe has no image-validated receipt, so the kernel checked no claim of the image"
+
+/-- `concrete verify` accepts, with one line for each backend, and the `lcb` line names the kernel's
+check of the image exactly when the publication claims one (`imageClause`). -/
 def accepted (s : Setup) (what : String) (backends : List String) (dir : FilePath)
     (exe : String := s.concrete) : Check Unit := do
   let (code, out, err) ← verify s dir (exe := exe)
   let lines := out.splitOn "\n" |>.filter (· ≠ "")
+  let image ← imageClause dir
   require (code == 0 && err.isEmpty && lines.length == backends.length &&
       (lines.zip backends).all fun (line, backend) =>
-        line.startsWith s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in ")
+        line.startsWith s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " &&
+          (line.splitOn image).length == (if backend == "lcb" then 2 else 1))
     s!"{what}: expected acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
   say s!"ok   {what}: accepted ({out.trimAscii})"
 
@@ -286,7 +303,7 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.writeBinFile (project / source) (← IO.FS.readBinFile (FilePath.mk root / source))
   if ← (FilePath.mk root / "Concrete.toml").pathExists then
     IO.FS.writeBinFile (project / "Concrete.toml") (← IO.FS.readBinFile (FilePath.mk root / "Concrete.toml"))
-  let s : Setup := ⟨concrete, project, source⟩
+  let s : Setup := { concrete, project, source }
   check do
     let concreteExe ← IO.FS.realPath concrete
     let some build := concreteExe.parent >>= (·.parent)
@@ -309,6 +326,20 @@ def main (args : List String) : IO UInt32 := do
             let reason ← if ← (dir / note).pathExists then IO.FS.readFile (dir / note) else pure "no record of either outcome"
             fail s!"concrete build on aarch64-linux issued no {record} in {dir}: {reason}"
       say "ok   aarch64-linux: lcb.cert and lcb.image-receipt issued"
+    -- On x86_64-linux, whose own image has no certificate, the same commands at the aarch64-linux target,
+    -- whose freestanding link needs no target libc: the publication must hold an image-validated receipt,
+    -- and the kernel must check its image.
+    if target == "x86_64-linux" then
+      let some policy ← IO.getEnv "CONCRETE_NATIVE_POLICY_AARCH64_LINUX"
+        | fail "CONCRETE_NATIVE_POLICY_AARCH64_LINUX is unset: run inside nix develop"
+      let cross : Setup := { s with env := #[("CONCRETE_NATIVE_TARGET", some "aarch64-linux"),
+        ("CONCRETE_NATIVE_POLICY", some policy)] }
+      let arm := work / "lcb-aarch64-linux"
+      let (code, out, err) ← run concrete #["build", source, "-o", arm.toString, "--backend", "lcb"] project cross.env
+      require (code == 0) s!"concrete build for aarch64-linux: exit {code}\nstdout: {out}\nstderr: {err}"
+      require (← (arm / Native.imageReceiptName true).pathExists)
+        "concrete build for aarch64-linux issued no lcb.image-receipt"
+      accepted cross "the LCB publication for aarch64-linux" ["lcb"] arm
     snapshotControl work
     -- On aarch64-macos (a peak of about 8.4 GB per `concrete verify` on x86-64) only the subset
     -- whose outcome depends on the target runs: the LCB publication, whose body the kernel assembles

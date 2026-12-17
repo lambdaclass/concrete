@@ -43,6 +43,8 @@ file's digest (`validated`): the conditional-stack claim, the premises that stay
   selection's;
 - `issue_stackStatus`: the decoded receipt lists the image's stack budget (`P_image_stack`) among its
   open premises;
+- `imageChecks_sourceImage`, `imageChecks_returnWords`: what the checks of step 3 establish of any image
+  they accept against a registered run, with no trace: the two below are theirs for the traced image;
 - `issue_image`: the image step of the end-to-end claim (`Chain.SourceImage`, the conclusion of
   `Native.lcb_tracedImage`) holds of the traced image, without that theorem's LCB-path premises
   (`Premises.RegistryLCBPremises`);
@@ -52,7 +54,10 @@ file's digest (`validated`): the conditional-stack claim, the premises that stay
   premise catalog pairs it with `RouteReturnWords`.
 
 That the trace records what the operating system ran is `P_build_orchestration`; that the compiled
-`issue` computes what this definition states is `P_lean_compiler`.
+`issue` computes what this definition states is `P_lean_compiler`. So the receipt records the image's
+check as compiler-checked (`validated`). For a published image the kernel decides the same checks in
+`concrete verify` (`Native.Verify.lcbImage`, `lcbImage_sound`), which needs no premise that `issue` gave a
+file.
 -/
 
 namespace Concrete.NativeImage.Receipt
@@ -321,6 +326,68 @@ theorem registered_of {route : Interfaces.Route} {input : Source}
   rw [output] at erased
   exact erased.symm
 
+/-- **The registered run's runtime input renders its site lines**: for the carriers of a registered
+LCB run whose trap sites resolve to `diagnostics` in the source's project, the runtime input is
+`diagnostics`' rendering (`Slice0EndToEnd.registered_runtimeMatches`). A kernel evaluation of it then
+reads the site lines, not the rendered runtime text. -/
+theorem runtimeInput_of_lines {route : Interfaces.Route} {input : Source}
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {c : Driver.Carriers slice0 ⟨.lcb, target, maxSlots, maxStack, maxWork⟩}
+    (ran : Driver.carriers (Driver.production ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route input = .ok c)
+    {diagnostics : List String}
+    (lines : (c.output : Interfaces.LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩).sites.toList.mapM
+      (·.diagnosticLine input.project) = some diagnostics) :
+    (c.output : Interfaces.LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩).runtimeInput =
+      (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 := by
+  obtain ⟨d, lines', rendered⟩ := Slice0EndToEnd.registered_runtimeMatches route (registered_of ran)
+  rw [lines, Option.some.injEq] at lines'
+  exact lines' ▸ rendered
+
+/-- **An image the checks accept corresponds with the source**: for the registered run of `input` on a
+route and an image `imageChecks` accepts against its output, under the verifier's registered reference
+and policy of the target, with any tool pins and intermediate views, the source program the registered
+frontend reads corresponds with the image (`Chain.SourceImage`). -/
+theorem imageChecks_sourceImage {route : Interfaces.Route} {input : Stages.Input}
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} {tools : List ToolInvocation}
+    {c : Driver.Carriers slice0 ⟨.lcb, target, maxSlots, maxStack, maxWork⟩} {image : ByteArray}
+    (ran : Driver.carriers (Driver.production ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route
+      input.stageSource = .ok c)
+    (checked : imageChecks ⟨target, maxSlots, maxStack, maxWork, tools⟩ input
+      (c.output : Interfaces.LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) image = .ok ()) :
+    ∃ reg, nativeReference target = some reg ∧
+      ∀ views : NativeModels reg.Env ⟨target, maxSlots, maxStack, maxWork, tools⟩ reg.reference,
+        Chain.SourceImage (reg.policy.models views)
+          (Driver.production ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) input.stageSource image := by
+  obtain ⟨-, replayed⟩ := imageChecks_ok.mp checked
+  obtain ⟨program, source, replays⟩ := ImageReplay.replayCheck_replays replayed
+  obtain ⟨reg, found, transported⟩ := replays.sourceImageObservations
+  refine ⟨reg, found, fun views => ?_⟩
+  obtain ⟨stream, ast, tree, program', lexed, lexes, parsed, parses, shape, decoded, -⟩ :=
+    Slice0EndToEnd.registered_refines route (registered_of ran)
+  cases source.unique ⟨stream, ast, tree, lexed, parsed, shape, decoded⟩
+  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, transported views⟩
+
+/-- **An image the checks accept satisfies O-IW** for the registered run's output, under the registered
+aarch64-linux policy with any tool pins and intermediate views: the O-IW checks and the replay check
+give `ReturnCheck.imageReturnWords` its premises. -/
+theorem imageChecks_returnWords {route : Interfaces.Route} {input : Stages.Input}
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} {tools : List ToolInvocation}
+    {c : Driver.Carriers slice0 ⟨.lcb, target, maxSlots, maxStack, maxWork⟩} {image : ByteArray}
+    (ran : Driver.carriers (Driver.production ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route
+      input.stageSource = .ok c)
+    (checked : imageChecks ⟨target, maxSlots, maxStack, maxWork, tools⟩ input
+      (c.output : Interfaces.LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) image = .ok ()) :
+    ∃ aarch64 : target = .aarch64Linux,
+      ∀ views : Arm64Claim.Models ⟨target, maxSlots, maxStack, maxWork, tools⟩ aarch64,
+        Arm64Claim.ImageReturnWords views
+          (c.output : Interfaces.LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) image := by
+  obtain ⟨words, replayed⟩ := imageChecks_ok.mp checked
+  simp only [ReturnCheck.wordsCheck, Bool.and_eq_true] at words
+  obtain ⟨cert, derived, launch⟩ := ImageReplay.replayCheck_provisioned replayed
+  exact ⟨ImageReplay.replayCheck_target replayed, fun views =>
+    ReturnCheck.imageReturnWords views route (registered_of ran) words.1 words.2 derived launch
+      fun i => (Elf64.LEBytes.get_ofByteArray image i).symm⟩
+
 /-- **The issued receipt is sound.** For every selection, policy, stage directory, trace and
 certificate file for which `issue` gives a file: the registered run of the source on the selection's
 route succeeds, its output's native plan accepts the trace, the certificate file is the one
@@ -447,17 +514,8 @@ theorem issue_image {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
         ∀ views : NativeModels reg.Env (Native.Receipt.profile s plan) reg.reference,
           Chain.SourceImage (reg.policy.models views) (Driver.production (lcbProfile s))
             s.input.stageSource trace.lcbBuild.image := by
-  obtain ⟨c, plan, ht, -, checked, _, d, -⟩ := issue_ok issued
-  obtain ⟨ran, -, -⟩ := traced_ok ht
-  obtain ⟨-, replayed⟩ := imageChecks_ok.mp checked
-  obtain ⟨-, program, source, replays, -⟩ :=
-    ImageReplay.replayCheck_sound replayed (read := fun _ p => p) (d := d) fun _ h => h
-  obtain ⟨reg, found, transported⟩ := replays.sourceImageObservations
-  refine ⟨c, plan, ht, reg, found, fun views => ?_⟩
-  obtain ⟨stream, ast, tree, program', lexed, lexes, parsed, parses, shape, decoded, -⟩ :=
-    Slice0EndToEnd.registered_refines s.route (registered_of ran)
-  cases source.unique ⟨stream, ast, tree, lexed, parsed, shape, decoded⟩
-  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, transported views⟩
+  obtain ⟨c, plan, ht, -, checked, -⟩ := issue_ok issued
+  exact ⟨c, plan, ht, imageChecks_sourceImage (traced_ok ht).1 checked⟩
 
 /-- **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
 bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
@@ -504,16 +562,11 @@ abbrev RouteReturnWords : Prop :=
           Arm64Claim.ImageReturnWords views (c.output : Interfaces.LCBInput (lcbProfile s))
             trace.lcbBuild.image
 
-/-- **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`): the
-producer's own O-IW checks and replay check give `ReturnCheck.imageReturnWords` its premises. -/
+/-- **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`):
+`imageChecks_returnWords` of the producer's own checks. -/
 theorem issue_returnWords : RouteReturnWords := by
   intro env policy cwd s trace text file issued
   obtain ⟨c, plan, ht, -, checked, -⟩ := issue_ok issued
-  obtain ⟨words, replayed⟩ := imageChecks_ok.mp checked
-  simp only [ReturnCheck.wordsCheck, Bool.and_eq_true] at words
-  obtain ⟨cert, derived, launch⟩ := ImageReplay.replayCheck_provisioned replayed
-  exact ⟨c, plan, ht, ImageReplay.replayCheck_target replayed, fun views =>
-    ReturnCheck.imageReturnWords views s.route (registered_of (traced_ok ht).1) words.1 words.2 derived launch
-      fun i => (Elf64.LEBytes.get_ofByteArray trace.lcbBuild.image i).symm⟩
+  exact ⟨c, plan, ht, imageChecks_returnWords (traced_ok ht).1 checked⟩
 
 end Concrete.NativeImage.Receipt

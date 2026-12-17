@@ -1294,6 +1294,19 @@ theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf 
       · cases h
   · cases h
 
+/-- `bindingOf` on inputs whose digests are given, for a backend both the image's code and the inventory
+show. -/
+theorem bindingOf_ok_of {image : LEBytes} {route : Interfaces.Route} {input : Stages.Input}
+    {project : Driver.Project.ManifestIdentity}
+    {inventory : Bytes} {backend : Interfaces.BackendKind}
+    {i : Digest .executable} {v : Digest .inventory} {s : Digest .source}
+    (hi : imageDigest image = some i) (hv : Digest.shaList .inventory inventory = some v)
+    (hs : Digest.shaList .source input.source.data.toList = some s)
+    (shown : imageBackend image = some backend) (named : listedBackend image inventory = some backend) :
+    bindingOf image ⟨route, input, project, inventory⟩ = .ok ⟨i, .aarch64Linux, checkedProfiles, backend, v, route, s,
+      input.path.toUTF8.data.toList, project, none⟩ := by
+  delta bindingOf; simp [hi, hv, hs, shown, named]
+
 /-- The binding's project is the claim's, and its source digest the claimed source's. -/
 theorem bindingOf_project {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
     b.project = c.project ∧ Digest.shaList .source c.input.source.data.toList = some b.source := by

@@ -20,14 +20,23 @@ certificate `lcb.cert`, or `lcb.image-receipt-refused` with the reason there is 
 - The certificate's `route` line is the compilation route (`trap` images: `unchecked`), in version 2 of
   the certificate text; `concrete verify-image` expects `checked`. Version 1 files are refused.
 - Record format 9: the final-image node of an image-validated receipt records compiler-checked evidence
-  (`EdgeEvidence.compilerChecked`), since compiled code makes the image's checks. `concrete facts`, the
-  trust report and the verifier's documentation name `P_lean_compiler` for that claim. Receipts of
-  format 8 are refused.
-- On aarch64-linux the verify controls require that `lcb.cert` and `lcb.image-receipt` are issued.
+  (`EdgeEvidence.compilerChecked`), since compiled code makes the image's checks when it writes the
+  receipt. Receipts of format 8 are refused, by their number and by the shape of their driver attestation.
+- `concrete verify` has the Lean kernel check the published image. For a publication with
+  `lcb.image-receipt`, the kernel checks `Concrete.Native.Verify.lcbImage p = true`: the published
+  `lcb.cert` is the certificate the exact bytes of `lcb.exe` determine, and the image's checks accept it for
+  the source, project, route and target. `lcbImage_sound` derives the source-to-image correspondence and
+  O-IW from it. It takes 41 s and 3.7 GB for `answer` and 56 s for the largest published program of
+  `tests/slice0`. The `lcb` verdict line reports it, or says that the image has no such claim.
+- The kernel refuses a planted system call, altered runtime bytes, another source and a widened certificate
+  on real builds, and the values compiled code computed for an accepted build do not make it accept an
+  altered image (the image census, `--kernel`).
+- On aarch64-linux, and on x86_64-linux for a build at that target, the verify controls require that
+  `lcb.cert` and `lcb.image-receipt` are issued and that the kernel checks the image.
 - `issue_returnWords`: O-IW holds at the traced image, on either route. The premise catalog lists it as
   the discharge of `RouteReturnWords`.
-- `lcb.receipt` stays driver-attested. `concrete verify` recomputes `lcb.image-receipt` in compiled code and
-  compares the bytes.
+- `lcb.receipt` stays driver-attested. `concrete verify` also recomputes `lcb.image-receipt` in compiled code
+  and compares the bytes.
 - Witnesses: `tests/slice0/answer.con` on the checked route and `tests/slice0/trap.con` on the unchecked
   route (`ImageReceipt.answer_accepted`, `trap_accepted`). The census runs the build's record functions
   on both real builds.

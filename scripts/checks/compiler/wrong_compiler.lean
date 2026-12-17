@@ -1035,7 +1035,7 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",
-    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
+    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census", "native-image-kernel",
     "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
