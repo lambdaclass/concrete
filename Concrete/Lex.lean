@@ -1108,76 +1108,82 @@ theorem decodeEscape_complete {escaped decoded : Nat} (h : StringEscape escaped 
 
 export ConcreteSpec.StageInterface (StringError)
 
-/-- Prepending a decoded scalar consumes one raw scalar or two escape scalars.
+/-- Prepending a decoded scalar consumes one raw scalar or two escape scalars (`raw`).
 On failure, shift the offending scalar index by exactly that source width. -/
-def stringPrepend (c consumed : Nat) : Except (StringError × Nat) (List Nat × List Nat) →
-    Except (StringError × Nat) (List Nat × List Nat)
-  | .error (reason, offset) => .error (reason, consumed + offset)
-  | .ok (decoded, rest) => .ok (c :: decoded, rest)
+def stringPrepend (raw : List Nat) (c : Nat) :
+    Except (StringError × Nat) (List Nat × List Nat × List Nat) →
+    Except (StringError × Nat) (List Nat × List Nat × List Nat)
+  | .error (reason, offset) => .error (reason, raw.length + offset)
+  | .ok (taken, decoded, rest) => .ok (raw ++ taken, c :: decoded, rest)
 
-/-- Scan a string body after its opening quote, refusing every owner-forbidden raw scalar. -/
-def stringBody : List Nat → Except (StringError × Nat) (List Nat × List Nat)
+/-- Scan a string body after its opening quote, refusing every owner-forbidden raw scalar.
+Returns the scalars it consumed (the closing quote included), their decoding and the rest. The
+consumed scalars are built by the scan itself, so a caller never measures the rest of the file to
+find them (ISS-0200). -/
+def stringBody : List Nat → Except (StringError × Nat) (List Nat × List Nat × List Nat)
   | [] => .error (.unterminated, 0)
-  | 34 :: rest => .ok ([], rest)
+  | 34 :: rest => .ok ([34], [], rest)
   | 92 :: escaped :: input =>
     match decodeEscape escaped with
-    | some decoded => stringPrepend decoded 2 (stringBody input)
+    | some decoded => stringPrepend [92, escaped] decoded (stringBody input)
     | none => .error (.invalidEscape escaped, 1)
   | 92 :: [] => .error (.unterminated, 1)
   | c :: input =>
-    if ForbiddenRaw c then .error (.rawForbidden c, 0) else stringPrepend c 1 (stringBody input)
+    if ForbiddenRaw c then .error (.rawForbidden c, 0) else stringPrepend [c] c (stringBody input)
 
-/-- `stringBody` with the decoded scalars accumulated in reverse and the consumed width counted:
-tail recursive, so it runs in constant native stack whatever the string's length (audit
-2026-12-11 B6, round 3). -/
-private def stringBodyLoop : List Nat → Nat → List Nat → Except (StringError × Nat) (List Nat × List Nat)
-  | _, consumed, [] => .error (.unterminated, consumed)
-  | acc, _, 34 :: rest => .ok (acc.reverse, rest)
-  | acc, consumed, 92 :: escaped :: input =>
+/-- `stringBody` with the consumed and the decoded scalars accumulated in reverse and the consumed
+width counted: tail recursive, so it runs in constant native stack whatever the string's length
+(audit 2026-12-11 B6, round 3). -/
+private def stringBodyLoop : List Nat → List Nat → Nat → List Nat →
+    Except (StringError × Nat) (List Nat × List Nat × List Nat)
+  | _, _, consumed, [] => .error (.unterminated, consumed)
+  | raw, acc, _, 34 :: rest => .ok ((34 :: raw).reverse, acc.reverse, rest)
+  | raw, acc, consumed, 92 :: escaped :: input =>
     match decodeEscape escaped with
-    | some decoded => stringBodyLoop (decoded :: acc) (consumed + 2) input
+    | some decoded => stringBodyLoop (escaped :: 92 :: raw) (decoded :: acc) (consumed + 2) input
     | none => .error (.invalidEscape escaped, consumed + 1)
-  | _, consumed, 92 :: [] => .error (.unterminated, consumed + 1)
-  | acc, consumed, c :: input =>
+  | _, _, consumed, 92 :: [] => .error (.unterminated, consumed + 1)
+  | raw, acc, consumed, c :: input =>
     if ForbiddenRaw c then .error (.rawForbidden c, consumed)
-    else stringBodyLoop (c :: acc) (consumed + 1) input
+    else stringBodyLoop (c :: raw) (c :: acc) (consumed + 1) input
 
-/-- What the loop returns from `acc` and `consumed`: the body's decoding after the reversed
-accumulator, or its refusal offset past the consumed width. -/
-private def stringBodyShift (acc : List Nat) (consumed : Nat) :
-    Except (StringError × Nat) (List Nat × List Nat) → Except (StringError × Nat) (List Nat × List Nat)
+/-- What the loop returns from `raw`, `acc` and `consumed`: the body's scan after the reversed
+accumulators, or its refusal offset past the consumed width. -/
+private def stringBodyShift (raw acc : List Nat) (consumed : Nat) :
+    Except (StringError × Nat) (List Nat × List Nat × List Nat) →
+    Except (StringError × Nat) (List Nat × List Nat × List Nat)
   | .error (reason, offset) => .error (reason, consumed + offset)
-  | .ok (decoded, rest) => .ok (acc.reverse ++ decoded, rest)
+  | .ok (taken, decoded, rest) => .ok (raw.reverse ++ taken, acc.reverse ++ decoded, rest)
 
-private theorem stringBodyLoop_eq (cs acc : List Nat) (consumed : Nat) :
-    stringBodyLoop acc consumed cs = stringBodyShift acc consumed (stringBody cs) := by
-  induction cs using stringBody.induct generalizing acc consumed with
+private theorem stringBodyLoop_eq (cs raw acc : List Nat) (consumed : Nat) :
+    stringBodyLoop raw acc consumed cs = stringBodyShift raw acc consumed (stringBody cs) := by
+  induction cs using stringBody.induct generalizing raw acc consumed with
   | case1 => simp [stringBodyLoop, stringBody, stringBodyShift]
   | case2 rest => simp [stringBodyLoop, stringBody, stringBodyShift]
   | case3 escaped input decoded he ih =>
     simp only [stringBodyLoop, stringBody, he, ih]
     cases stringBody input with
     | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
-    | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
+    | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
   | case4 escaped input he => simp [stringBodyLoop, stringBody, he, stringBodyShift]
   | case5 => simp [stringBodyLoop, stringBody, stringBodyShift]
   | case6 c input hq hb hl hraw =>
     rw [stringBodyLoop.eq_def, stringBody.eq_def]
     split <;> simp_all [stringBodyShift]
   | case7 c input hq hb hl hraw ih =>
-    have step : stringBodyLoop acc consumed (c :: input) =
-        stringBodyLoop (c :: acc) (consumed + 1) input := by
+    have step : stringBodyLoop raw acc consumed (c :: input) =
+        stringBodyLoop (c :: raw) (c :: acc) (consumed + 1) input := by
       cases input <;> simp [stringBodyLoop, hraw]
-    have unfolded : stringBody (c :: input) = stringPrepend c 1 (stringBody input) := by
+    have unfolded : stringBody (c :: input) = stringPrepend [c] c (stringBody input) := by
       cases input <;> simp [stringBody, hraw]
     rw [step, ih, unfolded]
     cases stringBody input with
     | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
-    | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
+    | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
 
 /-- The compiled form of `stringBody` (`stringBody_eq_tr`). -/
-def stringBodyTR (cs : List Nat) : Except (StringError × Nat) (List Nat × List Nat) :=
-  stringBodyLoop [] 0 cs
+def stringBodyTR (cs : List Nat) : Except (StringError × Nat) (List Nat × List Nat × List Nat) :=
+  stringBodyLoop [] [] 0 cs
 
 /-- The compiler runs `stringBodyTR` for `stringBody`: equal functions, the first in constant
 stack. -/
@@ -1186,58 +1192,78 @@ stack. -/
   rw [stringBodyTR, stringBodyLoop_eq]
   cases stringBody cs with
   | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift]
-  | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift]
+  | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift]
 
-/-- Successful prepending exposes the successful tail and decoded list. -/
-theorem stringPrepend_ok {c consumed : Nat} {r : Except (StringError × Nat) (List Nat × List Nat)}
-    {out : List Nat × List Nat} (h : stringPrepend c consumed r = .ok out) :
-    ∃ decoded rest, r = .ok (decoded, rest) ∧ out = (c :: decoded, rest) := by
+/-- Successful prepending exposes the successful tail: its consumed and decoded lists. -/
+theorem stringPrepend_ok {raw : List Nat} {c : Nat}
+    {r : Except (StringError × Nat) (List Nat × List Nat × List Nat)}
+    {out : List Nat × List Nat × List Nat} (h : stringPrepend raw c r = .ok out) :
+    ∃ taken decoded rest, r = .ok (taken, decoded, rest) ∧ out = (raw ++ taken, c :: decoded, rest) := by
   cases r with
   | error e => simp [stringPrepend] at h
   | ok tail =>
-    cases tail with
-    | mk decoded rest =>
-      cases Except.ok.inj h
-      exact ⟨decoded, rest, rfl, rfl⟩
+    obtain ⟨taken, decoded, rest⟩ := tail
+    cases Except.ok.inj h
+    exact ⟨taken, decoded, rest, rfl, rfl⟩
 
-/-- Every scanner result satisfies the independent string-body judgment. -/
-theorem stringBody_sound {cs : List Nat} {out : List Nat × List Nat}
-    (h : stringBody cs = .ok out) : StringBody cs out := by
-  induction cs using stringBody.induct generalizing out with
+/-- Every scanner result satisfies the independent string-body judgment, and the consumed scalars
+are exactly the input before the rest. -/
+theorem stringBody_sound {cs taken decoded rest : List Nat}
+    (h : stringBody cs = .ok (taken, decoded, rest)) :
+    StringBody cs (decoded, rest) ∧ cs = taken ++ rest := by
+  induction cs using stringBody.induct generalizing taken decoded rest with
   | case1 => simp [stringBody] at h
   | case2 rest =>
     cases Except.ok.inj h
-    exact .close rest
+    exact ⟨.close rest, rfl⟩
   | case3 escaped input decodedScalar he ih =>
     simp only [stringBody, he] at h
-    obtain ⟨decoded, rest, ht, rfl⟩ := stringPrepend_ok h
-    exact .escape (decodeEscape_sound he) (ih ht)
+    obtain ⟨taken, decoded, rest, ht, same⟩ := stringPrepend_ok h
+    cases same
+    obtain ⟨body, split⟩ := ih ht
+    exact ⟨.escape (decodeEscape_sound he) body, by rw [split]; rfl⟩
   | case4 escaped input he => simp [stringBody, he] at h
   | case5 => simp [stringBody] at h
   | case6 c input hq hb hl hraw => simp [stringBody, hraw] at h
   | case7 c input hq hb hl hraw ih =>
     simp only [stringBody, hraw, ↓reduceIte] at h
-    obtain ⟨decoded, rest, ht, rfl⟩ := stringPrepend_ok h
+    obtain ⟨taken, decoded, rest, ht, same⟩ := stringPrepend_ok h
+    cases same
     have hb' : c ≠ 92 := by
       intro heq
       cases input with
       | nil => exact hl heq rfl
       | cons escaped tail => exact hb escaped tail heq rfl
-    exact .raw ⟨hq, hb', hraw⟩ (ih ht)
+    obtain ⟨body, split⟩ := ih ht
+    exact ⟨.raw ⟨hq, hb', hraw⟩ body, by rw [split]; rfl⟩
 
 /-- Every declarative string body is recognized with the same decoding and remainder. -/
 theorem stringBody_complete {cs : List Nat} {out : List Nat × List Nat}
-    (h : StringBody cs out) : stringBody cs = .ok out := by
+    (h : StringBody cs out) : ∃ taken, stringBody cs = .ok (taken, out.1, out.2) := by
   induction h with
-  | close rest => rfl
-  | raw hraw _ ih => simp [stringBody, hraw.1, hraw.2.1, hraw.2.2, ih, stringPrepend]
-  | escape he _ ih => simp [stringBody, decodeEscape_complete he, ih, stringPrepend]
+  | close rest => exact ⟨_, rfl⟩
+  | @raw c _ _ _ hraw _ ih =>
+    obtain ⟨taken, ih⟩ := ih
+    exact ⟨c :: taken, by simp [stringBody, hraw.1, hraw.2.1, hraw.2.2, ih, stringPrepend]⟩
+  | @escape escaped _ _ _ _ he _ ih =>
+    obtain ⟨taken, ih⟩ := ih
+    exact ⟨92 :: escaped :: taken, by simp [stringBody, decodeEscape_complete he, ih, stringPrepend]⟩
 
 /-- String-body decompositions are unique. -/
 theorem stringBody_unique {cs : List Nat} {out₁ out₂ : List Nat × List Nat}
     (h₁ : StringBody cs out₁) (h₂ : StringBody cs out₂) : out₁ = out₂ := by
-  have h := (stringBody_complete h₁).symm.trans (stringBody_complete h₂)
-  exact Except.ok.inj h
+  obtain ⟨_, h₁⟩ := stringBody_complete h₁
+  obtain ⟨_, h₂⟩ := stringBody_complete h₂
+  have same := Except.ok.inj (h₁.symm.trans h₂)
+  exact congrArg Prod.snd same
+
+/-- What the scanner consumed, opening quote included, is what the two lengths give: the spelling
+the string arm of `nextToken` computed before ISS-0200 by measuring the rest of the file. -/
+theorem stringBody_spelling {cs taken decoded rest : List Nat}
+    (h : stringBody cs = .ok (taken, decoded, rest)) :
+    (34 :: cs).take ((34 :: cs).length - rest.length) = 34 :: taken := by
+  obtain ⟨_, rfl⟩ := stringBody_sound h
+  rw [← List.cons_append, List.length_append, Nat.add_sub_cancel, List.take_left]
 
 /-- Decode exactly the six byte escapes decided by the owner on 2026-11-08. -/
 def decodeByteEscape : Nat → Option Nat
@@ -1866,14 +1892,14 @@ example : ([65,98,99] : List Nat) ≠ [97,98,99] := by decide
 example : identifier [48,98,99] = none := by decide
 example : identifier [0xE9,65] = none := by decide
 
-example : stringBody [92,110,34,65] = .ok ([10], [65]) := by decide
+example : stringBody [92,110,34,65] = .ok ([92,110,34], [10], [65]) := by decide
 example : stringBody [92,110,92,116,92,114,92,92,92,34,92,48,34,65] =
-    .ok ([10,9,13,92,34,0], [65]) := by decide
+    .ok ([92,110,92,116,92,114,92,92,92,34,92,48,34], [10,9,13,92,34,0], [65]) := by decide
 example : stringBody [92,113,34] = .error (.invalidEscape 113, 1) := by decide
 example : stringBody [] = .error (.unterminated, 0) := by rfl
 example : stringBody [92,110] = .error (.unterminated, 2) := by rfl
 example : stringBody [92] = .error (.unterminated, 1) := by rfl
-example : stringBody [32,126,160,34] = .ok ([32,126,160], []) := by decide
+example : stringBody [32,126,160,34] = .ok ([32,126,160,34], [32,126,160], []) := by decide
 
 example :
     stringBody [0,34] = .error (.rawForbidden 0, 0) ∧
@@ -1882,7 +1908,7 @@ example :
     stringBody [13,34] = .error (.rawForbidden 13, 0) ∧
     stringBody [31,34] = .error (.rawForbidden 31, 0) ∧
     stringBody [127,34] = .error (.rawForbidden 127, 0) ∧
-    stringBody [159,34] = .error (.rawForbidden 159, 0) := by decide
+    stringBody [159,34] = .error (.rawForbidden 159, 0) := by and_intros <;> decide
 example :
     stringBody [0x2028,34] = .error (.rawForbidden 0x2028, 0) ∧
     stringBody [0x2029,34] = .error (.rawForbidden 0x2029, 0) ∧
@@ -1892,7 +1918,7 @@ example :
     stringBody [0x202A,34] = .error (.rawForbidden 0x202A, 0) ∧
     stringBody [0x202E,34] = .error (.rawForbidden 0x202E, 0) ∧
     stringBody [0x2066,34] = .error (.rawForbidden 0x2066, 0) ∧
-    stringBody [0x2069,34] = .error (.rawForbidden 0x2069, 0) := by decide
+    stringBody [0x2069,34] = .error (.rawForbidden 0x2069, 0) := by and_intros <;> decide
 example :
     StringRaw 32 ∧ StringRaw 126 ∧ StringRaw 160 ∧
     StringRaw 0x061B ∧ StringRaw 0x061D ∧ StringRaw 0x200D ∧ StringRaw 0x2010 ∧
@@ -2212,8 +2238,7 @@ private def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (po
     if let some p := punct input then return p
     if let 34 :: cs := input then
       match stringBody cs with
-      | .ok (decoded, rest) =>
-        return (.stringLiteral (scalarText decoded), input.take (input.length - rest.length), rest)
+      | .ok (taken, decoded, rest) => return (.stringLiteral (scalarText decoded), 34 :: taken, rest)
       | .error reason => throw (literalFailure fileId pos input (1 + reason.2) 1 (.string reason.1))
     match byteLiteral input with
     | .error reason => throw (byteFailure fileId pos input reason)
@@ -2336,16 +2361,11 @@ private theorem nextToken_payload {fileId} {input lexeme rest : List Nat} {pos :
               rw [hs] at h
               contradiction
             | ok pair =>
-              obtain ⟨decoded, tail⟩ := pair
+              obtain ⟨taken, decoded, tail⟩ := pair
               simp [hs, pure, Except.pure] at h
               obtain ⟨rfl, rfl, rfl⟩ := h
-              have hbody := stringBody_sound hs
-              obtain ⟨spelling, hspell⟩ := stringBody_suffix hbody
-              have he : 34 :: body = (34 :: spelling) ++ tail := by rw [hspell]; rfl
-              have htake : (34 :: body).take ((34 :: body).length - tail.length) =
-                  34 :: spelling := by rw [he, List.length_append, Nat.add_sub_cancel, List.take_left]
-              rw [List.length_cons] at htake
-              exact ⟨.string hbody (by rw [htake]; exact he), ⟨_, _, rfl, hbody, rfl⟩⟩
+              obtain ⟨hbody, split⟩ := stringBody_sound hs
+              exact ⟨.string hbody (by rw [split]; rfl), ⟨_, _, rfl, hbody, rfl⟩⟩
           ·
             split at h
             · contradiction
@@ -2883,7 +2903,7 @@ private def previousNextToken (fileId : ConcreteSpec.Core.FileId) (budget : Opti
     if let some p := punctuationToken input then return p
     if let 34 :: cs := input then
       match stringBody cs with
-      | .ok (_, rest) => return (.fixed .stringLiteral, input.take (input.length - rest.length), rest)
+      | .ok (_, _, rest) => return (.fixed .stringLiteral, input.take (input.length - rest.length), rest)
       | .error reason => throw (literalFailure fileId pos input (1 + reason.2) 1 (.string reason.1))
     match byteLiteral input with
     | .error reason => throw (byteFailure fileId pos input reason)
@@ -2944,8 +2964,11 @@ private theorem nextToken_projects (fileId : ConcreteSpec.Core.FileId) (input : 
           simp only [Option.map]
           split
           · rename_i _ _ body _
-            cases stringBody body with
-            | ok result => cases result; rfl
+            cases hs : stringBody body with
+            | ok result =>
+              obtain ⟨taken, decoded, rest⟩ := result
+              simp only [Except.map, projectToken, stringBody_spelling hs]
+              rfl
             | error reason => rfl
           · split
             · rfl
@@ -3129,9 +3152,9 @@ inductive UnitStop : List Nat → List Nat → List Nat → Prop
 
 private theorem stringBody_stop {cs : List Nat} {reason : StringError} {offset : Nat}
     (h : stringBody cs = .error (reason, offset)) : StringStop cs offset := by
-  have shifted {c width : Nat} {r : Except (StringError × Nat) (List Nat × List Nat)} {reason offset}
-      (h : stringPrepend c width r = .error (reason, offset)) :
-      ∃ before, r = .error (reason, before) ∧ offset = width + before := by
+  have shifted {c : Nat} {raw : List Nat} {r : Except (StringError × Nat) (List Nat × List Nat × List Nat)}
+      {reason offset} (h : stringPrepend raw c r = .error (reason, offset)) :
+      ∃ before, r = .error (reason, before) ∧ offset = raw.length + before := by
     cases r with
     | error e =>
       cases h
@@ -3819,11 +3842,12 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
     simp only [splitRadix_of_not_zero (show (34 : Nat) ≠ 48 by decide),
       boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 34 by decide),
       finishIntegerDigits_nil, punct_of_head quote_not_punct.1]
-    rw [stringBody_complete bodyOk]
+    obtain ⟨taken, scanned⟩ := stringBody_complete bodyOk
+    rw [scanned]
     refine .inl ⟨.stringLiteral (scalarText decoded), ?_, rfl⟩
-    rw [split]
-    dsimp only
-    rw [List.length_append, Nat.add_sub_cancel, List.take_left]
+    have spelled : lexeme = 34 :: taken :=
+      List.append_cancel_right (split.symm.trans (congrArg (34 :: ·) (stringBody_sound scanned).2))
+    rw [spelled]
     rfl
   | byte literal =>
     have scanned := byteLiteral_complete literal
