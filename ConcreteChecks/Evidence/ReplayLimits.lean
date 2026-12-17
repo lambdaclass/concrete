@@ -111,7 +111,7 @@ private theorem recordWith_check (registry : ClaimRegistry) {claim : Driver.Clai
     · rename_i sel selected
       split at recorded
       · rename_i c sparse
-        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl format rfl ⟨rfl, rfl, rfl, rfl⟩
+        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl format rfl ⟨rfl, rfl, rfl⟩
           recorded]
         rfl
       · cases recorded

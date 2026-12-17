@@ -33,13 +33,13 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   emptied; the image's certificate record (`lcb.cert`, or `lcb.cert-refused` when the build wrote a
   note) with a newline appended, and the same record under the other outcome's name; the same two
   changes of the LCB image's image-validated receipt (`lcb.image-receipt`, or
-  `lcb.image-receipt-refused`);
+  `lcb.image-receipt-refused`); the image's stack fact (`lcb.stack-fact`) with a newline appended;
 * on `aarch64-linux`, the build itself: `lcb.cert` and `lcb.image-receipt` must be issued, for both
   selections that build the LCB image, and the note of a refusal in their place fails the run (the kernel's
   refusals of an altered image are the image census's, `native_image_census.lean --kernel`: here the
   kernel's term for the build and the reproduction refuse such a publication before its image is checked);
 * the inventory: an extra file; the image's certificate record removed; the image-validated receipt
-  or its note removed;
+  or its note removed; the stack fact removed;
 * the selection, before the publication is read: a source and a root manifest that `concrete build`
   refuses, each with the diagnostic of `concrete build`, which names the place as `PATH:LINE:COL`
   (`citedRefusal`), and the same manifest refused the same way by `concrete verify-image`;
@@ -62,7 +62,7 @@ published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4
 backend, and about 40 s more, at no higher peak, for an image. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`) only
 the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
 the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
-comparison, the extra file, the two removed image records and the library snapshot. Every control runs on Linux. CI runs this file
+comparison, the extra file, the three removed image records and the library snapshot. Every control runs on Linux. CI runs this file
 on `x86_64-linux` and `aarch64-linux`, not on `aarch64-macos`, whose runners have 7 GB (R-0505 tracks
 that job).
 -/
@@ -443,7 +443,7 @@ def main (args : List String) : IO UInt32 := do
     say "ok   verify-image names the place of a manifest refusal"
     -- The inventory: one image record missing, refused before the kernel runs.
     let records := [← certificateNames lcb "lcb", ← receiptNames lcb]
-    for (record, _) in records do
+    for record in "lcb.stack-fact" :: records.map (·.1) do
       let bare ← changed lcb (work / s!"lcb-no-{record}") record id
       IO.FS.removeFile (bare / record)
       refusedWith s s!"a missing {record}" s!"{bare} is not the published inventory of its receipts' backends" bare
@@ -498,6 +498,9 @@ def main (args : List String) : IO UInt32 := do
       refusedWith s "an emptied runtime-premises.txt"
         "llvm: the published runtime-premises.txt is not the runtime premise receipt"
         (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
+      refusedWith s "a changed lcb.stack-fact"
+        "lcb: the published lcb.stack-fact is not the image record the verifier derives"
+        (← changed lcb (work / "lcb-changed-stack-fact") "lcb.stack-fact" appendNewline)
       for (record, otherRecord) in records do
         refusedWith s s!"a changed {record}"
           s!"lcb: the published {record} is not the image record the verifier derives"

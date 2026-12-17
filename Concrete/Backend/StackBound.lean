@@ -10,15 +10,16 @@ Concrete follows the owner rules of **no hidden traps** and **compile-time bound
 (SPARK style): a program's worst-case stack demand must be statically bounded and checked against
 the project's `[policy] max-stack-bytes` budget (default `8 MiB`,
 `Driver.productionImageStackBytes`; Amendment 2026-12-06, ROADMAP R-0575, R-0581, R-0508,
-R-0754, R-0505, R-0704) once the bound is derived from each backend's final linked binary.
+R-0754, R-0505, R-0704). `concrete build` checks the bound of each linked image
+(`Concrete.Driver.StackPolicy`).
 
-### 1. Frame sizes are backend-parametric; interim ruling on enforcement (2026-12-09)
+### 1. Frame sizes are backend-parametric
 
 Per Amendment 2026-12-06 item 3 and ROADMAP R-0581 / R-0754, stack bytes are **never** derived
-from BIR virtual slot counts, and the final admitted stack bound on **both LLVM and LCB** must
-come from each backend's final linked binary (covering Concrete-owned `main`, `concrete_body`,
-`concrete_rt_write_all`, and external-call entry depths), decoded in Lean without Python or Bash
-in the installed CLI path.
+from BIR virtual slot counts, and the admitted stack bound on **both LLVM and LCB** comes from each
+backend's final linked binary, decoded in Lean. `concrete build` takes it from the final-image
+checker (`Concrete.Driver.imageStackDemand`), which follows the linked image's own run and does not
+use this module; the call-graph analysis here is for later slices' calls and recursion.
 
 To keep the call-graph analyzer, SCC condensation, soundness theorem, and policy comparison shared
 across all backends, this module is parameterized over a `FrameSizeSource Fn` supplying
@@ -32,18 +33,14 @@ and any `sourcePremises : List PremiseId`:
   `4080` bytes). This is an **internal LCB `concrete_body` body-frame fact** at the pre-emission
   `StackMIR` / `TypedA64` boundary (excluding return address, saved frame pointer, `main`,
   `concrete_rt_write_all`, startup, and libc).
-* **Interim Coordinator Ruling (2026-12-09, `docs/decisions.md#amendment-2026-12-06-stack-budget`)**:
-  Until the final linked binary bound is decoded on both LLVM and LCB (needs the ELF reader on
-  `wip/image-checker-m1`, R-0754):
-  - the compiler does **not** report a `[policy] max-stack-bytes` budget as accepted or enforced
-    on either backend;
+* **Coordinator ruling of 2026-12-09** (`docs/decisions.md#interim-2026-12-09-stack-budget`), items 2
+  and 4, which stand:
   - `lcbPlanFrameSource` is kept strictly as an internal body-frame fact, never compared against
     the user's `[policy] max-stack-bytes` budget as if it were the linked image's stack;
-  - `concrete facts` and the driver facts helpers report `[policy] max-stack-bytes` as
-    `notEstablished` for **both** LLVM and LCB;
-  - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) remains anchored to the target
-    profile's fixed 8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`) and is
-    **never** instantiated with the user's `[policy] max-stack-bytes` budget.
+  - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) is about the linked image's demand, never
+    about the numbers of this module. Its bound is the profile's, which is the project's limit or the
+    8 MiB default (docs/decisions.md#decided-2026-12-11-image-stack-demand, item 3); the fixed
+    allowance of item 4 of the 2026-12-09 ruling held until 2026-12-16 (R-0743, the stack-limit step).
 
 ### 2. SCC call-graph analysis and OD82 one-measure-per-component recursion
 
@@ -271,9 +268,9 @@ structure FrameSizeSource (Fn : Type) where
   foreignCallOverhead : Fn → String → Nat := fun _ _ => 0
   sourcePremises : List PremiseId := []
 
-/-- Fail-closed placeholder source for a backend whose final-binary frame decoder is not yet
-connected (both LCB and LLVM whole-image bounds prior to R-0754). Never substitutes BIR slot
-counts (R-0581) or LCB body-frame counts. -/
+/-- Fail-closed source for a backend with no per-function frame sizes of its final binary: the
+final-image checker gives a whole run's demand, not a frame size per function. Never substitutes BIR
+slot counts (R-0581) or LCB body-frame counts. -/
 def unavailableFrameSource {Fn : Type} (backend : String) : FrameSizeSource Fn where
   kind := .finalLinkedBinary backend
   frameBytes := fun _ => none

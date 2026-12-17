@@ -99,10 +99,8 @@ theorem defaultBudgetIsDecided : BudgetIsDecided ssaWorkOf := fun _ => rfl
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
 
-/-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
-any Slice 0 fixture, but no reachable-slot bound proves that it refuses no program the
-pre-cutover CLI accepted (unverified, ISS-0155); production values await an owner
-decision. -/
+/-- The BIR frame-slot bound. No slice-0 source within the source limits reaches it
+(`NoOverRefusal.frameSlots_unreached`): its 8,192 tokens give at most 8,192 * 8,195 slots. -/
 def productionBIRSlots : Nat := 2 ^ 32
 
 /-- Decided 2026-12-06 (stack-budget amendment): the default whole-program image stack budget
@@ -125,14 +123,14 @@ theorem imageStackBytesOf_default (pin : Option ConcreteSpec.Project.Manifest.Pi
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms imageStackBytesOf.eq_1
 
-/-- The profile of a `concrete build` for one backend at the selected native target and the
-effective SSA work limit `ssaWork` (`ssaWorkOf`). Its `maxImageStackBytes` stays fixed at the
-8 MiB OS-provisioning allowance (`productionImageStackBytes`) so `P_image_stack` is never
-instantiated with a user-chosen `[policy] max-stack-bytes` budget
-(2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
-abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) :
-    Profile :=
-  ⟨backend, target, productionBIRSlots, productionImageStackBytes, ssaWork⟩
+/-- The profile of a `concrete build` for one backend at the selected native target, the effective
+SSA work limit `ssaWork` (`ssaWorkOf`) and the image stack budget `imageStack` (`imageStackBytesOf`:
+the project's `[policy] max-stack-bytes`, or the 8 MiB default), which the image claim compares the
+image's stack demand with (docs/decisions.md#decided-2026-12-11-image-stack-demand, item 3). No stage
+of the chain reads the stack budget. -/
+abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target)
+    (ssaWork imageStack : Nat) : Profile :=
+  ⟨backend, target, productionBIRSlots, imageStack, ssaWork⟩
 
 /-! ## Typed run of the registered chain -/
 
@@ -467,38 +465,38 @@ def runFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor k
 
 /-- The registered checked-route output that `concrete build` writes for `backend`: the run
 of the Slice 0 checked instance of `backend` at the production profile. -/
-def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
-    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
+def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat) (input : Source) :
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork imageStack)) :=
   (runFor (slice0Instance backend .checked)
-    ⟨productionProfile backend target ssaWork, rfl⟩
+    ⟨productionProfile backend target ssaWork imageStack, rfl⟩
     input).mapError (Failure.toRefusal backend)
 
 /-- `build` runs the production bundle on the checked route. -/
-theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
     (input : Source) :
-    build backend target ssaWork input =
-      (run (production (productionProfile backend target ssaWork)) .checked input).mapError
+    build backend target ssaWork imageStack input =
+      (run (production (productionProfile backend target ssaWork imageStack)) .checked input).mapError
         (Failure.toRefusal backend) := rfl
 
 /-- A successful LCB build is the output of a successful registered run. -/
-theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     {input : Source}
-    {output : LCBInput (productionProfile .lcb target ssaWork)}
-    (built : build .lcb target ssaWork input = .ok output) :
-    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
+    {output : LCBInput (productionProfile .lcb target ssaWork imageStack)}
+    (built : build .lcb target ssaWork imageStack input = .ok output) :
+    run (production (productionProfile .lcb target ssaWork imageStack)) .checked input = .ok output := by
   rw [build_eq_run] at built
-  cases ran : run (production (productionProfile .lcb target ssaWork)) .checked input with
+  cases ran : run (production (productionProfile .lcb target ssaWork imageStack)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
 /-- A successful LLVM build is the output of a successful registered run. -/
-theorem build_llvm_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+theorem build_llvm_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     {input : Source}
-    {output : LLVMInput (productionProfile .llvm target ssaWork)}
-    (built : build .llvm target ssaWork input = .ok output) :
-    run (production (productionProfile .llvm target ssaWork)) .checked input = .ok output := by
+    {output : LLVMInput (productionProfile .llvm target ssaWork imageStack)}
+    (built : build .llvm target ssaWork imageStack input = .ok output) :
+    run (production (productionProfile .llvm target ssaWork imageStack)) .checked input = .ok output := by
   rw [build_eq_run] at built
-  cases ran : run (production (productionProfile .llvm target ssaWork)) .checked input with
+  cases ran : run (production (productionProfile .llvm target ssaWork imageStack)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
@@ -869,6 +867,27 @@ theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice p
   simp only [run, afterParse, front, bind_eq, bind_assoc']
   rfl
 
+/-- The unchecked route of the registered chain after its Core check. -/
+def afterCore {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (core : CoreInput (sliceLanguage slice)) : Except Failure (BackendOutput profile) := do
+  let r := registry passes
+  let mir ← (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run mir).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory).mapError .stage
+  let ssa ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa).mapError .stage
+  let bir ← (r.birPasses.run bir).mapError .pass
+  (r.emit.run bir).mapError .stage
+
+/-- The unchecked route is its front end followed by the chain after it. -/
+theorem run_unchecked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) :
+    run passes .unchecked input = (uncheckedCore passes input).bind (afterCore passes) := by
+  simp only [run, afterParse, uncheckedCore, bind_eq, bind_assoc']
+  rfl
+
 /-- The production front end is the same function at every profile. -/
 theorem front_production (profile other : Profile) :
     front (production profile) = front (production other) := rfl
@@ -916,7 +935,7 @@ theorem slice0Instance_uniform (backend : BackendKind) (route : Route) :
 /-- The profile at which the CLI runs the source phase of `backend`'s instance, before the target
 is known. -/
 abbrev sourceProfile (backend : BackendKind) : ProfileFor backend :=
-  ⟨productionProfile backend .x86_64Linux productionSSAWork, rfl⟩
+  ⟨productionProfile backend .x86_64Linux productionSSAWork productionImageStackBytes, rfl⟩
 
 /-- The CLI refusal of a front-end failure does not depend on the backend. -/
 def Failure.FromFront : Failure → Prop
@@ -973,17 +992,17 @@ theorem sourcePhaseOf_slice0 (backend : BackendKind) (input : Source) :
 
 /-- The target phase of `concrete build`: the selected Slice 0 checked instance of `backend` at
 the profile of `backend` on `target`. -/
-def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
     (admitted : Admitted (sliceLanguage slice0)) :
-    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork imageStack)) :=
   finishOf (slice0Instance backend .checked)
-    ⟨productionProfile backend target ssaWork, rfl⟩ admitted
+    ⟨productionProfile backend target ssaWork imageStack, rfl⟩ admitted
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
-theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
     (input : Source) :
-    build backend target ssaWork input =
-      (sourcePhase input).bind (fun admitted => finish backend target ssaWork admitted) := by
+    build backend target ssaWork imageStack input =
+      (sourcePhase input).bind (fun admitted => finish backend target ssaWork imageStack admitted) := by
   rw [← sourcePhaseOf_slice0 backend]
   exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
 
@@ -997,7 +1016,7 @@ indexed by the key and the full profile, so the build's phases (`ClaimSelection.
 `ClaimSelection.finish`) and replay's run binding (`Certificate.InstanceRunAt`) run the selected
 instance at exactly that profile. The codec family is a parameter: replay registers an evidence
 reader (`Certificate.ClaimEvidence`; every record is encoded by the library's fixed codecs,
-`Evidence.Records`), and the CLI, which records no evidence yet, registers none (`cliClaims`). -/
+`Evidence.Records`), and the CLI's selection, whose claim enters no record, registers none (`cliClaims`). -/
 
 /-- The claim a key registers and its codec. -/
 structure ClaimEntry (Codec : Slice → Type) (key : InstanceKey) where
@@ -1123,25 +1142,25 @@ theorem ClaimSelection.shared_phases_eq_run {Codec : Slice → Type} {slice : Sl
 
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
-theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     {input : Source}
     {admitted : Admitted (sliceLanguage slice0)}
-    {output : LCBInput (productionProfile .lcb target ssaWork)}
+    {output : LCBInput (productionProfile .lcb target ssaWork imageStack)}
     (source : sourcePhase input = .ok admitted)
-    (finished : finish .lcb target ssaWork admitted = .ok output) :
-    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output :=
+    (finished : finish .lcb target ssaWork imageStack admitted = .ok output) :
+    run (production (productionProfile .lcb target ssaWork imageStack)) .checked input = .ok output :=
   build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-- The LLVM output of the CLI's two phases, whose two modules' bytes `concrete build` writes as
 `component.ll` and `launcher.ll` (`Native.llvmPlan`'s roots), is the output of a successful
 registered run, so `run_refines_llvm` covers it. -/
-theorem finish_llvm_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+theorem finish_llvm_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     {input : Source}
     {admitted : Admitted (sliceLanguage slice0)}
-    {output : LLVMInput (productionProfile .llvm target ssaWork)}
+    {output : LLVMInput (productionProfile .llvm target ssaWork imageStack)}
     (source : sourcePhase input = .ok admitted)
-    (finished : finish .llvm target ssaWork admitted = .ok output) :
-    run (production (productionProfile .llvm target ssaWork)) .checked input = .ok output :=
+    (finished : finish .llvm target ssaWork imageStack admitted = .ok output) :
+    run (production (productionProfile .llvm target ssaWork imageStack)) .checked input = .ok output :=
   build_llvm_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-! ## The failing stage of the target phase
@@ -1243,79 +1262,6 @@ theorem front_of_sparse {slice : Slice} {profile : Profile} {passes : Passes sli
         Failure.parse >>= _ = _
       rw [entry]
       cases res <;> cases h <;> rfl
-
-/-- The CLI's two phases on `input` with the target phase at `profile` and its stage tags: the
-source phase's refusal, or the target phase's failing stage and CLI refusal (`none` when the
-target phase succeeds); `none` if the sparse engine stops. -/
-def phasesSparse (profile : Profile) (input : Source) :
-    Option (Except Refusal (Option (TargetStage × Refusal))) :=
-  (frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input).map fun
-    | .error failure => .error (failure.toRefusal .lcb)
-    | .ok admitted => .ok (match stagedAfterAdmission (production profile) admitted with
-      | .error (stage, failure) => some (stage, failure.toRefusal profile.backend)
-      | .ok _ => none)
-
-theorem source_refusal_of_sparse {profile : Profile} {input : Source} {refusal : Refusal}
-    (h : phasesSparse profile input = some (.error refusal)) : sourcePhase input = .error refusal := by
-  unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
-  | none => rw [sparse] at h; cases h
-  | some result =>
-    rw [sparse] at h
-    unfold sourcePhase sourcePhaseOf
-    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
-      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
-      front_of_sparse sparse]
-    cases result with
-    | error failure => cases h; rfl
-    | ok _ => cases h
-
-theorem target_refusal_of_sparse {profile : Profile} {input : Source} {stage : TargetStage}
-    {refusal : Refusal} (h : phasesSparse profile input = some (.ok (some (stage, refusal)))) :
-    ∃ admitted failure, sourcePhase input = .ok admitted ∧
-      stagedAfterAdmission (production profile) admitted = .error (stage, failure) ∧
-      failure.toRefusal profile.backend = refusal := by
-  unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
-  | none => rw [sparse] at h; cases h
-  | some result =>
-    rw [sparse] at h
-    unfold sourcePhase sourcePhaseOf
-    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
-      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
-      front_of_sparse sparse]
-    cases result with
-    | error _ => cases h
-    | ok admitted =>
-      refine ⟨admitted, ?_⟩
-      cases staged : stagedAfterAdmission (production profile) admitted with
-      | error e =>
-        obtain ⟨stage', failure⟩ := e
-        simp only [staged, Option.map_some, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨failure, rfl, rfl, rfl⟩
-      | ok _ => simp [staged] at h
-
-theorem target_ok_of_sparse {profile : Profile} {input : Source}
-    (h : phasesSparse profile input = some (.ok none)) :
-    ∃ admitted output, sourcePhase input = .ok admitted ∧
-      stagedAfterAdmission (production profile) admitted = .ok output := by
-  unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
-  | none => rw [sparse] at h; cases h
-  | some result =>
-    rw [sparse] at h
-    unfold sourcePhase sourcePhaseOf
-    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
-      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
-      front_of_sparse sparse]
-    cases result with
-    | error _ => cases h
-    | ok admitted =>
-      refine ⟨admitted, ?_⟩
-      cases staged : stagedAfterAdmission (production profile) admitted with
-      | error _ => simp [staged] at h
-      | ok output => exact ⟨output, rfl, rfl⟩
 
 end KernelEval
 

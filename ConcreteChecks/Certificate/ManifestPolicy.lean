@@ -28,10 +28,10 @@ private def inlinePolicyStack : Option ByteArray := pinned r#"policy = { max-sta
 "#
 
 example : ProjectMatches (pinned "[policy]\n") (recorded (pinned "[policy]\n"))
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches inlinePolicyEmpty (recorded inlinePolicyEmpty)
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork Driver.productionImageStackBytes :=
   projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "policy.max-stack-bytes = 4096\n")
     (recorded (pinned "policy.max-stack-bytes = 4096\n")) ConcreteSpec.Project.supportedLanguage

@@ -23,7 +23,9 @@ the exact source, root manifest, route, backend, target and tool pins
 ([Native/Receipt.lean](Native/Receipt.lean)). Each image also has its detached certificate
 (`<backend>.cert`) or a note of why it has none (`<backend>.cert-refused`), and the LCB image its
 image-validated receipt (`lcb.image-receipt`) or a note of why it has none
-(`lcb.image-receipt-refused`) ([Native/Build.lean](Native/Build.lean)). The build receipt
+(`lcb.image-receipt-refused`) ([Native/Build.lean](Native/Build.lean)), and its stack fact
+(`<backend>.stack-fact`): the image's stack bound, its status and premises, and the verdict on the
+project's stack limit ([Native/StackFact.lean](Native/StackFact.lean)). The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, stack provisioning,
 launch admission, OS liveness, stderr and exit progress, agreement with the target ISA, and the
 fidelity of the process model to the operating system.
@@ -314,14 +316,16 @@ recorded target selects the run's emitter, so a certificate whose target disagre
 is refused; the SSA work limit is bound exactly to the replayed project's (`ProjectMatches`); the
 BIR slot bound is a lower bound the run enforces, so a recorded bound below the program's frame is
 refused (the run refuses there), while any recorded bound the frame fits passes with the same run;
-and the image stack bound is not read by the run, but both registered checks require it to equal
-the production bound (`Driver.productionImageStackBytes`), so a certificate recording any other
-image stack bound is refused. The stack budget constrains the produced image and is
-bound with its enforcement at the image step (`Premises.Slice0LCBImage`, ISS-0157);
+and the image stack bound is not read by the run, but is bound exactly to the replayed project's
+(`ProjectMatches`: the manifest's `[policy] max-stack-bytes`, or the 8 MiB default
+`Driver.productionImageStackBytes`), so a certificate recording any other image stack bound is
+refused. `concrete build` enforces it on the linked image (`Driver.imageStackRefusal`), and an image
+claim's demand is within it;
 `RegistryRefusalChecks` validates a
 refusal certificate by replaying the refusal at its recorded stage and profile through the
-registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,
-`Driver.stagedAfterAdmission`, at exactly the recorded profile), which is `concrete build`'s
+registered driver (`RegistryRefusalAt`: the source stage, `Driver.sourceStage`, with the source
+limits before the source phase; the stage of the target phase, `Driver.stagedAfterAdmission`, at
+exactly the recorded profile; or the stack policy on the recorded image), which is `concrete build`'s
 refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
@@ -516,8 +520,8 @@ Human output, JSON and future policies all render the same `Report`.
 | Recursion depth bound | `established`: 0, since there are no calls. |
 | May block | `established`: no. |
 | BIR frame slots (IR) | `established`: *n*. Reported as slots, never as bytes. |
-| Stack bytes, stack exhaustion (artifact) | `notEstablished`: no final-artifact/target stack evidence. |
-| Bounded (derived: terminates ∧ stack bound ∧ no blocking) | `notEstablished`, blocked on the stack bytes. |
+| Stack bytes (artifact) | `conditional` on the premises `concrete facts` lists, for an aarch64-linux image the final-image checker accepts; otherwise `notEstablished`. Published per image as `<backend>.stack-fact`. |
+| Bounded (derived: terminates ∧ stack bound ∧ no blocking) | `notEstablished`: not composed from its parts. |
 
 **Identity and replay.** Every report carries:
 - typed function and site identities;

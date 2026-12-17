@@ -422,3 +422,4 @@ end Concrete.Memory.Slice0Shape
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memoryOf.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.memRead.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Slice0Shape.classes.eq_1

@@ -62,7 +62,13 @@ inductive Obligation where
 /-- An evidence reference for one obligation in the artifact's dependency graph: what checked the
 obligation when the artifact was produced, and the digest of what it checked. -/
 inductive EdgeEvidence where
-  /-- A check the kernel evaluates. -/
+  /-- The kernel checked this very obligation when the artifact was produced: an issuer may record it only
+  then, and not because the kernel could check the obligation, or checked another like it. No producer of
+  this library issues it, since each is compiled code that runs no kernel. The record codec reads it
+  (`Evidence.Records`), and every replay term refuses a record that carries it: a refusal's node must be
+  `compilerChecked` (`Evidence.Replay.refusalGraph`), a certificate's only node is the SSA pass's
+  (`Evidence.Replay.Attested`, `Certificate.SSAPassAdmitted`), and a receipt's other nodes are open
+  premises and the final image with its binding's evidence (`Certificate.GraphChecks`). -/
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
@@ -71,8 +77,10 @@ inductive EdgeEvidence where
   | ssaPass (payload : Driver.Slice1.SSAPassPayload (Digest .ssa))
   /-- A check compiled code evaluated when the artifact was produced, and no kernel did, so the node
   rests on the Lean compiler and runtime (`P_lean_compiler`, `P_lean_runtime`): the final image of an
-  image-validated binding (`Certificate.ImageBinding.finalEvidence`). A later kernel check of the same
-  image (`concrete verify`, `Native.Verify.lcbImage`) does not change the node. -/
+  image-validated binding (`Certificate.ImageBinding.finalEvidence`), and every refusal
+  (`Evidence.Replay.refusalGraph`). A later kernel check of the same obligation (for the image,
+  `concrete verify`'s `Native.Verify.lcbImage`; for a refusal, `Concrete.Evidence.Replay`, header) does not
+  change the node. -/
   | compilerChecked (evidence : Digest .evidence)
   deriving DecidableEq
 
@@ -128,21 +136,18 @@ structure PreLinkCertificate where
   /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
   version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
   claim : Driver.ClaimId
-  /-- The project's resolved `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`),
-  recorded separately from `profile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning
-  allowance for `P_image_stack`; 2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
-  policyMaxStackBytes : Nat := Driver.productionImageStackBytes
 
-/-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
+/-- Where `concrete build`'s checked route refused: in the source stage (`Driver.sourceStage`: the source limits and the source phase), which is the same at
 every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
 at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
-which fixes the backend, the target and every resource limit, together with the project's
-resolved `[policy] max-stack-bytes` budget (`policyMaxStackBytes`, kept separate from
-`profile.maxImageStackBytes`). -/
+which fixes the backend, the target and every limit, the project's `[policy] max-stack-bytes` budget
+(`profile.maxImageStackBytes`) among them; or the stack policy after both phases succeed (`stack`), with
+the same profile and the digest of the linked image it refused, `none` when the build was refused
+before its native jobs (`Driver.targetStackRefusal`). -/
 inductive RefusalStage where
   | shared
   | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
-      (policyMaxStackBytes : Nat := Driver.productionImageStackBytes)
+  | stack (profile : Interfaces.Profile) (image : Option (Digest .executable))
 
 /-- A refused compilation's evidence binds the exact source, the stage and profile at which it
 refused, and the typed refusal. It has no successful BIR or image attachment. -/

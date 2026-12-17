@@ -44,7 +44,7 @@ private def tightManifest : ByteArray :=
 
 /-- The verifier's inputs for `concrete build --backend lcb` on `aarch64-macos`. -/
 private def build (input : Stages.Input) (manifest : Option ByteArray) : Replay.RefusalBuildInputs :=
-  ⟨.lcb, .aarch64Macos, input, manifest, env⟩
+  ⟨.lcb, .aarch64Macos, input, manifest, env, none⟩
 
 private def shared : Replay.RefusalBuildInputs := build wideInput none
 private def target : Replay.RefusalBuildInputs := build Sanity.answerInput (some tightManifest)
@@ -78,20 +78,21 @@ program the production build compiles). -/
 
 /-- The LCB profile on `aarch64-macos` with no BIR slot, at the default SSA work limit. -/
 private def noSlot : Interfaces.Profile :=
-  { Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork with maxBIRSlots := 0 }
+  { Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork Driver.productionImageStackBytes with
+    maxBIRSlots := 0 }
 
 /-- The answer program in single-file mode, which `concrete build` compiles. -/
 private def answer : Replay.RefusalBuildInputs := build Sanity.answerInput none
 
 /-- The refusal certificate the producer's recorder writes for the answer program's target phase
 at the no-slot profile: it refuses at BIR construction. -/
-private def forgedStage : Option RefusalCertificate := Produce.refusalAt answer noSlot Driver.productionImageStackBytes
+private def forgedStage : Option RefusalCertificate := Produce.refusalAt answer noSlot
 
 -- The checked term refuses it. The recorded refusal replays at its recorded stage, the record is within
 -- the limits, and every check but the stage's selection passes: only the binding of the stage to the
 -- verifier's backend and target (`Replay.StageSelected`) refuses it.
 example : (forgedStage.map fun c => c.stage matches .target _ .birSlots) = some true ∧
-    (forgedStage.map fun c => Replay.replayRefusal answer.input c.stage c.refusal) = some true ∧
+    (forgedStage.map fun c => Replay.replayRefusal answer.input answer.manifest answer.image c.stage c.refusal) = some true ∧
     (forgedStage.map fun c => Records.within (Records.refusalFile.encode c)) = some true ∧
     (forgedStage.map fun c => decide (c.schemaVersion = Records.format ∧
       Replay.IdentityChecks answer.env answer.input c.identity ∧
@@ -128,33 +129,47 @@ example : (∀ c, otherRefusal = some c →
       c.stage = sharedCertificate.stage ∧ c.refusal = .internal "another refusal") ∧
     (otherRefusal.map fun (c : RefusalCertificate) => Records.within (Records.refusalFile.encode c)) = some true ∧
     (otherRefusal.map fun (c : RefusalCertificate) => decide (Replay.RefusalChecks shared c)) = some true ∧
-    (otherRefusal.map fun c => Replay.replayRefusal shared.input c.stage c.refusal) = some false ∧
+    (otherRefusal.map fun c => Replay.replayRefusal shared.input shared.manifest shared.image c.stage c.refusal) = some false ∧
     (otherRefusal.map (replay shared)) = some false := by
   refine ⟨fun c recorded => ?_, by decide +kernel⟩
   obtain ⟨_, _, _, _, _, stage, refusal, -⟩ := Produce.refusalRecord_spec recorded
   exact ⟨stage, refusal⟩
 
--- An evidence graph other than the one kernel-checked node of the replayed refusal is refused: an
+-- An evidence graph other than the one node of the replayed refusal is refused: an
 -- empty graph, and the produced node with another evidence digest.
 example : replay shared { sharedCertificate with evidenceGraph := [] } = false ∧
     replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
--- An earlier record format (`1`) is refused, and so are formats `3` to `8`, whose shared-stage
+-- Only the evidence tag: the producer records `compilerChecked` at the source stage and at a target-phase
+-- stage, though the kernel evaluates both replays here, and the certificate marked `kernelChecked`
+-- (`kernelTagged`) is refused. Nothing else of it changes, and its refusal still replays.
+-- `ReplayStackPolicy` has the stack-policy stage.
+example : [(shared, sharedCertificate), (target, targetCertificate)].all (fun (i, c) =>
+    (c.evidenceGraph matches [⟨0, .refusal, .compilerChecked _, []⟩]) && replay i c &&
+    ((kernelTagged c).evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]) &&
+    Replay.refusalEvidence (kernelTagged c) == Replay.refusalEvidence c &&
+    Replay.replayRefusal i.input i.manifest i.image (kernelTagged c).stage (kernelTagged c).refusal &&
+    !replay i (kernelTagged c)) = true := by
+  decide +kernel
+
+-- An earlier record format (`1`) is refused, and so are formats `3` to `9`, whose shared-stage
 -- record has the current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages
 -- and pre-link certificates, format `5` changes the encoding of manifest values and schema refusals;
 -- one format `6` adds the SSA-pass node of receipts, the other two external premises of the image;
--- format `7` merges the two, format `8` adds the malformed bare manifest value, and format `9` the
--- compiler-checked evidence of receipts, `Records.format`); every other field is the produced
+-- format `7` merges the two, format `8` adds the malformed bare manifest value, format `9` the
+-- compiler-checked evidence of receipts, and format `10` the stack-policy stage and the budget in the
+-- profile instead of beside it, `Records.format`); every other field is the produced
 -- certificate's.
-example : Records.format = 9 ∧ sharedCertificate.schemaVersion = 9 ∧
+example : Records.format = 10 ∧ sharedCertificate.schemaVersion = 10 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 3 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 4 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 5 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 6 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 7 } = false ∧
-    replay shared { sharedCertificate with schemaVersion := 8 } = false := by
+    replay shared { sharedCertificate with schemaVersion := 8 } = false ∧
+    replay shared { sharedCertificate with schemaVersion := 9 } = false := by
   decide +kernel
 
 -- Replayed in single-file mode, the target-phase certificate of the project is refused: its
@@ -231,12 +246,12 @@ example : (positional unusedCertificate.refusal).isSome = true ∧
 
 -- **The format check.** The produced certificate at number `2` in the new shape decodes, is within the
 -- limits and replays; of its checks (`Replay.RefusalChecks`) the identity, the evidence graph, the
--- project and the stage selection hold, and only the format (`Records.format`, now `9`) fails, so
+-- project and the stage selection hold, and only the format (`Records.format`, now `10`) fails, so
 -- the checked term refuses it. The assertion reads no decoder refusal.
-example : Records.format = 9 ∧
+example : Records.format = 10 ∧
     (Records.refusalFile.read (Records.refusalFile.encode formatTwoCertificate)).isSome = true ∧
     Records.within (Records.refusalFile.encode formatTwoCertificate) = true ∧
-    Replay.replayRefusal unused.input formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧
+    Replay.replayRefusal unused.input unused.manifest unused.image formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧
     decide (Replay.IdentityChecks unused.env unused.input formatTwoCertificate.identity ∧
       formatTwoCertificate.stage.ProjectMatches unused.manifest formatTwoCertificate.identity.manifest
         formatTwoCertificate.identity.languageRules ∧

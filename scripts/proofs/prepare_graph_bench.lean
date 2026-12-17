@@ -39,7 +39,7 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError s!"{file}: not a source path")
   let some input := (Stages.Input.ofPath path bytes).toOption
     | throw (IO.userError s!"{file}: the loader refused the source")
-  let profile := productionProfile .llvm .x86_64Linux productionSSAWork
+  let profile := productionProfile .llvm .x86_64Linux productionSSAWork productionImageStackBytes
   let .ok carriers := carriers (production profile) .checked input.stageSource
     | throw (IO.userError s!"{file}: the pipeline refused the source")
   let some (fn, locals, graph) := carriers.mir.functions.head?

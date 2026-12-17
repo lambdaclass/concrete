@@ -27,8 +27,9 @@ the policy and the native outputs, and compares bytes.
    of the receipt the producer makes of the trace (`Receipt.ofBackend`, whose pins are
    `Receipt.pinsOf` of the plan's invocations with the executables the run read); and the published
    receipt and certificate are the producer's files of that receipt (`Receipt.filesOf`).
-3. **Check the image's records** (`checkImageRecords`): the published `<backend>.cert` or
-   `<backend>.cert-refused` and, on LCB, `lcb.image-receipt` or `lcb.image-receipt-refused`, are the
+3. **Check the image's policy and records** (`checkImageRecords`): the stack policy does not refuse the
+   image under the verifier's manifest (`AcceptedBuild.stackRefusal`), and the published
+   `<backend>.cert` or `<backend>.cert-refused`, `<backend>.stack-fact` and, on LCB, `lcb.image-receipt` or `lcb.image-receipt-refused`, are the
    records the build's writer makes of the accepted trace (`Native.imageRecordsOf`), under the names
    their outcomes give. On aarch64-linux the writer runs the final-image checker and the checks of
    the image-validated receipt, here in compiled code. The kernel checks the image's acceptance after
@@ -169,11 +170,15 @@ theorem check_sound {snapshot : Snapshot} {env : Replay.Environment} {selection 
     Decidable.of_not_not rendered, Decidable.of_not_not premises, r, produced, firstDiffering_none receipt⟩
 
 /-- **The check of a build's image records**: the files the build writes for the image
-(`imageRecordsOf`: its detached certificate or the note of why it has none and, on LCB, its
-image-validated receipt or the note of why it has none) are published under their names with their
-bytes. -/
+(`imageRecordsOf`: its detached certificate or the note of why it has none, its stack fact and, on
+LCB, its image-validated receipt or the note of why it has none) are published under their names with
+their bytes, and the stack policy does not refuse the image: a publication whose image is above the
+project's limit is not one this compiler makes. -/
 def checkImageRecords (snapshot : Snapshot) (env : Replay.Environment) (policy : Policy) (dir : FilePath)
     (selection : Selection) (build : AcceptedBuild) : Except String Unit :=
+  match build.stackRefusal selection with
+  | some refusal => .error s!"the image breaks the project's stack policy: {refusal.message}"
+  | none =>
   match firstDiffering snapshot (imageRecordsOf env policy dir selection build) with
   | some (path, _) => .error s!"the published {path} is not the image record the verifier derives"
   | none => .ok ()
@@ -181,12 +186,16 @@ def checkImageRecords (snapshot : Snapshot) (env : Replay.Environment) (policy :
 theorem checkImageRecords_sound {snapshot : Snapshot} {env : Replay.Environment} {policy : Policy}
     {dir : FilePath} {selection : Selection} {build : AcceptedBuild}
     (passed : checkImageRecords snapshot env policy dir selection build = .ok ()) :
-    ∀ e ∈ imageRecordsOf env policy dir selection build, lookupPath e.1 snapshot = some e.2 := by
+    build.stackRefusal selection = none ∧
+      ∀ e ∈ imageRecordsOf env policy dir selection build, lookupPath e.1 snapshot = some e.2 := by
   unfold checkImageRecords at passed
   split at passed
   · cases passed
+  rename_i within
+  split at passed
+  · cases passed
   · rename_i same
-    exact firstDiffering_none same
+    exact ⟨within, firstDiffering_none same⟩
 
 /-- A trace's files: the plan's roots, then each record's outputs (`Trace.files`, by definition). -/
 theorem files_eq (trace : Trace) (plan : Plan) :

@@ -60,14 +60,18 @@ example : validate ["lcb.trace"] [⟨"lcb.trace", true⟩] = true := by decide +
 structure Prepared where
   inventory : Inventory
   records : List (FilePath × ByteArray)
+  /-- The files the producer left in the stage, with their bytes. -/
+  files : List (FilePath × ByteArray)
 
 /-- The transaction's effects. Allocation may create missing parent directories. A failed
-allocation owns no stage. Prepare runs the producer in the owned stage. The records are written
-before the transaction reads back the inventory. -/
+allocation owns no stage. Prepare runs the producer in the owned stage and gives a preparation of it
+that `admitted` holds of; the transaction publishes no other (`transaction_contract`). The records are
+written before the transaction reads back the inventory. -/
 structure Ops (m : Type → Type) (ε : Type) where
+  admitted : FilePath → Prepared → Prop
   occupied : FilePath → Option FilePath → m (Except ε Bool)
   allocate : FilePath → m (Except ε FilePath)
-  prepare : FilePath → m (Except ε Prepared)
+  prepare : (stage : FilePath) → m (Except ε {prepared : Prepared // admitted stage prepared})
   write : FilePath → List (FilePath × ByteArray) → m (Except ε Unit)
   inspect : FilePath → m (Except ε (List Entry))
   flush : FilePath → m (Except ε Unit)
@@ -77,6 +81,7 @@ structure Ops (m : Type → Type) (ε : Type) where
 /-- Interpret each primitive action with an external execution model. -/
 def Ops.interpret {m n : Type → Type} {ε : Type} (ops : Ops m ε)
     (execute : {α : Type} → m α → n α) : Ops n ε where
+  admitted := ops.admitted
   occupied path stage := execute (ops.occupied path stage)
   allocate path := execute (ops.allocate path)
   prepare stage := execute (ops.prepare stage)
@@ -108,17 +113,18 @@ def publishNew {m : Type → Type} [Monad m] {ε : Type}
   ExceptT.mk (ops.rename stage destination)
 
 private def prepareStage {m : Type → Type} [Monad m] {ε : Type}
-    (ops : Ops m ε) (stage : FilePath) : ExceptT ε m Inventory := do
+    (ops : Ops m ε) (stage : FilePath) :
+    ExceptT ε m {prepared : Prepared // ops.admitted stage prepared} := do
   let prepared ← ExceptT.mk (ops.prepare stage)
-  ExceptT.mk (ops.write stage prepared.records)
-  return prepared.inventory
+  ExceptT.mk (ops.write stage prepared.val.records)
+  return prepared
 
 /-- Prepare and publish an owned stage. The catalog's output-directory exclusivity premise
 protects the validated entries until rename and the owned path during cleanup. -/
 def commit {m : Type → Type} [Monad m] {ε : Type}
     (ops : Ops m ε) (occupied invalid : ε) (stage destination : FilePath) :
     ExceptT ε m Inventory := do
-  let expected ← prepareStage ops stage
+  let expected := (← prepareStage ops stage).val.inventory
   let actual ← ExceptT.mk (ops.inspect stage)
   if validate expected actual then
     ExceptT.mk (ops.flush stage)
@@ -174,6 +180,12 @@ abbrev components := Premises.outputPathComponents
 
 def Beneath (root path : FilePath) : Prop := components root <+: components path
 
+/-- The directory `dir` has, for each of `files`, an entry of its name that is a regular file with its
+bytes. -/
+def HoldsFiles (fs : Filesystem) (dir : FilePath) (files : List (FilePath × ByteArray)) : Prop :=
+  ∃ children, fs dir = some (.directory children) ∧
+    ∀ file ∈ files, (file.1.toString, Node.file file.2) ∈ children
+
 /-- Paths in the resolved namespace, with no shared subtree. On a filesystem with aliases
 the interpreter must use entry identities consistent with lookup, as required by exclusivity. -/
 def Separate (stage destination : FilePath) : Prop :=
@@ -225,10 +237,12 @@ nonterminal operation.
   absence at the successful mkdir, even if the name was occupied earlier in the call. A failed allocation
   has acquired no stage. The allocator never creates the destination or a directory below it.
 * Prepare runs the authorized build producer with stage-local paths. The native-tool
-  orchestration premise confines its changes to the owned directory. Record writing checks
-  each name is a single child and exclusively creates the file there.
-* Inspection reads directory entries and uses lstat on each child. The acquired root is a
-  directory. Completeness of a successful listing is an explicit runtime condition:
+  orchestration premise confines its changes to the owned directory. A successful producer has
+  last read back each file of its preparation (`verifyRetained`), so the stage holds those bytes.
+  Record writing checks each name is a single child and exclusively creates the file there, so
+  it leaves the files already in the stage as they are.
+* Inspection reads directory entries and uses lstat on each child. It changes no file. The
+  acquired root is a directory. Completeness of a successful listing is an explicit runtime condition:
   Lean 4.35's POSIX readDir stops on a null readdir result without distinguishing an
   enumeration error from end of directory (lean4/src/runtime/io.cpp, lines 1076–1097).
 * Receipt IO writes inherited stdout and can read a control acknowledgement from stdin.
@@ -255,11 +269,17 @@ structure Contracts {ε World : Type} (ops : Ops (StateM World) ε) (view : Worl
         (created after).beforeCreate stage = none ∧ view after stage = some (.directory []) ∧
         active after (some stage))
   prepare : ∀ stage before, Separate stage destination → Ready view active destination stage before →
-    Ready view active destination stage ((ops.prepare stage).run before).2
+    let (result, after) := (ops.prepare stage).run before
+    Ready view active destination stage after ∧
+      ∀ prepared, result = .ok prepared → HoldsFiles (view after) stage prepared.val.files
   write : ∀ stage records before, Separate stage destination → Ready view active destination stage before →
-    Ready view active destination stage ((ops.write stage records).run before).2
+    let after := ((ops.write stage records).run before).2
+    Ready view active destination stage after ∧
+      ∀ files, HoldsFiles (view before) stage files → HoldsFiles (view after) stage files
   inspect : ∀ stage before, Ready view active destination stage before →
-    Ready view active destination stage ((ops.inspect stage).run before).2
+    let after := ((ops.inspect stage).run before).2
+    Ready view active destination stage after ∧
+      ∀ files, HoldsFiles (view before) stage files → HoldsFiles (view after) stage files
   enumerationComplete : ∀ stage before, Ready view active destination stage before →
     let (result, after) := (ops.inspect stage).run before
     ∀ actual, result = .ok actual →
@@ -361,7 +381,9 @@ private theorem prepareStage_ready {ε World : Type} {ops : Ops (StateM World) �
     {created : World → Acquisition} {destination : FilePath} (laws : Contracts ops view active created destination)
     (stage : FilePath) (before : World) (separate : Separate stage destination)
     (ready : Ready view active destination stage before) :
-    Ready view active destination stage ((prepareStage ops stage).run.run before).2 := by
+    let (result, after) := (prepareStage ops stage).run.run before
+    Ready view active destination stage after ∧
+      ∀ prepared, result = .ok prepared → HoldsFiles (view after) stage prepared.val.files := by
   have prepared := laws.prepare stage before separate ready
   unfold prepareStage
   rw [run_bind, run_mk]
@@ -369,25 +391,33 @@ private theorem prepareStage_ready {ε World : Type} {ops : Ops (StateM World) �
   | mk result built =>
     rw [hp] at prepared
     cases result with
-    | error _ => exact prepared
+    | error _ => exact ⟨prepared.1, fun _ impossible => nomatch impossible⟩
     | ok pending =>
       dsimp only
       rw [run_bind, run_mk]
-      have written := laws.write stage pending.records built separate prepared
-      cases hw : (ops.write stage pending.records).run built with
+      have written := laws.write stage pending.val.records built separate prepared.1
+      cases hw : (ops.write stage pending.val.records).run built with
       | mk result recorded =>
         rw [hw] at written
-        cases result <;> exact written
+        cases result with
+        | error _ => exact ⟨written.1, fun _ impossible => nomatch impossible⟩
+        | ok _ =>
+          refine ⟨written.1, fun given same => ?_⟩
+          cases same
+          exact written.2 _ (prepared.2 _ rfl)
 
 /-- On success the inventory is the producer's inventory up to permutation, all entries
-are regular, the exact inspected directory is at the destination, and the stage is gone.
-On failure the destination is unchanged. -/
-def CommitPost {ε World : Type} (view : World → Filesystem) (active : World → Option FilePath → Prop)
+are regular, the exact inspected directory is at the destination, and the stage is gone; and the
+directory holds the files of a preparation of the stage the operations admit, whose inventory is the
+published one. On failure the destination is unchanged. -/
+def CommitPost {ε World : Type} (admitted : FilePath → Prepared → Prop) (view : World → Filesystem) (active : World → Option FilePath → Prop)
     (destination stage : FilePath) (result : Except ε Inventory) (after : World) : Prop :=
   match result with
   | .ok inventory => ∃ children, validate inventory (entries children) = true ∧
       view after destination = some (.directory children) ∧
-      (∀ path, Beneath stage path → view after path = none)
+      (∀ path, Beneath stage path → view after path = none) ∧
+      ∃ prepared, admitted stage prepared ∧ prepared.inventory = inventory ∧
+        HoldsFiles (view after) destination prepared.files
   | .error _ => Ready view active destination stage after
 
 theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
@@ -397,7 +427,7 @@ theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
     (stage : FilePath) (before : World) (separate : Separate stage destination)
     (ready : Ready view active destination stage before) :
     let (result, after) := (commit ops occupied invalid stage destination).run.run before
-    CommitPost view active destination stage result after := by
+    CommitPost ops.admitted view active destination stage result after := by
   have prep := prepareStage_ready laws stage before separate ready
   unfold commit
   rw [run_bind]
@@ -405,20 +435,21 @@ theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
   | mk prepared built =>
     rw [hp] at prep
     cases prepared with
-    | error e => exact prep
+    | error e => exact prep.1
     | ok expected =>
       dsimp only
       rw [run_bind, run_mk]
-      have inspectedReady := laws.inspect stage built prep
-      have inventory := laws.enumerationComplete stage built prep
+      have ⟨inspectedReady, kept⟩ := laws.inspect stage built prep.1
+      have inventory := laws.enumerationComplete stage built prep.1
+      have held := kept _ (prep.2 _ rfl)
       cases hi : (ops.inspect stage).run built with
       | mk inspected listed =>
-        rw [hi] at inspectedReady inventory
+        rw [hi] at inspectedReady inventory held
         cases inspected with
         | error e => exact inspectedReady
         | ok actual =>
           dsimp only
-          cases valid : validate expected actual with
+          cases valid : validate expected.val.inventory actual with
           | false => exact inspectedReady
           | true =>
             simp only [ite_true]
@@ -445,18 +476,24 @@ theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
                     cases value
                     have ⟨dest, gone⟩ := published
                     obtain ⟨children, rfl, tree⟩ := inventory actual rfl
-                    exact ⟨children, valid, dest.trans (flushedStage.trans tree), gone⟩
+                    have moved := dest.trans flushedStage
+                    obtain ⟨found, same, each⟩ := held
+                    exact ⟨children, valid, moved.trans tree, gone, expected.val, expected.property, rfl,
+                      found, moved.trans same, each⟩
 
-/-- A successful transaction moves exactly the validated directory. On refusal the
+/-- A successful transaction moves exactly the validated directory, which holds the files of a
+preparation of the stage `admitted` holds of, with the published inventory. On refusal the
 destination is unchanged. Successful cleanup removes the owned stage. Failed cleanup
 reports the stage and its error alongside the original refusal and allows a partial remainder. -/
-def TransactionPost {ε : Type} (destination : FilePath) (before : Filesystem)
+def TransactionPost {ε : Type} (admitted : FilePath → Prepared → Prop) (destination : FilePath) (before : Filesystem)
     (result : Outcome ε) (after : Filesystem) : Prop :=
   match result with
   | .published inventory =>
     ∃ stage children, before destination = none ∧ Separate stage destination ∧
       validate inventory (entries children) = true ∧ after destination = some (.directory children) ∧
-      (∀ path, Beneath stage path → after path = none)
+      (∀ path, Beneath stage path → after path = none) ∧
+      ∃ prepared, admitted stage prepared ∧ prepared.inventory = inventory ∧
+        HoldsFiles after destination prepared.files
   | .refused _ cleanup =>
     after destination = before destination ∧
       match cleanup with
@@ -465,10 +502,10 @@ def TransactionPost {ε : Type} (destination : FilePath) (before : Filesystem)
       | .failed stage _ => Separate stage destination
 
 /-- The postcondition observes only the destination in the initial filesystem. -/
-theorem TransactionPost.withBefore {ε : Type} {destination : FilePath}
+theorem TransactionPost.withBefore {ε : Type} {admitted : FilePath → Prepared → Prop} {destination : FilePath}
     {before observed after : Filesystem} {result : Outcome ε}
-    (same : observed destination = before destination) (post : TransactionPost destination observed result after) :
-    TransactionPost destination before result after := by
+    (same : observed destination = before destination) (post : TransactionPost admitted destination observed result after) :
+    TransactionPost admitted destination before result after := by
   cases result <;> simpa only [TransactionPost, same] using post
 
 private theorem run_state_bind {α β World : Type} (operation : StateM World α)
@@ -520,7 +557,7 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
     (laws : Contracts ops view active created destination) (occupied invalid : ε) (before : World)
     (inScope : active before none) :
     let (result, after) := (transaction ops occupied invalid destination).run before
-    TransactionPost destination (view before) result (view after) := by
+    TransactionPost ops.admitted destination (view before) result (view after) := by
   have acquisition := acquire_contract laws occupied before inScope
   unfold transaction
   rw [run_state_bind]
@@ -539,8 +576,8 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
         rw [hr] at commitResult
         cases result with
         | ok inventory =>
-          obtain ⟨actual, valid, published, consumed⟩ := commitResult
-          exact ⟨stage, actual, absent, distinct, valid, published, consumed⟩
+          obtain ⟨actual, valid, published, consumed, files⟩ := commitResult
+          exact ⟨stage, actual, absent, distinct, valid, published, consumed, files⟩
         | error primary =>
           dsimp only
           rw [run_state_bind]
@@ -557,3 +594,7 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
             | error cleanup => exact ⟨unchanged, distinct⟩
 
 end Concrete.Native.Publication
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.Native.Publication.entries._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Native.Publication.entries.eq_1

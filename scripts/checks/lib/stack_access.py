@@ -87,13 +87,15 @@ def _a64_index(text, reg):
 
 
 def a64_addresses(mnemonic, operands, reg):
-    """Effective addresses of one AArch64 instruction in LLDB's syntax (`stp x29, x30, [sp,
+    """Effective addresses of one AArch64 instruction in LLDB's or gdb's syntax (`stp x29, x30, [sp,
     #-0x10]!`, `ldr x30, [sp], #0x10`, `ldr w8, [x9, x10, lsl #2]`). A post-indexed access is at the
     base; a pre-indexed or offset one at base plus offset. prfm/prfum only hint. Use
     a64_new_sp for the stack pointer a pre-indexed access is judged against."""
     mn, ops = mnemonic.lower(), operands.lower().split("//", 1)[0]
     if mn.startswith("prf"):
         return []
+    if mn in ("dc", "sys"):  # dc zva writes memory its operand does not bracket
+        raise ValueError(f"cache instruction {mn} {operands}")
     m = re.search(r"\[([^\]]*)\](!?)", ops)
     if not m:
         return []

@@ -73,7 +73,7 @@ open ConcreteSpec.StageInterface
 
 /-- The LCB profile `concrete build` runs a selection at. -/
 abbrev lcbProfile (s : Driver.Selection) : Interfaces.Profile :=
-  Driver.productionProfile .lcb s.target s.ssaWork
+  Driver.productionProfile .lcb s.target s.ssaWork s.imageStack
 
 /-- What the traced image's certificate is verified against: the selection's route, source and project
 and the inventory the build publishes of the trace (`Native.AcceptedBuild.inventory`). -/
@@ -428,7 +428,7 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
   cases Except.ok.inj (sparse.symm.trans ran)
   obtain ⟨-, -, -, work, production, hr₀, -⟩ := Evidence.Produce.lcbOn_spec produced
   obtain ⟨c₀, cd, certified, hcd, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
-  obtain ⟨w, stack, id, birDigest, inputs, hmanifest, identity, hbir, hinputs, rfl⟩ :=
+  obtain ⟨_, id, birDigest, inputs, hmanifest, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.lcbCertificate_spec certified
   have written := CertificateFile.issue_of_verify derived verified
   refine ⟨c, ran, plan, planned, accepted, written, ⟨cert, derived, verified⟩, _, d,
@@ -444,16 +444,16 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
   have pins : ToolPinsMatch ctx _ := Native.Receipt.pinsOf_toolPinsMatch hpins
     (c := ⟨id, Native.Receipt.profile s plan, lcbPath s.target, birDigest, .lcb inputs, native.linkInputs,
       tools, Evidence.Produce.ssaGraph (ssaFieldsOf (Driver.production (lcbProfile s)) c),
-      Native.Receipt.claim .lcb s.route, stack⟩) rfl rfl resolves
+      Native.Receipt.claim .lcb s.route⟩) rfl rfl resolves
   have handoffs := Native.lcb_handoffs
-    (profile := ⟨s.target, Driver.productionBIRSlots, Driver.productionImageStackBytes, s.ssaWork, []⟩)
+    (profile := ⟨s.target, Driver.productionBIRSlots, s.imageStack, s.ssaWork, []⟩)
     planned accepted
   refine ⟨_, imageClaims_select _ _ s.route _, ?_, ?_⟩
   · exact Evidence.Replay.registryReceiptChecks_of
       (i := ⟨Native.Receipt.lcbRun env s trace.lcbBuild native, trace.lcbBuild.bodyAssembly⟩)
       (sel := ⟨Driver.slice0Instance .lcb s.route, Native.Receipt.claim .lcb s.route, ⟨_⟩⟩)
       (format := noNote) (validated_envelope.mpr envelope) (validated_graph d empty (congrArg lcbPath aarch64)) identity project
-      rfl lowering hbir hinputs (validated_note.mpr note) (validated_admission d empty) ⟨c, ran, rfl, rfl⟩ rfl
+      lowering hbir hinputs (validated_note.mpr note) (validated_admission d empty) ⟨c, ran, rfl, rfl⟩ rfl
       identifies reads ⟨pins, linked, resolves ▸ handoffs⟩ ⟨rfl, rfl⟩
   · exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, text, written, hd⟩
 
@@ -526,7 +526,7 @@ theorem issue_agrees {env : Environment} {policy : NativePolicy.Policy} {cwd : S
   obtain ⟨_, _, _, _, -, -, -, produced⟩ := Evidence.Produce.lcbPublish_spec published
   obtain ⟨-, -, -, -, -, hr₀, -⟩ := Evidence.Produce.lcbOn_spec produced
   obtain ⟨_, _, certified, _, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
-  obtain ⟨_, _, _, _, _, resolved, identity, _, _, rfl⟩ := Evidence.Produce.lcbCertificate_spec certified
+  obtain ⟨_, _, _, _, resolved, identity, _, _, rfl⟩ := Evidence.Produce.lcbCertificate_spec certified
   refine ⟨c, plan, ht, b, cert, bound, wrote, _, (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩,
     ?_, project ▸ s.identity, Option.some.inj (identity.1.symm.trans source), route, route ▸ rfl⟩
   change manifestSelection s.manifestBytes = _ at resolved
@@ -568,7 +568,8 @@ theorem issue_image {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
 bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
 gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve to
 the selection's resolution; the run `issue` traces is the registered run from those bytes
-(`Driver.BuildBytes.run`), at the production profile whose SSA work limit that resolution selects;
+(`Driver.BuildBytes.run`), at the production profile whose SSA work limit and image stack budget that
+resolution selects;
 and under the registered reference and policy of the selection's target, with any intermediate views,
 the source program of `path` and the source file's bytes corresponds with the traced image
 (`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the LCB output of that same

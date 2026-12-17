@@ -168,8 +168,9 @@ def slice0Claims {Codec : Slice → Type} (format : {slice : Slice} → Codec sl
     else none
   format := format
 
-/-- The registration `concrete build` selects through: the Slice 0 claims, without a codec, since
-the CLI records no evidence before step 7d.4 (ISS-0160), in format 0. -/
+/-- The registration `concrete build` selects through: the Slice 0 claims, without a codec, in format 0.
+The selection runs the instance and its claim enters no record: the published receipts record the claim of
+their own registration (`Native.Receipt.registry`) at the same key, in the library's record format. -/
 def cliClaims : ClaimRegistry (fun _ => Unit) := slice0Claims (fun _ => 0) ()
 
 /-- The claim `concrete build` requests at a key. -/
@@ -187,18 +188,18 @@ first backend's checked key at its source profile, the source phase, then the ta
 selection of `backend`'s checked key at the production profile the target selects, is exactly
 `build backend`: the two Slice 0 instances share their front end. This covers `concrete build`
 when it builds both backends from one source phase. -/
-theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
     (input : Source)
     {src : ClaimSelection (fun _ => Unit) ⟨slice0, first, .checked⟩ (sourceProfile first)}
     {sel : ClaimSelection (fun _ => Unit) ⟨slice0, backend, .checked⟩
-      ⟨productionProfile backend target ssaWork, rfl⟩}
+      ⟨productionProfile backend target ssaWork imageStack, rfl⟩}
     (selectedSource : selectClaim cliClaims ⟨slice0, first, .checked⟩ (sourceProfile first)
       (cliClaim ⟨slice0, first, .checked⟩) = .ok src)
     (selected : selectClaim cliClaims ⟨slice0, backend, .checked⟩
-      ⟨productionProfile backend target ssaWork, rfl⟩
+      ⟨productionProfile backend target ssaWork imageStack, rfl⟩
       (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
     (src.sourcePhase input).bind sel.finish =
-      build backend target ssaWork input := by
+      build backend target ssaWork imageStack input := by
   rw [cliClaims_select] at selectedSource selected
   obtain rfl := Except.ok.inj selectedSource
   obtain rfl := Except.ok.inj selected

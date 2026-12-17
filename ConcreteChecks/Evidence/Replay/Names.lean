@@ -37,8 +37,7 @@ private def receiptWith (r : Receipt) (name : Tree) : Tree :=
   let c := r.certificate
   .node 0 [toTree r.executable, .node 0 [toTree r.note, .node 0 [
     .node 0 [.node 0 [toTree c.claim.format, .node 0 [toTree c.claim.key, .node 0 [name, toTree c.claim.evidenceVersion]]],
-      toTree (c.identity, c.profile, c.loweringPath, c.bir, c.inputs, c.orderedLinkInputs, c.tools, c.evidenceGraph,
-        c.policyMaxStackBytes)],
+      toTree (c.identity, c.profile, c.loweringPath, c.bir, c.inputs, c.orderedLinkInputs, c.tools, c.evidenceGraph)],
     toTree (r.certificateDigest, r.binding, r.evidenceGraph, r.facts, r.openPremises, r.executionTrust, r.replay)]]]
 
 /-- With the statement's own tree, it is the receipt's tree. -/
@@ -61,7 +60,7 @@ private theorem receiptWith_encode (r : Receipt) :
       (toTree c.claim.format).encode ++ pair ++ (toTree c.claim.key).encode ++ pair,
     (toTree c.claim.evidenceVersion).encode ++
       (toTree (c.identity, c.profile, c.loweringPath, c.bir, c.inputs, c.orderedLinkInputs, c.tools,
-        c.evidenceGraph, c.policyMaxStackBytes)).encode ++
+        c.evidenceGraph)).encode ++
       (toTree (r.certificateDigest, r.binding, r.evidenceGraph, r.facts, r.openPremises, r.executionTrust,
         r.replay)).encode, fun name => ?_⟩
   simp [receiptWith, pair, Tree.encode, Tree.encodeAll, c]

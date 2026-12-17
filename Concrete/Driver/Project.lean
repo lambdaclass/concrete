@@ -136,6 +136,24 @@ def resolve : Option ByteArray → Except ManifestRefusal Resolution
     let some identity := ManifestIdentity.of? (some bytes) | throw .size
     return ⟨identity, version, decoded⟩
 
+/-- The document's assignment of `policy.max-stack-bytes`: its value and the span of its key. The
+recognizer refuses a second assignment of a key; of several, the schema would keep the last, so this
+reads the last. -/
+def stackLimitIn? (entries : List Manifest.Entry) : Option (Nat × Manifest.ByteSpan) :=
+  entries.reverse.findSome? fun entry =>
+    if entry.path = Manifest.maxStackBytesPath then
+      (Manifest.maxStackBytes? entry.value).map (·, entry.key)
+    else none
+
+/-- **The stack limit a manifest sets, and the key that sets it**: the value of
+`policy.max-stack-bytes` and the recorded span of its key (the key's first segment), `none` when the
+manifest is absent, does not decode or has no such key. For a manifest that resolves, the limit is the
+resolved one (`stackLimitAt?_limit`). The stack-policy refusal cites the key
+(`Concrete.Refusal.stackBudget`). -/
+def stackLimitAt? (manifest : Option ByteArray) : Option (Nat × Manifest.ByteSpan) := do
+  let text ← (manifestText (← manifest)).toOption
+  stackLimitIn? (← (manifestDocument text).toOption).entries
+
 /-- Every manifest the decoder accepts selects the supported version. -/
 theorem decodeManifest_supported {bytes : ByteArray} {version : LanguageRulesVersion}
     {decoded : Manifest.Settings} (accepted : decodeManifest bytes = .ok (version, decoded)) :
@@ -283,3 +301,5 @@ end Concrete.Driver.Project
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.resolve.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.stackLimitIn?.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.stackLimitAt?.eq_1

@@ -290,9 +290,15 @@ instance : Canonical SourceMeasure :=
   ofEquiv (β := Unit ⊕ Unit) (fun | .inl () => .tokens | .inr () => .nesting)
     (fun | .tokens => .inl () | .nesting => .inr ()) (fun m => by cases m <;> rfl)
 
+instance : Canonical StackShortfall :=
+  ofEquiv (β := Nat ⊕ Backend.LCB.Target ⊕ Unit)
+    (fun | .inl d => .exceeds d | .inr (.inl t) => .noChecker t | .inr (.inr ()) => .notAccepted)
+    (fun | .exceeds d => .inl d | .noChecker t => .inr (.inl t) | .notAccepted => .inr (.inr ()))
+    (fun s => by cases s <;> rfl)
+
 instance : Canonical Refusal :=
   ofEquiv (β := RefusalCause ⊕ SourcePath.Refusal ⊕ ConcreteSpec.Admission.Refusal ⊕
-      (String × String × Nat × Nat) ⊕ (String × Nat × Nat) ⊕ (String × Option Nat × Nat × String) ⊕
+      (String × String × Nat × Nat) ⊕ (String × Nat × Nat) ⊕ (String × StackShortfall × Nat × ConcreteSpec.Project.Manifest.ByteSpan) ⊕
       (String × String) ⊕ String ⊕ ManifestRefusal ⊕ String ⊕ String ⊕ (SourceMeasure × FileSpan × Nat))
     (fun
       | .inl c => .source c

@@ -22,12 +22,14 @@ and the canonical check; `BuildBytes.cliReadManifest`: `Project.readManifest`;
 over the worlds the reads run in, that when the reads return a place, a manifest and a source,
 `loadVia` returns `load` of the argument's bytes and those bytes; `BuildBytes.loadCli_reads` is that
 theorem at the CLI's own reads. `BuildBytes.run` runs the registered chain of `backend` on `route`
-from those bytes, at the production profile whose SSA work limit the manifest selects
-(`ssaWorkOf`); on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
+from those bytes, at the production profile whose SSA work limit (`ssaWorkOf`) and image
+stack budget (`imageStackBytesOf`) the manifest selects; on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
 claim selection runs (`cliClaims_build`). `selectBuild` also refuses, outside `BuildBytes.run`, a
-source past the token or nesting limit (`sourceLimitRefusal`, before the source phase) and a
-manifest that sets `[policy] max-stack-bytes` (`stackPolicyRefusal`, after both phases): those
-refusals are not part of `run`, so a `run` that succeeds can still be refused by the CLI.
+source past the token or nesting limit (`sourceLimitRefusal`, before the source phase) and, on a
+target without a final-image checker, a manifest that sets `[policy] max-stack-bytes`
+(`targetStackRefusal`, after both phases); the publication refuses a linked image above that limit
+or without a bound (`Native.admitStack`). Those refusals are not part of `run`, so a `run` that
+succeeds can still be refused by the CLI.
 Source-file UTF-8 decoding is the lexer's (`Concrete.Lex.decodeUtf8_sound`,
 `Concrete.Lex.decodeUtf8_complete`).
 
@@ -143,31 +145,32 @@ def BuildBytes.load (bytes : BuildBytes) : Except Refusal Loaded :=
       | .ok input => .ok ⟨bytes.manifest, resolution, resolved, input⟩
 
 /-- The run of the registered chain of `backend` on `route` from the bytes, at the production
-profile on `target` whose SSA work limit the manifest selects, with the CLI's refusals. -/
+profile on `target` whose SSA work limit and image stack budget the manifest selects, with the CLI's refusals. -/
 def BuildBytes.run (backend : BackendKind) (route : Route) (target : Backend.LCB.Target)
     (bytes : BuildBytes) :
     Except Refusal
       (Σ resolution : Project.Resolution,
-        BackendOutput (productionProfile backend target (ssaWorkOf resolution.settings))) := do
+        BackendOutput (productionProfile backend target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))) := do
   let loaded ← bytes.load
   let output ← (Driver.run (production (productionProfile backend target
-    (ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource).mapError
+    (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))) route loaded.input.stageSource).mapError
       (Failure.toRefusal backend)
   return ⟨loaded.resolution, output⟩
 
 /-- On the checked route, the run on the bytes is the CLI's `Driver.build` on what `load` gives. -/
 theorem BuildBytes.run_checked (backend : BackendKind) (target : Backend.LCB.Target) (bytes : BuildBytes) :
     bytes.run backend .checked target = bytes.load.bind fun loaded =>
-      (build backend target (ssaWorkOf loaded.resolution.settings) loaded.input.stageSource).map
+      (build backend target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings)
+        loaded.input.stageSource).map
         fun output => ⟨loaded.resolution, output⟩ := by
   unfold BuildBytes.run
   cases bytes.load with
   | error _ => rfl
   | ok loaded =>
-    change ((Driver.run _ _ _).mapError _).bind _ = (build _ _ _ _).map _
+    change ((Driver.run _ _ _).mapError _).bind _ = (build _ _ _ _ _).map _
     rw [build_eq_run]
     cases Driver.run (production (productionProfile backend target
-      (ssaWorkOf loaded.resolution.settings))) .checked loaded.input.stageSource <;> rfl
+      (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))) .checked loaded.input.stageSource <;> rfl
 
 private theorem io_bind_ok {ε α β : Type} {x : ExceptT ε IO α} {f : α → ExceptT ε IO β}
     {w w' : Void IO.RealWorld} {a : α} (h : x.run w = .ok (.ok a) w') :
@@ -265,11 +268,11 @@ theorem BuildBytes.load_ok {bytes : BuildBytes} {loaded : Loaded} (ok : bytes.lo
 the stage source they denote, at the profile the resolved manifest selects. -/
 theorem BuildBytes.run_ok {backend : BackendKind} {route : Route} {target : Backend.LCB.Target}
     {bytes : BuildBytes} {resolution : Project.Resolution}
-    {output : BackendOutput (productionProfile backend target (ssaWorkOf resolution.settings))}
+    {output : BackendOutput (productionProfile backend target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))}
     (ran : bytes.run backend route target = .ok ⟨resolution, output⟩) :
     ∃ path, SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧ conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
-      Driver.run (production (productionProfile backend target (ssaWorkOf resolution.settings)))
+      Driver.run (production (productionProfile backend target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings)))
         route (bytes.stageSource path) = .ok output := by
   unfold BuildBytes.run at ran
   cases loaded : bytes.load with
@@ -279,7 +282,7 @@ theorem BuildBytes.run_ok {backend : BackendKind} {route : Route} {target : Back
     obtain ⟨path, parsed, con, resolved, source⟩ := BuildBytes.load_ok loaded
     change ((Driver.run _ route l.input.stageSource).mapError _).bind _ = _ at ran
     cases r : Driver.run (production (productionProfile backend target
-      (ssaWorkOf l.resolution.settings))) route l.input.stageSource with
+      (ssaWorkOf l.resolution.settings) (imageStackBytesOf l.resolution.settings))) route l.input.stageSource with
     | error _ => rw [r] at ran; cases ran
     | ok o =>
       rw [r] at ran
@@ -290,10 +293,10 @@ theorem BuildBytes.run_ok {backend : BackendKind} {route : Route} {target : Back
 controls use it to evaluate the load and the run apart. -/
 theorem BuildBytes.run_of_load {backend : BackendKind} {route : Route} {target : Backend.LCB.Target}
     {bytes : BuildBytes} {loaded : Loaded}
-    {output : BackendOutput (productionProfile backend target (ssaWorkOf loaded.resolution.settings))}
+    {output : BackendOutput (productionProfile backend target (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))}
     (load : bytes.load = .ok loaded)
     (ran : Driver.run (production (productionProfile backend target
-      (ssaWorkOf loaded.resolution.settings))) route loaded.input.stageSource = .ok output) :
+      (ssaWorkOf loaded.resolution.settings) (imageStackBytesOf loaded.resolution.settings))) route loaded.input.stageSource = .ok output) :
     bytes.run backend route target = .ok ⟨loaded.resolution, output⟩ := by
   unfold BuildBytes.run
   rw [load]

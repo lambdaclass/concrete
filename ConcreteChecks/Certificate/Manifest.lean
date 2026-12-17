@@ -20,7 +20,7 @@ open Concrete Concrete.Certificate Concrete.Certificate.Controls Concrete.ImageT
 
 A certificate records the replayed project's manifest identity (`BuildIdentity.manifest`), its
 effective language-rules version (`BuildIdentity.languageRules`), its SSA work limit
-(`Profile.maxSSAWork`) and its `[policy] max-stack-bytes` budget (`policyMaxStackBytes`), and the
+(`Profile.maxSSAWork`) and its image stack budget (`Profile.maxImageStackBytes`), and the
 replay binds all four to the replayed project's root manifest through the compiler's own resolver
 (`ProjectMatches`, `Driver.Project.resolve`). The limit controls use one tick above the default,
 which also admits `return 20 + 22`, so each refusal in the producer-route controls of
@@ -40,11 +40,11 @@ same table, so both select the raised limit, as the header form does, and differ
 the manifest identity. -/
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000001\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64000001\n")) ConcreteSpec.Project.supportedLanguage
-    (Driver.productionSSAWork + 1) :=
+    (Driver.productionSSAWork + 1) Driver.productionImageStackBytes :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches inlineRaised
     (recorded inlineRaised) ConcreteSpec.Project.supportedLanguage
-    (Driver.productionSSAWork + 1) :=
+    (Driver.productionSSAWork + 1) Driver.productionImageStackBytes :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 
 /-! The manifests `ProjectMatches` accepts at the default limits are in `ManifestBudgets` and

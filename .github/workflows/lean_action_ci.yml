@@ -446,8 +446,8 @@ jobs:
   # tests.sh runs in four shards, which partition its checks so that each job fits its limit
   # (timeout-minutes below): `gates` (builds and standalone controls) and `rows` (manifest controls
   # and rows, CLI publication and emitter-equality controls, the dual-route harness) on x86-64 and
-  # aarch64-macos; `verify` (the `concrete verify` controls, the full set) on x86-64 and
-  # aarch64-linux; `workspace` (import fidelity and the stage-interface controls, which build every
+  # aarch64-macos; `verify` (the `concrete verify` controls, the full set, and then the image census's
+  # kernel controls, `native_image_census.lean --kernel`) on x86-64 and aarch64-linux; `workspace` (import fidelity and the stage-interface controls, which build every
   # module of the workspace and run no native code) on x86-64 only.
   # `verify` does not run on aarch64-macos (coordinator ruling, 2026-12-15): one kernel verification
   # peaks at about 8.4-9.1 GB (measured on x86-64) and the macos-15 runner has 7 GB. In run
@@ -502,8 +502,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # `verify` has its own limit. Measured when the controls ran in the gates job: on ubuntu-latest
     # they took 36 min (run 49467842578) and 16 min (run 49328202624), and everything up to the first
-    # check after the driver build took 9 min in the second run. Not yet measured on
-    # ubuntu-24.04-arm. 90 min holds that setup and the 60 min tests.sh gives the controls' first try.
+    # check after the driver build took 9 min in the second run. The whole job took 39 min on
+    # ubuntu-latest and 31 min on ubuntu-24.04-arm (run 50006127554), before the image census's kernel
+    # controls moved here from `gates`, which had reached its 60 min in that run. Those add 340 s of kernel
+    # time on the development host (2026-12-17); not yet measured in this job. They run after the
+    # controls above, and their process peaks at 5.6 GB, below one kernel verification's 8.4-9.1 GB. 90 min
+    # holds the setup, the 60 min tests.sh gives the controls' first try and the kernel controls.
     timeout-minutes: ${{ matrix.shard == 'verify' && 90 || 60 }}
     permissions:
       contents: read

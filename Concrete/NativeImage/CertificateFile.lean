@@ -1612,3 +1612,6 @@ theorem not_lists_join {ls names : List String} {backend : Interfaces.BackendKin
 end Verify
 
 end Concrete.NativeImage.CertificateFile
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.CertificateFile.imageName.eq_1

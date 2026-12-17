@@ -15,7 +15,7 @@ private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal I
   let checked ← selectBuild source none (Target.lcb <$> readTarget) (fun _ => pure ()) (fun _ => pure ())
   let target ← readTarget
   let unchecked (backend : Interfaces.BackendKind) :=
-    (Driver.run (production (productionProfile backend checked.target checked.ssaWork))
+    (Driver.run (production (productionProfile backend checked.target checked.ssaWork checked.imageStack))
       .unchecked checked.input.stageSource).mapError (Driver.Failure.toRefusal backend)
   let llvm ← liftExcept (unchecked .llvm)
   let lcb ← liftExcept (unchecked .lcb)

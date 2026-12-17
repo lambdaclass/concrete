@@ -1120,7 +1120,8 @@ carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the ima
 does not change the file.
 
 **The kernel's check of the published image (round 3, 2026-12-16).** For a publication that holds
-`lcb.image-receipt`, `concrete verify` has the Lean kernel check the theorem
+`lcb.image-receipt`, `concrete verify` (and, since round 4 below, the development CLI's `concrete
+verify-image` for an LCB image) has the Lean kernel check the theorem
 `Native.Verify.lcbImage p = true`, where `p` holds the published `lcb.exe`, `lcb.cert` and
 `lcb.link.sha256` and the source, manifest, path, route and target as literals
 (`Concrete/Native/VerifyLcbImage.lean`, `Concrete/Native/LcbImageCommand.lean`). The term says that
@@ -1135,9 +1136,14 @@ and graph of that file are compared in compiled code.
 Cost: evaluated as written, the term recomputes each value at every use (`trap` was stopped after eight
 minutes at 78 GB). The proof (`lcbImage_of`) compares each value with a literal once and gives each piece
 its own declaration, whose memory the kernel frees. On `x86_64-linux`, `answer` takes 41 s and the largest
-program of `tests/slice0` that `concrete build` publishes (`bindings`) 56 s, both under 4 GB; the largest
-unchecked images take 178 s (`trap`) and 222 s (`bindings`), at 5.6 and 5.9 GB. So the check is part of
-`concrete verify`, not a command of its own.
+program of `tests/slice0` that `concrete build` publishes (`bindings`) 56 s, both under 4 GB; the
+unchecked images of `trap` and `bindings` take 178 s and 222 s, at 5.6 and 5.9 GB. So the check is part of
+`concrete verify`, not a command of its own. It does not fit every image (2026-12-17, ISS-0201): the kernel
+does not decide the largest unchecked image, `twelve_site_last_trap` (11,376 bytes, certificate 35,869),
+within its budget, after 15 minutes and at 52.8 GB (1000 MiB each); the same program without its twelfth addition, which
+`concrete build` accepts (3,240 bytes, certificate 10,064), take 148 s and 9.2 GB. Of larger accepted
+programs, 24 additions each bound by a `let` are checked and 32 are not decided
+([measurements](../../Concrete/Native/LcbImageCommand.lean)).
 
 **The backend, and an image the installed compiler published (round 4, 2026-12-17).** Two gaps of the
 round 3 review:
@@ -1201,5 +1207,5 @@ image with a positive demand, since some admitted launch provisions less
 needs its own format number. LLVM receipts are unchanged.
 
 **What remains of slice 0's clauses.** The first run of the publication end to
-end on the aarch64 CI job (P2); and `[policy] max-stack-bytes`, which the driver still refuses instead of
-comparing it with the decoded demand (`Premises.stackBudgetStatus`).
+end on the aarch64 CI job (P2). `[policy] max-stack-bytes` is compared with the decoded demand of each linked
+image before publication (`Native.admitStack`, `Premises.stackBudgetStatus`).

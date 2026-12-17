@@ -8,10 +8,11 @@ private def emit (target : LCB.Target) (route : Interfaces.Route) (source output
   let bytes ← IO.FS.readBinFile source
   let name := source.fileName.getD "fixture.con"
   let path := "tests/slice0/" ++ name
-  let work := Driver.productionSSAWork
-  let llvm ← IO.ofExcept ((Driver.loadRun .llvm (Driver.production (Driver.productionProfile .llvm target work))
+  let profile := fun backend =>
+    Driver.productionProfile backend target Driver.productionSSAWork Driver.productionImageStackBytes
+  let llvm ← IO.ofExcept ((Driver.loadRun .llvm (Driver.production (profile .llvm))
     route path bytes).mapError Refusal.render)
-  let lcb ← IO.ofExcept ((Driver.loadRun .lcb (Driver.production (Driver.productionProfile .lcb target work))
+  let lcb ← IO.ofExcept ((Driver.loadRun .lcb (Driver.production (profile .lcb))
     route path bytes).mapError Refusal.render)
   let body ← IO.ofExcept ((EmitLCB.assemble lcb).mapError fun e => (LCB.assembleRefusal e).render)
   let shim ← IO.ofExcept (Native.lowerRuntime target lcb.runtimeInput)
