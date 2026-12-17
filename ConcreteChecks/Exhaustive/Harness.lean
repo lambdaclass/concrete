@@ -3,6 +3,7 @@ import ConcreteChecks.Exhaustive.Space
 import Std.Sync.Mutex
 import Concrete.CheckAnswer
 import Concrete.Native.Policy
+import Lean.Elab.Command
 
 /-!
 # Slice 0 exhaustive harness: differential run of the enumerated space
@@ -2359,5 +2360,12 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|trace FILE|selftest|inventory \
       (see ConcreteChecks/Exhaustive/Harness.lean)"
     return 2
+
+/-! The nightly `planted` job patches the source evaluator so that `Concrete.SourcePreparationProof` no
+longer builds, and then builds this module and runs it (`scripts/checks/compiler/wrong_compiler.lean`,
+`evaluatorBug`). Importing that proof, directly or not, would stop the job before its comparison. -/
+run_cmd
+  if (← Lean.getEnv).header.moduleNames.contains `Concrete.SourcePreparationProof then
+    throwError "the exhaustive harness imports Concrete.SourcePreparationProof"
 
 end Exhaustive.Harness

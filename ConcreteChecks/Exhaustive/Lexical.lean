@@ -1,4 +1,4 @@
-import Concrete.Driver.Refusals
+import Concrete.Lex.SourceTokens
 
 /-!
 # The lexical stage of the specification, executed on the bytes of a file
@@ -9,7 +9,7 @@ the compiler's scanner, `Concrete.Lex.lexStream`, and its result is used only th
 `lexical_correct`:
 
 * `tokens`: the stream's lexical projection is the file's token list under `Surface0.Lexes`
-  (`Driver.Refusals.lexesTo_of_lexStream`; `Lex.lexes_unique` makes that list the only one);
+  (`Lex.lexesTo_of_lexStream`; `Lex.lexes_unique` makes that list the only one);
 * `refused`: no token list is related to the file (`Lex.lexLossless_complete`), the span is its
   `Lex.LexicalStop` (`Lex.lexLossless_stop`; `Lex.LexicalStop.unique` makes it the only one), and the
   stage is `encoding` exactly when the bytes have a `SourceFailure`.
@@ -33,7 +33,7 @@ Limits.
 namespace Exhaustive
 
 open ConcreteSpec.Surface0 ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
-open Concrete.Lex Concrete.Driver.Refusals
+open Concrete.Lex
 
 /-! ## Reading without the digit limit -/
 
@@ -243,7 +243,7 @@ theorem lexical_correct (source : Source) : (lexical source).Correct source := b
   · trivial
 
 /-- The scanner's resource stop, when it makes one: the limit and the first digit past it.
-`Driver.Refusals.measured_of_lexStream` states what it measured. -/
+`Lex.measured_of_lexStream` states what it measured. -/
 def scannerCutoff (source : Source) : Option (Nat × Span) :=
   match lexStream source with
   | .error (.source (.lexical (.digitLimit limit) span)) => some (limit, span)

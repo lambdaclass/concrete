@@ -45,6 +45,8 @@ slice 0.
 namespace ConcreteChecks.StageInterfaces.RefusalSpec
 
 open Concrete Concrete.Driver Concrete.Driver.Refusals Concrete.Interfaces
+open Concrete.Lex (LexesTo DigitLimitMeasured lexesTo_of_lexStream lexStream_of_lexesTo lexesTo_unique
+  measured_of_lexStream)
 open ConcreteSpec.Core ConcreteSpec.StageInterface
 open ConcreteChecks.StageInterfaces.DriverRefusals (sourceOf profile)
 
