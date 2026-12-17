@@ -25,28 +25,24 @@ refused either way. What's open is mostly wording, the exact location shown, and
 recommend yes, and fixing the imprecise ones just before slice 2. Waiting would add more compiler changes
 and reviews before we can close."
 
-What changes:
+What changes: the messages slice 0 prints today for a refused program, their wording, place and cited
+rule, do not hold up its closure.
 
-1. The eight [questions of the specification review](grammar/slice0-spec-review.md#questions-for-the-owner)
-   and the differences F1 to F6 between the two semantics
-   ([list](../ConcreteChecks/IndependentSpec/Compare.lean)) no longer hold up slice 0. Slice 0 closes with
-   what the specification and the compiler do today: option A of each question.
-2. The imprecise messages are fixed after slice 0 closes and before slice 2 starts. That includes the
-   fixes of F4 and F5, whose rulings for the independent semantics are already recorded.
+What does not change: the answer chooses no option of any open question, and accepts no difference in
+which programs are accepted or in the result of an accepted one.
 
-What does not change:
+How the coordinator applies it (not rulings):
 
-1. Option A is accepted for slice 0's closure only. The answer does not choose the final option of any
-   question, or say what "any slice" means in the
-   [refusal order](#decided-2026-11-28-refusal-precedence) (F2). The owner rules on each before slice 2.
-2. The answer accepts no difference in which programs are accepted, or in the result of an accepted one.
-   Such a difference would still block slice 0; none is known.
-3. Slice 0's texts say that F1 to F6 are known differences, and do not claim that the two semantics agree
-   on every refusal.
-
-Not settled by the answer: whether R-0758's comparison of the two semantics over
-[R-0756](../ROADMAP.md#r-0756)'s enumeration, which would have to allow for F1 to F6, must run before slice
-0 closes.
+1. The questions of the [specification review](grammar/slice0-spec-review.md#questions-for-the-owner)
+   about refused programs, and the differences F1 to F6 between the two semantics
+   ([list](../ConcreteChecks/IndependentSpec/Compare.lean)), stay open and do not block slice 0.
+2. The question `site-number` is about the trap line of an accepted program, which the question to the
+   owner did not describe. Slice 0 keeps today's number, and the question stays open.
+3. The recommendation's timing is the plan: the owner is asked each question, and the messages are fixed,
+   before slice 2. That includes the fixes of F4 and F5, already ruled for the independent semantics.
+4. Slice 0's texts say that F1 to F6 are known differences, and do not claim that the two semantics agree
+   on every refusal. Whether R-0758's comparison over [R-0756](../ROADMAP.md#r-0756)'s enumeration, which
+   would have to allow for F1 to F6, must run before slice 0 closes is a separate question.
 
 <a id="decided-2026-12-16-llvm-images-slice1"></a>
 ## Decided 2026-12-16 — Checking LLVM images moves to slice 1

@@ -103,7 +103,7 @@ A negative control can be a refusal or an admitted source whose observation disc
 
 ## Questions for the owner
 
-No decision answers these eight questions. They do not hold up slice 0: it closes with option A of each, and the owner rules on each before slice 2 ([2026-12-17](../decisions.md#decided-2026-12-17-current-messages)). Each can be answered on its own. "Today" is what the specification, the compiler and the inventory do now; in the inventory check, confirming it removes the question and its markers and changes nothing else. The statements to edit outside that check are named [above](#slice-0-source-rule-review). None is recommended here.
+No decision answers these eight questions. Slice 0 closes with today's error messages, so the questions about refused programs do not hold it up; the plan is to settle every question before slice 2 ([2026-12-17](../decisions.md#decided-2026-12-17-current-messages)). Each can be answered on its own. "Today" is what the specification, the compiler and the inventory do now; in the inventory check, confirming it removes the question and its markers and changes nothing else. The statements to edit outside that check are named [above](#slice-0-source-rule-review). None is recommended here.
 
 <a id="question-site-number"></a>
 ### `site-number`: what does the number after `site` count?
