@@ -1,5 +1,6 @@
 import Concrete.IntegratedCore
 import Concrete.ParserWork
+import ConcreteSpec.SealedEquations.Spec.SliceGrammar
 
 /-!
 # Elaboration with a charge, and the size of what it returns

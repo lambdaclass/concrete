@@ -1,4 +1,6 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Interfaces.Pipeline
+import ConcreteSpec.SealedEquations.StageInterface
 import Concrete.LexWorkBound
 
 /-!
@@ -330,3 +332,7 @@ theorem parserStageWork_cost (slice : Slice) (stream : TokenStream) :
     omega
 
 end Concrete.ParserWork
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms Concrete.ParserWork.projectBytes.eq_1

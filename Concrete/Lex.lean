@@ -5146,3 +5146,16 @@ end Concrete.Lex
 #guard_msgs (drop info) in #print axioms Concrete.Lex.decodeAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.decodeLoop.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.decodeUtf8.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.Runs.prepend.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.group.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Piece.span.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.byteFailure.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.checkSource.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.encodingFailure.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.integerFailure.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.lexStream.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.longestMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.sourceAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.stageRefusal.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Lex.stageRefusal.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.unrecognizedToken.eq_1

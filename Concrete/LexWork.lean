@@ -930,3 +930,14 @@ def lexStreamWork : ConcreteSpec.StageInterface.Source →
     (lexStreamWork source).result = lexStream source := lexStreamWith_result ..
 
 end Concrete.Lex
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.pieceBytes._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.pieceBytes._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.pieceBytes.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.consumedSpell.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.lexStreamWork.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.toListWork.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.writeWork.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.writeWork.eq_def
