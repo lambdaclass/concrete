@@ -303,7 +303,7 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.writeBinFile (project / source) (← IO.FS.readBinFile (FilePath.mk root / source))
   if ← (FilePath.mk root / "Concrete.toml").pathExists then
     IO.FS.writeBinFile (project / "Concrete.toml") (← IO.FS.readBinFile (FilePath.mk root / "Concrete.toml"))
-  let s : Setup := ⟨concrete, project, source⟩
+  let s : Setup := { concrete, project, source }
   check do
     let concreteExe ← IO.FS.realPath concrete
     let some build := concreteExe.parent >>= (·.parent)

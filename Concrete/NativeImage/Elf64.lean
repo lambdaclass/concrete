@@ -1411,5 +1411,6 @@ end ImageLemmas
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.executable.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.writable.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.readLE.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.arm64Profiles.eq_1
 
 end Concrete.NativeImage.Elf64
