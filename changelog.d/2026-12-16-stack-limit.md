@@ -19,9 +19,9 @@ linked image, computed by the final-image checker from the exact bytes it would 
   should). `concrete verify` recomputes the file. The LLVM image gets no receipt form.
 - Record format 10: a certificate of a stack-policy refusal holds the profile with the limit, the
   manifest identity and, when an image was linked, its digest, and replays from the image's bytes, in
-  `concrete build`'s order of checks: an earlier refusal, the source limits' included, wins. Its evidence
-  is `kernelChecked` only where the kernel evaluates the replay; a refusal of a linked image, or after the
-  Linux LCB assembly, is `compilerChecked` (`Certificate.RefusalStage.evidence`). The evidence producer can
+  `concrete build`'s order of checks: an earlier refusal, the source limits' included, wins. The
+  evidence of every refusal certificate, at any stage, is `compilerChecked`, since compiled code produces it
+  and no kernel runs; replay refuses any other tag. The evidence producer can
   record one (`Evidence.Produce.refusal`); the CLI does not, so a refused build publishes no generation
   and no certificate. Records of format 9 are refused.
 - No slice-0 source within the source limits reaches the production BIR-slot bound of 2^32

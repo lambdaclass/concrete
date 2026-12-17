@@ -29,9 +29,9 @@ backends (`answerLcbFile`, demand 64; `answerLlvmFile`, demand 32):
 
 The refusals without an image are evaluated by the kernel, except LCB's on x86_64-linux, whose assembly the
 kernel does not reduce (`Concrete.Evidence.Codecs`). That one, and the controls on an image, whose stack
-demand the kernel does not reduce either, are evaluated by compiled code (`#guard`). The evidence each certificate records
-says which (`RefusalStage.evidence`): `tagged` requires the tag, and that the certificate with only the other
-tag does not replay.
+demand the kernel does not reduce either, are evaluated by compiled code (`#guard`). Every certificate records
+`compilerChecked` evidence, whichever evaluates its replay here: `tagged` requires that tag, and that the
+certificate with only the tag changed to `kernelChecked` does not replay.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayStackPolicy
@@ -123,26 +123,19 @@ private def longer : ByteArray := answerLcbFile.push 0
     decide (Replay.StageSelected i c.stage) && decide (Replay.IdentityChecks env i.input c.identity) &&
     !decide (c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules) && !replay i c
 
-/-- The certificate with its refusal evidence under the other tag, `kernelChecked` for `compilerChecked` and
-the reverse, with the same digest, and nothing else changed. -/
-private def retagged (c : RefusalCertificate) : RefusalCertificate :=
-  { c with evidenceGraph := c.evidenceGraph.map fun n =>
-      { n with evidence := match n.evidence with
-        | .kernelChecked d => .compilerChecked d | .compilerChecked d => .kernelChecked d | e => e } }
-
-/-- The producer's certificate for `i` records `kernelChecked` evidence if `kernel`, else `compilerChecked`,
-and replays; with only the other tag it does not, while its refusal does. -/
-private def tagged (i : Replay.RefusalBuildInputs) (kernel : Bool) : Bool :=
+/-- The producer's certificate for `i` is of a stack-policy stage, records `compilerChecked` evidence and
+replays; with only the tag changed to `kernelChecked` (`kernelTagged`) it does not, while its refusal does. -/
+private def tagged (i : Replay.RefusalBuildInputs) : Bool :=
   (Produce.refusal i).any fun c =>
-    (if kernel then c.evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]
-      else c.evidenceGraph matches [⟨0, .refusal, .compilerChecked _, []⟩]) &&
-    replay i c && !replay i (retagged c) &&
-    Replay.replayRefusal i.input i.manifest i.image (retagged c).stage (retagged c).refusal &&
-    (Replay.refusalEvidence (retagged c) == Replay.refusalEvidence c)
+    (c.stage matches .stack ..) &&
+    (c.evidenceGraph matches [⟨0, .refusal, .compilerChecked _, []⟩]) && replay i c &&
+    ((kernelTagged c).evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]) && !replay i (kernelTagged c) &&
+    Replay.replayRefusal i.input i.manifest i.image (kernelTagged c).stage (kernelTagged c).refusal &&
+    (Replay.refusalEvidence (kernelTagged c) == Replay.refusalEvidence c)
 
--- A refusal of a linked image: only compiled code computes the image's demand.
-#guard tagged lcb63 false
-#guard tagged llvm31 false
+-- A refusal of a linked image, of each backend.
+#guard tagged lcb63
+#guard tagged llvm31
 
 /-! ## A target without a final-image checker -/
 
@@ -164,10 +157,11 @@ example : outcome (unchecked .lcb .aarch64Macos) =
 #guard outcome (unchecked .lcb .x86_64Linux) ==
   some (.stackBudget "LCB" (.noChecker .x86_64Linux) 8388608 ⟨40, 55⟩, true)
 
--- The evidence tag of each: the kernel evaluates the first two, and only compiled code the third.
-example : tagged (unchecked .llvm .x86_64Linux) true = true := by decide +kernel
-example : tagged (unchecked .lcb .aarch64Macos) true = true := by decide +kernel
-#guard tagged (unchecked .lcb .x86_64Linux) false
+-- The evidence tag is the same where the kernel evaluates the replay (the first two) and where only compiled
+-- code does.
+example : tagged (unchecked .llvm .x86_64Linux) = true := by decide +kernel
+example : tagged (unchecked .lcb .aarch64Macos) = true := by decide +kernel
+#guard tagged (unchecked .lcb .x86_64Linux)
 
 /-! ## Earlier refusals win -/
 

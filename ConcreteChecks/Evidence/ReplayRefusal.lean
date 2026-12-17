@@ -138,22 +138,19 @@ example : (∀ c, otherRefusal = some c →
 -- An evidence graph other than the one node of the replayed refusal is refused: an
 -- empty graph, and the produced node with another evidence digest.
 example : replay shared { sharedCertificate with evidenceGraph := [] } = false ∧
-    replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph sharedCertificate.stage (fixture .evidence 9) } = false := by
+    replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
-/-- The certificate with its refusal evidence marked as checked by compiled code and nothing else changed. -/
-private def compiledTag (c : RefusalCertificate) : RefusalCertificate :=
-  { c with evidenceGraph := c.evidenceGraph.map fun n =>
-      { n with evidence := match n.evidence with | .kernelChecked d => .compilerChecked d | e => e } }
-
--- Only the evidence tag: the kernel evaluates the replay of a source-stage and of a target-phase refusal, so
--- the producer marks them `kernelChecked`, and each is refused when marked `compilerChecked`. Every other
--- check passes, and so does the replay.
+-- Only the evidence tag: the producer records `compilerChecked` at the source stage and at a target-phase
+-- stage, though the kernel evaluates both replays here, and the certificate marked `kernelChecked`
+-- (`kernelTagged`) is refused. Nothing else of it changes, and its refusal still replays.
+-- `ReplayStackPolicy` has the stack-policy stage.
 example : [(shared, sharedCertificate), (target, targetCertificate)].all (fun (i, c) =>
-    (c.evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]) && replay i c &&
-    Replay.refusalEvidence (compiledTag c) == Replay.refusalEvidence c &&
-    Replay.replayRefusal i.input i.manifest i.image c.stage c.refusal &&
-    !replay i (compiledTag c)) = true := by
+    (c.evidenceGraph matches [⟨0, .refusal, .compilerChecked _, []⟩]) && replay i c &&
+    ((kernelTagged c).evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]) &&
+    Replay.refusalEvidence (kernelTagged c) == Replay.refusalEvidence c &&
+    Replay.replayRefusal i.input i.manifest i.image (kernelTagged c).stage (kernelTagged c).refusal &&
+    !replay i (kernelTagged c)) = true := by
   decide +kernel
 
 -- An earlier record format (`1`) is refused, and so are formats `3` to `9`, whose shared-stage
@@ -227,7 +224,7 @@ private def formatTwoEvidence : Option (Digest .evidence) := do
 positional refusal in that shape, framed as a record file (`Records.file`). -/
 private def formatTwoFile : Option (List UInt8) := do
   let d ← formatTwoEvidence
-  let t ← formatTwoShape (Wire.Canonical.toTree { unusedCertificate with evidenceGraph := Replay.refusalGraph unusedCertificate.stage d })
+  let t ← formatTwoShape (Wire.Canonical.toTree { unusedCertificate with evidenceGraph := Replay.refusalGraph d })
   pure ((Records.file Wire.Tree.codec).encode t)
 
 /-- The produced certificate at number `2`, in the new shape. -/
@@ -260,7 +257,7 @@ example : Records.format = 10 ∧
         formatTwoCertificate.identity.languageRules ∧
       Replay.StageSelected unused formatTwoCertificate.stage) = true ∧
     (Replay.refusalEvidence formatTwoCertificate).map
-      (fun d => decide (formatTwoCertificate.evidenceGraph = Replay.refusalGraph formatTwoCertificate.stage d)) = some true ∧
+      (fun d => decide (formatTwoCertificate.evidenceGraph = Replay.refusalGraph d)) = some true ∧
     decide (formatTwoCertificate.schemaVersion = Records.format) = false ∧
     replay unused formatTwoCertificate = false := by
   decide +kernel
@@ -287,7 +284,7 @@ private def formatSevenFile : Option (List UInt8) := do
   let c ← Produce.refusalRecord shared .shared (.manifest (.invalid (.depth ⟨4, 8⟩)))
   let d ← Digest.shaList .evidence (formatSevenShape (Wire.Canonical.toTree (c.stage, c.refusal))).encode
   pure ((Records.file Wire.Tree.codec).encode (formatSevenShape
-    (Wire.Canonical.toTree { c with schemaVersion := 7, evidenceGraph := Replay.refusalGraph c.stage d })))
+    (Wire.Canonical.toTree { c with schemaVersion := 7, evidenceGraph := Replay.refusalGraph d })))
 
 -- The current codec decodes that depth error as a malformed bare value, with the number `7`. Every
 -- check of the decoded record (`Replay.RefusalChecks`) would pass at the current number, so the format

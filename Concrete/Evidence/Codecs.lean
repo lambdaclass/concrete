@@ -124,8 +124,7 @@ checks in its order: the source limits, the source phase, the target phase, LCB'
 stack-policy refusal also from the manifest and the refused image's bytes, `RefusalInputs.image`), and
 checks `RefusalChecks`:
 the record format, the identity, an evidence graph that is exactly the one node of the replayed refusal
-(`Replay.refusalGraph` of `Replay.refusalEvidence`), marked with what evaluates the replay at that stage
-(`Certificate.RefusalStage.evidence`), the project, and that the
+(`Replay.refusalGraph` of `Replay.refusalEvidence`), marked as checked by compiled code, the project, and that the
 recorded stage is shared or is at the profile the verifier's backend and target select at the
 project's effective SSA work limit and image stack budget (`Replay.StageSelected`).
 
@@ -152,7 +151,7 @@ project's effective SSA work limit and image stack budget (`Replay.StageSelected
   refusal, on the verifier's input, manifest and image; `Certificate.BuildRefuses` of that refusal at
   the verifier's backend and target and the project's effective SSA work limit and image stack budget
   (it is what `concrete build` refuses before the stack policy, `Driver.buildRefusal`, or that is
-  nothing and it is the stack policy's refusal of the verifier's image); its graph is `refusalGraph c.stage d`
+  nothing and it is the stack policy's refusal of the verifier's image); its graph is `refusalGraph d`
   for its refusal evidence digest `d`, and at every context with `IdentityOf`, `RegistryRefusalChecks`
   for every evidence reader that reads `d` as that replayed refusal. The image is an input of the
   verifier (`none` for a refusal before the native jobs), compared with the recorded digest only: that
@@ -167,8 +166,8 @@ premise of that theorem, and no replay term discharges it.
 
 **What the kernel re-derives, and what stays trusted.** Re-derived from the source, so
 independent of `P_lean_compiler`: the BIR carrier, the LCB function, job, trap table and runtime
-input, the two LLVM modules, a refusal whose replay the kernel evaluates
-(`Certificate.RefusalStage.kernelEvaluates`), and on the verified path the body assembly. Not
+input, the two LLVM modules, a refusal at the stages the controls have the kernel replay
+(`Concrete.Evidence.Replay`, header), and on the verified path the body assembly. Not
 re-derived, because the kernel does not evaluate the pinned backend's code that produces them
 (measured in round 5 on the answer program: the compatibility emitter's assembly on `x86_64-linux`
 did not reduce, 15 s and 10 GB; the runtime lowering `Native.lowerRuntime` did not reduce after

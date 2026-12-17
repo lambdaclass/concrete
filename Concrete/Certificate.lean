@@ -31,10 +31,10 @@ abbrev RegistryBIR (profile : Interfaces.Profile) :=
   Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0) profile
 
 /-- What a claim at `slice` registers besides its instance and statement: the reader of its evidence,
-relating an evidence digest to the proposition it establishes. It reads the evidence of kernel-checked
-nodes (`Checked`) and of the final-image node of an image-validated binding (`ImageBindingReplays`),
-which is compiler-checked (`ImageBinding.finalEvidence`): `NativeImage.Receipt.imageEvidence` is the
-reader of those receipts. A reader says what the digest is evidence for, not what checked it; the node's
+relating an evidence digest to the proposition it establishes (`Checked`). The checks read two kinds of
+node with it, both compiler-checked: the refusal node of a refusal certificate (`RegistryRefusalChecks`)
+and the final-image node of an image-validated binding (`ImageBindingReplays`,
+`ImageBinding.finalEvidence`). `NativeImage.Receipt.imageEvidence` is the reader of the second. A reader says what the digest is evidence for, not what checked it; the node's
 `EdgeEvidence` says that. It holds no encoder: the carriers' and the records' encodings are fixed
 (`Evidence.Carriers`, `Evidence.Records`), so no registration can choose another. -/
 structure ClaimEvidence (_slice : ConcreteSpec.StageInterface.Slice) where
@@ -992,7 +992,7 @@ def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (inputs : BackendInpu
   | .lcb _ => False
 
 /-- Pre-link validation of an LLVM certificate at the registered LLVM run, independent of the
-LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its claim's format,
+LLVM tool handoff (`Premises.RegistryLLVMHandoffs`, which no check here consumes, ISS-0157): its claim's format,
 its build identity against the input and the context, the LLVM lowering path, its BIR digest
 against the run's BIR carrier, its LLVM inputs against the run's output and the build
 (`RegistryLLVMInputsMatch`), its tool pins against the context (`ToolPinsMatch`), its
@@ -1198,39 +1198,17 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     cases selected
     exact resolved
 
-/-- Whether the kernel evaluates the replay of a refusal at this stage (`Evidence.Replay.replayRefusal`). It
-does for the source stage and the target phase, which end before the assembly. A stack-policy stage also
-replays LCB's body assembly, which the kernel reduces only on the verified path (`lcbPath`): the
-compatibility emitter's, for the Linux targets, does not reduce. And where the stage records an image, the
-replay computes the image's stack demand (`Driver.imageStackDemand`), which does not reduce either (tried on
-the `answer` LLVM image). No theorem states what the kernel reduces: the controls
-(`ConcreteChecks.Evidence.ReplayRefusal`, `ReplayStackPolicy`) have it evaluate stages of the first kind. -/
-def RefusalStage.kernelEvaluates : RefusalStage → Bool
-  | .shared | .target _ _ => true
-  | .stack _ (some _) => false
-  | .stack profile none =>
-    match profile.backend with
-    | .llvm => true
-    | .lcb => decide (lcbPath profile.backendTarget = .lcbVerified)
-
-/-- The evidence of a refusal at this stage whose digest is `d`: `kernelChecked` where the kernel evaluates
-the replay, `compilerChecked` where only compiled code does. The producer records it and replay requires
-exactly it. -/
-def RefusalStage.evidence (stage : RefusalStage) (d : Digest .evidence) : EdgeEvidence :=
-  if stage.kernelEvaluates then .kernelChecked d else .compilerChecked d
-
 /-- Refusal-certificate validation at the registered boundary, with the evidence reader `read`: the
 schema version is the library's record format, the identity is the input's and the context's, the graph
-is ordered, every node is a refusal node, one node with the stage's evidence (`RefusalStage.evidence`)
-replays the refusal at the certificate's recorded stage and profile through the registered driver
-(`RegistryRefusalAt`), and the
-recorded manifest identity, language-rules version and stage's SSA work limit and image stack budget are
+is ordered, every node is a refusal node, one node with compiler-checked evidence (the producer is compiled
+code, `Evidence.Produce.refusal`) replays the refusal at the certificate's recorded stage and profile through
+the registered driver (`RegistryRefusalAt`), and the recorded manifest identity, language-rules version and stage's SSA work limit and image stack budget are
 the replayed project's (`RefusalStage.ProjectMatches`). -/
 def RegistryRefusalChecks (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext)
     (input : Stages.Input) (manifest image : Option ByteArray) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays read c.evidenceGraph .refusal c.stage.evidence (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
+  Replays read c.evidenceGraph .refusal .compilerChecked (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
   c.stage.ProjectMatches manifest c.identity.manifest c.identity.languageRules
 

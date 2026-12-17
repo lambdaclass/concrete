@@ -1294,9 +1294,10 @@ Written by the writer of R-0743's stack-limit step; it changes no ruling above. 
    before the link, and its certificate holds none.
    Replay makes `concrete build`'s checks in its order (`Certificate.BuildRefuses`), so a source the
    token or nesting limits refuse has no stack-policy certificate. It does not show that the build's
-   jobs link that image. The certificate says what evaluates its replay
-   (`Certificate.RefusalStage.evidence`): the kernel where there is no image and no Linux LCB assembly
-   to replay, else only compiled code. The evidence producer can record such a certificate
+   jobs link that image. The certificate's evidence is `compilerChecked` at every stage: compiled code produces it
+   and no kernel runs, and replay requires that tag (`Evidence.Replay.refusalGraph`). What a later kernel
+   evaluation of the replay adds, and for which stages the controls make one, is in the header of
+   `Concrete/Evidence/Replay.lean`. The evidence producer can record such a certificate
    (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build publishes neither a
    generation nor a certificate. If removing its stage fails, the CLI reports it and the stage stays.
 6. **Profile.** The limit is `ImageTheorem.Profile.maxImageStackBytes`: the manifest's, or the 8 MiB

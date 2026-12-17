@@ -65,7 +65,9 @@ project's image stack budget in the profile (`Profile.maxImageStackBytes`), wher
 and not a second time beside it: formats `4` to `9` recorded the 8 MiB default in the profile and the budget
 as a field of its own in the pre-link certificate and the target-phase stage, so their certificates do not
 decode in format `10`. A `shared` stage may record a refusal of the source limits or the `.con` rule
-(`Driver.sourceStage`), which replay in format `9` did not reach. -/
+(`Driver.sourceStage`), which replay in format `9` did not reach. A refusal certificate's node is
+`compilerChecked` in format `10` at every stage, where formats up to `9` recorded `kernelChecked`. That changes
+what the producer records and replay requires, not a codec, so it needs no number of its own; replay refuses the older certificates by theirs. -/
 def format : Nat := 10
 
 /-! ## Components -/

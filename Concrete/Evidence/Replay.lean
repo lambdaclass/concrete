@@ -3,10 +3,11 @@ import Concrete.Certificate
 /-!
 # Kernel replay of receipts and refusal certificates (R-0743 step 7d.4)
 
-`Replay.check`, `Replay.checkLLVM` and `Replay.checkRefusal` are the closed Boolean terms
-`concrete verify` asks the kernel to evaluate (the design, and what stays outside the terms, is in
-`Concrete.Evidence.Codecs`, "Kernel replay"): for an LCB receipt, an LLVM receipt and a refusal
-certificate. Each decodes the record file within the record limits (`Records.within`; the guard is
+`Replay.check`, `Replay.checkLLVM` and `Replay.checkRefusal` are closed Boolean terms the kernel can be
+asked to evaluate, for an LCB receipt, an LLVM receipt and a refusal certificate (the design, and what stays
+outside the terms, is in `Concrete.Evidence.Codecs`, "Kernel replay"). `concrete verify` asks it for the two
+receipt terms (inside `Native.Verify.lcb` and `Native.Verify.llvm`). No command reads or writes a refusal
+certificate: `Produce.refusal` and `checkRefusal` are library functions, which the controls run. Each term decodes the record file within the record limits (`Records.within`; the guard is
 the first conjunct of each term, `check_eq_within`, `checkLLVM_eq_within`,
 `checkRefusal_eq_within`) and reruns the recorded build or refusal on the source (the parse through
 the certified sparse engine). The two receipt terms select the claim's instance at the slice and
@@ -21,10 +22,8 @@ work limit (`StageSelected`), a shared stage selecting every backend and target.
 **What the kernel re-derives (owner decision 2026-12-09, round-5 brief of step 7d.4).** The BIR
 carrier, the LCB function, job, trap table and runtime input, and the two LLVM modules as written
 (`LLVMInput.bytesAt`) are re-derived by the kernel from the source, and on the verified LCB path
-(`aarch64-macos`) so is `lcb_body.s`; so is a refusal, at its recorded stage and profile, where the kernel
-evaluates its replay (`RefusalStage.kernelEvaluates`). What the checks conclude of them does not rest on
-`P_lean_compiler`. The other refusals, the stack policy's of a linked image or after the Linux LCB assembly,
-are replayed by compiled code, and their evidence says so (`compilerChecked`). The kernel also hashes the published
+(`aarch64-macos`) so is `lcb_body.s`. What the checks conclude of them does not rest on
+`P_lean_compiler`. The kernel also hashes the published
 `lcb_body.s` and `lcb_rt.s` itself. Two LCB outputs are not re-derived, because the kernel does
 not evaluate the pinned backend's code that produces them (measured in round 5 on the answer
 program: the compatibility emitter's assembly on `x86_64-linux` does not reduce, and the runtime
@@ -37,7 +36,7 @@ the native handoff (`Premises.RegistryLCBHandoffs`, `Native.lcb_runtimeLowered`)
 and that it attests nothing the format has no checker for (`Attested` for receipts: a
 driver-attested image and no certificate evidence node but the Slice 1 SSA-pass node, which the
 terms admit against the selected run, `Admits`; for a refusal, a graph that is exactly the
-one node of the replayed refusal, with its stage's evidence, `refusalGraph`). Then the registered checks of
+one node of the replayed refusal, compiler-checked, `refusalGraph`). Then the registered checks of
 `Concrete.Certificate` against every replay context the environment identifies (`IdentityOf`,
 `P_replay_identity`) and every native build whose published files the verifier read
 (`ReadsBuild`, `ReadsLLVMBuild`: file reads, `P_lean_runtime`, and compiled hashing of the native
@@ -60,6 +59,25 @@ objects and executable, `P_lean_runtime` with `P_lean_compiler`):
   verifier's backend and target and the project's effective limits (`BuildRefuses`: before the stack
   policy, or by the stack policy on the image the verifier is given), and `RegistryRefusalChecks` for
   every evidence reader that reads the recorded refusal evidence digest as that replay.
+
+**A refusal's evidence, and a later kernel evaluation.** A refusal certificate says `compilerChecked` at every
+stage, because its producer is compiled code and no kernel ran (`Produce.refusal`). A kernel that later
+evaluates `checkRefusal i = true` establishes what `soundRefusal` concludes of `i`, without
+`P_lean_compiler`: the refusal is the registered driver's at the recorded stage, and it is what `concrete
+build` refuses on those inputs (`BuildRefuses`). It says that of the inputs it was given, at that time. It
+does not change the certificate, whose node still records what checked the refusal when it was produced. No
+theorem states which replays the kernel can reduce; the controls (`ConcreteChecks.Evidence.ReplayRefusal`,
+`ReplayStackPolicy`) have it evaluate, on their programs:
+
+* source-stage refusals (`.shared`), and a target-phase refusal (`.target`, at lowering) of LCB on
+  `aarch64-macos`;
+* a stack-policy refusal without an image (`.stack` with no digest) of LLVM on `x86_64-linux` and of LCB on
+  `aarch64-macos`, whose assembly is the verified path's.
+
+Two kinds are evaluated by compiled code only. A stack-policy refusal of LCB on a Linux target replays the
+compatibility emitter's assembly, which the kernel does not reduce (measured on `x86_64-linux`, above). A
+stack-policy refusal of a linked image computes the image's stack demand
+(`Driver.imageStackDemand`), which the kernel did not reduce either (tried on the `answer` LLVM image).
 
 None of these is a source-level statement. The source-level theorems a receipt's run connects to
 are `Driver.run_refines` (LCB) and `Driver.run_refines_llvm` (LLVM), both stated for the
@@ -959,7 +977,7 @@ structure RefusalInputs extends RefusalBuildInputs where
   file : List UInt8
 
 /-- The evidence digest a refusal certificate records for its replayed refusal: the digest of the
-canonical encoding of the recorded stage and refusal, which the kernel replays. -/
+canonical encoding of the recorded stage and refusal, which the term replays (`replayRefusal`). -/
 def refusalEvidence (c : RefusalCertificate) : Option (Digest .evidence) :=
   Digest.shaList .evidence (Canonical.encode (c.stage, c.refusal))
 
@@ -998,16 +1016,16 @@ instance (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdenti
   | .shared => inferInstanceAs (Decidable (_ = _))
   | .target _ _ | .stack _ _ => inferInstanceAs (Decidable (Certificate.ProjectMatches _ _ _ _ _))
 
-/-- The evidence graph of a refusal certificate at `stage` whose refusal evidence digest is `d`: one
-refusal node with the stage's evidence, `kernelChecked` or `compilerChecked` (`RefusalStage.evidence`). -/
-def refusalGraph (stage : RefusalStage) (d : Digest .evidence) : List EvidenceNode :=
-  [⟨0, .refusal, stage.evidence d, []⟩]
+/-- The evidence graph of a refusal certificate whose refusal evidence digest is `d`: one refusal node,
+`compilerChecked` at every stage, since the producer is compiled code and no kernel runs. -/
+def refusalGraph (d : Digest .evidence) : List EvidenceNode :=
+  [⟨0, .refusal, .compilerChecked d, []⟩]
 
-/-- The one-node refusal graph is ordered, has only refusal nodes, and records the stage's evidence of
+/-- The one-node refusal graph is ordered, has only refusal nodes, and records compiler-checked evidence of
 `d` for the refusal. -/
-theorem refusalGraph_checks (stage : RefusalStage) (d : Digest .evidence) :
-    OrderedGraph (refusalGraph stage d) ∧ (∀ node ∈ refusalGraph stage d, node.obligation = .refusal) ∧
-    HasEvidence (refusalGraph stage d) .refusal (stage.evidence d) :=
+theorem refusalGraph_checks (d : Digest .evidence) :
+    OrderedGraph (refusalGraph d) ∧ (∀ node ∈ refusalGraph d, node.obligation = .refusal) ∧
+    HasEvidence (refusalGraph d) .refusal (.compilerChecked d) :=
   ⟨by simp [OrderedGraph, refusalGraph], by simp [refusalGraph],
     ⟨_, List.mem_singleton_self _, rfl, rfl⟩⟩
 
@@ -1026,13 +1044,13 @@ instance (i : RefusalBuildInputs) (stage : RefusalStage) : Decidable (StageSelec
   | .target _ _ | .stack _ _ => inferInstanceAs (Decidable (_ = _))
 
 /-- What the refusal term checks of a decoded certificate, besides the replay: the format, the
-identity, an evidence graph that is exactly the one node of the replayed refusal with its stage's evidence
-(`RefusalStage.evidence`; the record format records no other evidence, as for receipts, `Attested`), the project, and a stage the
-verifier's backend and target select. -/
+identity, an evidence graph that is exactly the one compiler-checked node of the replayed refusal
+(`refusalGraph`; the term accepts no other evidence, as for receipts, `Attested`), the project, and a stage
+the verifier's backend and target select. -/
 def RefusalChecks (i : RefusalBuildInputs) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = Evidence.Records.format ∧
   IdentityChecks i.env i.input c.identity ∧
-  (∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph c.stage d) ∧
+  (∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph d) ∧
   c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules ∧
   StageSelected i c.stage
 
@@ -1042,7 +1060,7 @@ instance RefusalChecks.decidable (i : RefusalBuildInputs) (c : RefusalCertificat
   | none => .isFalse (fun ⟨_, _, ⟨_, recorded, _⟩, _⟩ => by rw [evidence] at recorded; cases recorded)
   | some d =>
     decidable_of_iff (c.schemaVersion = Evidence.Records.format ∧ IdentityChecks i.env i.input c.identity ∧
-        c.evidenceGraph = refusalGraph c.stage d ∧
+        c.evidenceGraph = refusalGraph d ∧
         c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules ∧
         StageSelected i c.stage)
       ⟨fun ⟨a, b, g, h⟩ => ⟨a, b, ⟨d, evidence, g⟩, h⟩,
@@ -1088,18 +1106,18 @@ theorem checkRefusal_eq_within (i : RefusalInputs) :
   cases Records.within i.file <;> rfl
 
 /-- **`RegistryRefusalChecks` from the checks' parts**: a certificate in the library's format whose
-identity the term accepts, whose evidence graph is the one node of `d` at its stage, whose
+identity the term accepts, whose evidence graph is the one node of `d`, whose
 project matches its stage and whose refusal replays at its stage passes at every replay context
 the environment identifies, under every evidence reader that reads `d` as that replay. -/
 theorem registryRefusalChecks_of {i : RefusalBuildInputs} {c : RefusalCertificate} {d : Digest .evidence}
     (version : c.schemaVersion = Evidence.Records.format) (identity : IdentityChecks i.env i.input c.identity)
-    (graph : c.evidenceGraph = refusalGraph c.stage d)
+    (graph : c.evidenceGraph = refusalGraph d)
     (project : c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules)
     (replayed : RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal)
     {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
     {read : Digest .evidence → Prop → Prop} (reading : read d (RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal)) :
     RegistryRefusalChecks read ctx i.input i.manifest i.image c :=
-  let ⟨ordered, refusals, node⟩ := refusalGraph_checks c.stage d
+  let ⟨ordered, refusals, node⟩ := refusalGraph_checks d
   ⟨version, identity.matches env_id, graph ▸ ordered, ⟨d, graph ▸ node, replayed, reading⟩,
     graph ▸ refusals, project⟩
 
@@ -1116,7 +1134,7 @@ theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
       RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal ∧
       (∃ work stack, (manifestSelection i.manifest).map (·.2.2) = some (work, stack) ∧
         BuildRefuses i.input i.manifest i.image i.backend i.target work stack c.refusal) ∧
-      ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph c.stage d ∧
+      ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph d ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
       ∀ (read : Digest .evidence → Prop → Prop), read d (RegistryRefusalAt i.input i.manifest i.image c.stage c.refusal) →
         RegistryRefusalChecks read ctx i.input i.manifest i.image c := by

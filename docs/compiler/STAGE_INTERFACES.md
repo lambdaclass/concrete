@@ -2031,90 +2031,89 @@ meets these obligations:
 
 #### The obligations for 7d.4 on `wip/slice0-7d4-ssa`
 
-`wip/slice0-7d4-ssa` states and proves the Lean for the six obligations above. Line numbers are
-at the branch's last commit.
+`wip/slice0-7d4-ssa` states and proves the Lean for the six obligations above.
 
-1. **Encoding.** `SSAPassPayload` and its canonical tree (`Concrete/Driver/Slice1Payload.lean:56`)
+1. **Encoding.** `SSAPassPayload` and its canonical tree (`Concrete/Driver/Slice1Payload.lean`)
    are in their own module, so the evidence schema carries a payload without importing the Slice 1
-   bundle. `SSAPassPayload.decode_encode` (`:66`) reads back the payload from its encoding and
-   `SSAPassPayload.encode_of_decode` (`:71`) re-encodes a decoded payload to the bytes it was read
+   bundle. `SSAPassPayload.decode_encode` reads back the payload from its encoding and
+   `SSAPassPayload.encode_of_decode` re-encodes a decoded payload to the bytes it was read
    from. The payload is the evidence `EdgeEvidence.ssaPass` of the obligation `Obligation.ssaPasses`
    (`Concrete/Evidence/Schema.lean`), in the record codec (`Concrete/Evidence/Records.lean`), and an
    SSA carrier's digest is `Digest.shaList` in the new `ssa` domain of its canonical encoding
    (`Concrete/Certificate.lean`, `ssaDigest`; codec in `Concrete/Evidence/Carriers.lean`).
-2. **Admission only with replay, in both graphs.** `SSAPassAdmitted` (`Concrete/Certificate.lean:387`)
+2. **Admission only with replay, in both graphs.** `SSAPassAdmitted` (`Concrete/Certificate.lean`)
    admits a node with the SSA-pass obligation or SSA-pass evidence only when it has both, no
-   dependency, and a payload whose fields are the selected run's (`ssaFieldsOf`, `:354`). Those
+   dependency, and a payload whose fields are the selected run's (`ssaFieldsOf`). Those
    fields are `none` outside Slice 1, so no SSA-pass node is admitted at another slice's run. At a
    Slice 1 key they are `none` unless the run's SSA endpoints are those of the registered Slice 1
-   bundle at the selected profile. `registeredEndpoints` (`:303`) decides that by running
+   bundle at the selected profile. `registeredEndpoints` decides that by running
    `Driver.Slice1.passes`'s `buildSSA` and `ssaPasses` on the run's memory and comparing canonical
-   encodings and work. `registeredEndpoints_sound` (`:310`) gives back the bundle's runs. So a
+   encodings and work. `registeredEndpoints_sound` gives back the bundle's runs. So a
    registration whose instance at a Slice 1 key runs another SSA bundle has an SSA-pass node
    admitted only when that run's endpoints and work values agree with the registered bundle's. The
    same rule applies to the certificate's graph and the
-   receipt's (`ReceiptSSAPassAdmission`, `:1055`) at every boundary that validates projected facts:
-   `RegistryReceiptChecks` (`:1074`), the LCB term (`Concrete/Evidence/Replay.lean:347`) and the LLVM
-   term (`:754`), with `check_sound`, `sound`, `soundLLVM` and `check_unadmitted` (`:441`). The
-   record format admits SSA-pass nodes as the only certificate nodes (`Replay.Attested`, `:143`).
+   receipt's (`ReceiptSSAPassAdmission`) at every boundary that validates projected facts:
+   `RegistryReceiptChecks`, the LCB term (`Replay.check`, `Concrete/Evidence/Replay.lean`) and the
+   LLVM term (`Replay.checkLLVM`), with `check_sound`, `sound`, `soundLLVM` and `check_unadmitted`. The
+   record format admits SSA-pass nodes as the only certificate nodes (`Replay.Attested`).
 3. **Correspondence through the registered passes' endpoints.** `ssaPassCorrespondence_of_admitted`
-   (`Concrete/Certificate.lean:1389`) takes an `ssaPassCorrespondence` fact to `SSAPassExact`. It
+   (`Concrete/Certificate.lean`) takes an `ssaPassCorrespondence` fact to `SSAPassExact`. It
    holds for every instance at a Slice 1 key, whatever bundle that instance runs. Admission accepts
    a payload only when its fields are those `ssaFieldsOf` computes, and those are computed only when
    the run's SSA endpoints are the registered bundle's (`registeredEndpoints`). So
-   `ssaFieldsOf_names` (`:448`) recovers those endpoints from the registered bundle's runs
+   `ssaFieldsOf_names` recovers those endpoints from the registered bundle's runs
    (`registeredEndpoints_sound`) and relates them by `Driver.Slice1.ssaPasses_exact` directly; it does
    not go through `SSAPassPayload.exact_of_names`, which states the same relation for every payload
    naming the registered runs' endpoints. Obligation 3's wording names `exact_of_names`; the proof
    reaches the same relation one step earlier. Another bundle's run is admitted when its endpoints
    and work values agree with the registered bundle's, and its fact then states `SSAPassExact` of
-   those same endpoints. `ssaPassCorrespondence_of_fact` (`:1214`) is the theorem at a selection of
-   the Slice 1 registration (`Driver.slice1Claims`, `Concrete/Driver/Slice1Registration.lean:49`).
-   `ssaPassCorrespondence_other` (`:1149`) refuses the fact at another slice's run. The conclusion
-   has two parts. `SSAPassFact` (`:1114`) says some node of the two graphs carries the SSA-pass
+   those same endpoints. `ssaPassCorrespondence_of_fact` is the theorem at a selection of
+   the Slice 1 registration (`Driver.slice1Claims`, `Concrete/Driver/Slice1Registration.lean`).
+   `ssaPassCorrespondence_other` refuses the fact at another slice's run. The conclusion
+   has two parts. `SSAPassFact` says some node of the two graphs carries the SSA-pass
    obligation and payload `q`, and the fact is its projection; that node is the only one with the
-   obligation because `OrderedGraph` requires distinct obligations. `SSAPassEndpoints` (`:1167`),
+   obligation because `OrderedGraph` requires distinct obligations. `SSAPassEndpoints`,
    over the bundle `passes` it is given, says that bundle's `buildSSA` on the run's Memory carrier
    gives `built`, its SSA passes on `built` give `passed`, `passed` is the run's SSA carrier, `q`
    names `built` and `passed` under `ssaDigest`, and `SSAPassExact` relates them. A certificate
    records no SSA carrier; it records the payload's digests. `Replay.check_ssaPassCorrespondence`
-   (`Concrete/Evidence/Replay.lean:633`) and `Replay.checkLLVM_ssaPassCorrespondence` (`:794`) carry
+   (`Concrete/Evidence/Replay.lean`) and `Replay.checkLLVM_ssaPassCorrespondence` carry
    it to a passing LCB or LLVM check at `Driver.Slice1.passes`. They take no premise on the slice:
    they derive `i.slice = sliceOne` from the passing check's selection (`slice1Claims_slice`,
-   `Concrete/Driver/Slice1Registration.lean:59`). `ConcreteChecks/Evidence/SSAPass.lean:54`
+   `Concrete/Driver/Slice1Registration.lean`). `ConcreteChecks/Evidence/SSAPass.lean`
    (`receipt_correspondence`) applies it to the producer's Slice 1 receipt.
 4. **Fact order.** The facts are those of the certificate's graph followed by the receipt's, in list
-   order, one per projecting node (`factsFromEvidence`, `Concrete/Certificate.lean:241`;
-   `factsFromEvidence_append`, `:246`). The controls that move or add a node recompute the facts in
+   order, one per projecting node (`factsFromEvidence`, `Concrete/Certificate.lean`;
+   `factsFromEvidence_append`). The controls that move or add a node recompute the facts in
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
-   and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `10` (`Concrete/Evidence/Records.lean:69`). This
+   and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean`, `reordered_outcome`).
+5. **A fresh format number.** `Records.format` is `10` (`Concrete/Evidence/Records.lean`). This
    branch and main each numbered a change to format `4` as `5`, and then each numbered a change to
    format `5` as `6`; the merged library was `7`, format `8` adds
    the malformed bare manifest value (R-0759), format `9` the compiler-checked evidence of an
    image-validated receipt (R-0754), and format `10` the stack-policy refusal stage, with the refused
    image's digest and the position of the key (R-0743). The CLI's registration records format `0`
    (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1` and `3` to `9`
-   (`ConcreteChecks/Evidence/ReplayRefusal.lean:150`).
+   (`ConcreteChecks/Evidence/ReplayRefusal.lean`, the control of an earlier record format).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
-   the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
-   kernel) and states every conjunct the checked term decides (`outcome`). The cases:
-   * A payload field changed in the certificate's graph (`SSAPass.lean:75`) or in the receipt's
-     (`SSAPass/Moved.lean:54`) fails admission in that graph alone.
-   * The node moved into the receipt's graph is accepted (`SSAPass/Moved.lean:43`).
+   the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean`, `produced_isSome`,
+   evaluated once by the kernel) and states every conjunct the checked term decides (`outcome`). The cases:
+   * A payload field changed in the certificate's graph (`forgedPayload_outcome`) or in the receipt's
+     (`movedPayload_outcome`) fails admission in that graph alone.
+   * The node moved into the receipt's graph is accepted (`moved_outcome`).
    * Reordered facts fail the graph checks alone.
    * The node carried into the Slice 0 publication's certificate fails admission in the
-     certificate's graph alone (`SSAPass/OtherSlice.lean:31`).
-   * The wrong-bundle control runs another SSA bundle (`ConcreteChecks/StageInterfaces/ZSTErasure.lean:408`,
+     certificate's graph alone (`carried_outcome`).
+   * The wrong-bundle control runs another SSA bundle (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`,
      `otherBundle`, the bundle `otherBundle_notExact` refutes) under a registration that keeps the
      Slice 1 claim. The producer records its receipt with the fields of that run
-     (`SSAPass/OtherBundle.lean:70`, `forged`, through `Produce.lcbOn_check_recorded`). The receipt
-     fails admission in the certificate's graph alone (`forged_outcome`, `:105`), and the checked
-     term refuses it (`forged_refused`, `:113`).
+     (`SSAPass/OtherBundle.lean`, `forged`, through `Produce.lcbOn_check_recorded`). The receipt
+     fails admission in the certificate's graph alone (`forged_outcome`), and the checked
+     term refuses it (`forged_refused`).
 
 *Accepted and refused inputs.* At most one SSA-pass node is accepted across the two graphs.
-`OrderedGraph` (`Concrete/Certificate.lean:185`) requires the obligations of the combined graph to be
+`OrderedGraph` (`Concrete/Certificate.lean`) requires the obligations of the combined graph to be
 distinct, so a second SSA-pass node is refused under any id. These are also refused:
 * a node with SSA-pass evidence under another obligation;
 * an SSA-pass node with a dependency or with other evidence;
@@ -2206,9 +2205,9 @@ What exists:
   `sound`), LLVM (`soundLLVM`) and refusals (`checkRefusal`). Each re-runs
   the selected registered instance on the source by kernel evaluation through the certified sparse
   parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean`) and compares the
-  recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones. The
-  stack policy's refusal of a linked image, or after the Linux LCB assembly, is replayed by compiled code
-  only, and its evidence says so (`Certificate.RefusalStage.evidence`).
+  recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones. A
+  refusal certificate's evidence is `compilerChecked` at every stage, since compiled code produces it. Which
+  refusals the controls have the kernel replay is in `Concrete/Evidence/Replay.lean`, header.
 * The producer and completeness for its receipts (`Produce.lcbPublish`,
   `Concrete/Evidence/Produce.lean`; `lcbPublish_check`; `llvmReceipt_check`).
 * A planted difference between a published body and the kernel's assembly is refused by the body
@@ -2274,11 +2273,11 @@ What is missing, with estimates (Lean lines unless stated):
    **Library identity.** The specification digest is `Digest.sha .spec` of a manifest of every
    file the importer can read for each module in the import closure of `Concrete.Native.VerifyLcbImage`
    (`.olean`, `.olean.server`, `.olean.private`, `.ir.sig`, `.ir`), each with its SHA-256
-   (`Native.Library.walk`, `Concrete/Native/Library.lean:111`). `concrete build` computes it of the
-   library in place (`Library.environment`, `:146`). `concrete verify` reads each file once,
+   (`Native.Library.walk`, `Concrete/Native/Library.lean`). `concrete build` computes it of the
+   library in place (`Library.environment`). `concrete verify` reads each file once,
    hashes those bytes and writes them into a fresh directory only its user can open
-   (`Library.snapshot`, `:161`), and imports from that directory alone, without loading
-   environment extensions (`Library.importSnapshot`, `:182`); the imported modules must be the
+   (`Library.snapshot`), and imports from that directory alone, without loading
+   environment extensions (`Library.importSnapshot`); the imported modules must be the
    manifest's. A library file replaced after it was read therefore changes neither the identity nor
    the environment the kernel checks in (`verify_controls.lean`, `snapshotControl`). The search
    path is the executable's build tree, its packages and the toolchain; `LEAN_PATH` is not read,
@@ -2287,7 +2286,7 @@ What is missing, with estimates (Lean lines unless stated):
    executable's digest for both.
 
    **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`,
-   `Concrete/Native/KernelCheck.lean:25`).
+   `Concrete/Native/KernelCheck.lean`).
    Measured on `tests/slice0/answer.con` with its pin-only `Concrete.toml` on `x86_64-linux` in
    round 5:
    * LLVM: 219,275,229 heartbeats in 28 s; the command 37 s, 8.0 GB peak;
@@ -2337,9 +2336,9 @@ What is missing, with estimates (Lean lines unless stated):
    * the native objects, link inputs and executable are given by compiled digests (item 9);
    * the reproduction of `lcb_rt.s` and the compatibility-path body is compiled (item 7).
 2. **Receipt writing in `concrete build`: built in rounds 3 and 4.** The publication transaction
-   (`Native.publicationIO`, `Concrete/Native/Build.lean:442`, through `receiptRecords`, `:263`)
+   (`Native.publicationIO`, `Concrete/Native/Build.lean`, through `receiptRecords`)
    writes `<backend>.receipt` and `<backend>.certificate` beside the executable, from
-   `Native.Receipt.files` (`Concrete/Native/Receipt.lean:319`). It does so under the registration
+   `Native.Receipt.files` (`Concrete/Native/Receipt.lean`). It does so under the registration
    `Receipt.registry`, in `Records.format`.
    * The producer is `Produce.lcbPublish` and `Produce.llvmReceipt`, at the production profile with
      the plan's pins. `Plan.pins` pins exactly the plan's roles (`Native.lcbPlanSelected_roles`,
@@ -2351,13 +2350,13 @@ What is missing, with estimates (Lean lines unless stated):
      and the pins.
    * The receipt is refused, and nothing is published, unless the producer records it and the
      published `lcb_rt.ssa`, `component.ll` and `launcher.ll` have its digests. Completeness is
-     `Receipt.lcbReceipt_check` (`:191`) and `llvmReceipt_check` (`:276`).
+     `Receipt.lcbReceipt_check` and `llvmReceipt_check`.
 
    `Driver.cliClaims` still records format `0` for the trusted-base report. ISS-0157 and ISS-0160
    stay open for the per-edge evidence (item 5).
 3. **Slice 1 in the CLI.** `Driver.slice1Claims` is a library registration only; `concrete build`
    selects Slice 0, and no Slice 1 chain is registered for the trusted-base report (`Driver.chains`,
-   `Concrete/Driver/Slice0Registration.lean:138`). Estimate 300–800 lines, after item 2.
+   `Concrete/Driver/Slice0Registration.lean`). Estimate 300–800 lines, after item 2.
 4. **The pinned-rebuild replay through the same Lean runner**: the verifier takes the native object
    and executable digests as inputs (`Replay.NativeDigests`) and does not rebuild them. Estimate
    600–1,200 lines over the 7d.2 runner.
@@ -2370,9 +2369,9 @@ What is missing, with estimates (Lean lines unless stated):
    and chain edits are estimated at 200–500 lines.
 7. **Re-deriving the compatibility-path `lcb_body.s` and every `lcb_rt.s`.** The kernel hashes both
    published files, but it re-derives neither. On the compatibility path (`x86_64-linux` and
-   `aarch64-linux`, `Concrete/Backend/EmitLCB.lean:743`) and for the
+   `aarch64-linux`, `Concrete/Backend/EmitLCB.lean`) and for the
    runtime on every target, replay compares the files' digests with the recorded ones
-   (`KernelBody`, `Concrete/Evidence/Replay.lean:267`, holds vacuously off the verified path). Their
+   (`KernelBody`, `Concrete/Evidence/Replay.lean`, holds vacuously off the verified path). Their
    correspondence to the run rests on the native handoff (`Premises.RegistryLCBHandoffs`,
    `Native.lcb_runtimeLowered`), that is under the Lean-compiler premise at build time. The kernel does not
    reduce the pinned compatibility emitter, and `Native.lowerRuntime` ran 132 s and 24 GB without
@@ -2399,9 +2398,9 @@ What is missing, with estimates (Lean lines unless stated):
    with the ones the build writes (`Reproduce.checkImageRecords`). That checker is, for LCB images, a separate Slice 0 closure requirement
    ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up (ISS-0189).
-8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt
+8. **Independent receipt-envelope versioning** ([before slice 1](../decisions.md#decided-2026-12-06-before-slice1): "version the receipt
    envelope independently and define its extension point for typed per-edge evidence"). A receipt
-   records its format only as its claim's `ClaimId.format` (`Concrete/Evidence/Records.lean:13`).
+   records its format only as its claim's `ClaimId.format` (`Concrete/Evidence/Records.lean`).
    The codec delegates the version to the embedded claim (`Concrete/Evidence/Codecs.lean`).
    Only the refusal certificate and the executable note carry their own `schemaVersion`. The work is
    three parts:
@@ -2410,8 +2409,8 @@ What is missing, with estimates (Lean lines unless stated):
    * a new format number with refusal controls for format `10`.
 
    Estimate 300–700 lines.
-9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and
-   `ReadsLLVMBuild` (`:871`) state that the verifier's native digests are the build's files. Those
+9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean`) and
+   `ReadsLLVMBuild` state that the verifier's native digests are the build's files. Those
    digests are the object, link-input and executable digests, and the compiled `concrete verify`
    hashes them (`Verify.lcb_reads` takes them as premises). That rests on the Lean-runtime premise for the
    reads and on the Lean-compiler premise for the compiled SHA-256. Measured in round 3: the kernel hashes
