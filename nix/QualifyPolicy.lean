@@ -536,7 +536,10 @@ private def checkInstalledPublication (cli control work ln : FilePath)
 /-- `[policy] max-stack-bytes` through the installed CLI, whose target is fixed. On aarch64-linux, on both
 backends: the limit equal to the image's bound publishes, with the bound in the stack fact; one byte below
 it is refused with the bound and the key's position, publishes nothing, and leaves the generation published
-before unchanged. On a target without a final-image checker every limit is refused. -/
+before unchanged. On a target without a final-image checker every limit is refused. An image the checker
+does not accept is not among these cases: no program the CLI accepts is known to link one, so
+`scripts/checks/compiler/native_image_census.lean` (`stackControls`) damages the image inside the same
+publication transaction. -/
 private def checkStackLimit (p : Policy) (cli work : FilePath) (env : Array (String × String)) : IO Unit := do
   IO.FS.createDir work
   IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"

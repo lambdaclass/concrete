@@ -1286,8 +1286,10 @@ Written by the writer of R-0743's stack-limit step; it changes no ruling above. 
    jobs link that image. The evidence producer can record such a certificate
    (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build leaves nothing.
 6. **Profile.** The limit is `ImageTheorem.Profile.maxImageStackBytes`: the manifest's, or the 8 MiB
-   default. Item 3 of the 2026-12-11 ruling asks for this in the image claim, and it restores item 5 of
-   the amendment, which item 4 of the 2026-12-09 ruling had suspended until this round. The separate
+   default. Item 3 of the ruling on
+   [an image's stack demand](#decided-2026-12-11-image-stack-demand) asks for this in the image claim,
+   and it restores item 5 of the amendment. The fixed 8 MiB allowance of item 4 of the 2026-12-09
+   ruling, which item 3 of the 2026-12-11 interim ruling kept, held until this round. The separate
    field `policyMaxStackBytes` is gone. Both replay terms and the kernel check of the published image
    (`Native.Verify.lcbImage`) take the limit from the manifest.
 7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No

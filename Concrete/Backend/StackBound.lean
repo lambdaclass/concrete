@@ -39,8 +39,8 @@ and any `sourcePremises : List PremiseId`:
     the user's `[policy] max-stack-bytes` budget as if it were the linked image's stack;
   - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) is about the linked image's demand, never
     about the numbers of this module. Its bound is the profile's, which is the project's limit or the
-    8 MiB default (docs/decisions.md#interim-2026-12-11-stack-budget, item 3, which replaces the fixed
-    allowance of item 4 of the 2026-12-09 ruling).
+    8 MiB default (docs/decisions.md#decided-2026-12-11-image-stack-demand, item 3); the fixed
+    allowance of item 4 of the 2026-12-09 ruling held until this round.
 
 ### 2. SCC call-graph analysis and OD82 one-measure-per-component recursion
 

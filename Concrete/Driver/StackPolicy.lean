@@ -202,3 +202,8 @@ theorem stackBudget_reported (backend : String) (shortfall : StackShortfall) (li
   ⟨rfl, rfl, _, rfl, rfl⟩
 
 end Concrete.Driver
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Native.Build` unfolds `stackPolicyRefusal`, so its equation lemmas are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Driver.stackPolicyRefusal.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.stackPolicyRefusal.eq_2

@@ -200,3 +200,7 @@ theorem target_ok_of_sparse {profile : Profile} {input : Stages.Input} {assembly
 end KernelEval
 
 end Concrete.Driver
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Certificate` unfolds `sourceStage`, so its equation lemma is realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Driver.sourceStage.eq_1

@@ -499,8 +499,9 @@ def openIssues : List Finding := [
   ⟨"B2", .confirmed, "no theorem binds the published `llvm.exe`, or an `lcb.exe` without an image-validated receipt, " ++
     "to the specification except under named premises"⟩,
   ⟨"B3", .hardening, "receipts are now published (`Native.receiptRecords`); replay `check` requires the production " ++
-    "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots` and image-stack bound, and the pins' " ++
-    "invocations as the profile's tools, one per handoff role), so the first conjunct of `ToolPinsMatch` holds; that " ++
+    "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots`, and the pins' " ++
+    "invocations as the profile's tools, one per handoff role) with the project's SSA work limit and image-stack " ++
+    "budget (`Certificate.ProjectMatches`), so the first conjunct of `ToolPinsMatch` holds; that " ++
     "each pin resolves to a binary with its digest stays a hypothesis of `Replay.sound` (a native-handoff premise)"⟩,
   ⟨"B4", .hardening, "`native_trace_check.lean` binds the roots to the given source and the files on disk to the " ++
     "inventory, but accepts a tool output replaced together with its digest in both the inventory and the trace"⟩,

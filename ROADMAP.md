@@ -486,7 +486,9 @@ blocking every Slice-0 PR
 Stack bounds start at slice 0 (`B0a`). On each built backend, `concrete build` derives the
 static worst-case bound from the final linked binary and refuses an unknown bound or one above
 [`[policy] max-stack-bytes`](docs/decisions.md#amendment-2026-12-06-stack-budget) before publication.
-`concrete facts` reports the same derivation. Today only aarch64-linux images have a bound; elsewhere a
+Each build's bound and verdict are in its published `<backend>.stack-fact`; `concrete facts` reads no source, so it prints
+the bound's status, premises and scope per backend and target. Whether it must also report a build's bound
+and verdict waits for the owner's answer. Today only aarch64-linux images have a bound; elsewhere a
 manifest that sets the limit is refused, and one that does not is built with its bound reported as not
 established ([implementation note](docs/decisions.md#landed-2026-12-16-stack-budget)). Slice 5 extends it with proven bounds. Entropy arrives as a capability with fill-bytes at
 slice 11 (authority and 0.1). Its source is a named trusted premise in facts
