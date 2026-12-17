@@ -6,7 +6,8 @@ import Concrete.Driver.RefusalWork
 Each control runs the production chain (`Concrete.Driver.run`) and the charged front end
 (`Concrete.Driver.RefusalWork.frontEndWork`) on the same source, by compiled evaluation:
 
-* one refusal at each front-end stage, on both routes, with every stage's computed charge;
+* one refusal at each front-end stage, on both routes: the same failure from both, constructor and payload
+  (`sameFailure`), with every stage's computed charge;
 * a family of growing files for each stage, within `refusalBound`: where the bound is linear, doubling
   the file at most doubles the total charge, and for the Core checker it more than doubles that stage's
   charge at each size run here (ISS-0202);
@@ -23,12 +24,35 @@ private def profile : Profile := productionProfile .lcb .x86_64Linux productionS
 
 private def sourceOf (text : String) : Source := Parse.sourceOfBytes text.toUTF8
 
+deriving instance DecidableEq for LexRefusal, ElabRefusal, BridgeRefusal, ConcreteSpec.Admission.Refusal,
+  AdmissionFailure
+
+/-- Equality of the failures a front end reports: the constructor and its whole payload. The unchecked
+route reports the preparation's and the Core checker's failures as stage failures of admission; any other
+failure comes from a later stage or a pass and equals nothing here. -/
+private def sameFailure : Failure → Failure → Bool
+  | .lex a, .lex b => a == b
+  | .parse a, .parse b => a == b
+  | .elaborate a, .elaborate b => a == b
+  | .admission a, .admission b => a == b
+  | .stage (.admission a), .stage (.admission b) => a == b
+  | _, _ => false
+
+-- The comparison tells apart failures that cite one source cause, or none, on different routes or payloads.
+#guard
+  let cause := RefusalCause.lexical .character ⟨0, 1, 1, 1, ⟨0⟩⟩
+  (Failure.admission (.refused cause)).sourceCause == (Failure.stage (.admission (.refused cause))).sourceCause &&
+    !sameFailure (.admission (.refused cause)) (.stage (.admission (.refused cause)))
+#guard (Failure.elaborate (.sliceMismatch slice0 sliceOne)).sourceCause ==
+    (Failure.elaborate (.sliceMismatch sliceOne slice0)).sourceCause &&
+  !sameFailure (.elaborate (.sliceMismatch slice0 sliceOne)) (.elaborate (.sliceMismatch sliceOne slice0))
+
 /-- The charged refusal's stage and charges, `none` if the front end accepts or if the production
-run does not refuse with the same source cause. -/
+run does not refuse with the same failure. -/
 private def charges (route : Route) (source : Source) : Option (FrontStage × List Nat) :=
   match frontEndWork route source, run (production profile) route source with
   | some refusal, .error failure =>
-    if failure.sourceCause = refusal.failure.sourceCause then
+    if sameFailure failure refusal.failure then
       some (refusal.stage, refusal.passed.map Prod.snd ++ [refusal.units])
     else none
   | _, _ => none
@@ -37,12 +61,12 @@ private def charges (route : Route) (source : Source) : Option (FrontStage × Li
 private def refusesAt (source : Source) (stage : FrontStage) (units : List Nat) : Bool :=
   charges .checked source == some (stage, units) && charges .unchecked source == some (stage, units)
 
-#guard refusesAt (sourceOf r#"fn main() -> u8 { return ""@; }"#) .lexer [1254]
-#guard refusesAt (sourceOf r"fn main() -> u8 { return ; }") .parser [1421, 265]
+#guard refusesAt (sourceOf r#"fn main() -> u8 { return ""@; }"#) .lexer [1710]
+#guard refusesAt (sourceOf r"fn main() -> u8 { return ; }") .parser [1869, 196]
 -- The elaborator refuses a source of another slice; its other refusal needs a tree the parser does not build.
-#guard refusesAt { sourceOf r"fn main() -> u8 { return 1; }" with slice := sliceOne } .elaborator [1498, 399, 3]
-#guard refusesAt (sourceOf r"fn main() -> u8 { let Option: u8 = 1; return Option; }") .preparation [2988, 708, 139, 1181]
-#guard refusesAt (sourceOf r"fn main() -> u8 { return 256; }") .coreChecker [1538, 407, 83, 7, 50]
+#guard refusesAt { sourceOf r"fn main() -> u8 { return 1; }" with slice := sliceOne } .elaborator [1949, 327, 3]
+#guard refusesAt (sourceOf r"fn main() -> u8 { let Option: u8 = 1; return Option; }") .preparation [4140, 579, 139, 1181]
+#guard refusesAt (sourceOf r"fn main() -> u8 { return 256; }") .coreChecker [2001, 331, 83, 7, 50]
 #guard (frontEndWork .checked (sourceOf r"fn main() -> u8 { return 1; }")).isNone
 #guard (frontEndWork .unchecked (sourceOf r"fn main() -> u8 { return 1; }")).isNone
 
@@ -92,8 +116,8 @@ private def coreUnits (route : Route) (n : Nat) : Option Nat := do
 private def rescanUnits (source : Source) : Nat := (Lex.lexStreamWith Lex.rescanSpell Lex.rescanSpell_exact source).cost
 
 -- 2,001 bytes: the old arm's charge is over the lexer's bound (`Lex.lexStreamWork_cost`), the production arm's under.
-#guard 650 * Lex.entryBytes (strings 1000) + 2 < rescanUnits (strings 1000)
-#guard (Lex.lexStreamWork (strings 1000)).cost ≤ 650 * Lex.entryBytes (strings 1000) + 2
+#guard 658 * Lex.entryBytes (strings 1000) + 1 < rescanUnits (strings 1000)
+#guard (Lex.lexStreamWork (strings 1000)).cost ≤ 658 * Lex.entryBytes (strings 1000) + 1
 
 /-- The planted lexer's result is the production lexer's, so only its charge tells them apart. -/
 example (source : Source) :
@@ -104,11 +128,12 @@ example (source : Source) :
 than `refusal_work` allows the whole front end on a project of that file. -/
 example (fileId : ConcreteSpec.Core.FileId) : ∃ k,
     refusalBound .lexer ((Lex.emptyStrings k).length + 1) <
-      (Lex.tokensWork Lex.rescanSpell fileId (Lex.emptyStrings k).length (Lex.emptyStrings k) {} false []).cost := by
+      (Lex.tokensLoop Lex.rescanSpell fileId (Lex.emptyStrings k).length (Lex.emptyStrings k) {} false [] 0).cost := by
   obtain ⟨k, over⟩ := Lex.rescan_unbounded fileId 2500000 3000000
   refine ⟨k, Nat.lt_of_le_of_lt ?_ over⟩
   generalize (Lex.emptyStrings k).length = bytes
   change 2500000 * (bytes + 1) + 500000 ≤ _
   omega
+
 
 end ConcreteChecks.StageInterfaces.RefusalWork

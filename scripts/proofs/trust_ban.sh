@@ -466,17 +466,21 @@ echo "=== A: compiler substitutions ==="
 #          prepareGraph_eq_prepareGraphFast).
 #   csimp  EmitLCB.adaptGraph → adaptGraphFast: proved equal (Concrete/Backend/EmitLCB.lean,
 #          adaptGraph_eq_adaptGraphFast).
-#   csimp  Lex.scanIdentBody → scanIdentBodyTR, Lex.stringBody → stringBodyTR,
-#          SourcePath.scan → scanTR: accumulator loops proved equal (Concrete/Lex.lean,
-#          ConcreteSpec/Spec/Ident.lean, `*_eq_tr`), unmetered and not reached from a metering root.
+#   csimp  Lex.lexStream → lexStreamRun, Lex.lexLossless → lexLosslessRun, Lex.lex → lexRun,
+#          ParserWork.parse → parseRun, ElaborationWork.elaborate → elaborateRun: each replacement is
+#          the result of the metered function the refusal work theorem bounds, proved equal
+#          (Concrete/{LexWork,ParserWork,ElaborationWork}.lean, `*_eq_run`); the front end's part of
+#          the metering audit checks that the driver's compiled code runs them.
+#   csimp  SourcePath.scan → scanTR: an accumulator loop proved equal
+#          (ConcreteSpec/Spec/Ident.lean, `scan_eq_tr`), unmetered and not reached from a metering root.
 #   csimp  NameTrie.lookupWithWork → lookupWithWorkTR, NameTrie.insertWithWork → insertWithWorkTR:
 #          proved equal with their cost (ConcreteSpec/Spec/NameTrie.lean, `*_eq_tr`). Admission's
 #          metering roots reach them, so they charge per step through the reviewed traversal
 #          WorkM.loop, and the SSA metering audit scans them (scripts/checks/compiler/ssa_metering.lean).
-#          All five run in constant native stack (audit 2026-12-11 B6, round 3).
+#          These three run in constant native stack (audit 2026-12-11 B6, round 3).
 #   implemented_by  Exhaustive.Harness.childPid → childPidUnsafe (ConcreteChecks): the one exemption
 #          (CHECKS_EXEMPT_FILE above), executable-only; U checks that no proof reaches either.
-REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\ncsimp\tConcrete.Lex.scanIdentBody\tConcrete.Lex.scanIdentBodyTR\ncsimp\tConcrete.Lex.stringBody\tConcrete.Lex.stringBodyTR\ncsimp\tConcreteSpec.NameTrie.lookupWithWork\tConcreteSpec.NameTrie.lookupWithWorkTR\ncsimp\tConcreteSpec.NameTrie.insertWithWork\tConcreteSpec.NameTrie.insertWithWorkTR\ncsimp\tConcreteSpec.Core.SourcePath.scan\tConcreteSpec.Core.SourcePath.scanTR\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\ncsimp\tConcrete.Lex.lexStream\tConcrete.Lex.lexStreamRun\ncsimp\tConcrete.Lex.lexLossless\tConcrete.Lex.lexLosslessRun\ncsimp\tConcrete.Lex.lex\tConcrete.Lex.lexRun\ncsimp\tConcrete.ParserWork.parse\tConcrete.ParserWork.parseRun\ncsimp\tConcrete.ElaborationWork.elaborate\tConcrete.ElaborationWork.elaborateRun\ncsimp\tConcreteSpec.NameTrie.lookupWithWork\tConcreteSpec.NameTrie.lookupWithWorkTR\ncsimp\tConcreteSpec.NameTrie.insertWithWork\tConcreteSpec.NameTrie.insertWithWorkTR\ncsimp\tConcreteSpec.Core.SourcePath.scan\tConcreteSpec.Core.SourcePath.scanTR\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
 # substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
 substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
 # unreviewed FILE → the substitution rows of FILE that are not on the reviewed list

@@ -6,7 +6,8 @@ import ConcreteSpec.SealedEquations.Spec.SliceGrammar
 # Elaboration with a charge, and the size of what it returns
 
 `elaborateWork` is the registered Slice 0 elaborator (`IntegratedCore.elaborate slice0`) with a charge
-for each tree node its decoder visits; `elaborateWork_result` proves the results equal on every tree.
+for each tree node its decoder visits; `elaborateWork_result` proves the results equal on every tree, and
+`elaborate_eq_run` makes it the code the driver's elaborator compiles to.
 Its charge and the size of the surface program it returns are bounded by the weight of the
 tree (`decodeSurfaceWork_spec`), and a parse's tree weighs at most the machine's steps and the
 payloads of the tokens it read (`derives_weight`, for every slice and every production of the
@@ -77,17 +78,20 @@ mutual
       WorkM.charge 8
       return none
 
-  def decodeSumTailWork (lhs : Surface0.Expr) : SyntaxTree → WorkM (Option Surface0.Expr)
-    | .node .sumTail [] => do
-      WorkM.charge 8
+  /-- The terms after the first, left to right: the last call is the loop's, so `spent` is handed on. -/
+  def decodeSumTailWork (lhs : Surface0.Expr) : SyntaxTree → Nat → WorkM (Option Surface0.Expr)
+    | .node .sumTail [], spent => do
+      WorkM.charge (spent + 8)
       return some lhs
-    | .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest] => do
-      WorkM.charge 8
-      match ← decodeProductWork rhsProd with
-      | none => return none
-      | some rhs => decodeSumTailWork (.add lhs rhs (toSurfaceSpan opSpan)) rest
-    | _ => do
-      WorkM.charge 8
+    | .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest], spent =>
+      WorkM.thread (spent + 8) (decodeProductWork rhsProd) fun rhs spent =>
+        match rhs with
+        | none => do
+          WorkM.charge spent
+          return none
+        | some rhs => decodeSumTailWork (.add lhs rhs (toSurfaceSpan opSpan)) rest spent
+    | _, spent => do
+      WorkM.charge (spent + 8)
       return none
 
   def decodeExprWork : SyntaxTree → WorkM (Option Surface0.Expr)
@@ -95,7 +99,7 @@ mutual
       WorkM.charge 8
       match ← decodeProductWork headProd with
       | none => return none
-      | some head => decodeSumTailWork head tail
+      | some head => decodeSumTailWork head tail 0
     | _ => do
       WorkM.charge 8
       return none
@@ -159,8 +163,9 @@ private theorem Decodes.one {α : Type} {work : WorkM (Option α)} {result : Opt
 private theorem decodeExpr_spec :
     (∀ tree, Decodes (decodeAtomWork tree) (decodeAtom0 tree) exprSize 0 (treeWeight tree)) ∧
     (∀ tree, Decodes (decodeExprWork tree) (decodeExpr0 tree) exprSize 0 (treeWeight tree)) ∧
-    (∀ lhs tree, Decodes (decodeSumTailWork lhs tree) (decodeSumTail0 lhs tree) exprSize (exprSize lhs)
-      (treeWeight tree)) ∧
+    (∀ lhs tree, (∀ spent, (decodeSumTailWork lhs tree spent).result = decodeSumTail0 lhs tree ∧
+        (decodeSumTailWork lhs tree spent).cost ≤ spent + 16 * treeWeight tree) ∧
+      ∀ value, decodeSumTail0 lhs tree = some value → exprSize value ≤ exprSize lhs + treeWeight tree) ∧
     (∀ tree, Decodes (decodeProductWork tree) (decodeProduct0 tree) exprSize 0 (treeWeight tree)) := by
   apply decodeAtom0.mutual_induct
   case case1 =>
@@ -197,7 +202,8 @@ private theorem decodeExpr_spec :
   case case6 =>
     intro head tail value found ihHead ihTail
     obtain ⟨same, cost, small⟩ := ihHead
-    obtain ⟨same', cost', small'⟩ := ihTail
+    obtain ⟨work, small'⟩ := ihTail
+    obtain ⟨same', cost'⟩ := work 0
     have first := small value found
     simp only [decodeExprWork, decodeExpr0, Decodes, work_bind_result, work_bind_cost, WorkM.charge_cost,
       treeWeight, fieldsWeight, same, found]
@@ -209,32 +215,42 @@ private theorem decodeExpr_spec :
     all_goals assumption
   case case8 =>
     intro lhs
-    refine .one rfl rfl (show 8 ≤ 16 by decide) ?_
-    intro _ same
-    cases same
-    exact Nat.le_add_right _ _
+    refine ⟨fun spent => ⟨rfl, ?_⟩, ?_⟩
+    · simp only [decodeSumTailWork, work_bind_cost, WorkM.charge_cost, work_pure_cost, treeWeight]
+      omega
+    · intro _ same
+      cases same
+      exact Nat.le_add_right _ _
   case case9 =>
     intro lhs _ _ rhs rest refused ih
     obtain ⟨same, cost, _⟩ := ih
-    simp only [decodeSumTailWork, decodeSumTail0, Decodes, work_bind_result, work_bind_cost, WorkM.charge_cost,
-      treeWeight, fieldsWeight, tokenPayload, same, refused]
-    exact ⟨rfl, by simp only [work_pure_cost]; omega, fun _ found => nomatch found⟩
+    simp only [decodeSumTailWork, decodeSumTail0, WorkM.thread_eq, same, refused, treeWeight, fieldsWeight,
+      tokenPayload]
+    refine ⟨fun spent => ⟨rfl, ?_⟩, fun _ found => nomatch found⟩
+    simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]
+    omega
   case case10 =>
     intro lhs _ _ rhs rest value found ihHead ihTail
     obtain ⟨same, cost, small⟩ := ihHead
-    obtain ⟨same', cost', small'⟩ := ihTail
+    obtain ⟨work, small'⟩ := ihTail
     have first := small value found
-    simp only [decodeSumTailWork, decodeSumTail0, Decodes, work_bind_result, work_bind_cost, WorkM.charge_cost,
-      treeWeight, fieldsWeight, tokenPayload, same, found]
-    exact ⟨same', by omega, fun result last => by
-      have := small' result last
-      simp only [exprSize] at this
-      omega⟩
+    simp only [decodeSumTailWork, decodeSumTail0, WorkM.thread_eq, same, found, treeWeight, fieldsWeight,
+      tokenPayload]
+    refine ⟨fun spent => ⟨(work _).1, Nat.le_trans (work _).2 (by omega)⟩, fun result last => ?_⟩
+    have := small' result last
+    simp only [exprSize] at this
+    omega
   case case11 =>
-    intro lhs tree a b
-    rw [decodeSumTailWork, decodeSumTail0]
-    · exact .one rfl rfl (show 8 ≤ 16 by decide) (fun _ same => nomatch same)
-    all_goals assumption
+    intro tree lhs a b
+    have refused : decodeSumTail0 lhs tree = none := by
+      rw [decodeSumTail0] <;> assumption
+    have stopped (spent : Nat) : decodeSumTailWork lhs tree spent = (do WorkM.charge (spent + 8); return none) := by
+      rw [decodeSumTailWork] <;> assumption
+    have some' : 1 ≤ treeWeight tree := by cases tree <;> simp only [treeWeight] <;> omega
+    rw [refused]
+    refine ⟨fun spent => ?_, fun _ same => nomatch same⟩
+    rw [stopped]
+    exact ⟨rfl, by simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega⟩
   case case12 =>
     intro inner ih
     obtain ⟨same, cost, small⟩ := ih
@@ -381,6 +397,19 @@ def astWeight (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).s
       cases Elab.surfaceProgram tree <;> rfl
   · simp only [elaborateWork, work_bind_result, here, ↓reduceIte, IntegratedCore.elaborate]
     rfl
+
+/-- The registered Slice 0 elaborator, as the pass bundle the driver runs names it. -/
+def elaborate (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
+    Except ElabRefusal (AdmissionInput (sliceLanguage slice0)) := IntegratedCore.elaborate slice0 ast
+
+/-- The code of `elaborate` (`elaborate_eq_run`). -/
+def elaborateRun (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
+    Except ElabRefusal (AdmissionInput (sliceLanguage slice0)) := (elaborateWork ast).finish
+
+/-- The compiler runs the charged decoder for the registered elaborator, wherever this module is
+imported. -/
+@[csimp] theorem elaborate_eq_run : @elaborate = @elaborateRun :=
+  funext fun ast => (elaborateWork_result ast).symm
 
 theorem elaborateWork_cost (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
     (elaborateWork ast).cost ≤ 16 * astWeight ast + 3 := by

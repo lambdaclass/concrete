@@ -4,86 +4,53 @@ import ConcreteSpec.SealedEquations.StageInterface
 import Concrete.LexWorkBound
 
 /-!
-# The registered parser's entry with a charge for the work it does
+# The registered parser, with a charge for the work it does
 
-The registered parser checks every token's coordinates before its machine starts
-(`ParserView.invalidLocation`), computes the end of the entry file (`eofFileSpan`), and then runs the
-LL(1) machine, which counts its own steps. Only the last had a charge. Here the first two have
-one, attached to each pass, and the machine keeps its count:
+The registered parser (`parse`) reads the retained tokens into its view, checks every token's
+coordinates against a table of each file's positions, and runs the LL(1) machine, which counts its own
+steps. `parserStageWork` is that stage with a charge attached to each pass, and it is the code the
+compiler runs for `parse` (`parse_eq_run`):
 
-* `validateCoordinatesWork_result`, `eofFileSpanWork_result`: the charged functions give the sealed
-  functions' results on every input;
-* `parserStageWork_result`: the charged stage gives the registered stage's result;
-* `parserStageWork_cost`: the stage's charge is linear in the project's bytes and files and the tokens.
+* the coordinate check's answer is the one the stage uses, and the end of the entry file comes from
+  the check's own table, so the file is not walked again for it (`validateCoordinates_eof`);
+* the machine runs once, and the stage takes its answer and its step count from that run;
+* `parserStageWork_result`: the stage's result is the registered parser's, on every input;
+* `parserStageWork_cost`: its charge is linear in the project's bytes and files and the tokens.
 
-One unit is the same as in `Concrete.LexWork`: one cell visited or built in one pass, one byte moved
-by a primitive, or one test of a function that does not loop. The machine's unit is its own: one production
-entered, one right-hand side position visited, or one constructor of an action built
-(`Derives`, `Action.eval`). `tokenLocation` and `positionsWork` restate two functions that the sealed file
-keeps private; the equalities are what ties them to the executed ones.
+One unit is the same as in `Concrete.LexWork`. The machine's unit is its own: one production entered, one
+right-hand side position visited, or one constructor of an action built (`Derives`, `Action.eval`); the
+count is `ParseCursor.steps`, which the sealed machine keeps. `tokenLocation` and `machine` restate code
+that the sealed files keep private or inside `ParserEngine.run`; `validateCoordinatesWork_result` and
+`engineWork_result` are what ties them to it.
 -/
 
 namespace Concrete.ParserWork
 open ConcreteSpec ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan
-open Concrete.Lex (toArrayWork toListWork mapWork mapMeasured foldlWork work_bind_result work_bind_cost
-  work_pure_result work_pure_cost toArrayWork_result mapWork_result mapMeasured_result foldlWork_result
-  toArrayWork_cost mapWork_cost mapMeasured_cost foldlWork_cost)
+open Concrete.Lex (toListWork lengthWork work_bind_result work_bind_cost work_pure_result work_pure_cost
+  toListWork_result toListWork_cost lengthWork_result lengthWork_cost)
 
 /-! ## The coordinate check -/
 
-/-- `List.scanl`, one unit for each cell built after the first. -/
-def scanlWork {α β : Type} (f : β → α → β) : β → List α → WorkM (List β)
-  | acc, [] => pure [acc]
-  | acc, a :: rest => do
-    WorkM.charge 1
-    return acc :: (← scanlWork f (f acc a) rest)
-
-@[simp] theorem scanlWork_result {α β : Type} (f : β → α → β) (acc : β) (cells : List α) :
-    (scanlWork f acc cells).result = cells.scanl f acc := by
-  induction cells generalizing acc with
-  | nil => rfl
-  | cons _ _ ih => simp [scanlWork, work_bind_result, work_pure_result, ih]
-
-@[simp] theorem scanlWork_cost {α β : Type} (f : β → α → β) (acc : β) (cells : List α) :
-    (scanlWork f acc cells).cost = cells.length := by
-  induction cells generalizing acc with
-  | nil => rfl
-  | cons _ _ ih => simp [scanlWork, work_bind_cost, work_pure_cost, ih, Nat.add_comm]
-
-/-- `List.findSome?`, with a fixed charge for each cell visited. -/
-def findSomeWork {α β : Type} (each : Nat) (f : α → Option β) : List α → WorkM (Option β)
-  | [] => pure none
-  | a :: rest => do
-    WorkM.charge each
-    match f a with
-    | some b => return some b
-    | none => findSomeWork each f rest
-
-@[simp] theorem findSomeWork_result {α β : Type} (each : Nat) (f : α → Option β) (cells : List α) :
-    (findSomeWork each f cells).result = cells.findSome? f := by
-  induction cells with
-  | nil => rfl
-  | cons a _ ih =>
-    simp only [findSomeWork, work_bind_result, List.findSome?_cons]
-    cases f a with
-    | none => exact ih
-    | some => rfl
-
-theorem findSomeWork_cost {α β : Type} (each : Nat) (f : α → Option β) (cells : List α) :
-    (findSomeWork each f cells).cost ≤ each * cells.length := by
-  induction cells with
-  | nil => exact Nat.zero_le _
-  | cons a _ ih =>
-    simp only [findSomeWork, work_bind_cost, WorkM.charge_cost, List.length_cons, Nat.mul_succ]
-    cases f a with
-    | none => simp only; omega
-    | some => simp only [work_pure_cost]; omega
+private def positionsLoop : List Nat → Position → Array (Nat × Nat) → Nat → WorkM (Array (Nat × Nat))
+  | [], pos, table, spent => do
+    WorkM.charge (spent + 1)
+    return table.push (pos.line, pos.column)
+  | byte :: rest, pos, table, spent =>
+    positionsLoop rest (pos.advanceByte byte) (table.push (pos.line, pos.column)) (spent + 1)
 
 /-- The line and column at each byte offset of a file, its end included. -/
 def positionsWork (source : SourceText) : WorkM (Array (Nat × Nat)) := do
-  let positions ← scanlWork Position.advanceByte {} source.bytes
-  toArrayWork (← mapWork (fun pos => (pos.line, pos.column)) positions)
+  let count ← lengthWork source.bytes
+  positionsLoop source.bytes {} (Array.emptyWithCapacity (count + 1)) 0
+
+private def tablesLoop : List File → Array (Array (Nat × Nat)) → Nat → WorkM (Array (Array (Nat × Nat)))
+  | [], tables, spent => do
+    WorkM.charge spent
+    return tables
+  | file :: rest, tables, spent =>
+    WorkM.thread (spent + 1) (positionsWork file.source) fun table spent =>
+      tablesLoop rest (tables.push table) spent
 
 /-- One token's check: at most three table lookups and five comparisons. -/
 def tokenLocation (files : Array (Array (Nat × Nat))) (span : FileSpan) : Option LocationRefusal :=
@@ -100,12 +67,25 @@ def tokenLocation (files : Array (Array (Nat × Nat))) (span : FileSpan) : Optio
         else if span.col != col then some (.wrongColumn col)
         else none
 
+/-- The first token whose coordinates are wrong; eight units for each token checked. -/
+private def tokensCheck (files : Array (Array (Nat × Nat))) :
+    List (Located TokenValue) → Nat → WorkM (Option (FileSpan × LocationRefusal))
+  | [], spent => do
+    WorkM.charge spent
+    return none
+  | token :: rest, spent =>
+    match tokenLocation files token.span with
+    | some reason => do
+      WorkM.charge (spent + 8)
+      return some (token.span, reason)
+    | none => tokensCheck files rest (spent + 8)
+
 /-- `ParserView.validateCoordinates` with its charge: one table for each file of the project, then one
 check for each token up to the first that fails. -/
 def validateCoordinatesWork (input : ParserView) :
     WorkM (Except (FileSpan × LocationRefusal) FileSpan) := do
-  let files ← toListWork input.source.project.entries
-  let files ← toArrayWork (← mapMeasured (fun file => positionsWork file.source) files)
+  let entries ← toListWork input.source.project.entries
+  let files ← tablesLoop entries (Array.emptyWithCapacity input.source.project.entries.size) 0
   WorkM.charge 2
   let entry := input.source.entryFile
   let missing : FileSpan := ⟨entry, 0, 0, 1, 1⟩
@@ -116,8 +96,7 @@ def validateCoordinatesWork (input : ParserView) :
     | none => return .error (missing, .unknownFile)
     | some (line, col) =>
       let tokens ← toListWork input.tokens
-      match ← findSomeWork 8 (fun token => (tokenLocation files token.span).map fun reason =>
-          (token.span, reason)) tokens with
+      match ← tokensCheck files tokens 0 with
       | some bad => return .error bad
       | none => return .ok ⟨entry, positions.size - 1, positions.size - 1, line, col⟩
 
@@ -125,16 +104,59 @@ def validateCoordinatesWork (input : ParserView) :
 private def positionTable (file : File) : Array (Nat × Nat) :=
   ((file.source.bytes.scanl Position.advanceByte {}).map fun pos => (pos.line, pos.column)).toArray
 
+private theorem positionsLoop_eq (bytes : List Nat) (pos : Position) (table : Array (Nat × Nat)) (spent : Nat) :
+    (positionsLoop bytes pos table spent).result =
+        table ++ ((bytes.scanl Position.advanceByte pos).map fun pos => (pos.line, pos.column)).toArray ∧
+      (positionsLoop bytes pos table spent).cost = spent + bytes.length + 1 := by
+  induction bytes generalizing pos table spent with
+  | nil => simp [positionsLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+  | cons byte rest ih =>
+    obtain ⟨same, cost⟩ := ih (pos.advanceByte byte) (table.push (pos.line, pos.column)) (spent + 1)
+    refine ⟨by simp [positionsLoop, same], ?_⟩
+    simp only [positionsLoop, cost, List.length_cons]
+    omega
+
 private theorem positionsWork_result (file : File) :
     (positionsWork file.source).result = positionTable file := by
-  simp only [positionsWork, work_bind_result, scanlWork_result, mapWork_result, toArrayWork_result,
-    positionTable]
+  simp [positionsWork, work_bind_result, (positionsLoop_eq ..).1, positionTable]
+
+private theorem positionsWork_cost (file : File) :
+    (positionsWork file.source).cost = 2 * file.source.bytes.length + 1 := by
+  simp only [positionsWork, work_bind_cost, lengthWork_cost, (positionsLoop_eq ..).2]
+  omega
+
+private theorem tablesLoop_eq (files : List File) (tables : Array (Array (Nat × Nat))) (spent : Nat) :
+    (tablesLoop files tables spent).result = tables ++ (files.map positionTable).toArray ∧
+      (tablesLoop files tables spent).cost =
+        spent + 2 * files.length + 2 * (files.map fun file => file.source.bytes.length).sum := by
+  induction files generalizing tables spent with
+  | nil => simp [tablesLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+  | cons file rest ih =>
+    obtain ⟨same, cost⟩ := ih (tables.push (positionTable file)) (spent + 1 + (2 * file.source.bytes.length + 1))
+    refine ⟨by simp [tablesLoop, WorkM.thread_eq, positionsWork_result, positionsWork_cost, same], ?_⟩
+    simp only [tablesLoop, WorkM.thread_eq, positionsWork_result, cost, positionsWork_cost, List.length_cons,
+      List.map_cons, List.sum_cons]
+    omega
+
+private theorem tokensCheck_eq (files : Array (Array (Nat × Nat))) (tokens : List (Located TokenValue))
+    (spent : Nat) :
+    (tokensCheck files tokens spent).result =
+        tokens.findSome? (fun token => (tokenLocation files token.span).map fun reason => (token.span, reason)) ∧
+      (tokensCheck files tokens spent).cost ≤ spent + 8 * tokens.length := by
+  induction tokens generalizing spent with
+  | nil => exact ⟨rfl, Nat.le_refl _⟩
+  | cons token rest ih =>
+    obtain ⟨same, cost⟩ := ih (spent + 8)
+    simp only [tokensCheck, List.findSome?_cons, List.length_cons]
+    cases tokenLocation files token.span with
+    | none => exact ⟨same, by simp only; omega⟩
+    | some => exact ⟨rfl, by simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega⟩
 
 /-- Forgetting the charge gives the sealed check's result on every view. -/
-theorem validateCoordinatesWork_result (input : ParserView) :
+@[simp] theorem validateCoordinatesWork_result (input : ParserView) :
     (validateCoordinatesWork input).result = input.validateCoordinates := by
-  simp only [validateCoordinatesWork, work_bind_result, toListWork, work_pure_result,
-    toArrayWork_result, mapMeasured_result, positionsWork_result]
+  simp only [validateCoordinatesWork, work_bind_result, toListWork_result, (tablesLoop_eq ..).1,
+    Array.emptyWithCapacity_eq, Array.empty_append]
   symm
   unfold ParserView.validateCoordinates
   dsimp only
@@ -145,7 +167,7 @@ theorem validateCoordinatesWork_result (input : ParserView) :
     simp only [found']
     split
     · rename_i line col last
-      simp only [last, work_bind_result, findSomeWork_result, work_pure_result]
+      simp only [last, work_bind_result, toListWork_result, (tokensCheck_eq ..).1]
       split
       · rename_i bad first
         have first' : input.tokens.toList.findSome? (fun token =>
@@ -172,59 +194,164 @@ theorem validateCoordinatesWork_result (input : ParserView) :
     simp only [missing']
     rfl
 
-/-- `ParserView.invalidLocation` with its charge. -/
-def invalidLocationWork (input : ParserView) : WorkM (Option (FileSpan × LocationRefusal)) := do
-  match ← validateCoordinatesWork input with
-  | .error bad => return some bad
-  | .ok _ => return none
-
-@[simp] theorem invalidLocationWork_result (input : ParserView) :
-    (invalidLocationWork input).result = input.invalidLocation := by
-  simp only [invalidLocationWork, work_bind_result, validateCoordinatesWork_result, ParserView.invalidLocation]
-  cases input.validateCoordinates <;> rfl
-
-/-- `eofFileSpan` with its charge: one pass over the entry file. -/
-def eofFileSpanWork (source : Source) : WorkM FileSpan := do
-  WorkM.charge 1
-  match source.project.fileAt source.entryFile with
-  | none => return ⟨source.entryFile, 0, 0, 1, 1⟩
+/-- A check that passes returns the end of the entry file: the table's last row is where the walk over the
+file's bytes ends. -/
+theorem validateCoordinates_eof {input : ParserView} {eof : FileSpan}
+    (valid : input.validateCoordinates = .ok eof) : eof = eofFileSpan input.source := by
+  have walked (bytes : List Nat) (pos : Position) :
+      (bytes.foldl Position.advanceByte pos).byte = pos.byte + bytes.length := by
+    induction bytes generalizing pos with
+    | nil => rfl
+    | cons byte rest ih =>
+      rw [List.foldl_cons, ih, List.length_cons, Position.advanceByte, Position.step]
+      split
+      · simp only; omega
+      · split <;> simp only <;> omega
+  rw [← validateCoordinatesWork_result] at valid
+  simp only [validateCoordinatesWork, work_bind_result, toListWork_result, (tablesLoop_eq ..).1,
+    Array.emptyWithCapacity_eq, Array.empty_append, List.getElem?_toArray, List.getElem?_map,
+    Array.getElem?_toList] at valid
+  unfold eofFileSpan Project.fileAt
+  cases found : input.source.project.entries[input.source.entryFile.index]? with
+  | none => rw [found] at valid; cases valid
   | some file =>
-    let pos ← foldlWork Position.advanceByte {} file.source.bytes
-    return ⟨source.entryFile, pos.byte, pos.byte, pos.line, pos.column⟩
-
-theorem eofFileSpanWork_result (source : Source) : (eofFileSpanWork source).result = eofFileSpan source := by
-  simp only [eofFileSpanWork, work_bind_result, eofFileSpan]
-  cases source.project.fileAt source.entryFile with
-  | none => rfl
-  | some => simp only [work_bind_result, foldlWork_result, work_pure_result]
+    have last : (positionTable file).back? =
+        some ((file.source.bytes.foldl Position.advanceByte {}).line,
+          (file.source.bytes.foldl Position.advanceByte {}).column) := by
+      simp [positionTable, List.getLast?_scanl]
+    have size : (positionTable file).size - 1 = file.source.bytes.length := by
+      simp [positionTable]
+    simp only [found, Option.map_some, last, work_bind_result] at valid
+    split at valid
+    · cases valid
+    · cases valid
+      simp only [size, walked]
+      simp only [Nat.zero_add]
 
 /-! ## The stage -/
 
-/-- `TokenStream.parserView` with its charge: the array is read into a list, mapped and built again. -/
+private def viewLoop : List RetainedToken → Array (Located TokenValue) → Nat → WorkM (Array (Located TokenValue))
+  | [], tokens, spent => do
+    WorkM.charge spent
+    return tokens
+  | token :: rest, tokens, spent => viewLoop rest (tokens.push token.decoded) (spent + 1)
+
+private theorem viewLoop_eq (retained : List RetainedToken) (tokens : Array (Located TokenValue)) (spent : Nat) :
+    (viewLoop retained tokens spent).result = tokens ++ (retained.map RetainedToken.decoded).toArray ∧
+      (viewLoop retained tokens spent).cost = spent + retained.length := by
+  induction retained generalizing tokens spent with
+  | nil => simp [viewLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+  | cons token rest ih =>
+    obtain ⟨same, cost⟩ := ih (tokens.push token.decoded) (spent + 1)
+    refine ⟨by simp [viewLoop, same], ?_⟩
+    simp only [viewLoop, cost, List.length_cons]
+    omega
+
+/-- `TokenStream.parserView` with its charge: the tokens are read into a list and their decoded values
+pushed into an array. -/
 def parserViewWork (stream : TokenStream) : WorkM ParserView := do
-  let tokens ← toListWork stream.tokens
-  return ⟨stream.source, ← toArrayWork (← mapWork RetainedToken.decoded tokens)⟩
+  let retained ← toListWork stream.tokens
+  let tokens ← viewLoop retained (Array.emptyWithCapacity stream.tokens.size) 0
+  return ⟨stream.source, tokens⟩
 
 @[simp] theorem parserViewWork_result (stream : TokenStream) :
     (parserViewWork stream).result = stream.parserView := by
-  simp only [parserViewWork, toListWork, work_bind_result, work_pure_result, mapWork_result, toArrayWork_result]
+  simp only [parserViewWork, work_bind_result, toListWork_result, (viewLoop_eq ..).1, work_pure_result,
+    Array.emptyWithCapacity_eq, Array.empty_append]
   rfl
 
-/-- The registered parser stage with its charge: the parser's view, the coordinate check, the end of
-the file when the check passes, and the machine's own step count. -/
+@[simp] theorem parserViewWork_cost (stream : TokenStream) :
+    (parserViewWork stream).cost = 2 * stream.tokens.size := by
+  simp only [parserViewWork, work_bind_cost, toListWork_cost, toListWork_result, (viewLoop_eq ..).2,
+    work_pure_cost, Array.length_toList]
+  omega
+
+/-- What `ParserEngine.run` does once the coordinates pass: one run of the machine, whose final cursor
+gives both the answer and the steps. `eof` is the end of the entry file. -/
+def machine {count : Nat} {g : SharedGrammar count} (parser : ParserEngine g) (input : ParserView)
+    (eof : FileSpan) : Option (Except ParseRefusal (Parsed (g.value g.start))) × Nat :=
+  let (c, value) := parseSymbol parser.table input.tokens input.source.slice eof g.start
+    ⟨0, slice0, none, 0⟩ (parser.stepsPerToken * (input.tokens.size + 1))
+  let span := (input.tokens[c.offset]?.map Located.span).getD eof
+  (match value with
+    | .error .exhausted => none
+    | .error .malformed =>
+      let cause := if c.offset < input.tokens.size then MalformedCause.unexpectedToken else .unexpectedEnd
+      some (.error (.malformed parser.malformedRule cause span))
+    | .ok ast =>
+      if c.offset != input.tokens.size then
+        some (.error (.malformed parser.malformedRule .trailingTokens span))
+      else
+        match c.firstUnsupportedHit with
+        | some (hitSpan, cause) =>
+          let rule := match cause with
+            | .production _ => parser.unsupportedProductionRule
+            | .nonDecimal _ => parser.unsupportedLiteralRule
+          some (.error (.unsupported rule cause hitSpan c.required))
+        | none => some (.ok ⟨input.source, ast⟩),
+    c.steps + 1)
+
+/-- `ParserEngine.run` with the charge of its coordinate check; the machine charges its own steps. -/
+def engineWork {count : Nat} {g : SharedGrammar count} (parser : ParserEngine g) (input : ParserView) :
+    WorkM (Option (Except ParseRefusal (Parsed (g.value g.start)))) := do
+  match ← validateCoordinatesWork input with
+  | .error (span, reason) =>
+    WorkM.charge 1
+    return some (.error (.invalidStream span reason))
+  | .ok eof => WorkM.account (machine parser input eof)
+
+/-- The engine's answer, and a charge of the coordinate check and the steps the engine reports. -/
+theorem engineWork_eq {count : Nat} {g : SharedGrammar count} (parser : ParserEngine g) (input : ParserView) :
+    (engineWork parser input).result = (parser.run input).2 ∧
+      (engineWork parser input).cost = (validateCoordinatesWork input).cost + (parser.run input).1 := by
+  simp only [engineWork, work_bind_result, work_bind_cost, validateCoordinatesWork_result, ParserEngine.run,
+    ParserView.invalidLocation]
+  cases valid : input.validateCoordinates with
+  | error bad => exact ⟨rfl, rfl⟩
+  | ok eof =>
+    cases validateCoordinates_eof valid
+    simp only [machine, WorkM.account]
+    generalize parseSymbol parser.table input.tokens input.source.slice (eofFileSpan input.source) g.start
+      ⟨0, slice0, none, 0⟩ (parser.stepsPerToken * (input.tokens.size + 1)) = ran
+    obtain ⟨c, value⟩ := ran
+    cases value with
+    | error failure => cases failure <;> exact ⟨rfl, rfl⟩
+    | ok ast =>
+      dsimp only
+      split
+      · exact ⟨rfl, rfl⟩
+      · cases c.firstUnsupportedHit with
+        | none => exact ⟨rfl, rfl⟩
+        | some hit => exact ⟨rfl, rfl⟩
+
+/-- The registered parser stage with its charge. -/
 def parserStageWork (slice : Slice) (stream : TokenStream) :
     WorkM (Except ParseRefusal (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start))) := do
   let view ← parserViewWork stream
-  if (← invalidLocationWork view).isNone then discard (eofFileSpanWork view.source)
-  WorkM.account ((Interfaces.parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream,
-    ((sliceParser slice).run view).1)
+  let ⟨answer, ran⟩ ← (engineWork (sliceParser slice) view).attach
+  return answer.get (by rw [← ran, (engineWork_eq ..).1]; exact sliceParser_nonExhausted slice view)
+
+/-- The registered parser, as the driver calls it. -/
+def parse (slice : Slice) (stream : TokenStream) :
+    Except ParseRefusal (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :=
+  (Interfaces.parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream
 
 /-- Forgetting the charge gives the registered parser's result. -/
 @[simp] theorem parserStageWork_result (slice : Slice) (stream : TokenStream) :
-    (parserStageWork slice stream).result =
-      (Interfaces.parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream := by
-  simp only [parserStageWork, work_bind_result]
-  split <;> rfl
+    (parserStageWork slice stream).result = parse slice stream := by
+  apply Option.some.inj
+  rw [parse, Interfaces.parserEntry_run_eq_some]
+  simp only [parserStageWork, work_bind_result, work_pure_result, WorkM.attach, Option.some_get,
+    (engineWork_eq ..).1, parserViewWork_result]
+
+/-- The code of `parse` (`parse_eq_run`). -/
+def parseRun (slice : Slice) (stream : TokenStream) :
+    Except ParseRefusal (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :=
+  (parserStageWork slice stream).finish
+
+/-- The compiler runs the charged stage for the registered parser, wherever this module is imported. -/
+@[csimp] theorem parse_eq_run : @parse = @parseRun :=
+  funext fun slice => funext fun stream => (parserStageWork_result slice stream).symm
 
 /-! ## The bound -/
 
@@ -243,49 +370,21 @@ theorem entryBytes_le (source : Source) : Lex.entryBytes source ≤ projectBytes
     | zero => simp
     | succ index => simpa using Nat.le_trans (ih index) (Nat.le_add_left _ _)
 
-private theorem positionsWork_cost (file : File) :
-    (positionsWork file.source).cost = 3 * file.source.bytes.length + 2 := by
-  simp only [positionsWork, work_bind_cost, scanlWork_cost, scanlWork_result, mapWork_cost, mapWork_result,
-    toArrayWork_cost, List.length_map, List.length_scanl]
-  omega
-
-theorem invalidLocationWork_cost (input : ParserView) :
-    (invalidLocationWork input).cost ≤
-      3 * projectBytes input.source + 5 * input.source.project.files.length + 9 * input.tokens.size + 2 := by
-  have tables : (input.source.project.files.map fun file => (positionsWork file.source).cost).sum =
-      3 * projectBytes input.source + 2 * input.source.project.files.length := by
-    unfold projectBytes
-    simp only [positionsWork_cost]
-    induction input.source.project.files with
-    | nil => rfl
-    | cons file rest ih =>
-      simp only [List.map_cons, List.sum_cons, List.length_cons, ih]
-      omega
-  have checked : (validateCoordinatesWork input).cost ≤
-      3 * projectBytes input.source + 5 * input.source.project.files.length + 9 * input.tokens.size + 2 := by
-    unfold Project.files at tables ⊢
-    simp only [validateCoordinatesWork, work_bind_cost, toListWork, work_bind_result, WorkM.charge_cost,
-      work_pure_cost, work_pure_result, mapMeasured_cost, toArrayWork_cost, mapMeasured_result, toArrayWork_result,
-      List.length_map, tables, Array.length_toList]
-    split
+theorem validateCoordinatesWork_cost (input : ParserView) :
+    (validateCoordinatesWork input).cost ≤
+      2 * projectBytes input.source + 3 * input.source.project.files.length + 9 * input.tokens.size + 2 := by
+  unfold projectBytes Project.files
+  simp only [validateCoordinatesWork, work_bind_cost, toListWork_cost, toListWork_result, WorkM.charge_cost,
+    (tablesLoop_eq ..).2, Array.length_toList]
+  split
+  · simp only [work_pure_cost]; omega
+  · split
     · simp only [work_pure_cost]; omega
-    · split
-      · simp only [work_pure_cost]; omega
-      · simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost, work_bind_result, work_pure_result]
-        have scan := findSomeWork_cost 8 (fun token : Located TokenValue =>
-          (tokenLocation (input.source.project.entries.toList.map fun file =>
-            (positionsWork file.source).result).toArray token.span).map fun reason => (token.span, reason))
-          input.tokens.toList
-        rw [Array.length_toList] at scan
-        split <;> simp only [work_pure_cost] <;> omega
-  simp only [invalidLocationWork, work_bind_cost]
-  split <;> simpa only [work_pure_cost, Nat.add_zero] using checked
-
-theorem eofFileSpanWork_cost (source : Source) : (eofFileSpanWork source).cost = Lex.entryBytes source + 1 := by
-  simp only [eofFileSpanWork, Lex.entryBytes, work_bind_cost, WorkM.charge_cost]
-  cases source.project.fileAt source.entryFile with
-  | none => rfl
-  | some file => simp only [work_bind_cost, foldlWork_cost, work_pure_cost, Option.map_some, Option.getD_some]; omega
+    · have scan := (tokensCheck_eq (tablesLoop input.source.project.entries.toList
+        (Array.emptyWithCapacity input.source.project.entries.size) 0).result input.tokens.toList 0).2
+      rw [Array.length_toList] at scan
+      simp only [work_bind_cost, toListWork_cost, toListWork_result]
+      split <;> simp only [work_pure_cost] <;> omega
 
 /-- The static step budget of the registered machine for each token. -/
 theorem stepsPerToken_eq (slice : Slice) : (sliceParser slice).stepsPerToken = 27589 := by
@@ -308,28 +407,17 @@ theorem stepsPerToken_eq (slice : Slice) : (sliceParser slice).stepsPerToken = 2
 /-- **The parser stage's charge is linear in the project and the tokens**, on acceptance and refusal. -/
 theorem parserStageWork_cost (slice : Slice) (stream : TokenStream) :
     (parserStageWork slice stream).cost ≤
-      4 * projectBytes stream.source + 5 * stream.source.project.files.length +
-        27601 * stream.tokens.size + 27592 := by
-  have view := parserViewWork_result stream
+      2 * projectBytes stream.source + 3 * stream.source.project.files.length +
+        27600 * stream.tokens.size + 27591 := by
   have size : stream.parserView.tokens.size = stream.tokens.size := by
     simp [TokenStream.parserView]
-  have checked := invalidLocationWork_cost stream.parserView
+  have checked := validateCoordinatesWork_cost stream.parserView
   have steps := sliceParser_steps_le slice stream.parserView
-  have eof := eofFileSpanWork_cost stream.source
-  have entry := entryBytes_le stream.source
-  have viewed : (parserViewWork stream).cost = 3 * stream.tokens.size := by
-    simp only [parserViewWork, toListWork, work_bind_cost, work_bind_result, WorkM.charge_cost, work_pure_cost,
-      work_pure_result, mapWork_cost, mapWork_result, toArrayWork_cost, List.length_map, Array.length_toList]
-    omega
   rw [stepsPerToken_eq, size] at steps
-  change _ ≤ 3 * projectBytes stream.source + 5 * stream.source.project.files.length + 9 * stream.parserView.tokens.size + 2 at checked
-  rw [size] at checked
-  simp only [parserStageWork, work_bind_cost, view, viewed]
-  split
-  · change _ + (_ + ((eofFileSpanWork stream.source).cost + 0 + ((sliceParser slice).run stream.parserView).1)) ≤ _
-    omega
-  · simp only [WorkM.account_cost]
-    omega
+  rw [size, show stream.parserView.source = stream.source from rfl] at checked
+  simp only [parserStageWork, work_bind_cost, parserViewWork_cost, parserViewWork_result, WorkM.attach,
+    work_pure_cost, (engineWork_eq ..).2]
+  omega
 
 end Concrete.ParserWork
 

@@ -1007,28 +1007,6 @@ def scanIdentBody : List Nat → List Nat × List Nat
     if IdentContinue c then let (body, rest) := scanIdentBody cs; (c :: body, rest)
     else ([], c :: cs)
 
-/-- `scanIdentBody` with the scanned run accumulated in reverse: tail recursive, so it runs in
-constant native stack whatever the run's length (audit 2026-12-11 B6, round 3). -/
-private def scanIdentBodyLoop : List Nat → List Nat → List Nat × List Nat
-  | acc, [] => (acc.reverse, [])
-  | acc, c :: cs => if IdentContinue c then scanIdentBodyLoop (c :: acc) cs else (acc.reverse, c :: cs)
-
-private theorem scanIdentBodyLoop_eq (acc cs : List Nat) :
-    scanIdentBodyLoop acc cs = (acc.reverse ++ (scanIdentBody cs).1, (scanIdentBody cs).2) := by
-  induction cs generalizing acc with
-  | nil => simp [scanIdentBodyLoop, scanIdentBody]
-  | cons c cs ih =>
-    by_cases hc : IdentContinue c <;> simp [scanIdentBodyLoop, scanIdentBody, hc, ih]
-
-/-- The compiled form of `scanIdentBody` (`scanIdentBody_eq_tr`). -/
-def scanIdentBodyTR (cs : List Nat) : List Nat × List Nat := scanIdentBodyLoop [] cs
-
-/-- The compiler runs `scanIdentBodyTR` for `scanIdentBody`: equal functions, the first in
-constant stack. -/
-@[csimp] theorem scanIdentBody_eq_tr : @scanIdentBody = @scanIdentBodyTR := by
-  funext cs
-  simp [scanIdentBodyTR, scanIdentBodyLoop_eq]
-
 /-- Scan an ASCII identifier only when its first scalar is a settled start scalar. -/
 def identifier : List Nat → Option (List Nat × List Nat)
   | [] => none
@@ -1130,69 +1108,6 @@ def stringBody : List Nat → Except (StringError × Nat) (List Nat × List Nat 
   | 92 :: [] => .error (.unterminated, 1)
   | c :: input =>
     if ForbiddenRaw c then .error (.rawForbidden c, 0) else stringPrepend [c] c (stringBody input)
-
-/-- `stringBody` with the consumed and the decoded scalars accumulated in reverse and the consumed
-width counted: tail recursive, so it runs in constant native stack whatever the string's length
-(audit 2026-12-11 B6, round 3). -/
-private def stringBodyLoop : List Nat → List Nat → Nat → List Nat →
-    Except (StringError × Nat) (List Nat × List Nat × List Nat)
-  | _, _, consumed, [] => .error (.unterminated, consumed)
-  | raw, acc, _, 34 :: rest => .ok ((34 :: raw).reverse, acc.reverse, rest)
-  | raw, acc, consumed, 92 :: escaped :: input =>
-    match decodeEscape escaped with
-    | some decoded => stringBodyLoop (escaped :: 92 :: raw) (decoded :: acc) (consumed + 2) input
-    | none => .error (.invalidEscape escaped, consumed + 1)
-  | _, _, consumed, 92 :: [] => .error (.unterminated, consumed + 1)
-  | raw, acc, consumed, c :: input =>
-    if ForbiddenRaw c then .error (.rawForbidden c, consumed)
-    else stringBodyLoop (c :: raw) (c :: acc) (consumed + 1) input
-
-/-- What the loop returns from `raw`, `acc` and `consumed`: the body's scan after the reversed
-accumulators, or its refusal offset past the consumed width. -/
-private def stringBodyShift (raw acc : List Nat) (consumed : Nat) :
-    Except (StringError × Nat) (List Nat × List Nat × List Nat) →
-    Except (StringError × Nat) (List Nat × List Nat × List Nat)
-  | .error (reason, offset) => .error (reason, consumed + offset)
-  | .ok (taken, decoded, rest) => .ok (raw.reverse ++ taken, acc.reverse ++ decoded, rest)
-
-private theorem stringBodyLoop_eq (cs raw acc : List Nat) (consumed : Nat) :
-    stringBodyLoop raw acc consumed cs = stringBodyShift raw acc consumed (stringBody cs) := by
-  induction cs using stringBody.induct generalizing raw acc consumed with
-  | case1 => simp [stringBodyLoop, stringBody, stringBodyShift]
-  | case2 rest => simp [stringBodyLoop, stringBody, stringBodyShift]
-  | case3 escaped input decoded he ih =>
-    simp only [stringBodyLoop, stringBody, he, ih]
-    cases stringBody input with
-    | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
-    | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
-  | case4 escaped input he => simp [stringBodyLoop, stringBody, he, stringBodyShift]
-  | case5 => simp [stringBodyLoop, stringBody, stringBodyShift]
-  | case6 c input hq hb hl hraw =>
-    rw [stringBodyLoop.eq_def, stringBody.eq_def]
-    split <;> simp_all [stringBodyShift]
-  | case7 c input hq hb hl hraw ih =>
-    have step : stringBodyLoop raw acc consumed (c :: input) =
-        stringBodyLoop (c :: raw) (c :: acc) (consumed + 1) input := by
-      cases input <;> simp [stringBodyLoop, hraw]
-    have unfolded : stringBody (c :: input) = stringPrepend [c] c (stringBody input) := by
-      cases input <;> simp [stringBody, hraw]
-    rw [step, ih, unfolded]
-    cases stringBody input with
-    | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
-    | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
-
-/-- The compiled form of `stringBody` (`stringBody_eq_tr`). -/
-def stringBodyTR (cs : List Nat) : Except (StringError × Nat) (List Nat × List Nat × List Nat) :=
-  stringBodyLoop [] [] 0 cs
-
-/-- The compiler runs `stringBodyTR` for `stringBody`: equal functions, the first in constant
-stack. -/
-@[csimp] theorem stringBody_eq_tr : @stringBody = @stringBodyTR := by
-  funext cs
-  rw [stringBodyTR, stringBodyLoop_eq]
-  cases stringBody cs with
-  | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift]
-  | ok out => obtain ⟨taken, body, rest⟩ := out; simp [stringBodyShift]
 
 /-- Successful prepending exposes the successful tail: its consumed and decoded lists. -/
 theorem stringPrepend_ok {raw : List Nat} {c : Nat}
@@ -2898,6 +2813,106 @@ theorem lex_correct {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {toks 
     subst toks
     exact lexLossless_correct hs
 
+/-! The scanner before ISS-0200. The string body returned its decoding and the rest, and the token
+scanner found a literal's spelling by measuring the rest of the file. The two definitions are kept as
+they were, as references: `stringBody_eq_previous` and `nextToken_eq_previous` state that the change
+moved no result, for every input. -/
+
+private def previousStringPrepend (c consumed : Nat) : Except (StringError × Nat) (List Nat × List Nat) →
+    Except (StringError × Nat) (List Nat × List Nat)
+  | .error (reason, offset) => .error (reason, consumed + offset)
+  | .ok (decoded, rest) => .ok (c :: decoded, rest)
+
+private def previousStringBody : List Nat → Except (StringError × Nat) (List Nat × List Nat)
+  | [] => .error (.unterminated, 0)
+  | 34 :: rest => .ok ([], rest)
+  | 92 :: escaped :: input =>
+    match decodeEscape escaped with
+    | some decoded => previousStringPrepend decoded 2 (previousStringBody input)
+    | none => .error (.invalidEscape escaped, 1)
+  | 92 :: [] => .error (.unterminated, 1)
+  | c :: input =>
+    if ForbiddenRaw c then .error (.rawForbidden c, 0) else previousStringPrepend c 1 (previousStringBody input)
+
+private theorem stringPrepend_eq_previous (raw : List Nat) (c : Nat)
+    (scanned : Except (StringError × Nat) (List Nat × List Nat × List Nat)) :
+    (stringPrepend raw c scanned).map Prod.snd = previousStringPrepend c raw.length (scanned.map Prod.snd) := by
+  cases scanned <;> rfl
+
+/-- **The string body with its consumed scalars dropped is the one before ISS-0200**: the same decoding
+and rest, and the same refusal at the same offset. -/
+theorem stringBody_eq_previous (cs : List Nat) :
+    (stringBody cs).map Prod.snd = previousStringBody cs := by
+  induction cs using stringBody.induct with
+  | case1 | case2 | case5 => rfl
+  | case3 escaped input decoded found ih =>
+    simp only [stringBody, previousStringBody, found, stringPrepend_eq_previous, ih, List.length_cons,
+      List.length_nil]
+  | case4 escaped input absent => simp only [stringBody, previousStringBody, absent, Except.map]
+  | case6 c input notQuote notEscape notEnd forbidden =>
+    cases input <;> simp [stringBody, previousStringBody, forbidden, Except.map]
+  | case7 c input notQuote notEscape notEnd allowed ih =>
+    have now : stringBody (c :: input) = stringPrepend [c] c (stringBody input) := by
+      cases input <;> simp [stringBody, allowed]
+    have before : previousStringBody (c :: input) = previousStringPrepend c 1 (previousStringBody input) := by
+      cases input <;> simp [previousStringBody, allowed]
+    rw [now, before, stringPrepend_eq_previous, ih]
+    rfl
+
+private def previousLosslessToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (pos : Position) :
+    Except Refusal (LosslessValue × List Nat × List Nat) := do
+  if let some (name, rest) := identifier input then
+    return (.parsed (wordValue (scalarText name)), name, rest)
+  let (radix, digitInput) := splitRadix input
+  let some digits := boundedDigits radix integerDigitLimit digitInput
+    | throw (digitRunFailure fileId pos input radix digitInput integerDigitLimit)
+  match finishIntegerDigits radix digits with
+  | .ok (some i) => return (.parsed (.integer i.value radix i.suffix), i.lexeme, i.rest)
+  | .error reason => throw (integerFailure fileId pos input radix digits.1 reason)
+  | .ok none =>
+    if let some p := punct input then return p
+    if let 34 :: cs := input then
+      match previousStringBody cs with
+      | .ok (decoded, rest) =>
+        return (.stringLiteral (scalarText decoded), input.take (input.length - rest.length), rest)
+      | .error reason => throw (literalFailure fileId pos input (1 + reason.2) 1 (.string reason.1))
+    match byteLiteral input with
+    | .error reason => throw (byteFailure fileId pos input reason)
+    | .ok (some (lexeme, decoded, rest)) => return (.byteLiteral (UInt8.ofNat decoded), lexeme, rest)
+    | .ok none =>
+      if let some (lexeme, rest) := label input then return (.label (scalarText lexeme.tail), lexeme, rest)
+      else throw (unrecognizedToken fileId pos input)
+
+/-- **The token scanner is the one before ISS-0200**: the same value, spelling and rest, and the same
+refusal at the same span. -/
+theorem nextToken_eq_previous : @nextToken = @previousLosslessToken := by
+  funext fileId input pos
+  unfold nextToken previousLosslessToken
+  simp only [← stringBody_eq_previous]
+  cases identifier input with
+  | some => rfl
+  | none =>
+    simp only
+    split
+    · split
+      · rfl
+      · rfl
+      · cases punct input with
+        | some => rfl
+        | none =>
+          by_cases quote : ∃ cs, input = 34 :: cs
+          · obtain ⟨cs, rfl⟩ := quote
+            cases scanned : stringBody cs with
+            | error => simp only [scanned]; rfl
+            | ok out =>
+              obtain ⟨taken, decoded, rest⟩ := out
+              simp only [scanned, Except.map, stringBody_spelling scanned]
+          · simp only
+            split
+            · exact (quote ⟨_, rfl⟩).elim
+            · rfl
+    · rfl
+
 -- Reference projection from before the lossless stream. The optional bound
 -- qualifies the exact digit runs visited by that scanner, using the full run length.
 private def previousNextToken (fileId : ConcreteSpec.Core.FileId) (budget : Option Nat) (input : List Nat) (pos : Position) :
@@ -2913,8 +2928,8 @@ private def previousNextToken (fileId : ConcreteSpec.Core.FileId) (budget : Opti
   | .ok none =>
     if let some p := punctuationToken input then return p
     if let 34 :: cs := input then
-      match stringBody cs with
-      | .ok (_, _, rest) => return (.fixed .stringLiteral, input.take (input.length - rest.length), rest)
+      match previousStringBody cs with
+      | .ok (_, rest) => return (.fixed .stringLiteral, input.take (input.length - rest.length), rest)
       | .error reason => throw (literalFailure fileId pos input (1 + reason.2) 1 (.string reason.1))
     match byteLiteral input with
     | .error reason => throw (byteFailure fileId pos input reason)
@@ -2975,6 +2990,7 @@ private theorem nextToken_projects (fileId : ConcreteSpec.Core.FileId) (input : 
           simp only [Option.map]
           split
           · rename_i _ _ body _
+            rw [← stringBody_eq_previous]
             cases hs : stringBody body with
             | ok result =>
               obtain ⟨taken, decoded, rest⟩ := result

@@ -111,6 +111,7 @@ theorem pipeline_ran {slice : Slice} {profile : Interfaces.Profile}
     (parsed : (registry passes).parser.run stream = .ok ast)
     (after : Driver.afterParse passes route ast = .ok out) :
     (Registry.pipeline passes route).run input = .ok out := by
+  have parsed : Concrete.ParserWork.parse slice stream = .ok ast := parsed
   rw [← Driver.run_erase]
   simp only [Driver.run, lexed, parsed, after, Except.mapError, bind, Except.bind]
 

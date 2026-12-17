@@ -309,6 +309,8 @@ def manyAdds : Witness :=
 /-! ## The catalogue -/
 
 def lex := "Concrete/Lex.lean"
+/-- The scanner that runs: each lexer mutant changes the definition and this equal form of it. -/
+def lexWork := "Concrete/LexWork.lean"
 def lowerMIR := "Concrete/Core/LowerMIR.lean"
 def ssaLowering := "Concrete/Memory/ReferenceSSALowering.lean"
 def referenceSSA := "Concrete/Memory/ReferenceSSA.lean"
@@ -361,11 +363,14 @@ def mutants : List Mutant := [
     control := some { verdict := "control ok", evidence := none } },
   -- Front end
   { id := "F1-lit-255-as-254", stage := "front end", intent := "the literal 255 is scanned as 254"
-    patches := [⟨lex, "          positionalValue radix digits, typeSuffix, suffixOut.2⟩)", "          (if positionalValue radix digits = 255 then 254 else positionalValue radix digits), typeSuffix, suffixOut.2⟩)"⟩]
+    patches := [⟨lex, "          positionalValue radix digits, typeSuffix, suffixOut.2⟩)", "          (if positionalValue radix digits = 255 then 254 else positionalValue radix digits), typeSuffix, suffixOut.2⟩)"⟩,
+      ⟨lexWork, "        return .ok (some ⟨lexeme, value, typeSuffix, suffixOut.2⟩)",
+        "        return .ok (some ⟨lexeme, if value = 255 then 254 else value, typeSuffix, suffixOut.2⟩)"⟩]
     witnesses := [lit255]
     expected := "Lex.lex_correct / registered_refines (Lexes); the legal_binder_trap row" },
   { id := "F2-leading-zero-accepted", stage := "front end", intent := "the decimal leading-zero refusal is dropped"
-    patches := [⟨lex, "    if DigitsAccepted radix digits then\n      match decodeSuffix suffixOut.1 with", "    if True then\n      match decodeSuffix suffixOut.1 with"⟩]
+    patches := [⟨lex, "    if DigitsAccepted radix digits then\n      match decodeSuffix suffixOut.1 with", "    if True then\n      match decodeSuffix suffixOut.1 with"⟩,
+      ⟨lexWork, "    if DigitsAccepted radix digits then\n      match ← decodeSuffixWork", "    if True then\n      match ← decodeSuffixWork"⟩]
     witnesses := [leadingZero]
     expected := "Lex.lex_correct (Lexes needs DigitsAccepted); Lex.lean's leading-zero examples" },
   { id := "F3-unreachable-accepted", stage := "front end", intent := "the unreachable-statement refusal (STMT-14) is dropped"
@@ -551,12 +556,13 @@ def mutants : List Mutant := [
     witnesses := [chain]
     expected := "the replay control (replay_control.lean), whose linker changes a retained file; on the pinned tools, which change none, the builds are the same" },
   -- Refusing valid programs: the theorems are about accepted runs only.
-  -- Round 3: the production scanner itself (round 2 patched `identContinue?`, which only the
+  -- Round 3: the production scanner itself, its definition and the loop that runs (round 2 patched `identContinue?`, which only the
   -- lemma `identContinue?_iff` and an example read). `scanIdentBody` also scans every keyword and
   -- type name, so `u8` splits as well and every program is refused.
   { id := "R1-ident-digit-refused", stage := "front end", intent := "the identifier scanner stops an identifier body at a digit"
     patches := [⟨lex, "    if IdentContinue c then let (body, rest) := scanIdentBody cs; (c :: body, rest)",
-      "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then let (body, rest) := scanIdentBody cs; (c :: body, rest)"⟩]
+      "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then let (body, rest) := scanIdentBody cs; (c :: body, rest)"⟩,
+      ⟨lexWork, "    if IdentContinue c then scanIdentLoop", "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then scanIdentLoop"⟩]
     witnesses := [digitBinder]
     expected := "Lex.scanIdentBody_sound / scanIdentBody_complete / identifier_complete (per-token soundness and completeness; lex_correct is soundness only)" },
   { id := "R2-ssa-self-add-refused", stage := "SSA", intent := "the SSA producer refuses a residual add of a value to itself"

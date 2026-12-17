@@ -29,16 +29,25 @@ or built, one byte moved, or one test that does not loop (`Concrete.LexWork`, `C
 `Concrete.ElaborationWork`). In the LL(1) machine, one production entered, right-hand side position
 visited or constructor built. In the preparation and the Core checker, the units their own
 charges count (`AdmissionInput.prepareWithWork`, `CoreInput.checkStaticWithWork`,
-`Admission.checkInputWithWork`). The numerals are not tight. What compiled code does differently is
-in the header of `Concrete.LexWork`; that the units cover it is a reading of the definitions, not a theorem.
+`Admission.checkInputWithWork`). The numerals are not tight.
 
-**What the metering audit does not read** (`scripts/checks/compiler/ssa_metering.lean`). Its roots include the
-preparation and both Core checkers, so their charges are audited. `Lex.lexStreamWork`,
-`ParserWork.parserStageWork` and `ElaborationWork.elaborateWork` are not roots: the audit refuses every
-recursion outside its list of reviewed operations, and these functions are themselves the recursions that
-charge (`mapWork`, `stringBodyWork`, `tokensWork`, `decodeExprWork` and the others), with constant-size tests
-whose charge is a numeral. Admitting them would exempt each from the scan, which checks nothing. So for these three
-the equality of results is proved and the place of each charge is read, not audited.
+**The charged code is the code that runs.** The driver's lexer, parser entry and elaborator compile to
+the charged functions with the charge dropped (`Lex.lexStream_eq_run`, `ParserWork.parse_eq_run`,
+`ElaborationWork.elaborate_eq_run`, each an equality the compiler applies), and its preparation and Core
+checker are defined as theirs. There is no second traversal beside the counted one.
+
+**What is audited and what is read** (`scripts/checks/compiler/ssa_metering.lean`). The preparation and both
+Core checkers are roots of its scan of the definitions. For the lexer, the parser entry and the elaborator it
+reads the compiled code: the driver reaches the three charged functions and none of the definitions they
+replace, every recursive function they reach is on a list of reviewed loops, and every toolchain function they
+call is constant-time or called from a reviewed site. A walk added without a charge fails that check, also
+where every theorem still holds. That each listed loop charges what it does in a step, and the numerals of
+its constant-size tests, are read from the definitions; neither is a theorem or a check.
+
+**The sealed parser entry.** The sealed registry (`Interfaces.registry`) builds a record whose parser slot holds
+the uncharged entry, which checks the coordinates in its own code and walks the entry file once more for its end.
+The driver calls `ParserWork.parse` in front of that slot, the same entry by definition, so the slot is built and
+never run; the audit checks that nothing in the driver reads it.
 
 **What is outside.** Every stage after the Core checker: lowering, the SSA check and its budget stop
 (ISS-0154, ISS-0147), BIR and the emitters. So is the work of a run whose front end accepts, and what the
@@ -169,7 +178,7 @@ private theorem frontEndWork_failure (profile : Profile) (route : Route) (source
       match (Lex.lexStream source) with
       | .error refusal => some (.lex refusal)
       | .ok stream =>
-        match (parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream with
+        match parse slice0 stream with
         | .error refusal => some (.parse refusal)
         | .ok ast =>
           match IntegratedCore.elaborate slice0 ast with
@@ -187,9 +196,8 @@ private theorem frontEndWork_failure (profile : Profile) (route : Route) (source
       | error => rfl
       | ok stream =>
         dsimp only
-        change failureOf (((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
-          Failure.parse >>= _) = _
-        cases (parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream with
+        change failureOf ((parse slice0 stream).mapError Failure.parse >>= _) = _
+        cases parse slice0 stream with
         | error => rfl
         | ok ast =>
           dsimp only
@@ -377,7 +385,7 @@ private theorem run_front {profile : Profile} {route : Route} {source : Source} 
       | ok stream =>
         change (_ >>= _) = _ → (_ >>= _) = _ → _
         dsimp only [Except.mapError, bind, Except.bind]
-        cases (registry (production profile)).parser.run stream with
+        cases parse slice0 stream with
         | error => intro ran accepted; cases ran; cases accepted; rfl
         | ok ast =>
           dsimp only
