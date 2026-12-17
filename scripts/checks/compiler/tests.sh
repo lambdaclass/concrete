@@ -528,8 +528,9 @@ LEAN
   build tests:lexer-digit-limit -c bounded_helper_class lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
-  # 54 s on the development host and 91-97 s on ubuntu-latest (2026-12-17). A slower runner passed 120 s,
-  # the former budget, and the retry ran it all again (239 s, CI run 50006127554).
+  # 54 s on the development host and 91-97 s on ubuntu-latest (2026-12-17). In CI run 50006127554 the
+  # step took 239 s: probably a slower runner passed 120 s, the former budget, and the retry ran it all
+  # again (the job was cancelled before its log could show a retry).
   build tests:ssa-zero-budget -c bounded_helper_class ssa-zero-budget "$work/ssa-zero-budget.log" bounded 300 \
     lake lean scripts/checks/compiler/ssa_zero_budget.lean -- --run scripts/checks/compiler/ssa_zero_budget.lean
   echo "ok   SSA incoming check and its closure table refuse before building the binding cache"
