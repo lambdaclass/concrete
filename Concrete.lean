@@ -187,6 +187,7 @@ import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 import Concrete.ElaborationWork
+import Concrete.FrontEndSize
 
 import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.ReferenceSSAStage
