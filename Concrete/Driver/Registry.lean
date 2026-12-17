@@ -489,6 +489,17 @@ theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
+/-- A successful LLVM build is the output of a successful registered run. -/
+theorem build_llvm_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
+    {input : Source}
+    {output : LLVMInput (productionProfile .llvm target ssaWork imageStack)}
+    (built : build .llvm target ssaWork imageStack input = .ok output) :
+    run (production (productionProfile .llvm target ssaWork imageStack)) .checked input = .ok output := by
+  rw [build_eq_run] at built
+  cases ran : run (production (productionProfile .llvm target ssaWork imageStack)) .checked input with
+  | error _ => rw [ran] at built; cases built
+  | ok value => rw [ran] at built; cases built; rfl
+
 /-! ## Source refusals before the target
 
 The checked route's front end (lexer, parser, elaborator, admission) runs stages whose
@@ -1139,6 +1150,18 @@ theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
     (finished : finish .lcb target ssaWork imageStack admitted = .ok output) :
     run (production (productionProfile .lcb target ssaWork imageStack)) .checked input = .ok output :=
   build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
+
+/-- The LLVM output of the CLI's two phases, whose two modules' bytes `concrete build` writes as
+`component.ll` and `launcher.ll` (`Native.llvmPlan`'s roots), is the output of a successful
+registered run, so `run_refines_llvm` covers it. -/
+theorem finish_llvm_ran {target : Backend.LCB.Target} {ssaWork imageStack : Nat}
+    {input : Source}
+    {admitted : Admitted (sliceLanguage slice0)}
+    {output : LLVMInput (productionProfile .llvm target ssaWork imageStack)}
+    (source : sourcePhase input = .ok admitted)
+    (finished : finish .llvm target ssaWork imageStack admitted = .ok output) :
+    run (production (productionProfile .llvm target ssaWork imageStack)) .checked input = .ok output :=
+  build_llvm_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-! ## The failing stage of the target phase
 

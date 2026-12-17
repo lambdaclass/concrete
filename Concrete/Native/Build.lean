@@ -194,10 +194,13 @@ def AcceptedBuild.planned (build : AcceptedBuild) : String × Plan := (build.bac
 /-- The bytes of a build's published `sha256sum` inventory (`<backend>.link.sha256`). -/
 def AcceptedBuild.inventory (build : AcceptedBuild) : ByteArray := (build.trace.inventory build.plan).toUTF8
 
-/-- Run a plan in `stage` and accept its trace. -/
-def runOne (policy : Policy) (stage : FilePath) (backend : String) (plan : Plan) :
+/-- Run a plan in `stage` and accept its trace. The process effects `ops` are the runner's own
+(`runnerIO`) in every build; only the controls of the replay comparison and of the retained-file
+check pass others (`scripts/checks/compiler/replay_control.lean`). -/
+def runOne (policy : Policy) (stage : FilePath) (backend : String) (plan : Plan)
+    (ops : RunnerOps IO policy := runnerIO policy) :
     ExceptT Refusal IO {build : AcceptedBuild // build.planned = (backend, plan)} := do
-  let trace ← toolIO s!"run the {backend} native build" (run policy stage plan)
+  let trace ← toolIO s!"run the {backend} native build" (runWith ops stage plan)
   match accepted : check plan trace with
   | .ok () => pure ⟨⟨backend, plan, trace, accepted⟩, rfl⟩
   | .error reason =>
@@ -208,18 +211,20 @@ def runOne (policy : Policy) (stage : FilePath) (backend : String) (plan : Plan)
 
 /-- Run each plan in `stage`, in order, and accept its trace: the accepted builds of exactly
 these plans. -/
-def runPlanned (policy : Policy) (stage : FilePath) : (plans : List (String × Plan)) →
-    ExceptT Refusal IO {built : List AcceptedBuild // built.map AcceptedBuild.planned = plans}
+def runPlanned (policy : Policy) (stage : FilePath) (plans : List (String × Plan))
+    (ops : RunnerOps IO policy := runnerIO policy) :
+    ExceptT Refusal IO {built : List AcceptedBuild // built.map AcceptedBuild.planned = plans} :=
+  match plans with
   | [] => pure ⟨[], rfl⟩
   | (backend, plan) :: rest => do
-    let ⟨build, planned⟩ ← runOne policy stage backend plan
-    let ⟨built, plannedRest⟩ ← runPlanned policy stage rest
+    let ⟨build, planned⟩ ← runOne policy stage backend plan ops
+    let ⟨built, plannedRest⟩ ← runPlanned policy stage rest ops
     pure ⟨build :: built, by simp [planned, plannedRest]⟩
 
 /-- Run each plan in `stage` and accept its trace. -/
-def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Plan)) :
-    ExceptT Refusal IO (List AcceptedBuild) :=
-  Subtype.val <$> runPlanned policy stage plans
+def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Plan))
+    (ops : RunnerOps IO policy := runnerIO policy) : ExceptT Refusal IO (List AcceptedBuild) :=
+  Subtype.val <$> runPlanned policy stage plans ops
 
 /-- The accepted builds of the plans a selection has in `stage`. -/
 abbrev PlannedBuilds (selection : Selection) (p : Policy) (stage : FilePath) :=
@@ -272,14 +277,16 @@ def reportCleanup (stage : FilePath) (cleanup : Refusal) :
 
 /-- Run the selection's plans in `stage`, replay them in a private subdirectory, and require
 the same bytes at every output. The catalog's output-directory exclusivity premise keeps other
-processes from editing `stage` meanwhile. -/
-def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
+processes from editing `stage` meanwhile. Both runs use the process effects `ops` (`runOne`), which
+every build leaves at the runner's own. -/
+def buildSelection (p : Policy) (stage : FilePath) (selection : Selection)
+    (ops : RunnerOps IO p := runnerIO p) :
     ExceptT Refusal IO (PlannedBuilds selection p stage) := do
   let ⟨plans, planned⟩ ← liftExcept (selectionPlansOf selection p stage)
-  let ⟨built, ran⟩ ← runPlanned p stage plans
+  let ⟨built, ran⟩ ← runPlanned p stage plans ops
   let replay ← toolIO "create the replay directory" (freshSibling (stage / "replay") "replay")
   let result ← liftM <| (do
-    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))
+    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay)) ops
     verifyRetained replay replayed
     for (build, again) in built.zip replayed do
       unless build.plan.pins == again.plan.pins do
@@ -397,7 +404,8 @@ theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : Byt
   rw [NativeImage.CertificateFile.listedDigest_ofByteArray] at hd
   have mem := has path bytes d mem hd
   rw [named] at mem
-  have listed := NativeImage.CertificateFile.lists_join lines mem
+  have listed := NativeImage.CertificateFile.lists_join
+    (fun s hs => let ⟨d, file, _, _, eq⟩ := lines s hs; ⟨d, file.1.toString, eq⟩) mem
   rw [← eq] at listed
   exact listed
 

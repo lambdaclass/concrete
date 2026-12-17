@@ -2,6 +2,7 @@ import Concrete.Chain.Witness
 import Concrete.SourceCoreRefinement
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.BIR.Build
+import Concrete.Backend.NoExhaustion
 import Concrete.Backend.ValidateEmit
 
 /-!
@@ -9,16 +10,26 @@ import Concrete.Backend.ValidateEmit
 
 A realized chain (`SlotSeq.Realizes`, obtained from a chain witness by
 `SlotChainProof.realize`) hands an exact value from slot to slot, with each stage's run
-and accepted contract. This module composes those handoffs into source safety and
-behavioral refinement by the emitted LCB output, for every Slice 0 bundle and on any pass
-lists, from the realized handoffs alone: each pass block's postcondition (`PassPostLang`) preserves the project
-and refines its input (`foldPasses_refines`; at the metered SSA point, on the carried program,
+and accepted contract. This module composes those handoffs into source safety and refinement by
+the emitted output, for every Slice 0 bundle and on any pass lists, from the realized handoffs
+alone: each pass block's postcondition (`PassPostLang`) preserves the project and refines its input
+(`foldPasses_refines`; at the metered SSA point, on the carried program,
 `foldMeteredPasses_refines`).
 
-The LCB observation model has no exhaustion observation (`lcbResult_ne_resourceExhausted`),
-so the Memory execution matched to a terminating LCB execution does not end in exhaustion
-(`LowersMemory.refines_through`). Other executions of the intermediate Memory program may
-exhaust their resources; the composition says nothing about them.
+Both backends share the composition up to the BIR the emitter reads (`route_refines_bir`), and each
+adds its emitter's step:
+
+* LCB (`route_refines_lcb`): behavioral refinement of the BIR by the LCB output, a theorem;
+* LLVM (`route_refines_llvm`): the bundle's printer contract, for any interpretation of the exact
+  bytes of the module pair (`RegisteredPrintsUnder`). The registered chains take it at the trusted
+  interpretation `llvmBehaviors`, where it is the trusted part of the emitter's own contract
+  (`registeredPrints_of_sound`).
+
+The MIR → Memory contract matches every Memory result except `.resourceExhausted`
+(`LowersMemory.refines_through`). A BIR that the backend's feature scan accepts has no such result
+(`Backend.NoExhaustion.result_ne_resourceExhausted`), so the Memory execution matched to a
+terminating BIR execution does not end in exhaustion. Other executions of the intermediate Memory
+program may exhaust their resources; the composition says nothing about them.
 -/
 
 namespace Concrete.Slice0EndToEnd
@@ -31,6 +42,10 @@ open ConcreteSpec.StageGrammar
 abbrev LCBProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) : Profile :=
   ⟨.lcb, target, maxSlots, maxStack, maxWork⟩
 
+/-- An LLVM profile for slice 0. -/
+abbrev LLVMProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) : Profile :=
+  ⟨.llvm, target, maxSlots, maxStack, maxWork⟩
+
 /-- Safety of the source program and behavioral refinement by the registered LCB
 output, observed through the LCB runtime convention in the source project. -/
 def SourceLCBRefines {profile : Profile} (project : Project) (program : ConcreteSpec.Surface0.Program)
@@ -40,47 +55,97 @@ def SourceLCBRefines {profile : Profile} (project : Project) (program : Concrete
   ProgramSafe src (project, program) ∧
     BehaviorRefinement src dst src.result dst.result (project, program) output
 
-/-- The LCB runtime convention observes only returns and traps. -/
-theorem lcbResult_ne_resourceExhausted {profile : Profile} {E : Type} {project : Project}
-    {output : LCBInput profile} {q o}
-    (result : (LCBInput.Execution (profile := profile) E project).result output q o) :
-    o ≠ .resourceExhausted := by
-  change Backend.lcbTerminalFor LCBInput.body _ output q = some o at result
-  unfold Backend.lcbTerminalFor at result
-  cases q with
-  | none => cases result
-  | some state =>
-    dsimp only [Bind.bind, Option.bind] at result
-    split at result
-    · rename_i value _
-      cases value with
-      | long bits => cases result
-      | word bits =>
-        change (if bits.toNat < 256 then
-            some (ConcreteSpec.Transition.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
-          else
-            (output.sites[bits.toNat - 256]?).bind fun entry =>
-              (runtimeSite project entry.origin).bind fun site =>
-                some (ConcreteSpec.Transition.Observation.trapped 134 entry.kind site
-                  (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8)) = some o at result
-        split at result
-        · cases result
-          intro h
-          cases h
-        · cases h : output.sites[bits.toNat - 256]? with
-          | none => rw [h] at result; cases result
-          | some entry =>
-            rw [h] at result
-            dsimp only [Option.bind] at result
-            cases h' : runtimeSite project entry.origin with
-            | none => rw [h'] at result; cases result
-            | some site =>
-              rw [h'] at result
-              dsimp only [Option.bind] at result
-              cases result
-              intro h
-              cases h
-    · cases result
+/-- Safety of the source program and behavioral refinement by a BIR program. -/
+def SourceBIRRefines {profile : Profile} (project : Project) (program : ConcreteSpec.Surface0.Program)
+    (bir : BIR (sliceLoweringLanguage slice0) profile) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  let dst := BIR.Execution (language := sliceLanguage slice0)
+  ProgramSafe src (project, program) ∧
+    BehaviorRefinement src dst src.result dst.result (project, program) bir
+
+/-- An interpretation of the bytes of an emitted LLVM module pair. The registered one is the
+opaque `llvmBehaviors`. -/
+abbrev LLVMInterpretation : Type :=
+  LLVMPackageBytes → Behavior (sliceLanguage slice0).operands.Event → Prop
+
+/-- The printer contract at one BIR and output, for an interpretation of the emitted bytes:
+`P_print` (`Concrete.Interfaces.P_print`) with the interpretation as a parameter. -/
+def PrintsUnder (interpreted : LLVMInterpretation) {profile : Profile}
+    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+  let source := BIR.Execution (language := sliceLanguage slice0)
+  ProgramSafe source bir →
+    ∀ behavior, interpreted output.packageBytes behavior →
+      match behavior with
+      | .terminates result trace =>
+        ∃ p, source.finite bir p ∧ source.result bir p result ∧ source.trace bir p = trace
+      | .diverges trace =>
+        ∃ run, source.diverges bir run ∧
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
+      | .wrong => False
+
+theorem printsUnder_llvmBehaviors {profile : Profile}
+    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) :
+    PrintsUnder llvmBehaviors bir output ↔ P_print (language := sliceLanguage slice0) bir output := by
+  refine ⟨fun print safe behavior occurs => ?_, fun print safe behavior occurs => ?_⟩ <;>
+    cases behavior <;> exact print safe _ occurs
+
+/-- The registered printer contract for an interpretation of the emitted bytes: `PrintsUnder` at
+every well-formed BIR the bundle's registered LLVM edge emits, with the output it emits. At
+`llvmBehaviors` it is the catalog's premise `Premises.P_registered_print`
+(`registeredPrintsUnder_llvmBehaviors`). -/
+def RegisteredPrintsUnder (interpreted : LLVMInterpretation) {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
+  ∀ bir output, bir.WF (language := sliceLanguage slice0) →
+    (registry passes).emit.run bir = .ok output → PrintsUnder interpreted bir output
+
+/-- The source program is safe, and every behavior `interpreted` gives the exact bytes of the
+emitted module pair (`LLVMInput.packageBytes`: the component's and the launcher's) is a source
+behavior: a termination with the same observation and trace, reached by a safe source prefix whose
+events are permitted, or a divergence with the same visible trace. No interpreted behavior goes
+wrong. -/
+def SourceLLVMRefinesUnder (interpreted : LLVMInterpretation) {profile : Profile}
+    (project : Project) (program : ConcreteSpec.Surface0.Program) (output : LLVMInput profile) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  let a := (project, program)
+  ProgramSafe src a ∧
+    ∀ behavior, interpreted output.packageBytes behavior →
+      match behavior with
+      | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
+          (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
+      | .diverges trace => ∃ run, src.diverges a run ∧
+          SameInfiniteTrace (fun i => src.trace a (run i)) trace
+      | .wrong => False
+
+/-- Safety of the source program and refinement by the emitted LLVM module pair, under the
+trusted interpretation of its bytes. -/
+def SourceLLVMRefines {profile : Profile} (project : Project)
+    (program : ConcreteSpec.Surface0.Program) (output : LLVMInput profile) : Prop :=
+  SourceLLVMRefinesUnder llvmBehaviors project program output
+
+/-- **BIR to module pair.** A source program refined by a BIR is refined by the module pair
+printed from it, under every interpretation the printer contract holds for at that BIR. -/
+theorem SourceBIRRefines.llvm {interpreted : LLVMInterpretation} {profile : Profile}
+    {project : Project} {program : ConcreteSpec.Surface0.Program}
+    {bir : BIR (sliceLoweringLanguage slice0) profile} {output : LLVMInput profile}
+    (refines : SourceBIRRefines project program bir) (print : PrintsUnder interpreted bir output) :
+    SourceLLVMRefinesUnder interpreted project program output := by
+  obtain ⟨safe, refinement⟩ := refines
+  obtain ⟨terminates, diverges, safeBIR⟩ := refinement safe
+  refine ⟨safe, fun behavior occurs => ?_⟩
+  have printed := print safeBIR behavior occurs
+  cases behavior with
+  | terminates o trace =>
+    obtain ⟨q, finiteBIR, resultBIR, rfl⟩ := printed
+    obtain ⟨p, finite, result, same⟩ := terminates q o finiteBIR resultBIR
+    refine ⟨p, finite, .inl (Option.isSome_iff_exists.mpr ⟨o, result⟩), fun event occurs => ?_, result, same⟩
+    obtain ⟨_, rfl, path⟩ := finite
+    exact ⟨p, path, (congrArg (event ∈ ·) same).mpr occurs⟩
+  | diverges trace =>
+    obtain ⟨run, divergesBIR, sameBIR⟩ := printed
+    obtain ⟨source, divergesSource, same⟩ := diverges run divergesBIR
+    exact ⟨source, divergesSource, fun events => (same events).trans (sameBIR events)⟩
+  | wrong => exact printed
 
 /-- MIR → Memory composed with any refinement out of the lowered Memory program whose
 target results are never `.resourceExhausted`. The MIR → Memory contract matches every
@@ -118,7 +183,7 @@ namespace Concrete.Chain
 open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
-open Concrete.Slice0EndToEnd (LCBProfile SourceLCBRefines)
+open Concrete.Slice0EndToEnd
 
 /-- The eligibility edge's contract on every bundle: its validation with trivial trust. -/
 theorem eligibility_sound {slice : Slice} {profile : Profile} (passes : Passes slice profile) :
@@ -175,21 +240,37 @@ private theorem stage_corresponds {A R B : Type} {edge : Stage A R B} {x : A} {y
   obtain ⟨_, ran, accepts, rfl⟩ := h
   exact ⟨ran, accepts⟩
 
-/-- **The realized lowering suffix refines.** On an LCB profile, the realized handoffs from
-MIR to the emitted LCB output compose into behavioral refinement of the MIR program by the
-output in the MIR's project. -/
-theorem lowering_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
-    {mir : MIR (sliceLoweringLanguage slice0) (LCBProfile target maxSlots maxStack maxWork)}
-    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
-    (realized : loweringSlots.Realizes (registry passes) mir output) :
-    BehaviorRefinement (MIR.Execution (language := sliceLanguage slice0))
-      (LCBInput.Execution (sliceLanguage slice0).operands.Event mir.project)
-      (MIR.Execution (language := sliceLanguage slice0)).result
-      (LCBInput.Execution (sliceLanguage slice0).operands.Event mir.project).result mir output := by
+/-- A realized BIR pass block hands on a well-formed program: its last member's postcondition
+says so, and an empty block hands on its input. -/
+theorem foldPasses_bir_wf {slice : Slice} {profile : Profile} :
+    (passes : List (IRPass (sliceLoweringLanguage slice) profile .bir)) →
+      {x y : BIR (sliceLoweringLanguage slice) profile} →
+      (foldPasses (language := sliceLanguage slice) passes).Corresponds x y →
+      x.WF (language := sliceLanguage slice) → y.WF (language := sliceLanguage slice)
+  | [], x, _, same, wf => by
+    cases (same : x = _)
+    exact wf
+  | _ :: rest, _, _, corresponds, _ => by
+    obtain ⟨_, _, ⟨_, ⟨_, post⟩, _⟩, tail⟩ := corresponds
+    exact foldPasses_bir_wf rest tail post.1
+
+/-- **The realized lowering refines, up to the BIR the emitter reads.** The realized handoffs from
+MIR to that BIR preserve the project and well-formedness, and compose into behavioral refinement
+of the MIR program by it, when the backend's feature scan accepts it: an accepted BIR never ends in
+`.resourceExhausted` (`Backend.NoExhaustion.result_ne_resourceExhausted`), the one result the MIR →
+Memory contract leaves unmatched. -/
+theorem lowering_refines_bir {profile : Profile} {passes : Passes slice0 profile}
+    {mir : MIR (sliceLoweringLanguage slice0) profile} {bir : BIR (sliceLoweringLanguage slice0) profile}
+    (realized : (loweringTo .nil).Realizes (registry passes) mir bir) :
+    bir.project = mir.project ∧ bir.WF (language := sliceLanguage slice0) ∧
+      (firstUnsupported (language := sliceLanguage slice0) bir = none →
+        BehaviorRefinement (MIR.Execution (language := sliceLanguage slice0))
+          (BIR.Execution (language := sliceLanguage slice0))
+          (MIR.Execution (language := sliceLanguage slice0)).result
+          (BIR.Execution (language := sliceLanguage slice0)).result mir bir) := by
   obtain ⟨mir', mirBlock, memory, lowered, memory', memoryBlock, ssa, built, ssa', ssaBlock,
-    bir, birBuilt, bir', birBlock, emitted, emit, last⟩ := realized
-  cases (last : emitted = output)
+    bir₀, birBuilt, bir', birBlock, last⟩ := realized
+  cases (last : bir' = bir)
   have mirPasses := foldPasses_refines _ mirBlock
   have memoryPasses := foldPasses_refines _ memoryBlock
   have ssaPasses := foldMeteredPasses_refines _ ssaBlock
@@ -197,45 +278,20 @@ theorem lowering_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWor
   have lowersMemory := (stage_corresponds lowered).2.2.1.1
   have buildsSSA := (stage_corresponds built).2.2.1.1
   have buildsBIR := (stage_corresponds birBuilt).2.2.1.1
-  have emitsLCB := (stage_corresponds emit).2.2.1.2
-  have birProject : bir'.project = mir.project :=
-    birPasses.1.trans <| buildsBIR.1.trans <| ssaPasses.1.trans <| buildsSSA.1.trans <|
-      memoryPasses.1.trans <| lowersMemory.1.trans mirPasses.1
-  have birLCB := emitsLCB.2.2.2.2.2.2.1
-  rw [birProject] at birLCB
-  have memoryLCB := behaviorTrans memoryPasses.2 <| behaviorTrans buildsSSA.2.2.2.2.2.2 <|
-    behaviorTrans ssaPasses.2 <| behaviorTrans buildsBIR.refines <| behaviorTrans birPasses.2 birLCB
-  exact behaviorTrans mirPasses.2 <| Slice0EndToEnd.LowersMemory.refines_through lowersMemory
-    memoryLCB (fun _ _ _ result => Slice0EndToEnd.lcbResult_ne_resourceExhausted result)
+  have wf := foldPasses_bir_wf _ birBlock (stage_corresponds birBuilt).2.1
+  refine ⟨birPasses.1.trans <| buildsBIR.1.trans <| ssaPasses.1.trans <| buildsSSA.1.trans <|
+    memoryPasses.1.trans <| lowersMemory.1.trans mirPasses.1, wf, fun supported => ?_⟩
+  have memoryBIR := behaviorTrans memoryPasses.2 <| behaviorTrans buildsSSA.2.2.2.2.2.2 <|
+    behaviorTrans ssaPasses.2 <| behaviorTrans buildsBIR.refines birPasses.2
+  exact behaviorTrans mirPasses.2 <| LowersMemory.refines_through lowersMemory memoryBIR
+    fun _ _ => Backend.NoExhaustion.result_ne_resourceExhausted wf supported
 
-/-- **The realized lowering suffix links the runtime the output's project renders.** The emitted
-output's runtime input is the rendering of its trap table in the MIR's project
-(`LCBEncoding`'s `RuntimeMatches`), carried through the passes, which preserve the project. -/
-theorem lowering_runtimeMatches {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
-    {mir : MIR (sliceLoweringLanguage slice0) (LCBProfile target maxSlots maxStack maxWork)}
-    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
-    (realized : loweringSlots.Realizes (registry passes) mir output) :
-    output.RuntimeMatches mir.project := by
-  obtain ⟨mir', mirBlock, memory, lowered, memory', memoryBlock, ssa, built, ssa', ssaBlock,
-    bir, birBuilt, bir', birBlock, emitted, emit, last⟩ := realized
-  cases (last : emitted = output)
-  have birProject : bir'.project = mir.project :=
-    (foldPasses_refines _ birBlock).1.trans <|
-      (stage_corresponds birBuilt).2.2.1.1.1.trans <|
-      (foldMeteredPasses_refines _ ssaBlock).1.trans <|
-      (stage_corresponds built).2.2.1.1.1.trans <|
-      (foldPasses_refines _ memoryBlock).1.trans <|
-      (stage_corresponds lowered).2.2.1.1.1.trans (foldPasses_refines _ mirBlock).1
-  rw [← birProject]
-  exact (stage_corresponds emit).2.2.1.2.2.2.2.2.2.1
+/-! ## The source program of a run -/
 
-/-- The conclusion of the Slice 0 source-to-LCB theorem for one run: the exact lexer and
-parser runs with their registered judgments, the decoded surface program, and source safety
-with behavioral refinement by the output. -/
-def SourceToLCB {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    (passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)) (input : Source)
-    (output : LCBInput (LCBProfile target maxSlots maxStack maxWork)) : Prop :=
+/-- The exact lexer and parser runs of `input` with their registered judgments, and the decoded
+surface program, about which `claim` holds. -/
+def SourceProgram {profile : Profile} (passes : Passes slice0 profile) (input : Source)
+    (claim : ConcreteSpec.Surface0.Program → Prop) : Prop :=
   ∃ stream ast tree program,
     (registry passes).lexer.run input = .ok stream ∧
     Lexes input stream ∧
@@ -243,93 +299,166 @@ def SourceToLCB {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     ParsesWith (sliceParser slice0) stream.parserView ast ∧
     cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
     Concrete.Elab.surfaceProgram tree = some program ∧
-    SourceLCBRefines input.project program output
+    claim program
 
-/-- **Checked route composition.** The realized checked chain composes the admitted
-source-to-Core bridge over the accepted elaboration and admission handoffs
-(`acceptedSlice0ParsedAdmitted_refines`), the Core lowering contract and the realized lowering
-suffix. Every stage fact comes from the realized chain. -/
-theorem checked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
-    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
-    (realized : (routeSlots .checked).Realizes (registry passes) input output) :
-    SourceToLCB passes input output := by
-  obtain ⟨stream, lexer, ast, parser, pending, elaborator, admitted, admission, mir, lowerCore,
-    lowering⟩ := realized
-  obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
-  obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-  have elaborated := (stage_corresponds elaborator).2
-  have accepted := (stage_corresponds admission).2
-  have lowersCore := (stage_corresponds lowerCore).2.2.1
-  obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
-    acceptedSlice0ParsedAdmitted_refines passes elaborated accepted
-  have astSource : ast.source = input := parses.1.trans lexes.1
-  rw [astSource] at sourceCore coreProject
-  have mirProject : mir.project = input.project := lowersCore.1.trans coreProject
-  have mirLCB := lowering_refines lowering
-  rw [mirProject] at mirLCB
-  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-    sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 mirLCB)⟩
+theorem SourceProgram.imp {profile : Profile} {passes : Passes slice0 profile} {input : Source}
+    {claim claim' : ConcreteSpec.Surface0.Program → Prop} (implies : ∀ program, claim program → claim' program) :
+    SourceProgram passes input claim → SourceProgram passes input claim'
+  | ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, holds⟩ =>
+    ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, implies program holds⟩
 
-/-- **Unchecked route composition.** The realized unchecked chain composes the prepared
-source-to-Core bridge over the accepted elaboration, eligibility and typing handoffs
-(`acceptedSlice0Parsed_refines`), the unchecked lowering contract and the realized lowering
-suffix. Every stage fact comes from the realized chain. -/
-theorem unchecked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+/-- The conclusion of the Slice 0 composition up to the BIR the emitter reads, for one run: source
+safety with behavioral refinement by it. -/
+def SourceToBIR {profile : Profile} (passes : Passes slice0 profile) (input : Source)
+    (bir : BIR (sliceLoweringLanguage slice0) profile) : Prop :=
+  SourceProgram passes input fun program => SourceBIRRefines input.project program bir
+
+/-- The conclusion of the Slice 0 source-to-LCB theorem for one run: source safety with
+behavioral refinement by the output. -/
+def SourceToLCB {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)) (input : Source)
+    (output : LCBInput (LCBProfile target maxSlots maxStack maxWork)) : Prop :=
+  SourceProgram passes input fun program => SourceLCBRefines input.project program output
+
+/-- The conclusion of the Slice 0 source-to-LLVM theorem for one run, for an interpretation of the
+emitted bytes: source safety with refinement by the exact module pair of the output. -/
+def SourceToLLVMUnder (interpreted : LLVMInterpretation) {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) (input : Source)
+    (output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
+  SourceProgram passes input fun program =>
+    SourceLLVMRefinesUnder interpreted input.project program output
+
+/-- `SourceToLLVMUnder` at the trusted interpretation `llvmBehaviors`. -/
+def SourceToLLVM {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)) (input : Source)
+    (output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)) : Prop :=
+  SourceProgram passes input fun program => SourceLLVMRefines input.project program output
+
+/-! ## Composition -/
+
+/-- **Route composition up to the BIR.** On either route and at every profile, the realized slots
+before the emitter compose the source-to-Core bridge over the accepted elaboration and front-end
+handoffs (`acceptedSlice0ParsedAdmitted_refines` on the checked route,
+`acceptedSlice0Parsed_refines` on the unchecked one), the Core lowering contract and the realized
+lowering (`lowering_refines_bir`). Every stage fact comes from the realized chain. -/
+theorem route_refines_bir {profile : Profile} {passes : Passes slice0 profile} {route : Route}
+    {input : Source} {bir : BIR (sliceLoweringLanguage slice0) profile}
+    (realized : (birSlots route).Realizes (registry passes) input bir) :
+    bir.project = input.project ∧ bir.WF (language := sliceLanguage slice0) ∧
+      (firstUnsupported (language := sliceLanguage slice0) bir = none → SourceToBIR passes input bir) := by
+  cases route with
+  | checked =>
+    obtain ⟨stream, lexer, ast, parser, pending, elaborator, admitted, admission, mir, lowerCore,
+      lowering⟩ := realized
+    obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
+    obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+    have lowersCore := (stage_corresponds lowerCore).2.2.1
+    obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
+      acceptedSlice0ParsedAdmitted_refines passes (stage_corresponds elaborator).2
+        (stage_corresponds admission).2
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at sourceCore coreProject
+    obtain ⟨birProject, wf, refines⟩ := lowering_refines_bir lowering
+    exact ⟨birProject.trans (lowersCore.1.trans coreProject), wf, fun supported =>
+      ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, sourceCore.1,
+        behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 (refines supported))⟩⟩
+  | unchecked =>
+    obtain ⟨stream, lexer, ast, parser, pending, elaborator, prepared, eligibility, core, typing,
+      mir, lowerUnchecked, lowering⟩ := realized
+    obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
+    obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+    have lowersCore := (stage_corresponds lowerUnchecked).2.2.1.2
+    obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
+      acceptedSlice0Parsed_refines passes (stage_corresponds elaborator).2
+        (stage_corresponds eligibility).2 (stage_corresponds typing).2
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at sourceCore coreProject
+    obtain ⟨birProject, wf, refines⟩ := lowering_refines_bir lowering
+    exact ⟨birProject.trans (lowersCore.1.trans coreProject), wf, fun supported =>
+      ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, sourceCore.1,
+        behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 (refines supported))⟩⟩
+
+/-- **A run refines up to the BIR its emitter read.** On either route and at every profile, a
+witness for the slots before the emitter, with the emitter's unconditional validation, gives the
+BIR of a successful run: the prefix runs to it, the emitter maps it to the output, it is well
+formed in the input's project, and the source program is refined by it. -/
+theorem run_refines_bir {profile : Profile} {passes : Passes slice0 profile} {route : Route}
+    (before : SlotChainProof passes (birSlots route)) (validated : (registry passes).emit.Validated)
+    {input : Source} {output : BackendOutput profile}
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    ∃ bir, ((birSlots route).assemble (registry passes)).run input = .ok bir ∧
+      (registry passes).emit.run bir = .ok output ∧ bir.WF (language := sliceLanguage slice0) ∧
+      bir.project = input.project ∧ SourceToBIR passes input bir := by
+  obtain ⟨bir, prefixed, emitted⟩ := (run_bir_iff passes route input output).mp ran
+  obtain ⟨project, wf, refines⟩ := route_refines_bir (before.realize_bir ready prefixed)
+  refine ⟨bir, prefixed, emitted, wf, project, refines ?_⟩
+  have success := (validated.1 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted).2
+  obtain ⟨backend, _, _, _, _⟩ := profile
+  cases backend <;> exact success.1
+
+/-- The emitter's realized handoff on an LCB profile: the feature scan accepted the BIR, and the
+output encodes it. -/
+private theorem emitted_lcb {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
+    {bir : BIR (sliceLoweringLanguage slice0) (LCBProfile target maxSlots maxStack maxWork)}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : emitSlots.Realizes (registry passes) bir output) :
+    firstUnsupported (language := sliceLanguage slice0) bir = none ∧
+      EmitsLCB (sliceLanguage slice0) bir output := by
+  obtain ⟨emitted, emit, last⟩ := realized
+  cases (last : emitted = output)
+  exact (stage_corresponds emit).2.2.1
+
+/-- **LCB route composition.** On either route, the realized chain's refinement by its BIR
+(`route_refines_bir`) composes with the emitter's refinement of that BIR by the LCB output. -/
+theorem route_refines_lcb {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)} {route : Route}
     {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
-    (realized : (routeSlots .unchecked).Realizes (registry passes) input output) :
+    (realized : (routeSlots route).Realizes (registry passes) input output) :
     SourceToLCB passes input output := by
-  obtain ⟨stream, lexer, ast, parser, pending, elaborator, prepared, eligibility, core, typing,
-    mir, lowerUnchecked, lowering⟩ := realized
-  obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
-  obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-  have elaborated := (stage_corresponds elaborator).2
-  have eligible := (stage_corresponds eligibility).2
-  have typed := (stage_corresponds typing).2
-  have lowersCore := (stage_corresponds lowerUnchecked).2.2.1.2
-  obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
-    acceptedSlice0Parsed_refines passes elaborated eligible typed
-  have astSource : ast.source = input := parses.1.trans lexes.1
-  rw [astSource] at sourceCore coreProject
-  have mirProject : mir.project = input.project := lowersCore.1.trans coreProject
-  have mirLCB := lowering_refines lowering
-  rw [mirProject] at mirLCB
-  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-    sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 mirLCB)⟩
+  obtain ⟨bir, prefixed, emit⟩ := realizes_bir realized
+  obtain ⟨project, -, refines⟩ := route_refines_bir prefixed
+  obtain ⟨supported, emits⟩ := emitted_lcb emit
+  have birLCB := emits.2.2.2.2.2.2.1
+  rw [project] at birLCB
+  exact (refines supported).imp fun _ source => ⟨source.1, behaviorTrans source.2 birLCB⟩
+
+/-- **LLVM route composition**, for every interpretation of the emitted bytes. On either route, a
+successful run's source program is refined by the BIR its emitter read (`run_refines_bir`), and the
+printer contract of the bundle carries the refinement to the module pair. -/
+theorem route_refines_llvm {interpreted : LLVMInterpretation} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)} {route : Route}
+    (before : SlotChainProof passes (birSlots route)) (validated : (registry passes).emit.Validated)
+    (print : RegisteredPrintsUnder interpreted passes) {input : Source}
+    {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    SourceToLLVMUnder interpreted passes input output := by
+  obtain ⟨bir, -, emitted, wf, -, refines⟩ := run_refines_bir before validated ready ran
+  exact refines.imp fun _ source => source.llvm (print bir output wf emitted)
+
+/-- The emitter's contract on an LLVM bundle gives the registered printer contract at the trusted
+interpretation: `P_print` is the trusted part of the emitter's edge. -/
+theorem registeredPrints_of_sound {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LLVMProfile target maxSlots maxStack maxWork)}
+    (sound : Stage.Sound passes .emit) : RegisteredPrintsUnder llvmBehaviors passes :=
+  fun bir output wf emitted => (printsUnder_llvmBehaviors bir output).mpr
+    (sound.2 bir output ((passes.emitEntry_inputInvariant bir).mpr wf) emitted)
 
 /-- **The registered runtime of a realized route renders the output's trap table in the input's
-project**, on either route: the Core lowering preserves the project of the accepted Core program,
-whose project is the source's, and the lowering suffix links the rendering
-(`lowering_runtimeMatches`). -/
+project**, on either route: the emitted output's runtime input is the rendering of its trap table
+in the BIR's project (`LCBEncoding`'s `RuntimeMatches`), which is the input's
+(`route_refines_bir`). -/
 theorem route_runtimeMatches {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)} {route : Route}
     {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
     (realized : (routeSlots route).Realizes (registry passes) input output) :
     output.RuntimeMatches input.project := by
-  cases route with
-  | checked =>
-    obtain ⟨stream, lexer, ast, parser, pending, elaborator, admitted, admission, mir, lowerCore,
-      lowering⟩ := realized
-    obtain ⟨-, -, lexes, -⟩ := stage_corresponds lexer
-    obtain ⟨-, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-    obtain ⟨-, -, -, -, -, coreProject⟩ := acceptedSlice0ParsedAdmitted_refines passes
-      (stage_corresponds elaborator).2 (stage_corresponds admission).2
-    have astSource : ast.source = input := parses.1.trans lexes.1
-    rw [astSource] at coreProject
-    rw [← (stage_corresponds lowerCore).2.2.1.1.trans coreProject]
-    exact lowering_runtimeMatches lowering
-  | unchecked =>
-    obtain ⟨stream, lexer, ast, parser, pending, elaborator, prepared, eligibility, core, typing,
-      mir, lowerUnchecked, lowering⟩ := realized
-    obtain ⟨-, -, lexes, -⟩ := stage_corresponds lexer
-    obtain ⟨-, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-    obtain ⟨-, -, -, -, -, coreProject⟩ := acceptedSlice0Parsed_refines passes
-      (stage_corresponds elaborator).2 (stage_corresponds eligibility).2
-      (stage_corresponds typing).2
-    have astSource : ast.source = input := parses.1.trans lexes.1
-    rw [astSource] at coreProject
-    rw [← (stage_corresponds lowerUnchecked).2.2.1.2.1.trans coreProject]
-    exact lowering_runtimeMatches lowering
+  obtain ⟨bir, prefixed, emit⟩ := realizes_bir realized
+  rw [← (route_refines_bir prefixed).1]
+  exact (emitted_lcb emit).2.2.2.2.2.2.1
 
 end Concrete.Chain

@@ -128,6 +128,18 @@ def digestHex (digest : ByteArray) : String :=
   let hex := "0123456789abcdef".toList.toArray
   String.ofList <| digest.data.toList.flatMap fun b => [hex[b.toNat / 16]!, hex[b.toNat % 16]!]
 
+/-- A hexadecimal digest has no newline. -/
+theorem digestHex_oneLine (digest : ByteArray) : 10 ∉ (digestHex digest).toUTF8.data.toList := by
+  have digit : ∀ i < 16, 10 ∉ String.utf8EncodeChar ("0123456789abcdef".toList.toArray)[i]! := by decide
+  intro mem
+  change 10 ∈ (List.utf8Encode _).data.toList at mem
+  simp only [List.utf8Encode, List.data_toByteArray, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at mem
+  obtain ⟨c, ⟨b, -, hc⟩, mem⟩ := mem
+  have := b.toNat_lt
+  rcases hc with rfl | rfl
+  · exact digit _ (by omega) mem
+  · exact digit _ (by omega) mem
+
 /-- One line of a `sha256sum` inventory: the hexadecimal digest, two spaces, the path and a
 newline. The published inventory (`Native.Trace.inventory`) and the detached image certificate's
 verifier (`NativeImage.CertificateFile.inventoryLineOf`) render it with this one function. -/

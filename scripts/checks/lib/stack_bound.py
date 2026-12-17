@@ -26,7 +26,8 @@ up to PC_REACH; on AArch64 a register holding an adrp/adr result within PC_REACH
 add immediate, on every path since the last call, with a bounded offset and no writeback) or
 through the x86 thread-pointer segments. Any other register may hold a stack address (main's argv
 and envp, a value an external function left), so no access goes through one. The analysis also refuses taking a stack address as a value (`lea` of one, the stack or frame
-pointer copied, stored or used in arithmetic, except the modelled frame setup), so only the frame
+pointer copied, stored or used in arithmetic, except the modelled frame setup; on x86-64 `rbp` may be
+used as an ordinary register while it holds data, never while it holds a frame address), so only the frame
 save (`push rbp`, `stp x29, x30`) puts one in memory. Saved slots may be read only
 by the modelled restore (`pop rbp`, `leave`, `ldp x29, x30` with base sp). Any other stack read
 must be of bytes the function itself wrote, on every path, since its last call: so no stale value
@@ -55,6 +56,7 @@ OWNED = ("main", "concrete_body", "concrete_rt_write_all")
 # External functions that do not return (part of the libc premise): a path ends at a call to one.
 NORETURN = ("exit", "_exit", "_Exit", "abort")
 ENTRY = "entry"
+LOW = "low byte"
 
 
 class Refuse(Exception):
@@ -124,7 +126,8 @@ def imm(s):
 
 class St:
     """`d`: the stack pointer's depth. `fp`: the frame pointer's value: a depth (int), ENTRY (the
-    caller's, which every return must restore) or None (unknown). `saved`: slots holding a saved
+    caller's, which every return must restore), None (data: no stack address this function made;
+    never addressed through) or LOW (x86: the low byte is data, the rest is not). `saved`: slots holding a saved
     frame pointer or link register, (lowest, highest, tag) in byte depths, tag ("fp", value) or
     ("lr", whether it is this function's return address); kept after the stack pointer moves past
     them and after a restore (memory keeps them) until an exact overwrite. `lr`: whether the
@@ -187,6 +190,8 @@ def cleared(saved, lo, hi):
 X86_SP = ("rsp", "esp", "sp", "spl")
 X86_FP = ("rbp", "ebp", "bp", "bpl")
 X86_STACK = X86_SP + X86_FP
+# Instructions whose first operand is written and not read.
+X86_WRITES_ONLY = re.compile(r"^(mov|movabs|movzx|movsx|movsxd|lea|set[a-z]+)$")
 X86_GPR64 = re.compile(r"^(r[abcd]x|r[sd]i|rbp|r(?:8|9|1[0-5]))$")
 X86_SIZE = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "tbyte": 10, "xmmword": 16,
             "ymmword": 32, "zmmword": 64}
@@ -204,6 +209,26 @@ PC_REACH = 16 << 20
 TARGETS = {"x86_64-linux": ("x86_64", 128), "aarch64-macos": ("aarch64", 128),
            "aarch64-linux": ("aarch64", 0)}
 A64_OFF_REACH = 32760
+
+
+def x86_fp_data(mn, args, st, what):
+    """The frame pointer's value after an instruction that names it as an ordinary register
+    (compilers allocate rbp once the caller's value is saved). It may be read only where it holds
+    data, so no stack address is ever copied; a full write makes it data, and a write of its low
+    byte makes that byte data."""
+    dst = args[0]
+    zeroed = mn == "xor" and args in (["rbp", "rbp"], ["ebp", "ebp"])
+    read = [] if zeroed else args[1:] if X86_WRITES_ONLY.match(mn) else args
+    for a in read:
+        for reg in X86_FP:
+            if re.search(rf"\b{reg}\b", MEM.sub("", a)) and not (
+                    st.fp is None or (st.fp == LOW and reg == "bpl")):
+                raise Refuse(f"stack or frame pointer used as a value: {what}")
+    if dst not in X86_FP or mn in ("cmp", "test") or st.fp is None:
+        return st.fp
+    if dst == "bp":
+        raise Refuse(f"partial frame-pointer write: {what}")
+    return LOW if dst == "bpl" else None
 
 
 def x86_inst(mn, ops, st, addr=0):
@@ -258,8 +283,13 @@ def x86_inst(mn, ops, st, addr=0):
     modelled = (mn, ops) in (("push", "rbp"), ("pop", "rbp"), ("mov", "rbp, rsp"),
                              ("mov", "rsp, rbp"), ("leave", "")) or (
         mn in ("sub", "add") and re.fullmatch(r"rsp, (0x[0-9a-f]+|\d+)", ops))
-    if not modelled and any(re.search(rf"\b{r}\b", outside) for r in X86_STACK):
-        raise Refuse(f"stack or frame pointer used as a value: {what}")
+    if not modelled:
+        if any(re.search(rf"\b{r}\b", outside) for r in X86_SP):
+            raise Refuse(f"stack or frame pointer used as a value: {what}")
+        if any(re.search(rf"\b{r}\b", outside) for r in X86_FP):
+            if mn in ("push", "pop"):
+                raise Refuse(f"{mn} of other than a 64-bit general register: {what}")
+            return st.but(fp=x86_fp_data(mn, args, st, what)), deepest
     if mn == "push":
         if not X86_GPR64.match(dst):
             raise Refuse(f"push of other than a 64-bit general register: {what}")
@@ -284,8 +314,6 @@ def x86_inst(mn, ops, st, addr=0):
         return st.but(d=frame_depth(st.fp, what)), deepest
     if dst in X86_SP:
         raise Refuse(f"unmodelled stack-pointer write: {what}")
-    if dst in X86_FP:
-        return st.but(fp=None), deepest
     return st, deepest
 
 

@@ -11,6 +11,14 @@ backend from the image's code and requires the inventory to name that backend
 (`CertificateFile.bindingOf`), and the command expects the `checked` route, the one `concrete build`
 selects (`Driver.selectBuild`), so it refuses a certificate of an image compiled on the unchecked
 route.
+
+Both CLIs run the compiled verifier (`ImageFiles.verify`). The development CLI then has the Lean kernel
+check an LCB image (`VerifyCommand.imageVerdict`: the theorem `Verify.lcbImage p = true` that
+`concrete verify` checks). The installed CLI has no library to import, so it does not, and says so by
+printing only `verified`. Neither reads a receipt, so the command does not depend on which executable
+published the image: an image the installed compiler published is checked by the kernel with the
+development CLI of a checkout. That the receipt is this compiler's is another command's check:
+`concrete verify` (`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4).
 -/
 
 open System
@@ -19,58 +27,73 @@ namespace Concrete.Native
 
 open Concrete Concrete.Driver
 
-/-- **Verify an image's detached certificate**: load the source as `concrete build` does
-(`BuildBytes.loadVia` with the CLI's reads: the loaded input, with the source's bytes and path, and
-the project's manifest identity), read the image, its detached certificate and the build's
-published inventory, and run `NativeImage.CertificateFile.verify`: the binding (with the backend
-the image's code shows, which the inventory must name, and the compilation route `route`), `check`, and the certificate's
-observation against the source semantics' observation of the source's program. With `--lcb` (an
-LLVM image reached by equivalence, the LCB image and its certificate) `verify` refuses: a transfer
-needs the equivalence proof of milestone 3 part B. A source the CLI cannot load is its refusal,
-rendered against the manifest's bytes, which `onManifest` is told when they are read;
-otherwise the verifier's verdict. The executable evaluates `verify` as compiled code, so its
-verdict rests on `P_lean_compiler`. It is another command than `concrete verify`
-(`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4), which
-has the kernel replay a publication's driver-attested receipts (`<backend>.receipt`) and check the LCB
-image that has an image-validated receipt (`Native.Verify.lcbImage`), and recomputes the images' records
-in compiled code. -/
-def verifyImage (onManifest : ByteArray → IO Unit) (source image certificate inventory : FilePath)
-    (lcb : Option (FilePath × FilePath)) (route : Interfaces.Route) :
-    ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit) := do
+/-- What `concrete verify-image` reads: the source loaded as `concrete build` loads it, the compilation
+route the certificate must name, and the bytes of the image, its detached certificate and the build's
+published inventory, with `lcb`, for an LLVM image reached by equivalence, the LCB image and its
+certificate. Each file is read once, so every check of the command is of the same bytes. -/
+structure ImageFiles where
+  route : Interfaces.Route
+  loaded : Loaded
+  image : ByteArray
+  certificate : ByteArray
+  inventory : ByteArray
+  lcb : Option (ByteArray × ByteArray)
+
+/-- Load the source as `concrete build` does (`BuildBytes.loadVia` with the CLI's reads) and read the
+files. A source the CLI cannot load is its refusal, rendered against the manifest's bytes, which
+`onManifest` is told when they are read. -/
+def readImageFiles (onManifest : ByteArray → IO Unit) (source image certificate inventory : FilePath)
+    (lcb : Option (FilePath × FilePath)) (route : Interfaces.Route) : ExceptT Refusal IO ImageFiles := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     (BuildBytes.cliReadManifest onManifest) BuildBytes.cliReadSource
   toolIO "read the image, its certificate and the inventory" do
     let read (file : FilePath) : IO ByteArray := IO.FS.readBinFile file
-    let imageBytes ← read image
-    let text ← read certificate
-    let listing ← read inventory
-    let lcbFiles ← lcb.mapM fun (lcbImage, lcbCertificate) => do
-      return (NativeImage.Elf64.LEBytes.ofByteArray (← read lcbImage), (← read lcbCertificate).data.toList)
-    let claim : NativeImage.CertificateFile.Claim :=
-      ⟨route, loaded.input, loaded.resolution.identity, listing.data.toList⟩
-    return (NativeImage.CertificateFile.verify (NativeImage.Elf64.LEBytes.ofByteArray imageBytes) claim
-      lcbFiles text.data.toList).map fun _ => ()
+    return ⟨route, loaded, ← read image, ← read certificate, ← read inventory,
+      ← lcb.mapM fun (image, certificate) => return (← read image, ← read certificate)⟩
 
-/-- The `verify-image` command an argument list names, if it names one. `onManifest` is
-`verifyImage`'s. -/
-def verifyImageCommand (onManifest : ByteArray → IO Unit) :
-    List String → Option (ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit))
+/-- **Verify an image's detached certificate in compiled code** (`NativeImage.CertificateFile.verify`):
+the binding (with the backend the image's code shows, which the inventory must name, and the compilation
+route), `check`, and the certificate's observation against the source semantics' observation of the
+source's program. With `lcb` `verify` refuses: a transfer needs the equivalence proof of milestone 3
+part B. The executable evaluates `verify` as compiled code, so its verdict rests on `P_lean_compiler`. -/
+def ImageFiles.verify (f : ImageFiles) : Except NativeImage.CertificateFile.Refusal Unit :=
+  (NativeImage.CertificateFile.verify (.ofByteArray f.image)
+    ⟨f.route, f.loaded.input, f.loaded.resolution.identity, f.inventory.data.toList⟩
+    (f.lcb.map fun (image, certificate) => (.ofByteArray image, certificate.data.toList))
+    f.certificate.data.toList).map fun _ => ()
+
+/-- `concrete verify-image`'s verdict on the files: the line it prints, or why it refuses. The installed
+CLI's is `compiledVerdict`; the development CLI's also has the kernel check an LCB image
+(`VerifyCommand.imageVerdict`). -/
+abbrev ImageVerdict := ImageFiles → ExceptT Refusal IO (Except String String)
+
+/-- The compiled verifier's verdict. -/
+def compiledVerdict : ImageVerdict := fun files =>
+  return match files.verify with
+    | .ok () => .ok "verified"
+    | .error refusal => .error s!"certificate refused: {refusal.render}"
+
+/-- The `verify-image` command an argument list names, if it names one, with the CLI's `verdict`.
+`onManifest` is `readImageFiles`'s. -/
+def verifyImageCommand (onManifest : ByteArray → IO Unit) (verdict : ImageVerdict) :
+    List String → Option (ExceptT Refusal IO (Except String String))
   | ["verify-image", source, image, certificate, inventory] =>
-    some (verifyImage onManifest source image certificate inventory none .checked)
+    some (readImageFiles onManifest source image certificate inventory none .checked >>= verdict)
   | ["verify-image", source, image, certificate, inventory, "--lcb", lcbImage, lcbCertificate] =>
-    some (verifyImage onManifest source image certificate inventory (some (lcbImage, lcbCertificate)) .checked)
+    some (readImageFiles onManifest source image certificate inventory (some (lcbImage, lcbCertificate)) .checked
+      >>= verdict)
   | _ => none
 
-/-- Report the verifier's verdict: exit 0 and `verified` when it accepts; exit 1 and the reason
-when it refuses. -/
-def reportVerdict (verdict : Except NativeImage.CertificateFile.Refusal Unit) : IO UInt32 := do
+/-- Report a verdict: exit 0 and its line when the command accepts; exit 1 and the reason when it
+refuses. -/
+def reportVerdict (verdict : Except String String) : IO UInt32 := do
   match verdict with
-  | .ok () =>
-    match ← (writeOutput "stdout" IO.getStdout "verified\n").run with
+  | .ok line =>
+    match ← (writeOutput "stdout" IO.getStdout (line.push '\n')).run with
     | .ok () => return 0
     | .error e => return e.exitCode
-  | .error refusal =>
-    match ← (writeOutput "stderr" IO.getStderr s!"concrete: certificate refused: {refusal.render}\n").run with
+  | .error reason =>
+    match ← (writeOutput "stderr" IO.getStderr s!"concrete: {reason}\n").run with
     | .ok () => return 1
     | .error e => return e.exitCode
 

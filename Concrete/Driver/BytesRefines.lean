@@ -4,8 +4,8 @@ import Concrete.Driver.Refines
 /-!
 # The slice-0 roots over the bytes `concrete build` reads
 
-`bytes_refines` and `bytes_realizes_llvm` restate the driver theorems (`run_refines`,
-`run_realizes_llvm`) with the bytes one `concrete build` reads as their input (`BuildBytes`): the
+`bytes_refines` and `bytes_refines_llvm` restate the driver theorems (`run_refines`,
+`run_refines_llvm`) with the bytes one `concrete build` reads as their input (`BuildBytes`): the
 `SOURCE` argument's bytes, the root manifest's bytes or its absence, and the source file's bytes.
 Their hypothesis is the success of the run on those bytes (`BuildBytes.run`), which admits the
 path, resolves the manifest and loads the file inside the proof; their conclusion names the
@@ -55,15 +55,16 @@ theorem bytes_refines {target : Backend.LCB.Target} (route : Route) (bytes : Bui
   obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
   exact ⟨path, parsed, con, resolved, run_refines route run⟩
 
-/-- **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
-bundle at the LLVM production profile the manifest's resolution selects, every successful run of
-either Slice 0 route from the bytes one `concrete build` reads admitted the `SOURCE` argument's
-bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's
-resolution (`Project.resolve`), and is realized slot by slot over the route's slot sequence from the stage source of
-`path` and the source file's bytes up to its exact LLVM output, as `run_realizes_llvm` states.
-The printer premise is stated at the profile the manifest selects, so it does not quantify over
-the bytes. -/
-theorem bytes_realizes_llvm {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
+/-- **Slice 0 bytes-to-LLVM theorem.** Under the exact printer premise of the production bundle at
+the LLVM production profile the manifest's resolution selects, every successful run of either
+Slice 0 route from the bytes one `concrete build` reads admitted the `SOURCE` argument's bytes as
+`path`, a path naming a `.con` file, mapped the manifest's bytes to the run's resolution
+(`Project.resolve`), and has `run_refines_llvm`'s conclusion on the stage source of `path` and the
+source file's bytes: the exact lexer and parser runs with their registered judgments, the decoded
+surface program, its safety and refinement by the exact component and launcher bytes of the output
+(`SourceLLVMRefines`). The printer premise is stated at the profile the manifest selects, so it
+does not quantify over the bytes. -/
+theorem bytes_refines_llvm {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
     {resolution : Project.Resolution}
     {output : LLVMInput (productionProfile .llvm target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))}
     (print : Premises.P_registered_print
@@ -73,10 +74,19 @@ theorem bytes_realizes_llvm {target : Backend.LCB.Target} (route : Route) (bytes
       SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
       conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
-      (Chain.routeSlots route).Realizes
-        (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings) (imageStackBytesOf resolution.settings))))
-        (bytes.stageSource path) output := by
+      ∃ stream ast tree program,
+        (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings)
+          (imageStackBytesOf resolution.settings)))).lexer.run
+          (bytes.stageSource path) = .ok stream ∧
+        Lexes (bytes.stageSource path) stream ∧
+        (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings)
+          (imageStackBytesOf resolution.settings)))).parser.run
+          stream = .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧
+        Slice0EndToEnd.SourceLLVMRefines (bytes.stageSource path).project program output := by
   obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
-  exact ⟨path, parsed, con, resolved, run_realizes_llvm route print run⟩
+  exact ⟨path, parsed, con, resolved, run_refines_llvm route print run⟩
 
 end Concrete.Driver

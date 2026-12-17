@@ -8,6 +8,7 @@ import Concrete.Memory.Evaluate
 import Concrete.BIR.Evaluate
 import Concrete.BIR.Text
 import Concrete.CheckAnswer
+import ConcreteChecks.ReturnsCode
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -39,9 +40,10 @@ give the expected outcome on the checked and unchecked routes, and its result wo
 word LCB's evaluator returns on the same run's body.
 `... control-bir-oracle PATH FILE TARGET ROUTE EXPECT...` checks that the BIR oracle rejects a
 different expectation, a carrier returning a different literal, and a different LCB word.
-`... control-comment-offsets TARGET` checks that a comment moving the trap origin leaves the
-registered unchecked run's link inputs and runtime input unchanged, and that each run's BIR
-carrier gives exactly the specified overflow observation and the slot-0 trap word.
+`... control-comment-offsets TARGET ROUTE` checks that a comment moving the trap origin leaves the
+registered run's link inputs and runtime input unchanged, and that each run's BIR
+carrier gives exactly the specified overflow observation and the slot-0 trap word. The gate runs it
+on the unchecked route; the checked route refuses its program.
 `... control-mixed-residual TARGET` checks mixed discharged and residual sites at the
 registered after-admission chain: the undischarged addition keeps its origin at residual slot 0
 in the BIR carrier and both trap tables, and traps there.
@@ -50,6 +52,10 @@ unchecked overflow program (`birShape`).
 
 A source fixture also writes its run's BIR carrier (`birText`), LCB source function, LCB jobs
 and rendered LCB body, which `slice0_repro.sh` compares across two independent builds.
+
+A control whose program the registered compiler refuses answers 19 (`compilerRefused`) and names
+the program and the refusal (`refusedProgram`): the refusal is a failed check, never a failure of
+the emitter.
 
 Two controls exercise the gate itself: `... loop DIR TARGET` emits a well-formed BIR body that
 never returns (`DIR/status` is `incomplete`), and `... invalid DIR TARGET` emits a body returning a
@@ -164,12 +170,6 @@ def fixtureTrapKind : ConcreteSpec.Trap → String
 def coreTrapKind : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
-
-/-- Whether a Core outcome is an ordinary return with exit code `n`. -/
-def returnsCode (o : ConcreteSpec.Outcome) (n : Nat) : Bool :=
-  match o with
-  | .done (.returned code) => code.val == n
-  | _ => false
 
 -- For planted fixture controls, these exit codes distinguish a rejected observation from a
 -- schema error, compilation failure, timeout or harness failure.
@@ -506,10 +506,12 @@ def emitRegistered (path : String) (src : ConcreteSpec.StageInterface.Source) (t
 (`Driver.run_checked`, `Driver.afterAdmissionCarriers_output`). -/
 private def registeredMemory (profile : Concrete.Interfaces.Profile)
     (src : ConcreteSpec.StageInterface.Source) :
-    Option (Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) := do
+    Except Concrete.Refusal
+      (Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) := do
   let passes := Concrete.Driver.production profile
-  let .ok admitted := Concrete.Driver.front passes src | none
-  let .ok carriers := Concrete.Driver.afterAdmissionCarriers passes admitted | none
+  let refusal := Concrete.Driver.Failure.toRefusal .lcb
+  let admitted ← (Concrete.Driver.front passes src).mapError refusal
+  let carriers ← (Concrete.Driver.afterAdmissionCarriers passes admitted).mapError refusal
   return carriers.memory
 
 /-- The step bound of a Memory evaluation; a fixture needs a few steps per binding. -/
@@ -565,6 +567,12 @@ reported it (`Concrete.CheckAnswer`; `tests.sh` records it, `wrong_compiler.lean
 failure of the emitter itself reports nothing. -/
 def compilerRefused : UInt32 := 19
 
+/-- The answer of the control `control` when the registered compiler refuses `program`, which the
+control needs it to accept. -/
+def refusedProgram (control program : String) (refusal : Concrete.Refusal) : IO UInt32 := do
+  IO.eprintln s!"{control}: the registered compiler refuses {program}: {refusal.render}"
+  return compilerRefused
+
 def emitSource (path actual : String) (dir : System.FilePath) (expectation : List String)
     (target : LCB.Target) : IO UInt32 := do
   let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
@@ -583,7 +591,7 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
   | "refuse" :: _, _ | "pending-refusal" :: _, _ => return 13
   | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], result =>
     let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless status.toNat?.any (returnsCode (Concrete.Core.run p (p.body.length + 1))) do
+    unless status.toNat?.any (ConcreteChecks.returnsCode (Concrete.Core.run p (p.body.length + 1))) do
       return 10
     -- One registered LLVM run: its success, and its Memory carrier for the Memory oracle.
     let .ok llvmCarriers := registeredLLVMCarriers .checked target src
@@ -613,9 +621,9 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
     let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
+    unless ConcreteChecks.returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
-    unless returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
+    unless ConcreteChecks.returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
     -- The Memory oracle on the same registered run's Memory carrier.
     let memoryStatus ← checkMemoryExit path carriers.memory n
@@ -686,7 +694,9 @@ def dispatch (args : List String) : IO UInt32 := do
   | ["backend-profile"] => checkBackendProfile
   | ["control-unsupported-lcb-profile"] => do
     let some (_, p) := Examples.all.find? (·.1 == "answer") | return 1
-    let .ok (f, _) := LCB.emit p | return 1
+    let (f, _) ← match LCB.emit p with
+      | .ok emitted => pure emitted
+      | .error refusal => return ← refusedProgram "control-unsupported-lcb-profile" "BIR program answer" refusal
     let job := LCB.job f
     if lcbProfileStatus job 15 != 15 then return 1
     else return lcbProfileStatus { job with code := { job.code with version := 0 } } 15
@@ -706,8 +716,9 @@ def dispatch (args : List String) : IO UInt32 := do
       let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
         | IO.eprintln s!"invalid project path: {path}"; return 1
       let some n := status.toNat? | return 2
-      let some memory := registeredMemory (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes) input.stageSource
-        | IO.eprintln s!"{path}: the registered run has no Memory carrier"; return 1
+      let memory ← match registeredMemory (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes) input.stageSource with
+        | .ok memory => pure memory
+        | .error refusal => return ← refusedProgram "control-memory-oracle" path refusal
       let other := (n + 1) % 256
       -- The registered carrier meets its expectation; a different expectation, or the same
       -- carrier returning a different literal, is an observation mismatch (10).
@@ -722,8 +733,9 @@ def dispatch (args : List String) : IO UInt32 := do
         | IO.eprintln s!"invalid project path: {path}"; return 1
       let some expected := parseExpectation expectation | return 2
       let r : Concrete.Interfaces.Route := if route == "checked" then .checked else .unchecked
-      let .ok carriers := registeredLCBCarriers r target input.stageSource
-        | IO.eprintln s!"{path}: the registered {route} run refused"; return 1
+      let carriers ← match registeredLCBCarriers r target input.stageSource with
+        | .ok carriers => pure carriers
+        | .error refusal => return ← refusedProgram s!"control-bir-oracle ({route})" path refusal
       let .returned (.word word) :=
           LeanCompilerBackend.Verified.Source.evaluateFunction carriers.output.body #[] 100000
         | IO.eprintln s!"{path}: LCB's evaluator does not return a word"; return 1
@@ -748,26 +760,29 @@ def dispatch (args : List String) : IO UInt32 := do
         unless (← checkBIR path carriers.bir expected
             (LCBWordLemmas.trapWordBits (index + 1))) == 1 do return 1
       return 0
-  | ["control-comment-offsets", t] =>
+  | ["control-comment-offsets", t, route] =>
     withTarget t fun target => do
+      let r : Concrete.Interfaces.Route := if route == "checked" then .checked else .unchecked
       -- Changing a comment moves the trap origin's byte offsets; the link inputs stay the same,
-      -- and each registered unchecked run's BIR carrier gives exactly the specified overflow
+      -- and each registered run's BIR carrier gives exactly the specified overflow
       -- observation (slot 0, overflow, the exact stderr line, which names the operator's line
       -- and column, not its byte offsets) with the concrete encoded trap word of slot 0, which
       -- is also LCB's evaluator's word on that run's body.
       let expected : Expectation := .trap "arithmeticOverflow" 0
         "concrete: trap: overflow at src/a.con:3:14 (site 0)\n".toUTF8
       let trapWord := LCBWordLemmas.trapWordBits 0
-      let runs ← ["// x", "// longer"].mapM fun comment => do
-        let .ok input := Concrete.Stages.Input.load "src/a.con"
-            (comment ++ "\nfn main() -> u8 {\n  return 200 + 56;\n}\n").toUTF8
-          | throw (IO.userError "control source did not load")
-        let .ok carriers := registeredLCBCarriers .unchecked target input.stageSource
-          | throw (IO.userError "registered unchecked LCB run refused")
-        let .ok llvm := registeredLLVM .unchecked target input.stageSource
-          | throw (IO.userError "registered unchecked LLVM run refused")
-        pure (carriers, llvm)
-      let [(a, llvmA), (b, llvmB)] := runs | return 1
+      let run (comment : String) : Except Concrete.Refusal (LCBCarriers target × LLVMOut target) := do
+        let input ← Concrete.Stages.Input.load "src/a.con"
+          (comment ++ "\nfn main() -> u8 {\n  return 200 + 56;\n}\n").toUTF8
+        return (← registeredLCBCarriers r target input.stageSource, ← registeredLLVM r target input.stageSource)
+      let refused (comment : String) (refusal : Concrete.Refusal) : IO UInt32 :=
+        refusedProgram s!"control-comment-offsets ({route})" s!"src/a.con ({comment})" refusal
+      let (a, llvmA) ← match run "// x" with
+        | .ok built => pure built
+        | .error refusal => return ← refused "// x" refusal
+      let (b, llvmB) ← match run "// longer" with
+        | .ok built => pure built
+        | .error refusal => return ← refused "// longer" refusal
       unless a.bir.sites.toList.map (·.origin) != b.bir.sites.toList.map (·.origin) do
         IO.eprintln "the comment did not move the trap origin"; return 1
       unless llvmA.bytesAt .component == llvmB.bytesAt .component &&
@@ -804,10 +819,11 @@ def dispatch (args : List String) : IO UInt32 := do
            s!"b2[v2]:  | ret (some ({u8}:v2))",
            "site overflow 3:14"])]
       for (name, route, text, expected) in cases do
-        let .ok input := Concrete.Stages.Input.load "src/a.con" text.toUTF8
-          | IO.eprintln s!"{name}: control source did not load"; return 1
-        let .ok carriers := registeredLCBCarriers route target input.stageSource
-          | IO.eprintln s!"{name}: the registered run refused"; return 1
+        let run := Concrete.Stages.Input.load "src/a.con" text.toUTF8 >>= fun input =>
+          registeredLCBCarriers route target input.stageSource
+        let carriers ← match run with
+          | .ok carriers => pure carriers
+          | .error refusal => return ← refusedProgram "control-pinned-bir" name refusal
         let actual := birShape carriers.bir
         unless actual == expected do
           IO.eprintln s!"{name}: the registered BIR differs from the pinned BIR:"
@@ -824,35 +840,43 @@ def dispatch (args : List String) : IO UInt32 := do
       -- addition keeps its source location (line 3, column 12, its own operation and evidence
       -- key) and moves from unchecked slot 1 to residual slot 0 in the BIR carrier and in both
       -- backends' trap tables; dropping the other group leaves the first addition at slot 0.
-      let load (text : String) : IO ConcreteSpec.StageInterface.Source := do
-        let .ok input := Concrete.Stages.Input.load "src/mix.con"
-            ("fn main() -> u8 {\n  let a: u8 = 1 + 2;\n  return " ++ text ++ ";\n}\n").toUTF8
-          | throw (IO.userError "control source did not load")
-        pure input.stageSource
+      let load (text : String) : Except Concrete.Refusal ConcreteSpec.StageInterface.Source := do
+        return (← Concrete.Stages.Input.load "src/mix.con"
+          ("fn main() -> u8 {\n  let a: u8 = 1 + 2;\n  return " ++ text ++ ";\n}\n").toUTF8).stageSource
+      -- What the compiler refused: one of the two sources, or the mixed evidence on one.
+      let refused (program : String) (refusal : Concrete.Refusal) : IO UInt32 :=
+        refusedProgram "control-mixed-residual" s!"src/mix.con ({program})" refusal
+      let failed (program : String) (failure : Concrete.Driver.Failure) : IO UInt32 :=
+        refused program (failure.toRefusal .lcb)
       let lcbPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
       let llvmPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork Concrete.Driver.productionImageStackBytes)
       -- `fits` is admitted with both additions discharged; `overflows` differs only in the last
       -- digit of the second addition, which overflows, so admission refuses it.
-      let fits ← load "a + 252"
-      let overflows ← load "a + 253"
-      let .ok admitted := Concrete.Driver.front lcbPasses fits
-        | IO.eprintln "the registered front end refused the fitting source"; return 1
+      let fits ← match load "a + 252" with
+        | .ok source => pure source
+        | .error refusal => return ← refused "a + 252" refusal
+      let overflows ← match load "a + 253" with
+        | .ok source => pure source
+        | .error refusal => return ← refused "a + 253" refusal
+      let admitted ← match Concrete.Driver.front lcbPasses fits with
+        | .ok admitted => pure admitted
+        | .error failure => return ← failed "a + 252, checked" failure
       let [(first, firstGroup), (second, secondGroup)] := admitted.discharges
         | IO.eprintln "admission did not discharge exactly the two additions"; return 1
       unless (Concrete.Driver.front lcbPasses overflows).toOption.isNone do
         IO.eprintln "admission accepted the overflowing source"; return 1
-      let .ok unchecked := registeredLCB .unchecked target fits
-        | IO.eprintln "the registered unchecked run refused the source"; return 1
+      let unchecked ← match registeredLCB .unchecked target fits with
+        | .ok output => pure output
+        | .error refusal => return ← refused "a + 252, unchecked" refusal
       let #[uFirst, uSecond] := unchecked.sites
         | IO.eprintln "the unchecked trap table does not keep both additions"; return 1
       unless uFirst.origin.operation == first && uSecond.origin.operation == second do
         IO.eprintln "the unchecked slots are not the two additions in source order"; return 1
       -- The two identities, from the source alone: the reference elaboration's statement
       -- positions and the identity scheme's key of each statement's binding construct.
-      let .ok ast := Concrete.Parse.parseForDriver fits
-        | IO.eprintln "the reference parser refused the fitting source"; return 1
-      let .ok reference := Concrete.Admission.prepareParsed .admission ast
-        | IO.eprintln "the reference elaboration refused the fitting source"; return 1
+      let reference ← match Concrete.Parse.parseForDriver fits >>= Concrete.Admission.prepareParsed .admission with
+        | .ok reference => pure reference
+        | .error refusal => return ← refused "a + 252, reference front end" refusal
       let roots := reference.located.bindings.map fun b =>
         (⟨.binding, b.name, []⟩ : ConcreteSpec.Core.KeyConstruct)
       let identity (position : Nat) : Option (ConcreteSpec.Core.SiteId × ConcreteSpec.Core.StableKey) :=
@@ -868,10 +892,12 @@ def dispatch (args : List String) : IO UInt32 := do
       for (kept, residual, label) in [((first, firstGroup), uSecond, "first discharged"),
           ((second, secondGroup), uFirst, "second discharged")] do
         let mixed := { admitted with discharges := [kept] }
-        let .ok lcb := Concrete.Driver.afterAdmissionCarriers lcbPasses mixed
-          | IO.eprintln s!"{label}: the after-admission chain refused the mixed evidence"; return 1
-        let .ok llvm := Concrete.Driver.afterAdmissionCarriers llvmPasses mixed
-          | IO.eprintln s!"{label}: the LLVM after-admission chain refused the mixed evidence"; return 1
+        let lcb ← match Concrete.Driver.afterAdmissionCarriers lcbPasses mixed with
+          | .ok carriers => pure carriers
+          | .error failure => return ← failed s!"a + 252, {label}" failure
+        let llvm ← match Concrete.Driver.afterAdmissionCarriers llvmPasses mixed with
+          | .ok carriers => pure carriers
+          | .error failure => return ← refused s!"a + 252, {label}" (failure.toRefusal .llvm)
         let tables := [("BIR", lcb.bir.sites), ("LCB", lcb.output.sites), ("LLVM", llvm.output.sites)]
         for (name, table) in tables do
           let #[entry] := table
@@ -894,17 +920,23 @@ def dispatch (args : List String) : IO UInt32 := do
       -- statement is byte-identical. Its residual second addition traps at slot 0 with its own
       -- location in the diagnostic, and LCB's word is the slot-0 trap word.
       let r := Concrete.Interfaces.registry lcbPasses
-      let .ok stream := r.lexer.run overflows | IO.eprintln "lexer refused the overflowing source"; return 1
-      let .ok parsed := r.parser.run stream | IO.eprintln "parser refused the overflowing source"; return 1
-      let .ok pending := r.elaborator.run parsed
-        | IO.eprintln "elaborator refused the overflowing source"; return 1
-      let .ok core := pending.prepare | IO.eprintln "the overflowing source did not prepare"; return 1
+      let elaborated : Except Concrete.Driver.Failure _ := do
+        let stream ← (r.lexer.run overflows).mapError .lex
+        let parsed ← (r.parser.run stream).mapError .parse
+        (r.elaborator.run parsed).mapError .elaborate
+      let pending ← match elaborated with
+        | .ok pending => pure pending
+        | .error failure => return ← failed "a + 253, front end" failure
+      let core ← match pending.prepare with
+        | .ok core => pure core
+        | .error cause => return ← refused "a + 253, preparation" (.source cause)
       unless core.machineProgram.origins.find? (·.1 == first) ==
           admitted.core.machineProgram.origins.find? (·.1 == first) do
         IO.eprintln "the first addition's origin differs between the two sources"; return 1
       let trapping : ConcreteSpec.StageInterface.Admitted _ := ⟨core, [(first, firstGroup)]⟩
-      let .ok lcb := Concrete.Driver.afterAdmissionCarriers lcbPasses trapping
-        | IO.eprintln "the after-admission chain refused the trapping mixed evidence"; return 1
+      let lcb ← match Concrete.Driver.afterAdmissionCarriers lcbPasses trapping with
+        | .ok carriers => pure carriers
+        | .error failure => return ← failed "a + 253, first discharged" failure
       let #[entry] := lcb.output.sites
         | IO.eprintln "the trapping mixed run does not keep exactly one site"; return 1
       unless entry.origin.lexical == uSecond.origin.lexical && entry.origin.operation == second do
@@ -920,8 +952,9 @@ def dispatch (args : List String) : IO UInt32 := do
         IO.eprintln s!"the residual diagnostic is {line.quote}"; return 1
       -- The reference observation: the registered unchecked run of the overflowing source traps
       -- at its second site (slot 1) with the same diagnostic line.
-      let .ok uncheckedTrap := registeredLCB .unchecked target overflows
-        | IO.eprintln "the registered unchecked run refused the overflowing source"; return 1
+      let uncheckedTrap ← match registeredLCB .unchecked target overflows with
+        | .ok output => pure output
+        | .error refusal => return ← refused "a + 253, unchecked" refusal
       let .returned (.word uWord) :=
           LeanCompilerBackend.Verified.Source.evaluateFunction uncheckedTrap.body #[] 100000
         | IO.eprintln "LCB's evaluator does not return a word on the unchecked run"; return 1
@@ -932,7 +965,7 @@ def dispatch (args : List String) : IO UInt32 := do
         (.trap "arithmeticOverflow" 0 line.toUTF8) word
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET ROUTE | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
 
 /-- The command line. A command's status is reported as the emitter's answer
 (`Concrete.CheckAnswer`) only when the command returns it. An exception escapes unreported: Lean's

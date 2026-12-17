@@ -20,6 +20,17 @@ namespace EndToEndAudit
 open Lean Meta Elab Command
 
 
+/-- The declarations that may speak of the opaque interpretation of emitted LLVM bytes
+(`Concrete.Interfaces.llvmBehaviors`, over `Behavior`), each with the head of the state type its
+diverging runs range over: the printer contract, whose runs are the BIR's, and the source-to-LLVM
+conclusion it yields, whose runs are the source's. Both are statements, at whatever interpretation
+they are applied to; an interpretation other than the opaque one is audited as any proposition. -/
+private def llvmBoundary : List (Name × Name) :=
+  [(`Concrete.Interfaces.P_print, `Concrete.Interfaces.MemoryState),
+   (`Concrete.Slice0EndToEnd.SourceLLVMRefinesUnder, `ConcreteSpec.Slice0Source.State)]
+
+private def isLLVMBoundary (origin : Name) : Bool := llvmBoundary.any (·.1 == origin)
+
 /-- Built-in data-only primitive types permitted by the allow-list. -/
 private def isAllowedPrimitive (name : Name) : Bool :=
   [`Nat, `Int, `Bool, `UInt8, `UInt16, `UInt32, `UInt64,
@@ -1056,7 +1067,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
       withLocalDecl name bi dom fun fv =>
         auditPropExprCore origin (body.instantiate1 fv) pos inProgressData inProgressProps inProgressTerms (fuel - 1)
     else
-      let allowBeh := origin == `Concrete.Interfaces.P_print
+      let allowBeh := isLLVMBoundary origin
       -- Infinite execution runs (`Nat → State`) in `BehaviorRefinement` only.
       let isTraceRun ← do
         if origin == `Concrete.Interfaces.BehaviorRefinement && (name == `run || name == `matching) then
@@ -1113,7 +1124,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
           if let some hit ← auditPropExprCore origin discrTy false inProgressData inProgressProps inProgressTerms (fuel - 1) then
             return some hit
         else
-          let allowBeh := origin == `Concrete.Interfaces.P_print
+          let allowBeh := isLLVMBoundary origin
           if let some _ ← rejectNonDataTypeCore discrTy inProgressData (fuel - 1) allowBeh then
             return some (origin, `matcherDiscr)
           if let some hit ← scanTerm origin discr inProgressData inProgressProps inProgressTerms (fuel - 1) then
@@ -1196,15 +1207,15 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
             return some hit
         else
           let αw ← whnf α
-          -- Infinite execution runs (`Nat → State`) in `BehaviorRefinement` and `P_print`.
+          -- Infinite execution runs (`Nat → State`) in `BehaviorRefinement` and at the LLVM boundary.
           let isTraceRun ← do
-            if (origin == `Concrete.Interfaces.BehaviorRefinement || origin == `Concrete.Interfaces.P_print) &&
+            if (origin == `Concrete.Interfaces.BehaviorRefinement || isLLVMBoundary origin) &&
                 (bname == `run || bname == `matching) then
               match αw with
               | .forallE _ d b _ =>
                 if (← whnf d).isConstOf `Nat && !b.hasLooseBVars then
                   let bw ← whnf b
-                  if origin == `Concrete.Interfaces.P_print && !bw.getAppFn.isConstOf `Concrete.Interfaces.MemoryState then
+                  if (llvmBoundary.lookup origin).any fun state => !bw.getAppFn.isConstOf state then
                     pure false
                   else
                     pure (← rejectNonDataTypeCore b inProgressData (fuel - 1) false).isNone
@@ -1318,9 +1329,9 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
       let env ← getEnv
       match env.find? name with
       | some (.opaqueInfo _) =>
-        -- The sole permitted opaque predicate is the external LLVM behavior boundary in `P_print`:
+        -- The sole permitted opaque predicate is the external LLVM behavior boundary (`llvmBoundary`):
         -- `llvmBehaviors {E : Type} (bytes : LLVMPackageBytes) (behavior : Behavior E) : Prop`.
-        if name == `Concrete.Interfaces.llvmBehaviors && origin == `Concrete.Interfaces.P_print &&
+        if name == `Concrete.Interfaces.llvmBehaviors && isLLVMBoundary origin &&
             args.size == 3 then
           if let some _ ← rejectNonDataTypeCore args[0]! inProgressData (fuel - 1) false then
             return some (origin, `llvmBehaviors)
@@ -1353,7 +1364,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
           if let some hit ← auditPropExprCore origin majorTy false inProgressData inProgressProps inProgressTerms (fuel - 1) then
             return some hit
         else
-          let allowBeh := origin == `Concrete.Interfaces.P_print
+          let allowBeh := isLLVMBoundary origin
           if let some _ ← rejectNonDataTypeCore majorTy inProgressData (fuel - 1) allowBeh then
             return some (origin, root)
           if let some hit ← scanTerm origin major inProgressData inProgressProps inProgressTerms (fuel - 1) then

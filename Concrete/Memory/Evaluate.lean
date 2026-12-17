@@ -660,3 +660,16 @@ theorem evaluate_sound {memory : Program slice profile} {fuel : Nat}
   exact ⟨q, ⟨memory.entryState, rfl, path⟩, result⟩
 
 end Concrete.Memory.Evaluate
+
+-- Equation lemmas `Concrete.Backend.LLVMDetermines` uses, realized here, their owner.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_6.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_7.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_8.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_9.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_10.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_11.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_12.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_13.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Evaluate.execEarlyOp._sparseCasesOn_14.else_eq

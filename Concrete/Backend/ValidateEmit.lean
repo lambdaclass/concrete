@@ -231,7 +231,7 @@ private theorem ofBits_inRange_local (t : IntTy) (bits : Nat) (hLt : bits < 2 ^ 
         Nat.reducePow, Int.reducePow] at hLt ⊢
       exact ⟨by omega, by omega⟩
 
-private theorem sliceLiteral_inRange {slice : Slice} {ty : (sliceLanguage slice).operands.Ty}
+theorem sliceLiteral_inRange {slice : Slice} {ty : (sliceLanguage slice).operands.Ty}
     {bytes : List UInt8} {v : (sliceLanguage slice).operands.Val}
     (h : (sliceLanguage slice).literal ty bytes = some v) :
     ValInRange v := by
@@ -341,19 +341,7 @@ private def birHostedResult {language : CoreLanguage} {lang : LoweringLanguage l
   | .startupRefused status bytes => return .startupRefused status bytes
   | .resourceExhausted => return .resourceExhausted
 
-private theorem alist_lookup_map_key {κ α β : Type} [DecidableEq κ]
-    (f : α → β) (l : AList κ α) (k : κ) :
-    AList.lookup (List.map (fun (a, b) => (a, f b)) l) k = (AList.lookup l k).map f := by
-  induction l with
-  | nil => rfl
-  | cons hd tl ih =>
-    rcases hd with ⟨k', v'⟩
-    simp only [List.map_cons, AList.lookup]
-    split
-    · rfl
-    · exact ih
-
-private theorem alist_lookup_mem {κ α : Type} [DecidableEq κ] {l : AList κ α}
+theorem alist_lookup_mem {κ α : Type} [DecidableEq κ] {l : AList κ α}
     {k : κ} {v : α} (h : AList.lookup l k = some v) : (k, v) ∈ l := by
   induction l with
   | nil => cases h
@@ -378,20 +366,6 @@ private theorem alist_lookup_of_mem_nodup {κ α : Type} [DecidableEq κ] {l : A
     | tail _ htl =>
       have hne : k' ≠ k := fun heq => hnd.1 (heq ▸ List.mem_map.mpr ⟨(k, v), htl, rfl⟩)
       simp [hne, ih hnd.2 htl]
-
-private theorem alist_lookup_append_none_left {κ α : Type} [DecidableEq κ]
-    {l₁ l₂ : AList κ α} {k : κ} (h : AList.lookup l₁ k = none) :
-    AList.lookup (l₁ ++ l₂) k = AList.lookup l₂ k := by
-  induction l₁ with
-  | nil => rfl
-  | cons hd tl ih =>
-    rcases hd with ⟨k', v'⟩
-    simp only [AList.lookup] at h
-    split at h
-    · cases h
-    · rename_i hne
-      simp only [List.cons_append, AList.lookup, hne, ↓reduceIte]
-      exact ih h
 
 private theorem mem_zipIdx_of_mem {α : Type} {xs : List α} {x : α} (h : x ∈ xs) :
     ∃ idx, (x, idx) ∈ xs.zipIdx := by
@@ -1008,7 +982,7 @@ private theorem readOperands_preserves_pure_base {language : CoreLanguage}
         obtain ⟨hC1, hZ1, hE1⟩ := ih hZ0 h1
         exact ⟨hC1.trans hC0, hZ1, hE1.trans hE0⟩
 
-private theorem firstTrap_none_of_nonResidual {language : CoreLanguage} {opcode : Opcode}
+theorem firstTrap_none_of_nonResidual {language : CoreLanguage} {opcode : Opcode}
     {values : List language.operands.Val} {checks : List OperationCheck}
     (ready : checks.all (·.disposition != .residual) = true) :
     Memory.firstTrap (language := language) opcode values checks = none := by
@@ -1300,13 +1274,13 @@ private theorem nat_beq_false_of_ne {a b : Nat} (h : a ≠ b) : (a == b) = false
 
 namespace FinalLCB
 
-private def finalProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
+def finalProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
     (siteCount : Nat) (graph : BIRGraph lang) : NormalizedCFG lang :=
   ⟨graph.entry, graph.blocks.toList.map fun b =>
     ⟨b.id, b.params, b.body, RegTerminator.ofBIR siteCount b.ending, b.boundaryOrigins⟩⟩
 
-/-- Formation evidence used by the LCB simulation on final BIR. -/
-private structure Formation {language : CoreLanguage}
+/-- Formation evidence used by the emitter simulations on final BIR. -/
+structure Formation {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir : BIR lang profile) : Prop where
   nodes : ∀ fn locals graph, (fn, locals, graph) ∈ bir.functions →
     (graph.blocks.toList.map Block.id).Nodup
@@ -1316,7 +1290,7 @@ private structure Formation {language : CoreLanguage}
     ∀ blk ∈ graph.blocks.toList, ∀ op ∈ blk.body,
       ssaOpLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op = true
 
-private theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : BIR lang profile}
     (wf : bir.WF (language := language)) : Formation (language := language) bir := by
   have formed (fn locals graph) (mem : (fn, locals, graph) ∈ bir.functions) :=
@@ -1324,7 +1298,7 @@ private theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLangua
       (RegisterIR.bir bir).normalize.functions from List.mem_map.mpr ⟨_, mem, rfl⟩)
   refine ⟨?_, ?_, ?_⟩
   · intro fn locals graph mem
-    simpa only [finalProofGraph, List.map_map, Function.comp_def] using (formed fn locals graph mem).2.2.1
+    exact Collapse.blockIds_nodup wf mem
   · intro fn locals graph mem
     obtain ⟨_, _, _, defs, _, _⟩ := (formed fn locals graph mem).2.2.2
     exact defs
@@ -1337,7 +1311,23 @@ private theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLangua
     exact ((blocks _ normalized).2.2.2.2 _ atOp).1
 
 
-private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
+/-- A block's parameters are distinct registers. -/
+theorem Formation.params_nodup {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} (formation : Formation (language := language) bir)
+    {fn locals graph} (stored : (fn, locals, graph) ∈ bir.functions) :
+    ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
+  intro b member
+  have defs := formation.defs _ _ _ stored
+  have normalized : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
+      b.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈ (finalProofGraph bir.sites.size graph).blocks :=
+    List.mem_map.mpr ⟨b, member, rfl⟩
+  unfold registerFunctionDefTable at defs
+  rw [List.map_flatMap] at defs
+  have one := nodup_of_mem_flatMap defs normalized
+  rw [List.map_append, List.map_map] at one
+  exact (List.nodup_append.mp one).1
+
+theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
     {xs : List (EmitLCB.BIRBlock lang)} (hnd : (xs.map Block.id).Nodup)
     {b₁ b₂ : EmitLCB.BIRBlock lang} (h₁ : b₁ ∈ xs) (h₂ : b₂ ∈ xs) (hid : b₁.id = b₂.id) :
     b₁ = b₂ := by
@@ -1355,7 +1345,7 @@ private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
       | head => exact absurd (hid.symm ▸ List.mem_map.mpr ⟨b₁, h1t, rfl⟩) hnd.1
       | tail _ h2t => exact ih hnd.2 h1t h2t
 
-private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
+theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {blocks : List (EmitLCB.BIRBlock lang)}
     (hOrd : EmitLCB.orderedReachableBlocks graph = some blocks)
     (hNd : (graph.blocks.toList.map Block.id).Nodup) :
@@ -1414,7 +1404,7 @@ private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
           simp only [Bool.and_eq_true, bne_iff_ne, List.contains_eq_mem, decide_eq_true_eq]
           exact ⟨hEq, hReach⟩⟩
 
-private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
+theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
     (offset : Nat) (blocks : List (EmitLCB.BIRBlock lang)) (indices : AList BlockId Nat) :
     let splits := EmitLCB.collectSplitEdges offset blocks indices
     (∀ k sp, splits[k]? = some sp →
@@ -2134,65 +2124,12 @@ private theorem incomingEdges_filter {Ty : Type} {lang : LoweringLanguage Ty}
   simpa [indexed, hpb] using hPick
 
 /-- The source memory used by the final LCB simulation. -/
-private abbrev collapsed {language : CoreLanguage}
+abbrev collapsed {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (bir : BIR lang profile) : Memory lang profile :=
   Collapse.memory (bir.regView (language := language))
 
-private theorem collapsed_classAt_reg_ne_mat {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    (lookup : AList.lookup bir.functions fn = some (locals, graph)) (r : Nat) :
-    (collapsed (language := language) bir).classAt fn ⟨graphBase locals graph + r⟩ ≠
-      some .materialized := by
-  let classes := fun (pair : LocalTypes language.operands.Ty × BIRGraph lang) =>
-    (List.map (fun l => (l.1, StorageClass.materialized)) pair.1) ++
-      List.map (fun r => (r.1, StorageClass.virtual)) (registerDecls (graphBase pair.1 pair.2) pair.2)
-  change (bir.regView (language := language)).metaView.classAt fn _ ≠ _
-  simp only [Memory.classAt, BIR.regView, registerView, List.map_map, Function.comp_def]
-  change ((AList.lookup (List.map (fun e => (e.1, classes e.2)) bir.functions) fn).bind
-    (fun table => AList.lookup table ⟨graphBase locals graph + r⟩)) ≠ some .materialized
-  rw [alist_lookup_map_key, lookup]
-  dsimp only [Option.map, Option.bind, classes]
-  have absent : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals)
-      ⟨graphBase locals graph + r⟩ = none := by
-    cases found : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals)
-        ⟨graphBase locals graph + r⟩ with
-    | none => rfl
-    | some sc =>
-      obtain ⟨⟨root, ty⟩, member, eq⟩ := List.mem_map.mp (alist_lookup_mem found)
-      have rootEq := (Prod.mk.inj eq).1
-      have bound := local_lt_graphBase (g := graph) member
-      rw [rootEq] at bound
-      dsimp only at bound
-      omega
-  rw [alist_lookup_append_none_left absent]
-  intro found
-  obtain ⟨_, _, eq⟩ := List.mem_map.mp (alist_lookup_mem found)
-  cases (Prod.mk.inj eq).2
-
-private theorem bir_freshLayouts_virtual {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    (hLk : AList.lookup bir.functions fn = some (locals, graph))
-    (roots : List PlaceId) (hAll : ∀ root ∈ roots, ∃ r, root = ⟨graphBase locals graph + r⟩) :
-    ∀ live, (collapsed (language := language) bir).freshLayoutsFrom fn live roots = [] := by
-  induction roots with
-  | nil => intro _; rfl
-  | cons rt rest ih =>
-    intro live
-    obtain ⟨r, rfl⟩ := hAll rt List.mem_cons_self
-    have hRest := ih (fun x hx => hAll x (List.mem_cons_of_mem _ hx))
-    unfold Memory.freshLayoutsFrom
-    split
-    · exact hRest live
-    · rw [hRest (⟨graphBase locals graph + r⟩ :: live)]
-      have hNe := collapsed_classAt_reg_ne_mat (language := language) hLk r
-      simp [hNe]
-
-private theorem bir_paramSpaceFits_regs {language : CoreLanguage}
+theorem bir_paramSpaceFits_regs {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile}
     {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
@@ -2203,14 +2140,14 @@ private theorem bir_paramSpaceFits_regs {language : CoreLanguage}
     (hAll : ∀ p ∈ params, ∃ r, p.2.logical.root = ⟨graphBase locals graph + r⟩) :
     (collapsed (language := language) bir).ParamSpaceFits params state := by
   unfold Memory.ParamSpaceFits Memory.ReservationsFit Memory.freshLayouts
-  rw [hFrame, bir_freshLayouts_virtual (language := language) hLk
+  rw [hFrame, Collapse.freshLayoutsFrom_registers (language := language) hLk
     (params.map fun p => p.2.logical.root) (by
       intro rt hrt
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hrt
       exact hAll p hp)]
   trivial
 
-private theorem lcb_pair_distinct {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem pair_distinct {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : BIR lang profile}
     (formation : Formation (language := language) bir)
     {fn locals graph} (hFn : (fn, locals, graph) ∈ bir.functions)
@@ -2441,7 +2378,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     cases dst <;> cases flag <;> try cases hd <;> try cases hf
     have htProf := hWidthProf (supported (.unsupportedWidth t fn pos)
       (List.mem_cons_of_mem _ List.mem_cons_self))
-    exact Or.inr (Or.inr ⟨t, _, _, lhs, rhs, htProf, lcb_pair_distinct hWF hFn hBlk hOp, origin, rfl⟩)
+    exact Or.inr (Or.inr ⟨t, _, _, lhs, rhs, htProf, pair_distinct hWF hFn hBlk hOp, origin, rfl⟩)
   | assign _ _ => cases storage
   | beginLifetime _ => cases supported (.unsupportedStorage .beginLifetime fn pos) List.mem_cons_self
   | endLifetime _ => cases supported (.unsupportedStorage .endLifetime fn pos) List.mem_cons_self
@@ -2454,7 +2391,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     · cases supported (.unsupportedCall .foreignCall (some callee) fn pos) (by simp [hc])
     · cases supported (.unsupportedCall .reachableInternalCall (some callee) fn pos) (by simp [hc])
 
-private theorem collapsed_blockAt {language : CoreLanguage}
+theorem collapsed_blockAt {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {state : MemoryRegisters language profile}
     {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
@@ -2469,7 +2406,7 @@ private theorem collapsed_blockAt {language : CoreLanguage}
   simp only [bind, Option.bind, ← Array.find?_toList, Array.toList_map, List.find?_map,
     Function.comp_def, Collapse.birBlock, found, Option.map_some]
 
-private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
+theorem entry_params_empty {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
@@ -3002,16 +2939,7 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
   have hNodesNd := hWF.nodes _ _ _ hFnMem
   have hDefsNd := hWF.defs _ _ _ hFnMem
   change (List.map Prod.fst (registerFunctionDefTable normGraphCfg)).Nodup at hDefsNd
-  have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
-    intro b hb
-    have hnb : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
-        b.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
-      List.mem_map.mpr ⟨b, hb, rfl⟩
-    unfold registerFunctionDefTable at hDefsNd
-    rw [List.map_flatMap] at hDefsNd
-    have hOne := nodup_of_mem_flatMap hDefsNd hnb
-    rw [List.map_append, List.map_map] at hOne
-    exact (List.nodup_append.mp hOne).1
+  have hParamsNd := hWF.params_nodup hFnMem
   obtain ⟨hBlocksNd, hBlocksSub, hBlocksCov, entryBlk, restBlks, hBlocksCons, hEntryBlkId⟩ :=
     orderedReachable_nodup hOrd hNodesNd
   let entryHasPreds := EmitLCB.hasIncomingEdge blocks graph.entry
@@ -3051,7 +2979,7 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     | some block =>
       rw [found, hBlocksCons] at hOrd
       exact congrArg some (List.cons.inj (Option.some.inj hOrd)).1
-  have hEntryParamsEmpty := lcb_entry_params_empty wf hSup hEntry hFound hSafe
+  have hEntryParamsEmpty := entry_params_empty wf hSup hEntry hFound hSafe
   have hRegIdsKeysNodup := lcb_regIds_keys_nodup hBackend hWF hSup hEntry hNodesNd hDefsNd
     hBlocksNd hBlocksSub hRealBlocks hNormBlksEq
   exact ⟨⟨wf, hWF, hEmit, hBackend, hCap, hSup, hSitesEq, locals, graph, blocks, norm, sBlocks,
@@ -3059,7 +2987,7 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     hBlocksNd, hBlocksSub, hBlocksCov, hBlocksCons, hEntryBlkId, hRealBlocks, hParamCntEq,
     hNormBlksEq, hEntryParamsEmpty, hRegIdsKeysNodup⟩⟩
 
-private structure FramePure {slice : Slice} {profile : Profile}
+structure FramePure {slice : Slice} {profile : Profile}
     (bir : BIR (sliceLoweringLanguage slice) profile)
     (p : MemoryRegisters (sliceLanguage slice) profile) : Prop where
   frame : p.frame = bir.entry
@@ -3103,14 +3031,14 @@ private theorem loadValue_virtual_lookup {slice : Slice} {profile : Profile}
           cases Option.some.inj hLoad
           rfl
 
-private def readMatchesVirtual {slice : Slice} {profile : Profile} (base : Nat)
+def readMatchesVirtual {slice : Slice} {profile : Profile} (base : Nat)
     {ty : (sliceLanguage slice).operands.Ty} (p : MemoryRegisters (sliceLanguage slice) profile)
     (v : (sliceLanguage slice).operands.Val) :
     SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty → Prop
   | .literal lit => (sliceLanguage slice).literal ty lit.encoding = some v
   | .value reg => AList.lookup p.virtualValues ⟨base + reg.id⟩ = some v
 
-private theorem readValue_virtual_inv {slice : Slice} {profile : Profile}
+theorem readValue_virtual_inv {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {base : Nat} {ty : (sliceLanguage slice).operands.Ty}
     {read : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty}
@@ -3199,7 +3127,7 @@ private theorem readValue_virtual_inv {slice : Slice} {profile : Profile}
                 · simp only [hEq2, ↓reduceIte] at hEr ⊢; exact ih hEr
           exact hSub p.virtualValues ⟨base + reg.id⟩ ⟨base + r⟩ hu
 
-private theorem readOperands_virtual_inv {slice : Slice} {profile : Profile}
+theorem readOperands_virtual_inv {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {base : Nat}
     {args : List (Sigma (SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal))}
     {p afterRead : MemoryRegisters (sliceLanguage slice) profile}
@@ -3290,7 +3218,7 @@ private theorem writeValue_reg_inv {slice : Slice} {profile : Profile}
         simp only [AList.lookup, hNe, ↓reduceIte]
         exact alist_lookup_erase_ne hNe p.virtualValues
 
-private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
+theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
@@ -3336,7 +3264,7 @@ private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
             · exact ⟨⟨hPure.frame, hPure.callers, hPure.exhausted, hPure.effects, hPure.materialized,
                 hPure.zeroValues, hPure.addressIds, hPure.movedFields, hPure.bytes⟩, rfl, rfl, rfl⟩
             · rw [hPure.frame] at hMat
-              exact absurd hMat (collapsed_classAt_reg_ne_mat (language := sliceLanguage slice) hLk reg.id)
+              exact absurd hMat (Collapse.classAt_register_ne_materialized (language := sliceLanguage slice) hLk reg.id)
         obtain ⟨hPureMid, hBlkMid, hInstMid, hLkSelf, hLkOther⟩ :=
           writeValue_reg_inv hPureStarted.1 hWrites.2.2.1
         obtain ⟨hPureEnd, hBlkEnd, hInstEnd, hLenTl, hLkTl, hOtherTl⟩ :=
@@ -3359,7 +3287,7 @@ private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
             hLkOther r hNe, hPureStarted.2.2.2]
 
 /-- Convenience specialization for 1-register writes (`.read`, `.arithmetic`). -/
-private theorem writeParams_one_reg_inv {slice : Slice} {profile : Profile}
+theorem writeParams_one_reg_inv {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
@@ -3385,7 +3313,7 @@ private theorem writeParams_one_reg_inv {slice : Slice} {profile : Profile}
     exact hr.symm
 
 /-- Convenience specialization for 2-register writes (`.addWithOverflow`). -/
-private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
+theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
@@ -3421,7 +3349,7 @@ private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
     · exact hr1.symm
     · exact hr2.symm
 
-private theorem applyOperation_pure_eq {slice : Slice} {profile : Profile}
+theorem applyOperation_pure_eq {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {p : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p) :
@@ -3733,7 +3661,7 @@ private theorem execWriteParams_of_writeParams {language : CoreLanguage}
         rcases hStart.2 with ⟨hVirt, hEq⟩ | ⟨hMat, _⟩
         · exact ⟨hEq, fun _ => hVirt⟩
         · rw [hFrame, hRt] at hMat
-          exact absurd hMat (collapsed_classAt_reg_ne_mat (language := language) hLk r)
+          exact absurd hMat (Collapse.classAt_register_ne_materialized (language := language) hLk r)
     have hW := hWrites.2.2.1
     have hStFrame : started.frame = bir.entry := by
       rw [hStarted.1]; split <;> exact hFrame
@@ -5199,23 +5127,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
   obtain ⟨blk, hBlkMem, hBlkEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hBlkAt)
   subst hBlkEq
   have hRawId : blk.id = p.block := hBlkId
-  -- Obtain block-param nodup from `hWF.registerFormation`
-  let normGraphCfg : NormalizedCFG sLow :=
-    ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
-  have hDefsNd := hWF.defs _ _ _ hFnMem
-  change (List.map Prod.fst (registerFunctionDefTable normGraphCfg)).Nodup at hDefsNd
-  have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
-    intro b hb
-    have hnb : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
-        b.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
-      List.mem_map.mpr ⟨b, hb, rfl⟩
-    unfold registerFunctionDefTable at hDefsNd
-    rw [List.map_flatMap] at hDefsNd
-    have hOne := nodup_of_mem_flatMap hDefsNd hnb
-    rw [List.map_append, List.map_map] at hOne
-    exact (List.nodup_append.mp hOne).1
+  have hParamsNd := hWF.params_nodup fnMem
   simp only [Collapse.birBlock] at hOutcome
   have ready := firstUnsupported_collapseStorageReady hSup _ fnMem _ hBlkMem
   cases hOpAt : blk.body[p.instruction]? with

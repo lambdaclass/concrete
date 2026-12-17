@@ -61,6 +61,8 @@ Findings on point 3, for the coordinator (not rulings):
   does: a registered row that traps at slot 2 or later, or an R-0756 mismatch. By the enumerator's
   definition the latter needs a bound of at least 4 leaves (a trap at the third addition). These
   would be listed as stopped by tests, not by proofs.
+  Done later the same day: the registered row `source_twelve_site_last_trap` stops V6
+  ([round 12](slice0/WRONG_COMPILER.md#the-mutants-nothing-stopped-round-12)).
 - *R-0756.* It compares native runs with the specification and needs none of the moved work.
 - *Witnesses.* The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) (item 3) asks for
   checked-exit and unchecked-trap witnesses on both backends before slice 0 closes. The question did
@@ -152,7 +154,7 @@ milestone 3, go with your recommendations")
 
 1. The fuzzing part of [R-0760](../ROADMAP.md#r-0760) moves to after slice 0.
 2. The source-byte roots stay in slice 0 and are done: `Concrete.Driver.bytes_refines`,
-   `Concrete.Driver.bytes_realizes_llvm`, the front end's verdict on every input
+   `Concrete.Driver.bytes_realizes_llvm` (since 2026-12-16 `bytes_refines_llvm`), the front end's verdict on every input
    (`BuildBytes.front_total`) and the fallback check (`ConcreteChecks.FrontendFallback`) are on
    main at `c20038ae3`, with the premises and the one exception their
    [changelog entry](../changelog.d/2026-12-11-r0760-source-byte-roots.md) states.
@@ -871,6 +873,13 @@ no catalog premise today (`P_isa` covers only the machine model); any real-execu
 its own typed fidelity obligation under R-0505. 7d.2 and 7d.3 extend the gate as their links land;
 no gap may appear or widen silently, and when a gap is proved the gate requires the proof in the
 chain.
+
+Note, 2026-12-16 (a status note; the plan above stands as written): ISS-0156's gap on this list is
+proved, so the list no longer needs it. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes
+both LLVM routes from the source to the exact module pair under `P_registered_print`, with the safety
+and event permission of the matched source prefix in its conclusion. The generated chain has no gap on
+LLVM: its inventory of gaps (`Concrete.Chain.continuation .llvm`) is empty, the gate refuses any
+registered one, and the module and image endpoints are proved links under named premises.
 
 **7d.2** A typed Lean build plan and process runner (each job's role, exact executable identity,
 literal argv, environment, working directory and ordered inputs and outputs), with proofs that an

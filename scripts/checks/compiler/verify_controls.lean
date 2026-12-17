@@ -1,6 +1,7 @@
 import Concrete.Native.Receipt
 import Concrete.Native.Build
 import Concrete.Native.Library
+import Concrete.NativeImage.CertificateFile
 import Concrete.CheckAnswer
 
 /-!
@@ -42,11 +43,18 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
 * the selection, before the publication is read: a source and a root manifest that `concrete build`
   refuses, each with the diagnostic of `concrete build`, which names the place as `PATH:LINE:COL`
   (`citedRefusal`), and the same manifest refused the same way by `concrete verify-image`;
+* `concrete verify-image` on the aarch64-linux LCB publication (`imageControls`): accepted by the kernel;
+  refused with its image, its certificate or its source changed, the certificate by the kernel alone;
 * both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
   for the backend checked before it;
 * the library snapshot (`snapshotControl`, in this process): a library file replaced after
   `Library.snapshot` read it changes neither the manifest nor the environment imported from the
   copy, while the same file imported in place shows the change.
+
+`verify_controls.lean --installed INSTALLED CONCRETE PROJECT-ROOT SOURCE WORK` runs instead the controls
+of a publication made by another executable, the installed package's `concrete` (`installedControls`).
+The installed CLI builds for its own platform only, and no other target than `aarch64-linux` has an image
+certificate, so CI runs them in the `nix-package` job of `aarch64-linux`.
 
 The rewritten receipts record the changed certificate, its recomputed digest, and the certificate
 file is its encoding, so only the targeted check fails. Each verification runs the kernel on the
@@ -220,6 +228,45 @@ def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source 
   refusedWith s what s!"{backend}: the kernel refused Concrete.Native.Verify.{backend} = true: {reason}"
     dir source cwd exe
 
+/-- The LCB publication `dir` with its certificate's bound one larger: still a certificate the compiled
+verifier accepts (`Native.ImageFiles.verify`), and not the one the image's bytes determine. -/
+def widened (dir dst : FilePath) : Check FilePath := do
+  let name := Native.certificateName "lcb" true
+  let file ← match NativeImage.CertificateFile.parse (← IO.FS.readBinFile (dir / name)).data.toList with
+    | .ok file => pure file
+    | .error reason => fail s!"the published {name} does not read: {reason.render}"
+  let certificate := { file.certificate with bound := file.certificate.bound + 1 }
+  changed dir dst name fun _ => ⟨(NativeImage.CertificateFile.write { file with certificate }).toArray⟩
+
+/-- **The controls of `concrete verify-image`** on the aarch64-linux LCB publication `dir`, whichever
+executable made it: the kernel checks its image, and each of the same publication with its image, its
+certificate or the source changed is refused. The compiled verifier names the changed image and source
+first; it accepts the changed certificate (`widened`), which the kernel alone refuses. -/
+def imageControls (s : Setup) (what : String) (dir work : FilePath) : Check Unit := do
+  let verifyImage (dir cwd : FilePath) := run s.concrete #["verify-image", s.source, (dir / "lcb.exe").toString,
+    (dir / Native.certificateName "lcb" true).toString, (dir / "lcb.link.sha256").toString] cwd
+  let refused (change reason : String) (dir : FilePath) (cwd : FilePath := s.project) : Check Unit := do
+    let (code, out, err) ← verifyImage dir cwd
+    require (code == 1 && out.isEmpty && err == s!"concrete: {reason}\n")
+      s!"verify-image of {what}, {change}: expected exit 1 with '{reason}', got exit {code}\nstdout: {out}\nstderr: {err}"
+    say s!"ok   verify-image of {what}, {change}: refused ({err.trimAscii})"
+  let certificate (reason : NativeImage.CertificateFile.Refusal) := s!"certificate refused: {reason.render}"
+  let (code, out, err) ← verifyImage dir s.project
+  require (code == 0 && err.isEmpty &&
+      out.startsWith "verified; the kernel checked Concrete.Native.Verify.lcbImage = true of the image in ")
+    s!"verify-image of {what}: expected the kernel's acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
+  say s!"ok   verify-image of {what}: accepted ({out.trimAscii})"
+  refused "its image changed" (certificate .inventory) (← changed dir (work / "image-exe") "lcb.exe" flipLast)
+  refused "its certificate changed"
+    s!"the image: the kernel refused Concrete.Native.Verify.imageDerived = true: {NativeImage.Receipt.Refusal.undetermined.render}"
+    (← widened dir (work / "image-cert"))
+  let other := work / "image-source"
+  IO.FS.createDirAll ((other / s.source).parent.getD other)
+  IO.FS.writeBinFile (other / s.source) (appendNewline (← IO.FS.readBinFile (s.project / s.source)))
+  if ← (s.project / "Concrete.toml").pathExists then
+    IO.FS.writeBinFile (other / "Concrete.toml") (← IO.FS.readBinFile (s.project / "Concrete.toml"))
+  refused "its source changed" (certificate (.binding .source)) dir other
+
 /-- `bytes` with the first occurrence of `needle` changed in its first byte. -/
 def changeFirst (bytes : ByteArray) (needle : String) : Check ByteArray := do
   let n := needle.toUTF8
@@ -294,9 +341,24 @@ def snapshotControl (work : FilePath) : Check Unit := do
     IO.FS.removeDirAll copy.dir
   say "ok   a library file replaced after the verifier copied it changes neither its identity nor its import"
 
+/-- **A publication of the installed compiler** (`--installed`, on `aarch64-linux`): `installed`, the
+package's `concrete`, publishes the LCB image with `lcb.image-receipt`; `concrete verify` refuses the
+publication, since its receipt records another executable; and `concrete verify-image`, which reads no
+receipt, has the kernel check its image (`imageControls`). -/
+def installedControls (s : Setup) (installed : String) (work : FilePath) : Check Unit := do
+  let dir := work / "installed"
+  runOk installed #["build", s.source, "-o", dir.toString, "--backend", "lcb"] s.project
+  require (← (dir / Native.imageReceiptName true).pathExists)
+    "the installed concrete issued no lcb.image-receipt: it must target aarch64-linux"
+  refused s "the installed compiler's LCB publication" "lcb" "the receipt was recorded by another concrete executable" dir
+  imageControls s "the installed compiler's LCB publication" dir work
+
 def main (args : List String) : IO UInt32 := do
+  let (installed, args) := match args with
+    | "--installed" :: installed :: args => (some installed, args)
+    | args => (none, args)
   let [concrete, root, source, work] := args
-    | throw (IO.userError "expected CONCRETE PROJECT-ROOT SOURCE WORK")
+    | throw (IO.userError "expected [--installed INSTALLED] CONCRETE PROJECT-ROOT SOURCE WORK")
   let work ← do IO.FS.createDir work; IO.FS.realPath work
   let project := work / "project"
   IO.FS.createDirAll ((project / source).parent.getD project)
@@ -304,6 +366,8 @@ def main (args : List String) : IO UInt32 := do
   if ← (FilePath.mk root / "Concrete.toml").pathExists then
     IO.FS.writeBinFile (project / "Concrete.toml") (← IO.FS.readBinFile (FilePath.mk root / "Concrete.toml"))
   let s : Setup := { concrete, project, source }
+  if let some installed := installed then
+    return ← check (installedControls s installed work)
   check do
     let concreteExe ← IO.FS.realPath concrete
     let some build := concreteExe.parent >>= (·.parent)
@@ -326,6 +390,7 @@ def main (args : List String) : IO UInt32 := do
             let reason ← if ← (dir / note).pathExists then IO.FS.readFile (dir / note) else pure "no record of either outcome"
             fail s!"concrete build on aarch64-linux issued no {record} in {dir}: {reason}"
       say "ok   aarch64-linux: lcb.cert and lcb.image-receipt issued"
+      imageControls s "the LCB publication" lcb work
     -- On x86_64-linux, whose own image has no certificate, the same commands at the aarch64-linux target,
     -- whose freestanding link needs no target libc: the publication must hold an image-validated receipt,
     -- and the kernel must check its image.
@@ -340,6 +405,7 @@ def main (args : List String) : IO UInt32 := do
       require (← (arm / Native.imageReceiptName true).pathExists)
         "concrete build for aarch64-linux issued no lcb.image-receipt"
       accepted cross "the LCB publication for aarch64-linux" ["lcb"] arm
+      imageControls s "the LCB publication for aarch64-linux" arm work
     snapshotControl work
     -- On aarch64-macos (a peak of about 8.4 GB per `concrete verify` on x86-64) only the subset
     -- whose outcome depends on the target runs: the LCB publication, whose body the kernel assembles

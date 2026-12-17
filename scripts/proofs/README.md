@@ -570,11 +570,11 @@ does not answer it.
 
 Each checker run on the roots and the controls is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`), each run on an arena test to 16 GiB (`arenaMemory`).
 
-**The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the three
+**The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the five
 roots by their propositions, proved by the producer's theorems (no `sorry`; elaborated with
-warnings as errors), and restates the three propositions unfolded, checked by `rfl`. Built from the
+warnings as errors), and restates the five propositions unfolded, checked by `rfl`. Built from the
 checkout under test, it would agree with the roots on any definition weakened in that checkout, so
-`final_roots/reference.golden` pins its statement closure: every declaration the three statements,
+`final_roots/reference.golden` pins its statement closure: every declaration the five statements,
 the standard axioms and the comparator's primitive constants name, transitively (definitions,
 inductive types, constructors and recursors in full; theorems by their statements only, since a
 proof does not change what a statement means), rendered in `theorems.lean`'s canonical

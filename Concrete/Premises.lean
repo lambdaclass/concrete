@@ -102,7 +102,9 @@ example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
 example : Slice0BytesToLCB := Concrete.Driver.bytes_refines
 
-example : Slice0BytesLLVMRealizes := Concrete.Driver.bytes_realizes_llvm
+example : Slice0SourceToLLVM := Concrete.Slice0EndToEnd.registered_refines_llvm
+
+example : Slice0BytesToLLVM := Concrete.Driver.bytes_refines_llvm
 
 /-- Coverage is indexed by projection name so the gate can compare it with
 every field of the sealed Registry, including the intra-IR pipelines. -/
@@ -169,8 +171,9 @@ def theorems : List Lean.Name := [
   ``Concrete.registeredSlice0Parsed_refines,
   ``Concrete.registeredSlice0ParsedAdmitted_refines,
   ``Concrete.Premises.registeredMemorySSA_refines,
-  -- The composed Slice 0 source-to-LCB theorem and its non-exhaustion bridge.
-  ``Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted,
+  -- The Slice 0 source-to-BIR theorem both backends compose with, and its non-exhaustion bridge.
+  ``Concrete.Slice0EndToEnd.registered_refines_bir,
+  ``Concrete.Backend.NoExhaustion.result_ne_resourceExhausted,
   ``Concrete.Slice0EndToEnd.LowersMemory.refines_through,
   -- The ordered chain: the descriptor equals the sealed routes and the witness realizes a run
   -- (the registered chains' own theorems are appended from the registration, `chainTheorems`).
@@ -182,6 +185,7 @@ def theorems : List Lean.Name := [
   ``Concrete.Driver.build_eq_phases,
   ``Concrete.Driver.cliClaims_build,
   ``Concrete.Driver.finish_lcb_ran,
+  ``Concrete.Driver.finish_llvm_ran,
   ``Concrete.Interfaces.StageFailure.toRefusal_exitCode,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
@@ -291,7 +295,7 @@ def theorems : List Lean.Name := [
   -- The source-byte roots (R-0760): the driver theorems from the bytes `concrete build` reads,
   -- the CLI's loading as the loading they state, and the front end's verdict on every byte input.
   ``Concrete.Driver.bytes_refines,
-  ``Concrete.Driver.bytes_realizes_llvm,
+  ``Concrete.Driver.bytes_refines_llvm,
   ``Concrete.Driver.BuildBytes.loadCli_reads,
   ``Concrete.Driver.BuildBytes.front_total,
   -- F30 representation correspondences: retain all existing headlines and audit the bridge too.
@@ -364,12 +368,11 @@ def runtimeReceipt : String :=
   "\n".intercalate (runtimePremises.map fun p => p.line) ++ "\n"
 
 def imageObligation : Prose :=
-  ["image claims [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: for an aarch64-linux LCB image, concrete build publishes an image-validated receipt (lcb.image-receipt, produced by Concrete.NativeImage.Receipt.issue) when the image's detached certificate and the checks of the image against the registered run accept it; for every build with such a receipt, on either route, Concrete.NativeImage.Receipt.issue_image proves the source-to-image correspondence of the traced image (Concrete.Chain.SourceImage) under the registered reference and policy (Concrete.ImageTheorem.nativeReference), with no LCB-path premise and the launch conditions inside its conclusion, and the receipt lists the premises its conditional-stack claim keeps (Concrete.Certificate.ImageClaim.openPremises), the image's stack budget among them. Compiled code makes those checks when it writes the receipt, so the receipt records the final image as compiler-checked, and that the published lcb.image-receipt is what Receipt.issue gives relies on the Lean compiler and the Lean runtime. concrete verify then has the Lean kernel check that the published lcb.exe and lcb.cert pass the same checks for the source (Concrete.Native.Verify.lcbImage, with Concrete.Native.Verify.lcbImage_sound stating what follows), so for a publication it accepts the image's correspondence relies on the kernel's verdict and not on the compiled checks; that the kernel was given the published bytes relies on the Lean compiler and the Lean runtime. A build whose LCB image gets none publishes the reason (lcb.image-receipt-refused), and its image claim is conditional on the named LCB-path premises (Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image), as is that of every LCB image of another target, which has no registered reference. Every claim about an LLVM image is conditional on its named premises and the image is not independently checked: its receipt is driver-attested, no claim is made from its detached certificate, the LLVM route has no composed source theorem, and its native premises, including the modules' well-formedness and their semantics, which the printer contract ", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, " does not state, are stated at the registered output by ", .decl `Concrete.Premises.RegistryLLVMPremises]
+  ["image claims [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: for an aarch64-linux LCB image, concrete build publishes an image-validated receipt (lcb.image-receipt, produced by Concrete.NativeImage.Receipt.issue) when the image's detached certificate and the checks of the image against the registered run accept it; for every build with such a receipt, on either route, Concrete.NativeImage.Receipt.issue_image proves the source-to-image correspondence of the traced image (Concrete.Chain.SourceImage) under the registered reference and policy (Concrete.ImageTheorem.nativeReference), with no LCB-path premise and the launch conditions inside its conclusion, and the receipt lists the premises its conditional-stack claim keeps (Concrete.Certificate.ImageClaim.openPremises), the image's stack budget among them. Compiled code makes those checks when it writes the receipt, so the receipt records the final image as compiler-checked, and that the published lcb.image-receipt is what Receipt.issue gives relies on the Lean compiler and the Lean runtime. concrete verify then has the Lean kernel check that the published lcb.exe and lcb.cert pass the same checks for the source (Concrete.Native.Verify.lcbImage, with Concrete.Native.Verify.lcbImage_sound stating what follows), so for a publication it accepts the image's correspondence relies on the kernel's verdict and not on the compiled checks; that the kernel was given the published bytes relies on the Lean compiler and the Lean runtime. A build whose LCB image gets none publishes the reason (lcb.image-receipt-refused), and its image claim is conditional on the named LCB-path premises (Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image), as is that of every LCB image of another target, which has no registered reference. Every claim about an LLVM image is conditional on its named premises and the image is not independently checked: its receipt is driver-attested, no claim is made from its detached certificate, its source-to-image correspondence is proved under the printer contract and the named LLVM-path premises (Concrete.Premises.Slice0LLVMImage by Concrete.Slice0EndToEnd.registered_llvm_image), and those premises, including the modules' well-formedness and their semantics, which the printer contract ", .decl `Concrete.Backend.ValidateEmit.LLVMPrintContract, " does not state, are stated at the registered output by ", .decl `Concrete.Premises.RegistryLLVMPremises]
 
 def buildRoute : Prose :=
   (["build route: on a source Concrete.Driver.sourceLimitRefusal does not refuse (token count within Concrete.Driver.tokenLimit and delimiter nesting within Concrete.Driver.nestingLimit, Concrete.Driver.sourceLimitRefusal_spec; the rest are refused under Slice0Rules.WithinLimit@1 before the parser runs), concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; "] : Prose) ++ lcbCoverage ++
-    (["; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: "] : Prose) ++
-    llvmCoverage
+    (["; "] : Prose) ++ llvmCoverage
 
 /-- The premises an image's stack fact rests on: the launch is admitted and provides the bound, the
 processor and the operating system behave as the checker's models say, the image is the one the build's

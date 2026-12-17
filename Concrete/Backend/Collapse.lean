@@ -415,6 +415,36 @@ theorem birBody_length (base : Nat) (body : List (SSAOp lang))
   obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms (ready _ found)
   exact ⟨origin, decodeInst base inst, rfl⟩
 
+/-- Every instruction of a supported BIR block decodes from a located source instruction whose
+destinations are registers and which begins no lifetime. -/
+theorem birBody_mem {bir : BIR lang profile}
+    (supported : firstUnsupported (language := language) bir = none)
+    {fn locals graph} (stored : (fn, locals, graph) ∈ bir.functions)
+    {block} (inGraph : block ∈ graph.blocks.toList) {base : Nat} {op : LocatedOp (MemoryInst lang)}
+    (member : op ∈ birBody (language := language) base block.body) :
+    ∃ origin inst, .located origin inst ∈ block.body ∧
+      (∀ dst ∈ inst.destinations, dst.2.isRegister = true) ∧
+      (∀ place, inst ≠ .beginLifetime place) ∧ op = ⟨origin, decodeInst base inst⟩ := by
+  obtain ⟨decoded, inDecoded, kept⟩ := List.mem_filterMap.mp member
+  obtain ⟨source, inBody, rfl⟩ := List.mem_map.mp inDecoded
+  obtain ⟨origin, inst, rfl, registers⟩ := SSAOp.located_registers_of_collapseStorageForms
+    (firstUnsupported_collapseStorageReady supported _ stored _ inGraph _ inBody)
+  refine ⟨origin, inst, inBody, registers, ?_, (Option.some.inj kept).symm⟩
+  rintro place rfl
+  obtain ⟨⟨_, idx⟩, indexed, rfl⟩ := List.mem_map.mp
+    (show RegOp.located origin (.beginLifetime place) ∈ block.body.zipIdx.map Prod.fst by simpa using inBody)
+  let cause : FeatureCause profile := .unsupportedStorage .beginLifetime fn (.instruction block.id idx)
+  have candidate : cause ∈ bir.featureCandidates (language := language) := by
+    unfold BIR.featureCandidates
+    refine List.mem_flatMap.mpr ⟨_, stored, List.mem_append_right _ (List.mem_flatMap.mpr ⟨block, inGraph,
+      List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, indexed, ?_⟩))⟩)⟩
+    exact List.mem_append_right _ List.mem_cons_self
+  have refused := List.find?_eq_none.mp supported cause candidate
+  have accepted : BackendPolicy.supportsFeature profile.policyProfile cause.feature = true := by
+    simpa using refused
+  have storage := (BackendPolicy.supportsFeature_eq_true_iff _ _).mp accepted
+  cases storage
+
 /-- Decode a block's parameters, body and terminator in collapsed Memory. -/
 def birBlock (bir : BIR lang profile) (base : Nat)
     (block : Block (Sigma (SSAValue language.operands.Ty)) (SSAOp lang)
@@ -464,6 +494,85 @@ theorem graphAt_bir {bir : BIR lang profile} {fn : FnId} {locals : LocalTypes la
     · exact List.mem_map.mpr ⟨block, member, rfl⟩
   simp only [Function.comp_def, fillBlock, collapseEdit, bodyLookup, Option.getD_some]
   rfl
+
+/-- The block labels of every stored function of a well-formed BIR are distinct. -/
+theorem blockIds_nodup {bir : BIR lang profile} (wf : bir.WF (language := language))
+    {fn locals graph} (stored : (fn, locals, graph) ∈ bir.functions) :
+    (graph.blocks.toList.map Block.id).Nodup := by
+  simpa only [List.map_map, Function.comp_def] using
+    (wf.1.2.2.2.2.2.2.2.2.2.2 _ (List.mem_map.mpr ⟨_, stored, rfl⟩)).2.2.1
+
+/-- Every function the collapsed memory finds is a stored BIR function, with its blocks decoded
+at the function's register base. -/
+theorem graphAt_stored {bir : BIR lang profile} (wf : bir.WF (language := language)) {fn : FnId}
+    {found : MemoryGraph lang}
+    (lookup : (memory (bir.regView (language := language))).graphAt fn = some found) :
+    ∃ locals graph, AList.lookup bir.functions fn = some (locals, graph) ∧
+      found = ⟨graph.entry, graph.blocks.map (birBlock bir (graphBase locals graph))⟩ := by
+  cases stored : AList.lookup bir.functions fn with
+  | none =>
+    let metadata := fun (pair : LocalTypes language.operands.Ty × BIRGraph lang) =>
+      let base := graphBase pair.1 pair.2
+      (pair.1 ++ registerDecls base pair.2, (⟨pair.2.entry, pair.2.blocks.map fun b =>
+        ⟨b.id, b.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
+          birTerm bir base b.ending, b.boundaryOrigins⟩⟩ : MemoryGraph lang))
+    have absent : (bir.regView (language := language)).metaView.graphAt fn = none := by
+      simp only [BIR.regView, registerView, Memory.graphAt, List.map_map, Function.comp_def]
+      change ((AList.lookup (List.map (fun e => (e.1, metadata e.2)) bir.functions) fn).map Prod.snd) = _
+      rw [lookup_map_values, stored]
+      rfl
+    unfold memory at lookup
+    rw [graphAt_fill, collapseSource, absent] at lookup
+    cases lookup
+  | some pair =>
+    obtain ⟨locals, graph⟩ := pair
+    rw [graphAt_bir stored (blockIds_nodup wf (AList.lookup_mem stored))] at lookup
+    exact ⟨locals, graph, rfl, (Option.some.inj lookup).symm⟩
+
+/-- A register root of a stored BIR function is not a materialized place of that function:
+registers are numbered from `graphBase`, above every local. -/
+theorem classAt_register_ne_materialized {bir : BIR lang profile} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    (lookup : AList.lookup bir.functions fn = some (locals, graph)) (r : Nat) :
+    (memory (bir.regView (language := language))).classAt fn ⟨graphBase locals graph + r⟩ ≠
+      some .materialized := by
+  let classes := fun (pair : LocalTypes language.operands.Ty × BIRGraph lang) =>
+    (List.map (fun l => (l.1, StorageClass.materialized)) pair.1) ++
+      List.map (fun r => (r.1, StorageClass.virtual)) (registerDecls (graphBase pair.1 pair.2) pair.2)
+  change (bir.regView (language := language)).metaView.classAt fn _ ≠ _
+  simp only [Memory.classAt, BIR.regView, registerView, List.map_map, Function.comp_def]
+  change ((AList.lookup (List.map (fun e => (e.1, classes e.2)) bir.functions) fn).bind
+    (fun table => AList.lookup table ⟨graphBase locals graph + r⟩)) ≠ some .materialized
+  rw [lookup_map_values, lookup]
+  dsimp only [Option.map, Option.bind, classes]
+  intro found
+  rcases List.mem_append.mp (AList.lookup_mem found) with inLocals | inRegisters
+  · obtain ⟨⟨root, ty⟩, member, eq⟩ := List.mem_map.mp inLocals
+    have rootEq := (Prod.mk.inj eq).1
+    have bound := local_lt_graphBase (g := graph) member
+    rw [rootEq] at bound
+    dsimp only at bound
+    omega
+  · obtain ⟨_, _, eq⟩ := List.mem_map.mp inRegisters
+    cases (Prod.mk.inj eq).2
+
+/-- Writing registers reserves no memory: register roots ask for no fresh layout. -/
+theorem freshLayoutsFrom_registers {bir : BIR lang profile} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    (lookup : AList.lookup bir.functions fn = some (locals, graph))
+    (roots : List PlaceId) (registers : ∀ root ∈ roots, ∃ r, root = ⟨graphBase locals graph + r⟩) :
+    ∀ live, (memory (bir.regView (language := language))).freshLayoutsFrom fn live roots = [] := by
+  induction roots with
+  | nil => intro _; rfl
+  | cons root rest ih =>
+    intro live
+    obtain ⟨r, rfl⟩ := registers root List.mem_cons_self
+    have tail := ih (fun x hx => registers x (List.mem_cons_of_mem _ hx))
+    unfold Memory.freshLayoutsFrom
+    split
+    · exact tail live
+    · rw [tail (⟨graphBase locals graph + r⟩ :: live)]
+      simp [classAt_register_ne_materialized (language := language) lookup r]
 
 private theorem lookup_of_key_mem {K A : Type} [DecidableEq K] (xs : AList K A) (key : K)
     (h : key ∈ List.map Prod.fst xs) : ∃ value, AList.lookup xs key = some value := by

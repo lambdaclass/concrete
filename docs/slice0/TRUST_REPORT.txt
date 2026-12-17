@@ -18,11 +18,11 @@ To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [21c204e36481]. Hyp
   `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
   inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
   Carried by its arguments: run.ran (=).
-Proved (appendix A): run_refines, registered_realizes_llvm, run_realizes_llvm, bytes_realizes_llvm,
-  registeredSlice0Parsed_refines, registeredMemorySSA_refines, issue_returnWords, lcb_tracedImage,
-  issue_bytes_image, lcbImage_sound, refusal_sound, refusal_complete, forbids_unique,
-  forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped, decodeManifest_refused,
-  defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees.
+Proved (25, appendix A): run_refines, registeredSlice0Parsed_refines, registeredMemorySSA_refines,
+  issue_returnWords, lcb_tracedImage, issue_bytes_image, lcbImage_sound, refusal_sound,
+  refusal_complete, forbids_unique, forbidsAt_unique, not_forbids_of_ok, accepted_or_stopped,
+  decodeManifest_refused, defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees; given
+  the printer: registered_refines_llvm, run_refines_llvm, bytes_refines_llvm, registered_llvm_image.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
@@ -41,16 +41,16 @@ TRUSTED BASE (appendix B to D)
 TESTED ONLY (tests, never proofs; appendix E)
 - rows: every row of `tests/manifest.tsv`; every landing.
 - R-0756: enumerated programs up to a size bound, against the specification; every landing.
-- R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
+- R-0757: 41 compiler mutants, round 13; no survivor; on demand.
 - R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
 - R-0760: seeded, bounded byte fuzzing of the native front end against the Lean one; every landing.
 - R-0746: the vendored ISA model against aarch64-linux hardware; every landing.
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
 NEITHER PROVED NOR TESTED (appendix F)
-LLVM images: conditional, not independently checked (ISS-0159, R-0754); LLVM from source to modules
-(ISS-0156); run-time resource exhaustion (R-0754); refusals outside the production run (R-0759);
-some primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
+LLVM images: conditional, not independently checked (ISS-0159, R-0754); what emitted LLVM modules
+mean (R-0755); run-time exhaustion (R-0754); refusals outside the production run (R-0759); some
+primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B2 confirmed; B3, B4, B6, B8 confirmed within a documented scope.

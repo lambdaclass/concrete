@@ -3,6 +3,7 @@ import Concrete.Native.Verify
 import Concrete.Native.Library
 import Concrete.Native.Reproduce
 import Concrete.Native.LcbImageCommand
+import Concrete.Native.VerifyImage
 
 /-!
 # `concrete verify` (R-0743 step 7d.4)
@@ -54,8 +55,10 @@ theorem, or that the publication makes no claim of its image. What acceptance es
 read, `Verify.lcbImage_sound` for the image, and `Reproduce.check_sound` and
 `Reproduce.checkImageRecords_sound` for the snapshot; their headers list the premises.
 
-Verifying an image of unknown origin with its certificate, in compiled code and with no receipt and no
-library, is `concrete verify-image` (`Concrete.Native.VerifyImage`).
+An image is verified with its certificate and no receipt by `concrete verify-image`
+(`Concrete.Native.VerifyImage`), which in this CLI has the kernel check an LCB image by the same theorem
+(`imageVerdict`). It serves a publication this command refuses at the receipt's build identity, such as
+one the installed compiler made.
 
 Outcomes: accepted (exit 0); refused, a publication the verifier read and a check refuses, written
 `verify refused: …` (exit 1); incomplete, a file it could not read or that exceeds its bound, an
@@ -70,9 +73,11 @@ digest (`Replay.EnvelopeChecks`); the certificate file's bytes, which it compare
 with the record-file encoding of that certificate (`Verify.LCBRead.published`,
 `Verify.LLVMRead.published`), hashing neither file; the executable's and the library's identity;
 and the native objects, the link inputs and the executable as the verifier's digests
-(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`),
-`runtime-premises.txt`, the LLVM image's certificate, the stack facts, the notes and the image-validated receipt are not
-given to the kernel: the reproduction compares them byte for byte with the files it derives
+(`Digest.sha`, compiled). `Concrete.Native.Verify`, header, gives the kernel's hashing cost. The image's term
+(`Verify.lcbImage`, step 5) is given the source, the root manifest and the bytes of `lcb.exe`, `lcb.cert`
+and `lcb.link.sha256`. The traces (`<backend>.trace`), `llvm.link.sha256`, `runtime-premises.txt`,
+`llvm.cert`, the stack facts, the notes and the image-validated receipt are not given to the kernel: the reproduction
+compares them byte for byte with the files it derives
 (`Reproduce.check`, `Reproduce.checkImageRecords`), as it compares `lcb_rt.s` and, on Linux,
 `lcb_body.s`, in compiled code under `P_lean_compiler`.
 
@@ -261,7 +266,19 @@ def readLCBImage (ctx : Context) (route : Interfaces.Route) (snapshot : Reproduc
     certificate := ← readBlob snapshot (certificateName "lcb" true)
     image := NativeImage.Elf64.LEBytes.ofByteArray (← snapshotFile snapshot "lcb.exe") }
 
-/-- **The kernel's check of the published LCB image** (`LcbImageCommand.check`), when the publication
+/-- Have the kernel check `Verify.lcbImage p = true` for the LCB image `name` (`LcbImageCommand.check`):
+the clause of the verdict that says so, or the term it refused with a check the image fails. -/
+def kernelImage (env : Environment) (name : String) (p : LCBImageRead) :
+    ExceptT Refusal IO (Except String String) := do
+  match ← liftM (LcbImageCommand.check env p (LcbImageCommand.hintsOf p)) with
+  | .checked cost =>
+    return .ok (s!"the kernel checked Concrete.Native.Verify.lcbImage = true of {name} in " ++
+      s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats")
+  | .refused piece =>
+    return .error s!"{name}: the kernel refused {piece} = true: {LcbImageCommand.reason p}"
+  | .undecided reason => throw (.toolFailure s!"verify {name}: {reason}")
+
+/-- **The kernel's check of the published LCB image** (`kernelImage`), when the publication
 holds an image-validated receipt: `Verify.lcbImage` of the published files. It gives the clause of the
 verdict line about the image. A publication with the note in the receipt's place claims nothing of its
 image, and the clause says so. -/
@@ -269,14 +286,43 @@ def kernelVerifyImage (env : Environment) (ctx : Context) (route : Interfaces.Ro
     (snapshot : Reproduce.Snapshot) : ExceptT Refusal IO (Except String String) := do
   if (lookupPath (imageReceiptName true) snapshot).isNone then
     return .ok "lcb.exe has no image-validated receipt, so the kernel checked no claim of the image"
-  let p ← readLCBImage ctx route snapshot
-  match ← liftM (LcbImageCommand.check env p (LcbImageCommand.hintsOf p)) with
-  | .checked cost =>
-    return .ok (s!"the kernel checked Concrete.Native.Verify.lcbImage = true of lcb.exe in " ++
-      s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats")
-  | .refused piece =>
-    return .error s!"lcb.exe: the kernel refused {piece} = true: {LcbImageCommand.reason p}"
-  | .undecided reason => throw (.toolFailure s!"verify lcb.exe: {reason}")
+  kernelImage env "lcb.exe" (← readLCBImage ctx route snapshot)
+
+/-- Run `act` on a copy of the compiler's library (`Library.snapshot`), removed at the end. -/
+def withLibrary {α : Type} (act : Library.Snapshot → ExceptT Refusal IO α) : ExceptT Refusal IO α := do
+  let library ← toolIO "copy the compiler's library" do Library.snapshot (← Library.searchPath)
+  try act library
+  finally
+    discard (IO.FS.removeDirAll library.dir |>.toBaseIO)
+
+/-- The files of `concrete verify-image` as the kernel's term reads them. The target is the one an image
+certificate binds (`CertificateFile.bindingOf`). -/
+def imageRead (files : ImageFiles) : LCBImageRead where
+  target := .aarch64Linux
+  route := files.route
+  sourcePath := .of files.loaded.input.path.toUTF8.data.toList
+  source := .of files.loaded.input.source.data.toList
+  manifest := files.loaded.manifest.map (.of ·.data.toList)
+  inventory := .of files.inventory.data.toList
+  certificate := .of files.certificate.data.toList
+  image := .ofByteArray files.image
+
+/-- **The development CLI's `concrete verify-image`**: the compiled verifier, whose refusals are named and
+cheap, and then, for an image whose code shows the LCB backend, the kernel's check of
+`Verify.lcbImage p = true` for the files read (`imageRead`), in a copy of this CLI's library, so that the
+acceptance of an LCB image is the kernel's. The term asks more than the compiled verifier: the
+certificate is the one the image's bytes determine, and the image passes the checks against the
+registered run. An LLVM image is verified in compiled code alone, and the line says so. -/
+def imageVerdict : ImageVerdict := fun files => do
+  match ← compiledVerdict files with
+  | .error refused => return .error refused
+  | .ok line =>
+    let p := imageRead files
+    unless NativeImage.ImageBackend.imageBackend p.image = some .lcb do
+      return .ok s!"{line} in compiled code; the kernel checks LCB images only"
+    withLibrary fun library => do
+      let env ← toolIO "import the compiler's library" (Library.importSnapshot library)
+      return (← kernelImage env "the image" p).map (s!"{line}; " ++ ·)
 
 /-- The reproduction of one backend's publication on the snapshot (`Reproduce`). -/
 def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
@@ -353,9 +399,6 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
     | .error refused => return some refused
     | .ok snapshot => pure snapshot
   let exe ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
-  let library ← toolIO "copy the compiler's library" do Library.snapshot (← Library.searchPath)
-  try checkWith policy dir selection plans snapshot target exe library
-  finally
-    discard (IO.FS.removeDirAll library.dir |>.toBaseIO)
+  withLibrary (checkWith policy dir selection plans snapshot target exe)
 
 end Concrete.Native.VerifyCommand

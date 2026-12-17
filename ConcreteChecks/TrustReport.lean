@@ -142,8 +142,10 @@ def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run
 
 /-- The statement layer: definitions unfolded at a claim's conclusion when it is rendered. The
 registered statements and premise propositions live in `Concrete.Premises`; the composer's image
-conclusion `Concrete.Chain.SourceImage` states the traced image claim. -/
-def statementLayer : List Name := [`Concrete.Premises, ``Concrete.Chain.SourceImage]
+conclusion `Concrete.Chain.SourceImage` states the traced image claims and the LLVM one, over the
+source program `Concrete.Chain.SourceProgram` reads from the input. -/
+def statementLayer : List Name :=
+  [`Concrete.Premises, ``Concrete.Chain.SourceImage, ``Concrete.Chain.SourceProgram]
 
 /-- A file and a text that must occur in it, exactly. -/
 structure Anchor where
@@ -386,22 +388,22 @@ def tests : List Test := [
     [⟨".github/workflows/lean_action_ci.yml", "--shard 0/1 --tokens 14 --jobs 4"⟩,
      ⟨".github/workflows/slice0-exhaustive.yml", "  schedule:\n"⟩], [],
     []⟩,
-  ⟨"R-0757", "41 compiler mutants, measured in round 8; 1 survivor (V6)",
-    fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at `b25c56ad3` " ++
-    "and not re-measured since (round 9 changed how a theorem-build kill is attributed, so they are not current " ++
-    "verdicts): 21 stopped by the theorem build; 1 survivor, V6 (the LLVM trap word saturates at slot 1: a " ++
-    "miscompile every check of the catalogue passes; the R-0756 enumeration catches it at 17 tokens or more, " ++
-    "a test and not a proof); 6 not stopped with no witness change; the rest stopped by the seal, " ++
-    "fixtures or rows",
+  ⟨"R-0757", "41 compiler mutants, round 13; no survivor",
+    fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), all measured in round 13 at `47173760` on " ++
+    "x86-64 Linux: 22 stopped by the theorem build; 1 by the seal (the theorem build also fails). The rest are " ++
+    "stopped by no theorem there: 6 make the compiler refuse valid programs and are stopped by fixtures, 5 of them by " ++
+    "rows too (with R-0759's later theorems the theorem build stops all 6, rerun at `595ccc865`); 3 by the seal, fixtures and rows; 7 by registered rows or their checks only, among them the three " ++
+    "wrong LLVM outputs V1, V2 and V6; 2 not stopped, which change no output of a slice-0 build; no survivor",
     .onDemand "scripts/checks/compiler/wrong_compiler.lean",
-    [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "| theorem build fails | 21 |"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "| not stopped, no witness change | 6 |"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "| **survivors** (every check passes, a witness changes) | 1 | V6 |"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "measured again, unchanged, by round 8 at\n`b25c56ad3`"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "so the round-8 verdicts above are not\nround-9 verdicts until a run measures them"⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "The catalogue is not re-measured in round 10."⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "The catalogue is not re-measured in round 11."⟩], [], []⟩,
+    [⟨"docs/slice0/WRONG_COMPILER.md", "Summary of the 41 mutants in round 13"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| theorem build fails | 22 |"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| seal; the theorem build also fails | 1 |"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| refuses a valid program; stopped by fixtures and rows, no theorem | 5 | F5, L2, S1, S2 "⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| refuses a valid program; stopped by a fixture module only, no theorem | 1 | R2"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| miscompiles; stopped by seal, fixtures and rows, no theorem | 3 | N2, N5, N7 |\n| stopped by rows or their checks only, no theorem | 7 | V1, V2, V6 "⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| not stopped, changes no output and no claim | 2 | V4, E2 |"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "The six mutants that refuse valid programs, rerun at commit `595ccc865`"⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "| **survivors** (every check passes, a witness changes) | 0 | - |"⟩], [], []⟩,
   ⟨"R-0758", "the semantics equality is not proved; its accepted-file part is tested",
     fun i => s!"`{equality}` is not proved: the corpus check finds disagreements, each explained by " ++
     s!"findings F1-F6. The weaker `{acceptedEquality}` (same accepted files, exits and trap sites) is checked by " ++
@@ -454,8 +456,9 @@ def notCovered : List Gap := [
     "step only with an image-validated receipt (`NativeImage.Receipt.issue_bytes_image`, aarch64-linux), whose " ++
     "checks are made by code the Lean compiler built, not by the kernel",
     "ISS-0159, R-0754"⟩,
-  ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
-  ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
+  ⟨"what emitted LLVM modules mean", "what the emitted LLVM modules mean: the LLVM theorems assume the " ++
+    "printer contract over an opaque interpretation of the modules' bytes", "R-0755"⟩,
+  ⟨"run-time exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` bounds an image's stack demand only on aarch64-linux (elsewhere a manifest that " ++
     "sets it is refused), and no theorem shows that the system provides that stack", "R-0754"⟩,
   ⟨"refusals outside the production run", "that `concrete build` refuses a valid program nowhere outside " ++
@@ -635,6 +638,7 @@ def inLayer (n : Name) : Bool := statementLayer.any (·.isPrefixOf n)
 out fails, so a recursive statement cannot loop. -/
 partial def expand (lookup : Name → MetaM (Option Decl)) (fuel : Nat) (e : Expr) : MetaM Expr :=
   forallTelescope e fun xs body => do
+    let body := body.headBeta
     let body ← match body with
       | .letE _ _ v b _ => expand lookup fuel (b.instantiate1 v)
       | _ =>
@@ -909,6 +913,10 @@ private def claimHead (m : Measured) : String :=
   | some st => s!"{code m.claim.theoremName} : {code st}"
   | none => code m.claim.theoremName
 
+/-- The claim takes the registered LLVM printer premise as a hypothesis. -/
+def underPrinter (m : Measured) : Bool :=
+  m.shape.hypotheses.any fun h => (h.splitOn s!"`{``Concrete.Premises.P_registered_print}`").length > 1
+
 /-- The rendered report: the summary and the appendix. -/
 structure Pages where
   summary : String
@@ -929,6 +937,10 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
     [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
       s!"({rr.whenShort})"]
   let notReplayed := unreplayed r s
+  let others := s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
+    some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
+    some m.claim.theoremName != imageClaim.map (·.claim.theoremName)
+  let short (ms : List Measured) := ", ".intercalate (ms.map (·.claim.theoremName.components.getLast!.toString))
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
     [s!"SLICE 0 TRUST REPORT: summary. Claims, premises, [fingerprint]s in full: TRUST_REPORT_APPENDIX.txt"] ++
@@ -947,11 +959,8 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
         wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
-    wrap "" "  " ("Proved (appendix A): " ++
-      ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
-        some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
-        some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
-        fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
+    wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
+      s!"given the printer: {short (others.filter underPrinter)}.") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
@@ -1695,13 +1704,18 @@ def privateDecode : Name := mkPrivateNameCore `Concrete.Lex `Concrete.Lex.decode
 def changedReplay : String × String :=
   ("--verbose ConcreteSpec ConcreteSpecEvidence >", "--verbose ConcreteSpec >")
 
-/-- What each LCB image claim's extracted shape must hold: its hypotheses (the registered claim
+/-- What each image claim's extracted shape must hold: its hypotheses (the registered claim
 takes the handoff as one; the traced claim derives it from `planned` and `accepted`), the launch
 and run conditions inside its conclusion, and the successful run its arguments carry. -/
 def imageShapes : List (Name × List String × List String × List String) :=
   let conditions := [s!"`{``Concrete.ImageTheorem.LaunchReady}`", s!"`{``Concrete.ImageTheorem.RunReady}`"]
   [(``Concrete.Slice0EndToEnd.registered_lcb_image,
      [s!"`{``Concrete.Premises.RegistryLCBHandoffs}`", s!"`{``Concrete.Premises.RegistryLCBPremises}`"],
+     conditions, ["run.ran (=)"]),
+   (``Concrete.Slice0EndToEnd.registered_llvm_image,
+     [s!"print (`{``Concrete.Premises.P_registered_print}`)",
+      s!"handoff (`{``Concrete.Premises.RegistryLLVMHandoffs}`)",
+      s!"premises (`{``Concrete.Premises.RegistryLLVMPremises}`)"],
      conditions, ["run.ran (=)"]),
    (``Concrete.Native.lcb_tracedImage,
      ["planned (=)", "accepted (=)", s!"premises (`{``Concrete.Premises.RegistryLCBPremises}`)"],
@@ -1766,7 +1780,7 @@ def controls : TermElabM (List (String × Bool)) := do
       onlyStale failures && failures.any (·.startsWith s!"stale: {summaryPath}"))]
   out := out ++ [("a changed body of the compiler under proof (`Driver.production`) leaves the files current",
     baseline.isEmpty && (← gate (withLookup ``Concrete.Driver.production fun d => { d with value := d.value.map trivialBody })).2.isEmpty)]
-  -- The LCB image claims list the handoff, the premises and the launch and run conditions.
+  -- The image claims list the handoff, the premises and the launch and run conditions.
   let snap ← withCurrHeartbeats <| measure real.report real.reader
     { leanToolchain := "", nixpkgsRev := "", corpusFiles := 0, fragmentFiles := 0 } real.nodes
   for (n, hypotheses, conditions, carried) in imageShapes do
@@ -1774,7 +1788,7 @@ def controls : TermElabM (List (String × Bool)) := do
       | some m => hypotheses.all (m.shape.hypotheses.contains ·) && conditions.all (m.shape.conditions.contains ·) &&
           carried.all (m.shape.carried.contains ·)
       | none => false
-    out := out ++ [(s!"the extracted shape of the LCB image claim {n} has its handoff or the hypotheses deriving it, " ++
+    out := out ++ [(s!"the extracted shape of the image claim {n} has its handoff or the hypotheses deriving it, " ++
       "its premises, launch and run conditions and run", ok)]
   -- Check 2: a renderer that omits one premise, its files committed.
   for p in real.report.premises do

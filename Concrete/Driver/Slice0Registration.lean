@@ -139,10 +139,10 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
         | .checked => ``Concrete.Slice0EndToEnd.checkedLLVMSpine
         | .unchecked => ``Concrete.Slice0EndToEnd.uncheckedLLVMSpine
       adapters := slice0Adapters, premises := [printPremise]
-      root := ``Concrete.Slice0EndToEnd.registered_realizes_llvm
-      rootStatement := ``Concrete.Premises.RegistryLLVMRealizes
-      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes)
-      bytes := some (``Concrete.Driver.bytes_realizes_llvm, ``Concrete.Premises.Slice0BytesLLVMRealizes) }
+      root := ``Concrete.Slice0EndToEnd.registered_refines_llvm
+      rootStatement := ``Concrete.Premises.Slice0SourceToLLVM
+      driver := (``Concrete.Driver.run_refines_llvm, ``Concrete.Premises.Slice0DriverLLVMRefines)
+      bytes := some (``Concrete.Driver.bytes_refines_llvm, ``Concrete.Premises.Slice0BytesToLLVM) }
 
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain

@@ -1,8 +1,9 @@
-import ConcreteChecks.Exhaustive.Expect
+import ConcreteChecks.Exhaustive.Compare
 import ConcreteChecks.Exhaustive.Space
 import Std.Sync.Mutex
 import Concrete.CheckAnswer
 import Concrete.Native.Policy
+import Lean.Elab.Command
 
 /-!
 # Slice 0 exhaustive harness: differential run of the enumerated space
@@ -38,7 +39,13 @@ run --shard I/N --log DIR [--tokens N | --atoms N] [--jobs J] [--seconds S]
     [--concrete PATH] [--unchecked PATH] [--builders DIR] [--work DIR]
 summary DIR [--identity KEY]
 trace FILE
+inventory [--jobs J] [--concrete PATH] [--unchecked PATH] [--builders DIR]
 ```
+
+`inventory` holds the fixture inventory (docs/grammar/slice0-fixtures.json, the expected result of every
+program under tests/slice0 on each route) against the specification, with a planted error for each
+field (`Exhaustive.Compare`), and then against both builders: it builds every program at its own path
+on each route, runs both images, and judges each observation as `run` judges a case's.
 
 The space is the slice-0 grammar's programs of at most N tokens over the representatives of
 `Grammar.slice0Alphabet` (`--tokens N`; its content is the theorem `Grammar.enumeration_correct`) or
@@ -87,7 +94,7 @@ the bytes of the build's stderr (a refusal is judged by its text); an `INFRA` li
 observation, records `-`. `run` judges the trace as the line records it (`Observation.trace` reads
 it back before `judge`), so a later reading of the line judges exactly what `run` judged. The log's
 header names the harness version
-(`slice0-exhaustive v5`), the space and its bound, the number of
+(`slice0-exhaustive v6`), the space and its bound, the number of
 cases and a hash of every case (route and bytes), so a log written by another enumeration is
 refused. Every line is bound to the identity of what produced it (`Identity`): the SHA-256 of the
 staged `concrete` executable, of the staged unchecked builder, of the staged runtime closure (the
@@ -103,8 +110,9 @@ refused, naming its file, line number and id (use a fresh directory). Among thos
 every id whose last line has a final verdict (`pass`, `MISMATCH`, `GAP`) and retries `TIMEOUT` and
 `INFRA`; the shard's standing at the end is its log's, read and judged again. A log
 without a final newline, a noncanonical header or declaration (so also a header of `0` shards), a
-log of another harness version (every log before `v5`, whose `pass` lines record no observation and
-were judged by an observer that could take another child's ending), an identity declared twice, a
+log of another harness version (every log before `v6`: a `v5` refusal is recorded without its
+stage, and before `v5` a `pass` line records no observation and was judged by an observer that could
+take another child's ending), an identity declared twice, a
 malformed line or trace (`parseLog`), an id outside the shard, a line under an undeclared
 identity, or a duplicate final verdict under one identity is refused. `--seconds` stops taking new
 cases after that many seconds, so a slice can be resumed later.
@@ -165,7 +173,7 @@ open System Exhaustive
 
 namespace Exhaustive.Harness
 
-def version : String := "slice0-exhaustive v5"
+def version : String := "slice0-exhaustive v6"
 
 /-! ## Processes -/
 
@@ -639,13 +647,18 @@ def Observation.trace (o : Observation) : Except String ObservationTrace := do
   | some read => return read
   | none => throw s!"the observation's trace {t.render.quote} does not read back"
 
-/-- Build `c` in `dir` with its route's builder and run both images. An image the build did not
-write is `missing`, a finding rather than a harness failure. -/
-def observe (cfg : Config) (dir : FilePath) (c : Case) : IO Observation := do
-  IO.FS.writeFile (dir / "main.con") c.program.text
+/-- The path every enumerated case is built at (`mainSourcePath`). -/
+def casePath : String := "main.con"
+
+/-- Build the program `source` at the relative `path` in `dir` with the builder of `route` and run both
+images. An image the build did not write is `missing`, a finding rather than a harness failure. -/
+def observeFile (cfg : Config) (dir : FilePath) (route : Route) (path : String) (source : ByteArray) :
+    IO Observation := do
+  if let some parent := (dir / path).parent then IO.FS.createDirAll parent
+  IO.FS.writeBinFile (dir / path) source
   if ← (dir / "out").pathExists then IO.FS.removeDirAll (dir / "out")
   let build ← runProcess cfg.spawner cfg.loader.toString #["--library-path", cfg.libraryPath.toString,
-    (cfg.builder c.route).toString, "build", "main.con", "-o", "out"] dir cfg.buildTimeoutMs
+    (cfg.builder route).toString, "build", path, "-o", "out"] dir cfg.buildTimeoutMs
   let mut images := []
   if build.ending == .exited 0 then
     for b in backends do
@@ -656,6 +669,10 @@ def observe (cfg : Config) (dir : FilePath) (c : Case) : IO Observation := do
   let outputExists ← (dir / "out").pathExists
   if outputExists then IO.FS.removeDirAll (dir / "out")
   return ⟨build, outputExists, images⟩
+
+/-- `observeFile` on an enumerated case. -/
+def observe (cfg : Config) (dir : FilePath) (c : Case) : IO Observation :=
+  observeFile cfg dir c.route casePath c.program.text.toUTF8
 
 inductive Verdict where
   | pass | mismatch | gap | timeout | infra
@@ -680,11 +697,36 @@ def judgeImages (o : ObservationTrace) (ok : RunTrace → Bool) : Verdict :=
   else if o.images.any fun (_, r) => r.ending == .timedOut then .timeout
   else .pass
 
-/-- Compare one recorded observation with the specification's answer. An image's output is compared
+/-- The verdict of a build that must stop before it writes any output: with `status`, no stdout, no
+output directory, and a stderr that `ok` accepts. -/
+def judgeStop (o : ObservationTrace) (status : Nat) (ok : String → Bool) : Verdict :=
+  if o.build.ending == .timedOut then .timeout
+  else if o.build.ending == .exited status && some o.build.stdout == Concrete.NativePolicy.hexDigest .empty &&
+    !o.outputExists && ok (text o.buildStderr) then .pass
+  else .mismatch
+
+/-- Whether the line the compiler prints opens as a refusal at `stage` by `rule` at byte `start` does
+(`Concrete.Refusal.renderIn`): `encoding` and `lex` cite the same rule and differ only
+here. The rule, cited at the end of the line, tells apart the stages that open alike. The entry point's
+own message is recognized by the rule's name, at whatever revision `rule` cites. -/
+def opensAs (stage : Stage) (rule : String) (start : Nat) (line : String) : Bool :=
+  let syntax_ := "SYNTAX: syntax error: "
+  let encoding := s!"{syntax_}invalid source at byte "
+  match stage with
+  | .encoding => line.startsWith s!"{encoding}{start}: "
+  | .lex | .parse => line.startsWith syntax_ && !line.startsWith encoding
+  | .eligibility => line.startsWith "SLICE-0: not supported in slice 0: "
+  | .surface =>
+    line.startsWith (if rule.startsWith s!"{``ConcreteSpec.Core.Slice0Rules.EntryName}@" then
+      "SLICE-0: expected the entry point 'main' " else "CORE-CHECK: checker refusal: ")
+  | .core => line.startsWith "CORE-CHECK: checker refusal: "
+
+/-- Compare one recorded observation of the program at `path` with the specification's answer. An image's output is compared
 by its SHA-256 (`RunTrace`): no output is the digest of no bytes, and a trap line is the digest of
 the expected bytes (an expectation beyond SHA-256's length bound matches nothing). A refusal is
-judged by the build's stderr bytes, which the trace keeps. -/
-def judge (e : Expected) (o : ObservationTrace) : Verdict :=
+judged by the build's stderr bytes, which the trace keeps: one line that opens as a refusal at the
+expected stage (`opensAs`) and ends with the expected citation. -/
+def judge (e : Expected) (o : ObservationTrace) (path : String := casePath) : Verdict :=
   if o.build.ending == .timedOut then .timeout else
   let empty := Concrete.NativePolicy.hexDigest .empty
   match e with
@@ -692,12 +734,9 @@ def judge (e : Expected) (o : ObservationTrace) : Verdict :=
   | .exit n => judgeImages o fun r => r.ending == .exited n && some r.stdout == empty && some r.stderr == empty
   | .trap n bytes => judgeImages o fun r =>
     r.ending == .exited n && some r.stdout == empty && some r.stderr == Concrete.NativePolicy.hexDigest bytes
-  | .refuse rule start stop line col =>
-    let err := text o.buildStderr
-    let cite := s!" [rule {rule}, main.con:{line}:{col}, bytes {start}..{stop}]\n"
-    let ok := o.build.ending == .exited 1 && some o.build.stdout == empty && !o.outputExists &&
-      err.endsWith cite && (err.splitOn "\n").length == 2
-    if ok then .pass else .mismatch
+  | .refuse stage rule start stop line col =>
+    let cite := s!" [rule {rule}, {path}:{line}:{col}, bytes {start}..{stop}]\n"
+    judgeStop o 1 fun err => opensAs stage rule start err && err.endsWith cite && (err.splitOn "\n").length == 2
 
 /-- The verdict of a case, from the specification's answer for it (or why there is none) and the
 observation recorded of it (`none`: the harness could not observe it): `judge`, or `INFRA` without
@@ -986,8 +1025,8 @@ structure Log where
 declaration or a case line, `id, family, route, verdict, identity, expected, trace`, followed, when
 the verdict is not `pass`, by the detail and the source (`lineFor`): seven fields on a `pass` line,
 nine on any other. Refused: text without a final newline; a malformed or noncanonical header or
-declaration; a header of another harness version (so every log written before `v5`, whose `pass`
-lines carry no observation, is refused before its lines are read); an identity declared twice; a
+declaration; a header of another harness version (so every log written before `v6` is
+refused before its lines are read); an identity declared twice; a
 case line with another number of fields, an id with a leading zero, an unknown verdict, a trace that
 `ObservationTrace.parse?` refuses (on an `INFRA` line the trace must be `-`, and on no other line
 may it be), an id outside the shard or an identity not declared above it; and a second line for an
@@ -1169,7 +1208,7 @@ def count (args : List String) : IO UInt32 := do
     let cls := match expect c with
       | .ok (.exit _) => "exit"
       | .ok (.trap ..) => "trap"
-      | .ok (.refuse rule ..) => s!"refuse {rule}"
+      | .ok (.refuse _ rule ..) => s!"refuse {rule}"
       | .ok (.gap why) => s!"gap {why}"
       | .error e => s!"harness error {e}"
     if cls.startsWith "harness" || cls.startsWith "gap" then failures := failures + 1
@@ -1538,26 +1577,27 @@ def selftest (args : List String) : IO UInt32 := do
   let program (rhs : List String) : Program := ⟨'A', (header ++ ret rhs ++ ["}"]).toArray⟩
   let accepted := program ["20", "+", "22"]
   let overflow := program ["200", "+", "100"]
-  let wide := program ["256"]
+  let unbound := program ["x"]
   let work ← IO.FS.createTempDir
   let failures ← IO.mkRef 0
   let check (label : String) (ok : Bool) : IO Unit := do
     IO.println s!"  {if ok then "ok  " else "FAIL"} {label}"
     unless ok do failures.modify (· + 1)
   let additionFits := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.AdditionFits, 1⟩
-  let literalTyped := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.LiteralTyped, 1⟩
+  let localBound := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.LocalBound, 1⟩
   let trapBytes := "concrete: trap: overflow at main.con:2:16 (site 0)\n".toUTF8
-  -- The specification's answers, against literals.
+  -- The specification's answers, against literals. No open question of the fixture inventory
+  -- (docs/grammar/slice0-fixtures.json, `pending_rulings`) can change one of them.
   let ea ← IO.ofExcept (expect ⟨.checked, accepted⟩)
   let er ← IO.ofExcept (expect ⟨.checked, overflow⟩)
   let eu ← IO.ofExcept (expect ⟨.unchecked, accepted⟩)
   let et ← IO.ofExcept (expect ⟨.unchecked, overflow⟩)
-  let ew ← IO.ofExcept (expect ⟨.unchecked, wide⟩)
+  let ex ← IO.ofExcept (expect ⟨.unchecked, unbound⟩)
   check s!"spec, checked: return 20 + 22 → {ea.render}" (ea == .exit 42)
-  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse additionFits 35 36 2 16)
+  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse .core additionFits 35 36 2 16)
   check s!"spec, unchecked: return 20 + 22 → {eu.render}" (eu == .exit 42)
   check s!"spec, unchecked: return 200 + 100 → {et.render}" (et == .trap 134 trapBytes)
-  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse literalTyped 31 34 2 12)
+  check s!"spec, unchecked: return x → {ex.render}" (ex == .refuse .surface localBound 31 32 2 12)
   -- An observation's verdict as `run` gives it: `judge` on its trace as a log line records it
   -- (`Observation.trace`); `none` when it has no such trace.
   let judged (e : Expected) (o : Observation) : Option Verdict := o.trace.toOption.map (judge e)
@@ -1569,22 +1609,31 @@ def selftest (args : List String) : IO UInt32 := do
   let or_ ← observe cfg work ⟨.checked, overflow⟩
   let ou ← observe cfg work ⟨.unchecked, accepted⟩
   let ot ← observe cfg work ⟨.unchecked, overflow⟩
-  let ow ← observe cfg work ⟨.unchecked, wide⟩
-  for (e, o) in [(ea, oa), (er, or_), (eu, ou), (et, ot), (ew, ow)] do
+  let ox ← observe cfg work ⟨.unchecked, unbound⟩
+  for (e, o) in [(ea, oa), (er, or_), (eu, ou), (et, ot), (ex, ox)] do
     check s!"observed {o.render} matches {e.render}" (judged e o == some .pass)
   -- Planted wrong answers on the expectation side.
   for (label, planted, o) in [("exit 43 for the accepted program", Expected.exit 43, oa),
-      ("a refusal for the accepted program", .refuse additionFits 35 36 2 16, oa),
-      ("another byte range for the refused program", .refuse additionFits 31 34 2 16, or_),
-      ("another column for the refused program", .refuse additionFits 35 36 2 17, or_),
-      ("another line for the refused program", .refuse additionFits 35 36 1 16, or_),
-      ("another rule for the refused program", .refuse literalTyped 35 36 2 16, or_),
+      ("a refusal for the accepted program", .refuse .core additionFits 35 36 2 16, oa),
+      ("another byte range for the refused program", .refuse .core additionFits 31 34 2 16, or_),
+      ("another column for the refused program", .refuse .core additionFits 35 36 2 17, or_),
+      ("another line for the refused program", .refuse .core additionFits 35 36 1 16, or_),
+      ("another rule for the refused program", .refuse .core localBound 35 36 2 16, or_),
+      ("another stage alone for the refused program", .refuse .eligibility additionFits 35 36 2 16, or_),
       ("exit 44 for the refused program", .exit 44, or_),
       ("exit 134 for the trapping program", .exit 134, ot),
       ("another trap line for the trapping program",
         .trap 134 "concrete: trap: overflow at main.con:2:12 (site 0)\n".toUTF8, ot),
+      ("another site number alone for the trapping program",
+        .trap 134 "concrete: trap: overflow at main.con:2:16 (site 1)\n".toUTF8, ot),
       ("trap status 135 for the trapping program", .trap 135 trapBytes, ot)] do
     check s!"planted expectation: {label} is a mismatch" (judged planted o == some .mismatch)
+  -- The entry point's message is recognized at any revision of its rule, and for no other rule.
+  let entryLine := "SLICE-0: expected the entry point 'main' at byte 3"
+  for rev in [1, 2] do
+    let entryName := ruleText ⟨``ConcreteSpec.Core.Slice0Rules.EntryName, rev⟩
+    check s!"the entry point's message opens a refusal by {entryName}" (opensAs .surface entryName 3 entryLine)
+  check s!"the entry point's message opens no refusal by {localBound}" (!opensAs .surface localBound 3 entryLine)
   -- Planted faults on the observation side: one field of a real observation changed (an ending
   -- with the wait status that gives it, `none` where no status is read).
   let setImage (o : Observation) (b : String) (f : Run → Run) : Observation :=
@@ -2050,7 +2099,7 @@ def selftest (args : List String) : IO UInt32 := do
   check s!"a resumed run refuses a v4 log: {v4Resume}" ((v4Resume.splitOn "a slice0-exhaustive v4 log").length == 2)
   let v4Summary ← try pure s!"read {(← readLogs v4Logs).size} logs" catch e => pure (toString e)
   check s!"summary refuses a v4 log: {v4Summary}" ((v4Summary.splitOn "a slice0-exhaustive v4 log").length == 2)
-  -- No recorded verdict is taken as it stands: a v5 log whose real pass line of a trapping case
+  -- No recorded verdict is taken as it stands: a log whose real pass line of a trapping case
   -- has its llvm image's ending changed from `exited:134:34304` (exit 134) to `signaled:6:134`
   -- (death by SIGABRT with a core dump, a well-formed trace that `judge` finds a mismatch), and
   -- nothing else changed. The log still reads (`parseLog`). Unchanged, resume runs nothing and
@@ -2186,6 +2235,138 @@ def selftest (args : List String) : IO UInt32 := do
   IO.FS.removeDirAll work
   return if (← failures.get) == 0 then 0 else 1
 
+/-! ## The fixture inventory -/
+
+/-- What both builders must do with a program of the inventory on one route. -/
+inductive Demand where
+  /-- The specification's answer. -/
+  | answer (expected : Expected)
+  /-- A resource limit of the compiler stops the build before it has an answer: exit 2 and this line. -/
+  | cutoff (line : String)
+
+def Demand.render : Demand → String
+  | .answer expected => expected.render
+  | .cutoff line => s!"exit 2, {line.quote}"
+
+/-- The scanner stops first; the backend's limit applies to a program the front end accepts. The
+builders do not print a refusal's required slice, so only the specification is held to it; a refusal's
+stage is held to the opening of the printed line (`opensAs`). -/
+def demandOf (f : Inventory.Fixture) (route : Route) : Demand :=
+  let backend := f.lcb.map fun c => match route with
+    | .checked => c.checked
+    | .unchecked => c.unchecked
+  match f.scanner, backend with
+  | some c, _ => .cutoff s!"RESOURCE: integer digit at byte {c.place.start} exceeds limit {c.limit} \
+      [rule {ruleText c.rule}, {f.path}:{c.place.line}:{c.place.column}, bytes {c.place.start}..{c.place.stop}]\n"
+  | none, some c =>
+    let what := if c.resource == "ssa-work-ticks" then
+        s!"SSA checking: attempted tick {Concrete.groupedDigits c.measured} exceeds \
+          `budgets.ssa-work-ticks` = {Concrete.groupedDigits c.limit} in `Concrete.toml`"
+      else s!"{c.resource}: {c.measured} exceeds limit {c.limit}"
+    .cutoff s!"BACKEND-LIMIT: incomplete (LCB backend: {what})\n"
+  | none, none => .answer <| (f.outcome route).expected <| match f.outcome route with
+    | .traps _ trap => (trap.line f.path).toUTF8
+    | _ => .empty
+
+def Demand.judge (path : String) (o : ObservationTrace) : Demand → Verdict
+  | .answer expected => Harness.judge expected o path
+  | .cutoff line => judgeStop o 2 (· == line)
+
+/-- `inventory`: the fixture inventory against its files, the specification and both builders. The
+builders run only if the specification agrees. Every plant is judged on the same data or the same real
+observation as the row it changes. -/
+def inventory (args : List String) : IO UInt32 := do
+  let opts ← IO.ofExcept (parseOptions ("--jobs" :: "--builders" :: builderOptions) args)
+  let jobs ← IO.ofExcept (natOption opts "--jobs" 1)
+  let builders ← buildersOf opts
+  let failures ← IO.mkRef 0
+  let fail (line : String) : IO Unit := do
+    IO.println s!"  FAIL {line}"
+    failures.modify (· + 1)
+  let check (label : String) (result : Except String Unit) : IO Unit :=
+    match result with
+    | .ok () => IO.println s!"  ok   {label}"
+    | .error why => fail s!"{label}: {why}"
+  let text ← IO.FS.readFile "docs/grammar/slice0-fixtures.json"
+  let recorded ← IO.ofExcept (Inventory.parse text)
+  let rows ← IO.ofExcept (← (recorded.check fixtureRoot).run)
+  -- The specification.
+  for d in ← IO.ofExcept (compare rows) do fail s!"specification: {d.render}"
+  let json ← IO.ofExcept (Lean.Json.parse text)
+  for p in plants do
+    check s!"planted expectation: {p.fixture}: {p.subject} {p.field}" (p.caught json rows)
+  for p in stderrPlants do
+    check s!"planted stderr: {p.fixture}: {p.route.render}: {p.stderr.quote}" (p.caught rows)
+  let absent := (Inventory.edit ["fixtures", "answer.con"] (fun _ => none) json).compress
+  check "planted expectation: answer.con has no row" <|
+    match ← ((← IO.ofExcept (Inventory.parse absent)).check fixtureRoot).run with
+    | .error why => if why.startsWith "programs without an expectation: [answer.con];" then .ok () else .error why
+    | .ok _ => .error "not reported"
+  IO.println s!"specification: {rows.length} programs on both routes, {← failures.get} failures"
+  unless (← failures.get) == 0 do return 1
+  -- The builders.
+  withStage builders fun staged => do
+  let work ← IO.FS.createTempDir
+  let start ← IO.monoMsNow
+  -- A build that meets a backend limit is by far the longest (minutes on the unchecked route,
+  -- ISS-0196), so it starts first and has a longer deadline than a case of the enumeration.
+  let (long, short) := rows.partition (·.1.lcb.isSome)
+  let todo := ((long ++ short).flatMap fun (f, source) => [Route.checked, .unchecked].map (f, source, ·)).toArray
+  let cfg := { staged.config with buildTimeoutMs := 1200000 }
+  let next ← IO.mkRef 0
+  let observed ← IO.mkRef (∅ : Std.HashMap (String × String) ObservationTrace)
+  let worker (k : Nat) : IO Unit := do
+    let dir := work / s!"job{k}"
+    IO.FS.createDirAll dir
+    repeat
+      let some (f, source, route) := todo[← next.modifyGet fun n => (n, n + 1)]? | break
+      let label := s!"{f.name}: {route.render}"
+      try
+        let o ← observeFile cfg dir route f.path source
+        let trace ← IO.ofExcept o.trace
+        observed.modify (·.insert (f.name, route.render) trace)
+        let demand := demandOf f route
+        let verdict := demand.judge f.path trace
+        unless verdict == .pass do
+          fail s!"{label}: {verdict.render}: expected {demand.render}, observed {o.render}"
+      catch e => fail s!"{label}: {e}"
+  let tasks ← (List.range (max jobs 1)).mapM fun k => IO.asTask (worker k) .dedicated
+  for t in tasks do IO.ofExcept t.get
+  IO.FS.removeDirAll work
+  IO.println s!"builders: {todo.size} builds in {((← IO.monoMsNow) - start) / 1000} s, {← failures.get} failures"
+  -- Wrong demands against the observations just judged. The plants above changed the inventory; these
+  -- show that a builder's line is compared in full, the resource limits' included.
+  let observed ← observed.get
+  let wrong (label name : String) (route : Route) (change : Inventory.Fixture → Inventory.Fixture) : IO Unit :=
+    check s!"planted demand: {name}: {route.render}: {label}" do
+      let some (f, _) := rows.find? (·.1.name == name) | throw "no row"
+      let some trace := observed[(name, route.render)]? | throw "no observation"
+      let verdict := (demandOf (change f) route).judge f.path trace
+      unless verdict == .mismatch do throw s!"judged {verdict.render}"
+  let limit := Inventory.overLimit
+  -- The stage alone: both cite `Lexed@2`, and the rest of the row stays right.
+  let restage (stage : Stage) : Exhaustive.Outcome → Exhaustive.Outcome
+    | .refuses r => .refuses { r with stage }
+    | other => other
+  for route in [Route.checked, .unchecked] do
+    for (name, stage) in [("review/bad_utf8.con", Stage.lex), ("review/lex_before_parse.con", .encoding)] do
+      wrong s!"the stage {stage.render} alone" name route fun f =>
+        { f with checked := restage stage f.checked, unchecked := restage stage f.unchecked }
+    wrong "the source refusal in place of the scanner's limit" limit route ({ · with scanner := none })
+    wrong "another digit at the scanner's limit" limit route fun f =>
+      { f with scanner := f.scanner.map fun c => { c with place := { c.place with start := c.place.start - 1 } } }
+    wrong "another measurement at the backend's limit" "lcb_value_limit.con" route fun f =>
+      let more (c : Inventory.BackendCutoff) := { c with measured := c.measured + 1 }
+      { f with lcb := f.lcb.map fun c => ⟨more c.checked, more c.unchecked⟩ }
+    wrong "an image in place of the backend's limit" "lcb_value_limit.con" route ({ · with lcb := none })
+  wrong "the scanner's limit one digit early" Inventory.atLimit .checked fun f =>
+    { f with scanner := (rows.find? (·.1.name == limit)).bind (·.1.scanner) }
+  wrong "another site number alone" "two_site_second_trap.con" .unchecked fun f =>
+    { f with unchecked := match f.unchecked with
+      | .traps exit trap => .traps exit { trap with site := trap.site + 1 }
+      | other => other }
+  return if (← failures.get) == 0 then 0 else 1
+
 /-- `trace FILE`: the check, answered through `Concrete.CheckAnswer`, that FILE has at least one line,
 ends with a newline, and that `ObservationTrace.parse?` reads every line. -/
 def trace (args : List String) : IO UInt32 := do
@@ -2210,9 +2391,17 @@ def main (args : List String) : IO UInt32 := do
   | "summary" :: rest => summary rest
   | "trace" :: rest => trace rest
   | "selftest" :: rest => selftest rest
+  | "inventory" :: rest => inventory rest
   | _ =>
-    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|trace FILE|selftest \
+    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|trace FILE|selftest|inventory \
       (see ConcreteChecks/Exhaustive/Harness.lean)"
     return 2
+
+/-! The nightly `planted` job patches the source evaluator so that `Concrete.SourcePreparationProof` no
+longer builds, and then builds this module and runs it (`scripts/checks/compiler/wrong_compiler.lean`,
+`evaluatorBug`). Importing that proof, directly or not, would stop the job before its comparison. -/
+run_cmd
+  if (← Lean.getEnv).header.moduleNames.contains `Concrete.SourcePreparationProof then
+    throwError "the exhaustive harness imports Concrete.SourcePreparationProof"
 
 end Exhaustive.Harness

@@ -170,16 +170,25 @@ def Trace.files (trace : Trace) (plan : Plan) : List (FilePath × ByteArray) :=
 def Trace.inventory (plan : Plan) (trace : Trace) : String :=
   String.join ((trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString)
 
-/-- **The lines of the inventory**: every line is an `inventoryLine`, and for every file of the run
-whose bytes SHA-256 accepts, the line of its digest and path is among them. -/
+private theorem hex_oneLine (bytes : ByteArray) : 10 ∉ (hex bytes).toUTF8.data.toList := by
+  unfold hex hexDigest
+  cases Artifact.Sha256.hashStreaming bytes with
+  | none => decide
+  | some digest => exact digestHex_oneLine digest
+
+/-- **The lines of the inventory**: every line is the `inventoryLine` of a file of the run and a digest
+with no newline, and for every file of the run whose bytes SHA-256 accepts, the line of its digest and
+path is among them. -/
 theorem Trace.inventory_lines (plan : Plan) (trace : Trace) :
-    ∃ ls : List String, trace.inventory plan = String.join ls ∧ (∀ s ∈ ls, ∃ d p, s = inventoryLine d p) ∧
+    ∃ ls : List String, trace.inventory plan = String.join ls ∧
+      (∀ s ∈ ls, ∃ d file, file ∈ trace.files plan ∧ 10 ∉ d.toUTF8.data.toList ∧
+        s = inventoryLine d file.1.toString) ∧
       ∀ path bytes digest, (path, bytes) ∈ trace.files plan → Artifact.Sha256.hashStreaming bytes = some digest →
         inventoryLine (digestHex digest) path.toString ∈ ls := by
   refine ⟨(trace.files plan).map fun (path, bytes) => inventoryLine (hex bytes) path.toString, rfl, ?_, ?_⟩
   · intro s hs
-    obtain ⟨⟨path, bytes⟩, -, rfl⟩ := List.mem_map.mp hs
-    exact ⟨_, _, rfl⟩
+    obtain ⟨file, mem, rfl⟩ := List.mem_map.mp hs
+    exact ⟨_, file, mem, hex_oneLine _, rfl⟩
   · intro path bytes digest mem h
     refine List.mem_map.mpr ⟨(path, bytes), mem, ?_⟩
     simp [hex, hexDigest_of_hash h]

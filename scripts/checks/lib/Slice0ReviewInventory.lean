@@ -1,298 +1,191 @@
-import Lean
-import ConcreteSpec.Spec.Rules
+import ConcreteChecks.Exhaustive.Inventory
 
-/-! Validate the reviewed Slice 0 expectations against the source and manifest. -/
+/-! Check the slice-0 fixture inventory (`Exhaustive.Inventory`) against the programs and the test
+manifest, with controls. `scripts/checks/test_manifest.sh` runs it. Comparing the inventory with the
+specification and the compiler needs both built: `slice0_exhaustive.lean inventory` does that. -/
 namespace Slice0ReviewInventory
 
-open Lean System Std.Internal.Parsec Std.Internal.Parsec.String
+open Lean Exhaustive
 set_option autoImplicit false
-
--- Object keys must be checked before insertion because the standard JSON parser
--- overwrites repeated keys. Decode integers without parsing fractions or exponents.
-private def number : Parser Json := do
-  let sign ← Json.Parser.numSign
-  let magnitude ← Json.Parser.nat
-  unless ← isEof do
-    if ['.', 'e', 'E'].contains (← peek!) then
-      fail "expected a plain integer token"
-  return .num (JsonNumber.fromInt (sign * magnitude))
-
-private def escapedChar : Parser Char := do
-  if (← peek!) != 'u' then return ← Json.Parser.escapedChar
-  skip
-  let a ← Json.Parser.hexChar
-  let b ← Json.Parser.hexChar
-  let c ← Json.Parser.hexChar
-  let d ← Json.Parser.hexChar
-  let value := (a <<< 12) ||| (b <<< 8) ||| (c <<< 4) ||| d
-  if value < 0xD800 || value >= 0xE000 then return Char.ofNat value.toNat
-  if value < 0xDC00 then
-    return ← attempt (Json.Parser.finishSurrogatePair value) <|> fail "unpaired JSON surrogate"
-  fail "unpaired JSON surrogate"
-
-private partial def quoted (acc : String := "") : Parser String := do
-  let c ← any
-  if c == '"' then return acc
-  if c == '\\' then return ← quoted (acc.push (← escapedChar))
-  if c.val < 0x20 then fail "unexpected character in string"
-  quoted (acc.push c)
-
-private def token (c : Char) : Parser Unit := skipChar c *> ws
-
-private partial def json : Parser Json := do
-  let value ← match ← peek! with
-  | '{' => do
-    token '{'
-    if (← peek!) == '}' then
-      token '}'
-      pure (.mkObj [])
-    else
-      let field := do
-        skipChar '"'
-        let key ← quoted
-        ws
-        token ':'
-        let value ← json
-        pure (key, value)
-      let first ← field
-      let rest ← many (token ',' *> field)
-      token '}'
-      let mut fields : Std.TreeMap.Raw String Json := ∅
-      for (key, value) in #[first] ++ rest do
-        if fields.contains key then fail "duplicate JSON key"
-        fields := fields.insert key value
-      pure (.obj fields)
-  | '[' => do
-    token '['
-    if (← peek!) == ']' then
-      token ']'
-      pure (.arr #[])
-    else
-      let first ← json
-      let rest ← many (token ',' *> json)
-      token ']'
-      pure (.arr (#[first] ++ rest))
-  | '"' => skipChar '"' *> (.str <$> quoted)
-  | 't' => skipString "true" *> pure (.bool true)
-  | 'f' => skipString "false" *> pure (.bool false)
-  | 'n' => skipString "null" *> pure .null
-  | _ => number
-  ws
-  return value
-
-private def parse (text : String) : Except String Json :=
-  Parser.run (ws *> json <* eof) text
 
 private def require (condition : Bool) (message : String) : Except String Unit :=
   unless condition do throw message
 
-private def exactKeys (value : Json) (keys : List String) : Bool :=
-  match value.getObj? with
-  | .error _ => false
-  | .ok fields => fields.size == keys.length && keys.all fields.contains
-
-private def string (value : Json) : String := value.getStr?.toOption.getD ""
-
-private def nat (value : Json) : Option Nat :=
-  match value with
-  | .num ⟨n, 0⟩ => if n >= 0 then some n.toNat else none
-  | _ => none
-
--- Phase labels in the inventory distinguish the source refusal routes that share
--- a rule. The spec registry supplies and bounds the rule identities.
-private def syntaxRules := ["encoding/Lexed", "lex/Lexed", "parse/Parsed"]
-private def unsupportedRules := ["eligibility/AdmittedProduction", "eligibility/DecimalLiteral",
-  "surface/EntryName", "surface/NamedBinding"]
-private def checkerRules := ["surface/Returns", "surface/ReachableBody", "surface/ExpectedTypeLiteral",
-  "surface/LocalBound", "surface/FreshLocal", "surface/UnreservedLocal", "core/LiteralTyped",
-  "core/LocalsUsed"]
-private def overflowRule := "core/AdditionFits"
-private def digitLimit := 1024
-private def atLimit := "review/digits_at_limit.con"
-private def overLimit := "review/digits_over_limit.con"
-private def scanner := Json.mkObj [("outcome", .str "incomplete"), ("rule", .str "lex/WithinLimit")]
-
-private def ruleName (citation : String) : String :=
-  ((citation.splitOn "/")[1]?).getD ""
-
 private def hexDigit (c : Char) : Option Nat :=
   if c.isDigit then some (c.toNat - '0'.toNat)
-  else if 'a' <= c.toLower && c.toLower <= 'f' then some (c.toLower.toNat - 'a'.toNat + 10)
+  else if 'a' <= c && c <= 'f' then some (c.toNat - 'a'.toNat + 10)
   else none
 
-private def hexBytes (chars : List Char) : Option (List UInt8) := do
-  match chars with
-  | [] => pure []
-  | a :: b :: rest => pure (UInt8.ofNat ((← hexDigit a) * 16 + (← hexDigit b)) :: (← hexBytes rest))
+private def hexBytes : List Char → Option (List UInt8)
+  | [] => some []
+  | a :: b :: rest => do
+    return UInt8.ofNat ((← hexDigit a) * 16 + (← hexDigit b)) :: (← hexBytes rest)
   | _ => none
 
-private def agrees (program expect : String) (row : Json) : Bool :=
-  let field := row.getObjValD
-  let admitted := field "checked" == .str "admit"
-  let rule := string (field "rule")
-  match expect.splitOn " " with
-  | ["exit", status, "-"] | ["llvm", "exit", status, "lcb", "resource", _, _, _] =>
-    admitted && (nat (field "exit")).any (fun value => status.toNat? == some value)
-  | ["trap", kind, _, stderr] =>
-    let trap := (field "first_trap").getObjValD
-    let path := (program.drop 4).toString
-    let line := s!"concrete: trap: overflow at {path}:{(trap "line").compress}:{(trap "column").compress} (site {(trap "site").compress})\n"
-    trap "kind" == .str kind && hexBytes stderr.toList == some line.toUTF8.toList
-  | ["refuse", "1", _, citation, _, _] =>
-    let cited := (citation.splitOn "@").head!
-    !admitted && ruleName rule == (if cited == "STMT-14" then "ReachableBody" else cited)
-  | ["pending-refusal", "1", kind] =>
-    !admitted && (match kind with
-    | "syntax" => syntaxRules.contains rule
-    | "unsupported_form" => unsupportedRules.contains rule
-    | "checker" => (overflowRule :: checkerRules).contains rule
-    | _ => false)
-  | _ => false
+/-- The stages whose refusals the manifest files under each `pending-refusal` kind. -/
+private def stagesOf : String → List Stage
+  | "syntax" => [.encoding, .lex, .parse]
+  | "unsupported_form" => [.eligibility]
+  | "checker" => [.surface, .core]
+  | _ => []
 
-private def checkRow (name : String) (row : Json) (readSource : IO ByteArray) : ExceptT String IO Unit := do
-  let field := row.getObjValD
-  let base := ["checked", "unchecked", "value", "exit", "first_trap"]
-  let keys := if name == overLimit then "scanner" :: base else base
-  if name == overLimit then
-    require (fieldWithKey "scanner") s!"{name}: missing scanner cutoff expectation"
-    require (field "scanner" == scanner) s!"{name}: invalid scanner cutoff expectation"
-  else
-    require (!fieldWithKey "scanner") s!"{name}: unexpected scanner cutoff expectation"
-  let trap := field "first_trap"
-  let rule := field "rule"
-  let value := field "value"
-  let status := field "exit"
-  match string (field "checked"), string (field "unchecked") with
-  | "admit", "admit" =>
-    require (exactKeys row keys && (nat value).any (· <= 255) && nat status == nat value &&
-      trap.isNull) s!"{name}: invalid return expectation"
-  | "refuse", "refuse" =>
-    require (exactKeys row ("rule" :: keys) &&
-      (syntaxRules ++ unsupportedRules ++ checkerRules).contains (string rule) &&
-      value.isNull && status.isNull && trap.isNull) s!"{name}: invalid shared refusal expectation"
-  | checked, unchecked =>
-    require (checked == "refuse" && unchecked == "admit" && exactKeys row ("rule" :: keys) &&
-      rule == .str overflowRule && value.isNull && nat status == some 134 &&
-      trap.getObj?.isOk) s!"{name}: invalid unchecked trap expectation"
-    let raw ← readSource
-    let t := fun key => nat (trap.getObjValD key)
-    let some start := t "start" | throw s!"{name}: trap span must select one plus byte"
-    require (exactKeys trap ["kind", "start", "stop", "line", "column", "site"] &&
-      trap.getObjValD "kind" == .str "arithmeticOverflow" &&
-      ["line", "column", "site"].all (fun key => (t key).isSome) &&
-      t "stop" == some (start + 1) && raw[start]? == some '+'.toUInt8)
-      s!"{name}: trap span must select one plus byte"
-    let pos := (raw.toList.take start).foldl (fun p b => p.advanceByte b.toNat) ({} : ConcreteSpec.Core.Position)
-    require (t "line" == some pos.line && t "column" == some pos.column)
-      s!"{name}: trap coordinates disagree with source bytes"
-where
-  fieldWithKey (key : String) := (row.getObjVal? key).isOk
+/-- Whether the manifest row `expect` for the program at `path` and the inventory's row agree. Both
+builds of an accepted program are in the row; a trap is the unchecked build's. -/
+private def agrees (path expect : String) (f : Inventory.Fixture) : Bool :=
+  match expect.splitOn " ", f.checked, f.unchecked with
+  | ["exit", status, "-"], .returns _ exit, _ => status == toString exit && f.lcb.isNone
+  | ["llvm", "exit", status, "lcb", "resource", resource, limit, measured], .returns _ exit, _ =>
+    status == toString exit && f.lcb.any fun ⟨cutoff, _⟩ =>
+      resource == cutoff.resource && limit == toString cutoff.limit && measured == toString cutoff.measured
+  | ["trap", kind, _, stderr], _, .traps _ trap =>
+    kind == trap.kind && hexBytes stderr.toList == some (trap.line path).toUTF8.toList
+  | ["refuse", "1", _, rule, place, "-"], .refuses r, _ =>
+    (rule == s!"{r.rule.name.getString!}@{r.rule.rev}" ||
+        -- The manifest cites the statement rule by its decision's name.
+        (rule.startsWith "STMT-14" && r.rule.name.getString! == "ReachableBody")) &&
+      place == s!"{r.place.start}:{r.place.stop}:{r.place.line}:{r.place.column}"
+  | ["pending-refusal", "1", kind], .refuses r, _ => (stagesOf kind).contains r.stage
+  | _, _, _ => false
 
-private partial def sources (root : FilePath) (stem := "") : IO (List String) := do
-  let mut names := []
-  for entry in ← root.readDir do
-    let name := stem ++ entry.fileName
-    match (← entry.path.symlinkMetadata).type with
-    | .dir => names := names ++ (← sources entry.path (name ++ "/"))
-    | .file => if name.endsWith ".con" then names := name :: names
-    | .symlink =>
-      if name.endsWith ".con" && (← entry.path.metadata.toBaseIO).toOption.any (·.type == .file) then
-        names := name :: names
-    | .other => pure ()
-  return names.mergeSort
-
-private def displayNames (names : List String) : String :=
-  "[" ++ String.intercalate ", " (names.map fun name => "'" ++ name ++ "'") ++ "]"
-
-private def check (root : FilePath) (text : String) (manifest : List String) : ExceptT String IO Nat := do
-  let data ← parse text
-  require (exactKeys data ["spec_revision", "fixtures"])
-    "expected exactly spec_revision and fixtures at the top level"
-  let revision := string (data.getObjValD "spec_revision")
-  require (revision.length >= 9 && revision.length <= 40 &&
-    revision.toList.all (fun c => c.isDigit || ('a' <= c && c <= 'f'))) "invalid spec revision"
-  let .obj rows := data.getObjValD "fixtures" | throw "fixtures must be an object"
-  let names ← sources root
-  let missing := names.filter (!rows.contains ·)
-  let extra := rows.toList.map Prod.fst |>.filter (!names.contains ·)
-  require (missing.isEmpty && extra.isEmpty)
-    s!"missing source expectations: {displayNames missing}; missing source files: {displayNames extra}"
-  let registered ← ConcreteSpec.Core.slice0Rules.mapM fun entry =>
-    match entry.name with
-    | .str _ name => pure name
-    | _ => throw s!"unexpected Slice 0 rule name: {entry.name}"
-  let citations := syntaxRules ++ unsupportedRules ++ checkerRules ++ [overflowRule, "lex/WithinLimit"]
-  for citation in citations do
-    require (registered.contains (ruleName citation)) s!"unregistered Slice 0 rule: {citation}"
-  -- These judgments describe parser progress and aggregate admission. Fixture rows
-  -- cite the individual rules that explain their outcomes.
-  let covered := citations.map ruleName ++ ["ParserCanStep", "Predictive", "Admitted"]
-  for name in registered do
-    require (covered.contains name) s!"unclassified Slice 0 rule: {name}"
-  for (name, row) in rows.toList do
-    let path := root / name
-    require ((← path.symlinkMetadata).type == .file) s!"{name}: source must be a regular file"
-    checkRow name row (IO.FS.readBinFile path)
-  for (name, digits) in [(atLimit, digitLimit), (overLimit, digitLimit + 1)] do
-    let raw ← IO.FS.readBinFile (root / name)
-    let stem := "fn main() -> u8 { return "
-    let suffix := "; }\n"
-    let bytes := (raw.toList.drop stem.length).take digits
-    require (raw.toList == stem.toUTF8.toList ++ bytes ++ suffix.toUTF8.toList &&
-      bytes.length == digits && bytes.head! != '0'.toUInt8 &&
-      bytes.all (fun b => '0'.toUInt8 <= b && b <= '9'.toUInt8))
-      s!"{name}: expected a decimal return literal with {digits} digits"
+private def check (root : System.FilePath) (text : String) (manifest : List String) : ExceptT String IO Nat := do
+  let inventory ← Inventory.parse text
+  discard (inventory.check root)
   for line in manifest do
     let [_, program, expect] := line.splitOn "\t" | throw "invalid manifest row"
-    let stem := "con:tests/slice0/"
-    if program.startsWith stem then
-      let name := (program.drop stem.length).toString
-      require ((rows.get? name).any (agrees program expect))
-        s!"{name}: source expectation disagrees with test manifest"
-  return rows.size
+    let some path := program.dropPrefix? "con:" | continue
+    let some name := path.dropPrefix? "tests/slice0/" | continue
+    require ((inventory.fixtures.find? (·.name == name.toString)).any (agrees path.toString expect))
+      s!"{name}: the expectation disagrees with the test manifest"
+  return inventory.fixtures.length
 
-private def update (value : Json) (fields : List (String × Json)) : Json :=
-  .obj (fields.foldl (fun obj (key, item) => obj.insert key item) (value.getObj?.toOption.getD ∅))
-
-private def controls (root : FilePath) (text : String) (manifest : List String) : ExceptT String IO Unit := do
+private def controls (root : System.FilePath) (text : String) (manifest : List String) :
+    ExceptT String IO Unit := do
   let rejects (planted diagnostic : String) : ExceptT String IO Unit := do
     require (planted != text) s!"control changed nothing for {diagnostic}"
     match ← (liftM (check root planted manifest).run : ExceptT String IO (Except String Nat)) with
-    | .error error =>
-      require ((error.splitOn diagnostic).length > 1) s!"control expected {diagnostic}, got {error}"
+    | .error error => require ((error.splitOn diagnostic).length > 1) s!"control expected {diagnostic}, got {error}"
     | .ok _ => throw s!"control accepted a mutation targeting {diagnostic}"
-  let data ← parse text
-  let rows := data.getObjValD "fixtures"
-  let replace (name : String) (row : Json) :=
-    (update data [("fixtures", update rows [(name, row)])]).compress
-  let trap (name key : String) (value : Json) :=
-    update ((rows.getObjValD name).getObjValD "first_trap") [(key, value)]
+  let data ← Json.parse text
+  let plant (path : List String) (new : Json) := (Inventory.edit path (fun _ => some new) data).compress
+  let remove (path : List String) := (Inventory.edit path (fun _ => none) data).compress
+  -- The reader.
   rejects ("{\"fixtures\": {}," ++ (text.trimAsciiStart.drop 1).toString) "duplicate JSON key"
-  rejects (update data [("extra", .null)]).compress "expected exactly"
-  rejects (update data [("fixtures", .arr #[])]).compress "fixtures must be an object"
-  -- Plant raw tokens so JSON serialization cannot normalize the mutation.
-  let trapRow := replace "legal_binder_trap.con" (update (rows.getObjValD "legal_binder_trap.con")
-    [("exit", .str "integer-token-control")])
+  rejects (plant ["extra"] .null) "unexpected key \"extra\""
+  rejects (plant ["fixtures"] (.arr #[])) "fixtures must be an object"
+  -- A planted token is raw text, so that no serialization can normalize it.
+  let statusRow := plant ["fixtures", "legal_binder_trap.con", "unchecked", "exit"] (.str "integer-token-control")
   for token in ["134.0", "1.34e2", "134e0", "134E+0", "134.000000000000001", "1e10000000000"] do
-    rejects (trapRow.replace "\"integer-token-control\"" token) "expected a plain integer token"
+    rejects (statusRow.replace "\"integer-token-control\"" token) "expected a plain integer token"
   rejects (text.replace "\"fixtures\"" "\"fixture\\uD800s\"") "unpaired JSON surrogate"
   rejects (text.replace "\"fixtures\"" "\"fixture\\uDC00s\"") "unpaired JSON surrogate"
-  let drift := "source expectation disagrees with test manifest"
-  for (name, fields, diagnostic) in [
-      ("overflow.con", [("first_trap", trap "overflow.con" "column" 999)], "trap coordinates disagree"),
-      ("review/arrow_split.con", [("rule", .str "lex/InventedRule")], "invalid shared refusal"),
-      ("zero.con", [("exit", .bool false)], "invalid return expectation"),
-      ("trap.con", [("first_trap", trap "trap.con" "site" 999)], drift),
-      ("after_return.con", [("rule", .str "surface/Returns")], drift),
-      ("syntax_error.con", [("rule", .str "surface/Returns")], drift),
-      ("lcb_value_limit.con", [("value", 43), ("exit", 43)], drift),
-      (overLimit, [("scanner", update scanner [("outcome", .str "refuse")])],
-        "invalid scanner cutoff expectation"),
-      (atLimit, [("scanner", scanner)], "unexpected scanner cutoff expectation"),
-      ("zero.con", [("scanner", scanner)], "unexpected scanner cutoff expectation")] do
-    rejects (replace name (update (rows.getObjValD name) fields)) s!"{name}: {diagnostic}"
-  let cutoff := (rows.getObjValD overLimit).getObj?.toOption.getD ∅
-  rejects (replace overLimit (.obj (cutoff.erase "scanner"))) s!"{overLimit}: missing scanner cutoff expectation"
+  let refusal (name : String) := ["fixtures", name, "checked", "refuses"]
+  rejects (plant ["fixtures", "zero.con", "checked", "exit"] (.bool false)) "zero.con: checked: expected a natural number"
+  rejects (plant (refusal "review/arrow_split.con" ++ ["rule"]) (.str "InventedRule@1")) "no slice-0 rule is named"
+  rejects (plant (refusal "review/arrow_split.con" ++ ["rule"]) (.str "Lexed")) "a rule is cited as NAME@REVISION"
+  rejects (plant (refusal "review/arrow_split.con" ++ ["stage"]) (.str "lexer")) "no stage is named"
+  rejects (remove (refusal "review/arrow_split.con" ++ ["line"])) "missing line"
+  -- The programs.
+  rejects (remove ["fixtures", "answer.con"]) "programs without an expectation: [answer.con]"
+  rejects (plant ["fixtures", "absent.con"] ((data.getObjValD "fixtures").getObjValD "answer.con"))
+    "expectations without a program: [absent.con]"
+  rejects (plant (refusal "after_return.con" ++ ["column"]) 30) "byte 28 is at 1:29, not 1:30"
+  rejects (plant (refusal "after_return.con" ++ ["stop"]) 999) "the span is not in the file"
+  rejects (plant (refusal "after_return.con" ++ ["rule"]) (.str "ReachableBody@2")) "is not the registered revision"
+  rejects (remove (refusal "multiply.con" ++ ["required"])) "exactly an eligibility refusal has a required slice"
+  rejects (plant (refusal "after_return.con" ++ ["required"]) 1) "exactly an eligibility refusal has a required slice"
+  rejects (plant ["fixtures", "overflow.con", "unchecked", "exit"] 135) "slice 0 traps at a plus, with status 134"
+  rejects (plant ["fixtures", "boundary.con", "unchecked", "exit"] 254) "a returned value is a u8 and the exit status"
+  -- The registered rules.
+  rejects (remove ["uncited_rules", "Predictive@1"])
+    "no row cites the registered rule ConcreteSpec.Core.Slice0Rules.Predictive@1, and uncited_rules gives no reason"
+  rejects (plant ["uncited_rules", "Returns@1"] (.str "unused"))
+    "uncited_rules: a row cites ConcreteSpec.Core.Slice0Rules.Returns@1"
+  rejects (plant ["uncited_rules", "Predictive@1"] (.str " \n")) "uncited_rules: Predictive@1: the text is blank"
+  -- The scanner's boundary: the limit the row records, and one changed program at a time.
+  let limited := ["fixtures", Inventory.overLimit, "scanner", "limit"]
+  rejects (plant limited 1023) s!"{Inventory.atLimit}: expected a decimal return literal of 1023 digits"
+  let some limit := ((← Inventory.parse text).fixtures.findSome? (·.scanner)).map (·.limit)
+    | throw "no row has a scanner limit"
+  for (name, digits) in [(Inventory.atLimit, limit), (Inventory.overLimit, limit + 1)] do
+    let source ← IO.FS.readBinFile (root / name)
+    let first := "fn main() -> u8 { return ".utf8ByteSize
+    require (Inventory.returnsLiteral digits source) s!"{name}: not the boundary program"
+    for (change, wrong) in [("a leading zero", source.set! first '0'.toUInt8),
+        ("a separator", source.set! (first + 1) '_'.toUInt8),
+        ("one digit more", source.extract 0 first ++ "1".toUTF8 ++ source.extract first source.size),
+        ("a comment after it", source ++ "//\n".toUTF8)] do
+      require (!Inventory.returnsLiteral digits wrong) s!"control accepted {change} in {name}"
+  -- The units and the later forms.
+  rejects (remove ["fixtures", "review/shebang.con", "unit"]) "exactly an encoding or lexical refusal has a unit"
+  rejects (plant ["fixtures", "after_return.con", "unit"] 0) "exactly an encoding or lexical refusal has a unit"
+  rejects (plant ["fixtures", "review/shebang.con", "unit"] 1) "the unit starts after the refusal"
+  rejects (plant ["fixtures", "multiply.con", "later"] (json% {"form": "*", "slice": 2}))
+    "a later form is recorded where the program is refused as malformed"
+  rejects (plant ["fixtures", "syntax_error.con", "later"] (json% {"form": "&", "slice": 2}))
+    "the later form is not text of the program"
+  -- The pending rulings, whichever are open. One marker alone, removed from each row that has it:
+  let inventory ← Inventory.parse text
+  for f in inventory.fixtures do
+    for name in f.pending do
+      let others := Json.arr ((f.pending.filter (· != name)).map Json.str).toArray
+      rejects (plant ["fixtures", f.name, "pending"] others)
+        s!"{f.name}: the expectation depends on the pending ruling {name.quote}"
+  -- A ruling that confirms today's results removes its question and its markers, and nothing else:
+  let ratify (data : Json) (name : String) : Json :=
+    inventory.fixtures.foldl (init := Inventory.edit ["pending_rulings", name] (fun _ => none) data) fun data f =>
+      if !f.pending.contains name then data else
+        Inventory.edit ["fixtures", f.name, "pending"] (fun
+          | .arr names => some (.arr (names.filter (· != .str name)))
+          | other => some other) data
+  for ruling in inventory.rulings do
+    discard (check root (ratify data ruling.name).compress manifest)
+  let settled := inventory.rulings.foldl (fun data ruling => ratify data ruling.name) data
+  discard (check root settled.compress manifest)
+  -- Each property a question can apply to, on the inventory without open questions: a planted question
+  -- demands its marker on a row that has the property.
+  let asks (applies : Json) (change : Json → Json) : String :=
+    (Inventory.edit ["pending_rulings", "planted"]
+      (fun _ => some (.mkObj [("question", .str "Planted?"), ("applies", .arr #[applies])])) (change settled)).compress
+  let set (path : List String) (new : Json) := Inventory.edit path (fun _ => some new)
+  for (applies, change) in [
+      (json% {"rule": "Returns@1"}, id),
+      (json% {"inside_unit": true}, set ["fixtures", "review/unicode_space.con", "unit"] 1),
+      (json% {"later_form": true}, set ["fixtures", "syntax_error.con", "later"] (json% {"form": "42", "slice": 2})),
+      (json% {"trap_site_over": 0}, set ["fixtures", "overflow.con", "unchecked", "traps", "site"] 1),
+      (json% {"trap_pluses_over": 1}, id)] do
+    rejects (asks applies change) "the expectation depends on the pending ruling \"planted\""
+  -- A planted question with the markers it demands is accepted, so each change to it is refused for itself:
+  -- a blank text, and beside the rule that selects the rows a revision that is not registered.
+  let asked (question : String) (applies : Json) : String :=
+    let marked := inventory.fixtures.foldl (init := settled) fun data f => match f.checked with
+      | .refuses r => if r.rule.name.getString! == "Returns" then
+          set ["fixtures", f.name, "pending"] (.arr #[.str "planted"]) data else data
+      | _ => data
+    (set ["pending_rulings", "planted"] (.mkObj [("question", .str question), ("applies", applies)]) marked).compress
+  let returns := json% [{"rule": "Returns@1"}]
+  discard (check root (asked "Planted?" returns) manifest)
+  rejects (asked " \n" returns) "pending_rulings: planted: question: the text is blank"
+  rejects (asked "Planted?" (json% [{"rule": "Returns@1"}, {"rule": "Returns@99"}]))
+    "pending_rulings: planted: ConcreteSpec.Core.Slice0Rules.Returns@99 is not the registered revision"
+  rejects (asks (json% {"rule": "LiteralTyped@1", "later_form": true}) id) "expected one known property"
+  rejects (asks (json% {"color": "red"}) id) "expected one known property"
+  rejects (asks (json% {"rule": "NamedBinding@1"}) id) "no row depends on the pending ruling \"planted\""
+  rejects (plant ["fixtures", "zero.con", "pending"] (.arr #[.str "invented"])) "pending names no ruling \"invented\""
+  rejects (set ["fixtures", "zero.con", "pending"] (.arr #[.str "planted"])
+      (Inventory.edit ["pending_rulings", "planted"]
+        (fun _ => some (json% {"question": "Planted?", "applies": []})) settled)).compress
+    "zero.con: the expectation does not depend on the pending ruling \"planted\""
+  -- The manifest.
+  let drift := "the expectation disagrees with the test manifest"
+  for (name, path, new) in [
+      ("trap.con", ["unchecked", "traps", "site"], (999 : Json)),
+      ("after_return.con", ["checked", "refuses", "rule"], .str "Returns@1"),
+      ("after_return.con", ["checked", "refuses", "stop"], 36),
+      ("syntax_error.con", ["checked", "refuses", "stage"], .str "surface"),
+      ("lcb_value_limit.con", ["lcb", "checked", "measured"], 1925),
+      ("zero.con", ["checked"], json% {"returns": 1, "exit": 1})] do
+    rejects (plant (["fixtures", name] ++ path) new) s!"{name}: {drift}"
+  rejects (remove ["fixtures", "lcb_value_limit.con", "lcb"]) s!"lcb_value_limit.con: {drift}"
 
 def run (args : List String) : ExceptT String IO Nat := do
   let [root, inventory, manifest, skip] := args

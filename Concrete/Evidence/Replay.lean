@@ -60,7 +60,7 @@ objects and executable, `P_lean_runtime` with `P_lean_compiler`):
   every evidence reader that reads the recorded refusal evidence digest as that replay.
 
 None of these is a source-level statement. The source-level theorems a receipt's run connects to
-are `Driver.run_refines` (LCB) and `Driver.run_realizes_llvm` (LLVM), both stated for the
+are `Driver.run_refines` (LCB) and `Driver.run_refines_llvm` (LLVM), both stated for the
 production bundle (`Driver.production`) only; a registry other than the one `Driver.production`
 builds gets no source-level reading from them. The LLVM one also takes `P_registered_print`: the
 catalog's printer proposition `P_print` on every well-formed BIR the registered LLVM edge emits

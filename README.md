@@ -54,11 +54,13 @@ published build, `concrete verify` has the Lean kernel check that the exact `lcb
 checks (`Concrete.Native.Verify.lcbImage_sound`). Every other image claim is conditional. For LCB,
 `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the image of every build whose
 handoff consumes the registered output exactly (`Concrete.Premises.RegistryLCBHandoffs`)
-refines that output under named LCB-path premises. For LLVM, `Concrete.Chain.llvm_sourceImage`
-relates a source program's observations, not its traces, to the modeled process of a build's
-image. It takes as hypotheses source safety, the source-to-module behavioral correspondence that
-no theorem proves yet (ISS-0156) and the named LLVM-path premises at an `LLVMInput` carrier. It
-takes no build handoff, so it does not tie that carrier or image to the files a build writes. No
+refines that output under named LCB-path premises. For LLVM,
+`Concrete.Slice0EndToEnd.registered_refines_llvm` proves that, under the LLVM printer premise,
+every behavior the trusted interpretation of LLVM gives the exact two modules `concrete build`
+writes is a behavior of the source program, and `Concrete.Slice0EndToEnd.registered_llvm_image`
+relates the source program's observations, not its traces, to the modeled process of the image of
+every build whose handoff consumes those modules (`Concrete.Premises.RegistryLLVMHandoffs`), under
+the printer premise and the named LLVM-path premises. No
 production native reference instantiates the premises of either theorem. The conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
 under the named backend, toolchain and execution premises. In Slice 0 it stays conditional for LLVM

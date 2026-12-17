@@ -3,6 +3,7 @@ import Concrete.Frontend.SurfaceRefusals
 import Concrete.Frontend.CoreRefusals
 import Concrete.Frontend.GrammarTransport
 import Concrete.Parse
+import Concrete.Lex.SourceTokens
 import Concrete.ExceptLemmas
 
 /-!
@@ -139,6 +140,8 @@ namespace Concrete.Driver.Refusals
 
 open Concrete.Interfaces
 open Concrete.ExceptLemmas
+open Concrete.Lex (LexesTo DigitLimitMeasured lexesTo_of_lexStream lexStream_of_lexesTo lexesTo_unique
+  measured_of_lexStream)
 open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-! ## The reported cause -/
@@ -181,14 +184,6 @@ theorem _root_.Concrete.Driver.Failure.diagnosticAt_iff {failure : Failure} {cau
 
 /-- The registered slice-0 grammar. -/
 abbrev grammar : SharedGrammar (sliceGrammarCount slice0) := sliceGrammar slice0
-
-/-- The specification's lexical stage: the entry file of `input` derives the token list `toks`
-under the lexical relation `Surface0.Lexes`, with spans in the entry file. `Slice0Rules.Lexed@2`
-names the same relation with spans in file 0; `Concrete.Lex.lexes_relabel` moves a derivation
-between files, and `Concrete.Lex.lexes_unique` makes the token list unique. -/
-def LexesTo (input : Source) (toks : List ConcreteSpec.Surface0.Token) : Prop :=
-  ∃ file, input.project.fileAt input.entryFile = some file ∧
-    ConcreteSpec.Surface0.Lexes ⟨file.source.toBytes.toArray⟩ toks input.entryFile
 
 /-- The parser stage of the specification forbids the slice-0 source `input` under the registered
 rule `rule`. The recognition grammar reads tokens `toks` whose lexical projection
@@ -381,16 +376,6 @@ theorem ForbidsAt.ruled {rulings : OpenLocations} {route : Route} {input : Sourc
     cases atReturn
     exact .localsUsed slice lexes parsed prepared first (f1 _)
 
-/-- The digit-limit measurement of the entry file at `span`: `limit` is the scanner's configured
-limit, and reading the file as trivia and complete tokens reaches an integer literal whose digit
-run `Slice0Rules.WithinLimit` refuses against it; the literal through the first digit past the
-limit is an integer literal, and `span` is that digit's span in the entry file
-(`Concrete.Lex.DigitRunExceeds`, stated with the lexical relation's judgments, not the scanner's
-tag). -/
-def DigitLimitMeasured (input : Source) (limit : Nat) (span : ConcreteSpec.Surface0.Span) : Prop :=
-  limit = Concrete.Lex.integerDigitLimit ∧ ∃ file, input.project.fileAt input.entryFile = some file ∧
-    Concrete.Lex.DigitRunExceeds ⟨file.source.toBytes.toArray⟩ input.entryFile limit span
-
 /-- The class of a backend stage failure. -/
 inductive BackendClass
   /-- A resource limit of a backend stage: SSA validation work, frame slots, trap capacity or an
@@ -474,75 +459,6 @@ def DigitLimited (profile : Profile) (route : Route) (input : Source) : Prop :=
 
 /-! ## The lexical stage -/
 
-/-- The registered lexer's stream projects to the scanner's parser view of the entry file
-(`Parse.lexStream_surfaceTokens_eq`). -/
-private theorem scanned_of_lexStream {input : Source} {stream : TokenStream}
-    (lexed : Concrete.Lex.lexStream input = .ok stream) :
-    ∃ file, input.project.fileAt input.entryFile = some file ∧ ∃ scanned,
-      Concrete.Lex.lexLossless ⟨file.source.toBytes.toArray⟩ input.entryFile = .ok scanned ∧
-      Parse.surfaceTokens stream = scanned.parserView := by
-  cases found : input.project.fileAt input.entryFile with
-  | none =>
-    have refuses : LexRefuses input (.missingFile input.entryFile) := by simp [LexRefuses, found]
-    rw [(Concrete.Lex.Bridge.lexStream_refuses input _).mpr refuses] at lexed
-    cases lexed
-  | some file =>
-    have scanned := Parse.lexStream_surfaceTokens_eq found lexed
-    unfold Concrete.Lex.lex at scanned
-    cases scan : Concrete.Lex.lexLossless ⟨file.source.toBytes.toArray⟩ input.entryFile with
-    | error _ => rw [scan] at scanned; cases scanned
-    | ok stream' =>
-      rw [scan] at scanned
-      exact ⟨file, rfl, stream', scan, (Except.ok.inj scanned).symm⟩
-
-/-- The registered lexer's stream carries the lexical stage's token list. -/
-theorem lexesTo_of_lexStream {input : Source} {stream : TokenStream}
-    (lexed : Concrete.Lex.lexStream input = .ok stream) : LexesTo input (Parse.surfaceTokens stream) := by
-  obtain ⟨file, found, scanned, scan, tokens⟩ := scanned_of_lexStream lexed
-  exact ⟨file, found, tokens ▸ Concrete.Lex.lexLossless_correct scan⟩
-
-/-- The registered lexer produces the lexical stage's token list, unless it stops at the digit
-limit (scanner completeness, `Concrete.Lex.lexLossless_complete`). -/
-theorem lexStream_of_lexesTo {input : Source} {toks : List ConcreteSpec.Surface0.Token}
-    (lexes : LexesTo input toks) :
-    (∃ stream, Concrete.Lex.lexStream input = .ok stream ∧ Parse.surfaceTokens stream = toks) ∨
-      ∃ limit span, Concrete.Lex.lexStream input = .error (.source (.lexical (.digitLimit limit) span)) := by
-  obtain ⟨file, found, derivation⟩ := lexes
-  rcases Concrete.Lex.lexLossless_complete derivation with ⟨scanned, scan, view⟩ | ⟨limit, span, limited⟩
-  · left
-    cases lexed : Concrete.Lex.lexStream input with
-    | ok stream =>
-      obtain ⟨file', found', scanned', scan', tokens⟩ := scanned_of_lexStream lexed
-      rw [found] at found'
-      cases found'
-      rw [scan] at scan'
-      cases scan'
-      exact ⟨stream, rfl, tokens.trans view⟩
-    | error r =>
-      have refuses := (Concrete.Lex.Bridge.lexStream_refuses input r).mp lexed
-      unfold LexRefuses at refuses
-      rw [found] at refuses
-      cases r with
-      | missingFile => exact (refuses : False).elim
-      | source cause =>
-        change Concrete.Lex.lexLossless _ _ = _ at refuses
-        rw [scan] at refuses
-        cases refuses
-  · right
-    refine ⟨limit, span, (Concrete.Lex.Bridge.lexStream_refuses input _).mpr ?_⟩
-    unfold LexRefuses
-    rw [found]
-    exact limited
-
-/-- The lexical stage's token list is unique. -/
-theorem lexesTo_unique {input : Source} {toks toks' : List ConcreteSpec.Surface0.Token}
-    (lexes : LexesTo input toks) (lexes' : LexesTo input toks') : toks = toks' := by
-  obtain ⟨file, found, derivation⟩ := lexes
-  obtain ⟨file', found', derivation'⟩ := lexes'
-  rw [found] at found'
-  cases found'
-  exact Concrete.Lex.lexes_unique derivation derivation'
-
 /-- A lexical derivation of the entry file contradicts `Slice0Rules.Lexed@2` failing on it. -/
 private theorem lexed_of_lexesTo {input : Source} {file : ConcreteSpec.Core.SourcePathSpan.File}
     {toks : List ConcreteSpec.Surface0.Token} (found : input.project.fileAt input.entryFile = some file)
@@ -551,22 +467,6 @@ private theorem lexed_of_lexesTo {input : Source} {file : ConcreteSpec.Core.Sour
   rw [found] at found'
   cases found'
   exact ⟨_, Concrete.Lex.lexes_relabel derivation ⟨0⟩⟩
-
-/-- A digit-limit refusal of the registered lexer carries the measurement
-(`Concrete.Lex.lexLossless_digitLimit`). -/
-theorem measured_of_lexStream {input : Source} {limit : Nat} {span : ConcreteSpec.Surface0.Span}
-    (refused : Concrete.Lex.lexStream input = .error (.source (.lexical (.digitLimit limit) span))) :
-    DigitLimitMeasured input limit span := by
-  have refuses := (Concrete.Lex.Bridge.lexStream_refuses input _).mp refused
-  unfold LexRefuses at refuses
-  cases found : input.project.fileAt input.entryFile with
-  | none =>
-    rw [found] at refuses
-    cases refuses
-  | some file =>
-    rw [found] at refuses
-    obtain ⟨same, measured⟩ := Concrete.Lex.lexLossless_digitLimit refuses
-    exact ⟨same, file, found, measured⟩
 
 /-! ## The production run, stage by stage -/
 
