@@ -3,20 +3,31 @@
 [![CI](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml/badge.svg)](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml)
 [![license](https://img.shields.io/github/license/lambdaclass/concrete)](LICENSE)
 
-**The goal: Concrete is a fully proven systems programming language with no garbage collector,
-where you can know everything a program does: what it does, what it may touch, whether it can fail
-or stop, and what is proved about it.** The goal also requires every unproven step to be named as
-an explicit assumption, never silently trusted; some are not named yet, such as real OS fidelity.
-This states the project's goal: each guarantee holds only as its evidence lands, compiler
-correctness and program correctness need separate proofs, and native claims remain conditional on
-their named assumptions ([decision](docs/decisions.md#decided-project-core-statement)).
+**Nothing hidden.** Concrete is a systems language explicit enough for AI to write and simple
+enough for Lean 4 to prove. Its compiler is being proved correct in Lean 4, and a native binary is
+called verified only when a Lean-proved checker accepts its exact bytes.
 
-Concrete’s design requires explicit ownership, authority, failure handling and termination evidence.
-R-0575 owns the per-function report of these facts, their evidence and any unresolved obligations.
-The current CLI supports build, facts and help; `concrete facts` prints the compiler's theorem
-coverage and premises. Per-function facts, stack reporting and project-budget
-enforcement are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
-[No hidden traps](docs/decisions.md#decided-project-no-hidden-traps).
+- **You see every cost.** No garbage collector and no hidden heap allocation. Heap memory comes only from allocators you pass in, and values that are not `Copy` are used exactly once.
+- **You see every failure.** No exceptions, no undefined behaviour in safe code, no silent overflow. Every language trap is named, and every termination obligation is proved or explicitly permitted where it arises, with the permission reported to callers.
+- **You see every power.** No ambient authority. Files, network and time need both a declared permission and a resource value, both granted from `main`; per-function reports of authority are planned.
+- **You see every assumption.** `concrete facts` prints the compiler's theorem coverage and the premises it rests on. The trust report also lists what stays outside those premises, such as real OS fidelity.
+
+> **Honest scope.** This is the design, and the compiler enforces it slice by slice. Today the
+> proofs cover the first language slice (`main -> u8`, typed `u8` lets, checked `+`), under the
+> assumptions the [trust report](docs/slice0/TRUST_REPORT.txt) lists. The registered proof reaches
+> the LCB backend's input (LLVM's composition is still open); binding a build's files to its native image is in progress (R-0754). Each
+> feature is marked when the compiler enforces it. The project's recorded goal statement is in the
+> [decisions](docs/decisions.md#decided-project-core-statement).
+
+## Who it is for
+
+- **Systems programmers (C, Zig):** control of memory and layout without a garbage collector, and with undefined behaviour confined to code explicitly marked as trusted.
+- **Rust developers:** linear ownership with references that are never returned or stored, so no lifetime annotations, plus effects and failure in the signature, not just memory safety.
+- **People building with AI agents:** one way to write each thing, no implicit behaviour, language refusals that name the rule, and a compiler that reports which theorems and premises its claims rest on. An agent gets precise feedback; you get evidence instead of a promise.
+- **Lean and formal-methods people:** the language's rules are Lean judgments, the compiler is written in Lean with its correctness proofs built alongside it, and the final theorems are re-checked by independent Lean kernels.
+- **Security engineers and auditors:** authority is explicit, the premises in the proof's catalog are named and fingerprinted, and the goal is that the binary you ship is the binary that was checked.
+- **Safety-critical and embedded teams:** bounded execution, named traps, termination evidence and stack-use facts as design targets, in the spirit of SPARK, with the compiler itself being brought inside the proof.
+- **Compiler and verification researchers:** a pipeline being verified in the line of CakeML and CompCert, built checker-first, with differential testing, a wrong-compiler catalogue and an independent semantics alongside the proofs.
 
 ## Why Concrete?
 
@@ -27,11 +38,6 @@ Concrete's direction is to make those obligations explicit: state the behavioral
 contract, constrain ownership and authority, and attach evidence to the exact
 implementation being checked. An implementation can change; the obligations it
 must satisfy remain the basis for acceptance.
-
-That requires more than matching return values. Failure, mutation, external
-actions and resource behavior can matter too. The scope of each claim and its
-remaining assumptions must be visible. Understanding the specification and
-checking that it captures the intended task remain engineering responsibilities.
 
 | Question | Concrete's approach |
 | --- | --- |
@@ -68,19 +74,11 @@ Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#
 ## Where to read
 
 - **Why Concrete exists and the rules it follows:** [docs/PHILOSOPHY.md](docs/PHILOSOPHY.md).
-- **The language (PROPOSED, not normative until `A2c`):** [ConcreteSpec/](ConcreteSpec/) and its
-  reading guide [ConcreteSpec/README.md](ConcreteSpec/README.md) (plus the browsable owner view
-  generated by `scripts/spec/lean_site.sh`).
-- **The compiler architecture:** [Concrete/README.md](Concrete/README.md) (Slice 0 pipeline,
-  premises, and theorems; [the pipeline decision](docs/decisions.md#decided-project-pipeline-2026-11-06)
-  summarizes it) and [docs/compiler/STAGE_INTERFACES.md](docs/compiler/STAGE_INTERFACES.md) (the
-  frozen slice-indexed stage-interface contracts).
+- **The language (PROPOSED, not normative until `A2c`):** [ConcreteSpec/](ConcreteSpec/) and its reading guide [ConcreteSpec/README.md](ConcreteSpec/README.md) (plus the browsable owner view generated by `scripts/spec/lean_site.sh`).
+- **The compiler architecture:** [Concrete/README.md](Concrete/README.md) (Slice 0 pipeline, premises, and theorems; [the pipeline decision](docs/decisions.md#decided-project-pipeline-2026-11-06) summarizes it) and [docs/compiler/STAGE_INTERFACES.md](docs/compiler/STAGE_INTERFACES.md) (the frozen slice-indexed stage-interface contracts).
 - **Decisions, and what waits for the owner:** [docs/decisions.md](docs/decisions.md).
 - **Next work:** [ROADMAP.md](ROADMAP.md).
-- **Proposals & compiler-architecture research:** [docs/proposals/](docs/proposals/), including
-  [LANGUAGE_AND_COMPILER_ENHANCEMENTS.md](docs/proposals/LANGUAGE_AND_COMPILER_ENHANCEMENTS.md)
-  (`R-0711`–`R-0727`) and the [frontier compiler architecture research series](docs/proposals/compiler-architecture/README.md)
-  (`R-0730`–`R-0742`).
+- **Proposals & compiler-architecture research:** [docs/proposals/](docs/proposals/), including [LANGUAGE_AND_COMPILER_ENHANCEMENTS.md](docs/proposals/LANGUAGE_AND_COMPILER_ENHANCEMENTS.md) (`R-0711`–`R-0727`) and the [frontier compiler architecture research series](docs/proposals/compiler-architecture/README.md) (`R-0730`–`R-0742`).
 
 A non-normative tutorial comes in phase C (R-0334).
 
