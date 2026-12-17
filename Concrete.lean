@@ -183,6 +183,7 @@ import Concrete.Driver.BytesFront
 import Concrete.Driver.Refusals
 import Concrete.Driver.ManifestRefusals
 import Concrete.Driver.NoOverRefusal
+import Concrete.Driver.RefusalWork
 import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls

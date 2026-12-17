@@ -5,3 +5,7 @@
   is refused in 0.08 s instead of 20.6 s. Tokens, spellings and refusals are unchanged
   (`Concrete.Lex.stringBody_spelling`, `lex_projection`).
 - The front-end fuzz runs one MiB of empty string literals among its size cases.
+- The charged work of a front-end refusal is computed and bounded for every slice 0 source, at every
+  profile and on both routes (`Concrete.Driver.RefusalWork.refusal_work`): the stages that ran, the refusing
+  stage, its failure and the charges, at most `2500000 * (bytes + files) + 500000` in total before the Core checker.
+  A Core-checker refusal has a factor of the logarithm more (ISS-0201).
