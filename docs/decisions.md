@@ -1293,8 +1293,9 @@ Written by the writer of R-0743's stack-limit step; it changes no ruling above. 
    field `policyMaxStackBytes` is gone. Both replay terms and the kernel check of the published image
    (`Native.Verify.lcbImage`) take the limit from the manifest.
 7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No
-   program the CLI accepts is known to link an image the checker refuses, so that control takes a real
-   build with its linked image damaged (`scripts/checks/compiler/native_image_census.lean`).
+   program the CLI accepts is known to link an image the checker refuses, so that control damages the
+   linked image of a real build inside the publication transaction
+   (`scripts/checks/compiler/native_image_census.lean`).
 8. **`productionBIRSlots`** keeps its value: no slice-0 source within the source limits reaches it
    (`Driver.NoOverRefusal.frameSlots_unreached`).
 

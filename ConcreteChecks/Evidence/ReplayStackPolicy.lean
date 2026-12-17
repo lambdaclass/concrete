@@ -137,7 +137,7 @@ example : outcome (unchecked .lcb .aarch64Macos) =
 
 /-- `42` in 256 pairs of parentheses, which the nesting limit refuses. -/
 private def nested : Stages.Input :=
-  (Stages.Input.load "tests/slice0/nested.con" ("fn main() -> u8 { return " ++ "".pushn '(' 256 ++ "42" ++
+  (Stages.Input.load "tests/slice0/nested.con" (r"fn main() -> u8 { return " ++ "".pushn '(' 256 ++ "42" ++
     "".pushn ')' 256 ++ "; }").toUTF8).toOption.get (by decide +kernel)
 
 /-- The answer program in a file without the `.con` extension. -/

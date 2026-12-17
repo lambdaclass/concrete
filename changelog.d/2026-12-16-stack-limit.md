@@ -24,4 +24,5 @@ linked image, computed by the final-image checker from the exact bytes it would 
   leaves no file. Records of format 9 are refused.
 - No slice-0 source within the source limits reaches the production BIR-slot bound of 2^32
   (`Driver.NoOverRefusal.frameSlots_unreached`, ISS-0155); the value is unchanged.
-- CI compares the stack depth measured on aarch64-linux hardware with the published bound.
+- CI compares the published bound with the lowest stack byte a whole run moves the stack pointer to or
+  addresses, measured under gdb on aarch64-linux hardware.
