@@ -5,7 +5,8 @@ import Concrete.Native.VerifyLcbImage
 # Having the kernel check a published LCB image (R-0754)
 
 `concrete verify` has the Lean kernel check `Verify.lcbImage p = true` (`Concrete.Native.VerifyLcbImage`)
-for the `lcb.exe`, `lcb.cert` and `lcb.link.sha256` of a publication that holds `lcb.image-receipt`.
+for the `lcb.exe`, `lcb.cert` and `lcb.link.sha256` of a publication that holds `lcb.image-receipt`, and the
+development CLI's `concrete verify-image` for an LCB image and the certificate and inventory it is given.
 `check` has the kernel add one declaration for each piece (`Verify.Pieces`), in the structure's order,
 each within `kernelBudget`, and then the theorem `Verify.lcbImage p = true`, whose proof is
 `Verify.lcbImage_of` of those declarations. The theorem's statement holds only the read. Compiled code

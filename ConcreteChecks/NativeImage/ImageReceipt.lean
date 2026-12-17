@@ -28,7 +28,9 @@ image at `.returnWords`, and `issue` gives no file, whatever the certificate fil
 - `otherSource_refused`: the `answer` image for `tests/slice0/zero.con`, which returns 0. Of the two
   O-IW checks, the table check accepts it (both tables are empty) and the simulation check refuses it.
   The replay check refuses it too (`otherSource_replayCheck`), and a build that links it has no
-  certificate, so `concrete build` refuses it before the O-IW checks;
+  certificate, so `concrete build` writes the notes `lcb.cert-refused` and `lcb.image-receipt-refused`
+  in place of the certificate and the image-validated receipt, and still publishes the image: that is no
+  refusal of the build;
 - `wrongTable_refused`: the `trap` image for a source with the same first trap and one addition
   (`sumInput`), on the unchecked route. The replay check and the simulation check accept it; only the
   table check refuses it;

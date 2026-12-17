@@ -20,9 +20,9 @@ file than the pre-link certificate) or the note of why it has none
 refuses; `certificateRecord`), and, for the LCB image, its image-validated receipt
 (`lcb.image-receipt`) or the note of why it has none (`lcb.image-receipt-refused`;
 `imageReceiptRecord`). The image-validated receipt is a file beside `lcb.receipt`, not a change of
-it: the kernel check of `concrete verify` replays `lcb.receipt`, and checking an image in the kernel is
-too expensive there, so the reproduction checks the image-validated receipt
-(`Reproduce.checkImageRecords`). `imageReceipt_issued`: a published one is what
+it: the kernel term of `concrete verify` that replays a build reads `lcb.receipt`. The reproduction
+compares the image-validated receipt (`Reproduce.checkImageRecords`), and a term of its own has the kernel
+check the image (`Concrete.Native.VerifyLcbImage`). `imageReceipt_issued`: a published one is what
 `NativeImage.Receipt.issue` gives for the build and its published certificate, and
 `lcb_exe_image`: the `lcb.exe` published with it is an image the source-to-image correspondence
 holds of. The certificate's writer is given the build's published
@@ -815,8 +815,9 @@ theorem admitStack_policy {selection : Selection} {p : Policy} {stage : FilePath
 
 /-- **What the producer records of a publication's refusal**: for the build `admitStack` refuses, at the
 profile the selection ran its backend at, the refusal producer's stack-policy record is the certificate of
-exactly that refusal with that image's digest (none only for an image outside SHA-256's domain, or a project
-or source it cannot identify). `concrete build` does not write it. -/
+exactly that refusal, with that image's digest on a target with a final-image checker and no digest on a
+target without one, whose refusal is of no image. The producer gives no certificate only for an image outside
+SHA-256's domain, or a project or source it cannot identify. `concrete build` does not write it. -/
 theorem admitStack_recorded {selection : Selection} {p : Policy} {stage : FilePath}
     (built : PlannedBuilds selection p stage) {refusal : Refusal}
     (refused : admitStack selection built.val = .error refusal) (env : Evidence.Replay.Environment) :

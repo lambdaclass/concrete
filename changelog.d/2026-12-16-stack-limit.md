@@ -17,11 +17,13 @@ linked image, computed by the final-image checker from the exact bytes it would 
   and the verdict. `concrete facts` takes no source, so it prints the status, premises and scope per
   backend and target and no build's bound or verdict (the owner has not yet answered whether it
   should). `concrete verify` recomputes the file. The LLVM image gets no receipt form.
-- Record format 10: a certificate of a stack-policy refusal holds the refused image's digest, the
-  profile with the limit, and the manifest identity, and replays from the image's bytes, in
-  `concrete build`'s order of checks: an earlier refusal, the source limits' included, wins. The
-  evidence producer can record one (`Evidence.Produce.refusal`); the CLI does not, so a refused build
-  leaves no file. Records of format 9 are refused.
+- Record format 10: a certificate of a stack-policy refusal holds the profile with the limit, the
+  manifest identity and, when an image was linked, its digest, and replays from the image's bytes, in
+  `concrete build`'s order of checks: an earlier refusal, the source limits' included, wins. Its evidence
+  is `kernelChecked` only where the kernel evaluates the replay; a refusal of a linked image, or after the
+  Linux LCB assembly, is `compilerChecked` (`Certificate.RefusalStage.evidence`). The evidence producer can
+  record one (`Evidence.Produce.refusal`); the CLI does not, so a refused build publishes no generation
+  and no certificate. Records of format 9 are refused.
 - No slice-0 source within the source limits reaches the production BIR-slot bound of 2^32
   (`Driver.NoOverRefusal.frameSlots_unreached`, ISS-0155); the value is unchanged.
 - CI compares the published bound with the lowest stack byte a whole run moves the stack pointer to or

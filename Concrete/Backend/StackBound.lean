@@ -40,7 +40,7 @@ and any `sourcePremises : List PremiseId`:
   - `P_image_stack` (`ImageStackAdequate` / `LaunchReady`) is about the linked image's demand, never
     about the numbers of this module. Its bound is the profile's, which is the project's limit or the
     8 MiB default (docs/decisions.md#decided-2026-12-11-image-stack-demand, item 3); the fixed
-    allowance of item 4 of the 2026-12-09 ruling held until this round.
+    allowance of item 4 of the 2026-12-09 ruling held until 2026-12-16 (R-0743, the stack-limit step).
 
 ### 2. SCC call-graph analysis and OD82 one-measure-per-component recursion
 

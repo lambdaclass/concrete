@@ -2139,36 +2139,38 @@ has three parts:
 * the BIR slot bound is `Driver.productionBIRSlots`;
 * the profile lists exactly the pinned invocations, in order;
 * the listed invocations' roles are exactly the backend plan's handoff roles, in order:
-  `lcbRoles` (`Certificate.lean:77`: body assembler, runtime lowering, runtime assembler, linker)
-  and `llvmRoles` (`:81`: component object, launcher object, linker).
+  `lcbRoles` (body assembler, runtime lowering, runtime assembler, linker)
+  and `llvmRoles` (component object, launcher object, linker).
 
 Each part is decided by the receipt alone. The terms also bind the target to the verifier's, and
 the SSA work limit and the image stack bound to the project's (`ProjectMatches`: the manifest's
 `[policy] max-stack-bytes`, or `Driver.productionImageStackBytes` without the key). With those three,
 `ProductionProfile` fixes the whole profile
-(`ProductionProfile.iff`, `:105`). `sound` (`Replay.lean:606`) and `soundLLVM` (`:921`) conclude it.
-`ToolPinsMatch.iff_pinned` (`Certificate.lean:186`) reduces the pin check under it to resolving
+(`ProductionProfile.iff`). `Replay.sound` and `Replay.soundLLVM` conclude it.
+`ToolPinsMatch.iff_pinned` reduces the pin check under it to resolving
 each pin. Each plan's roles are distinct, so no two pins name one invocation and no invocation is
-pinned to two digests (`ProductionProfile.pins_unique`, `:140`). Without the role part, two pins of
+pinned to two digests (`ProductionProfile.pins_unique`). Without the role part, two pins of
 one invocation with two digests passed both terms while `ToolPinsMatch` held at no resolver, and an
 empty or partial LCB tool list passed while `Premises.RegistryLCBHandoffs` held at none. On LCB each
 of the four roles `RegistryLCBHandoffs` reads is now listed exactly once
-(`ProductionProfile.lcb_invocations`, `:154`). The production plans pin exactly these roles
+(`ProductionProfile.lcb_invocations`). The production plans pin exactly these roles
 (`Native.llvmPlan_roles`, `Native.lcbPlanSelected_roles`, `Concrete/Native/Build.lean`). The term
 previously checked only the stack bound.
 
 The producer's guards and completeness lemmas carry the same premise (`Produce.lcbOn`, `lcbReceipt`,
-`llvmReceipt`). `lcbRecord_check_profile` (`Concrete/Evidence/Produce.lean:499`) and
-`llvmRecord_check_profile` (`:968`) state what each term decides of a receipt the unguarded producer
-records (`lcbRecord`, `llvmRecord`, `:817`): the record limits, `kernelBody` on LCB, and
+`llvmReceipt`). `lcbRecord_check_profile` (`Concrete/Evidence/Produce.lean`) and
+`llvmRecord_check_profile` state what each term decides of a receipt the unguarded producer
+records (`lcbRecord`, `llvmRecord`): the record limits, `kernelBody` on LCB, and
 `ProductionProfile`. `ConcreteChecks/Evidence/ReplayProfile.lean` has the controls. Each receipt is
 recorded by the unguarded producer on the answer program's checked run, at a profile and pins that
 differ from the production profile with the plan's fixture pins (`lcbPins`, `llvmPins`,
-`ConcreteChecks/Evidence/Fixture.lean`) in one place. Each is within the limits, so the verdict is
-`ProductionProfile`'s. On both LCB and LLVM:
+`ConcreteChecks/Evidence/Fixture.lean`) in at most one place, and each is within the limits. On both LCB
+and LLVM the verdict is `ProductionProfile`'s, except for the stack budget, which that predicate does not
+fix and the project binding (`ProjectMatches`) does:
 * the production profile with the plan's pins is accepted;
 * the slot bound one past production is refused;
-* the stack bound one past production is refused, by `ProjectMatches`;
+* a stack budget of 4096 bytes is accepted for the project whose manifest sets that limit, and refused, by
+  `ProjectMatches`, for the project that sets none, whose budget is the 8 MiB default;
 * a pin whose invocation the profile does not list is refused;
 * a listed invocation with no pin is refused;
 * contradictory pins (a second pin of the first pin's invocation, with another digest, the profile
@@ -2198,15 +2200,17 @@ What exists:
 
 * The Lean SHA-256 and canonical framing (`Concrete/Artifact/Sha256.lean`,
   `Concrete/Artifact/Encoding.lean`), domain-separated digests with a kernel route proved equal to
-  the executable one (`Digest.shaList_eq`, `Concrete/Evidence/Digest.lean:232`), and kernel-evaluable
+  the executable one (`Digest.shaList_eq`, `Concrete/Evidence/Digest.lean`), and kernel-evaluable
   carrier codecs (`Concrete/Evidence/Carriers.lean`).
-* The checked replay terms and their soundness: LCB (`Replay.check`, `Concrete/Evidence/Replay.lean:347`;
-  `sound`, `:606`), LLVM (`soundLLVM`, `:921`) and refusals (`checkRefusal`, `:1067`). Each re-runs
+* The checked replay terms and their soundness: LCB (`Replay.check`, `Concrete/Evidence/Replay.lean`;
+  `sound`), LLVM (`soundLLVM`) and refusals (`checkRefusal`). Each re-runs
   the selected registered instance on the source by kernel evaluation through the certified sparse
-  parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean:721`) and compares the
-  recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones.
+  parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean`) and compares the
+  recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones. The
+  stack policy's refusal of a linked image, or after the Linux LCB assembly, is replayed by compiled code
+  only, and its evidence says so (`Certificate.RefusalStage.evidence`).
 * The producer and completeness for its receipts (`Produce.lcbPublish`,
-  `Concrete/Evidence/Produce.lean:287`; `lcbPublish_check`, `:692`; `llvmReceipt_check`, `:936`).
+  `Concrete/Evidence/Produce.lean`; `lcbPublish_check`; `llvmReceipt_check`).
 * A planted difference between a published body and the kernel's assembly is refused by the body
   check alone (`ConcreteChecks/Evidence/Replay.lean`, `otherBody_refused`), and the carrier
   substitution controls (`ConcreteChecks/Certificate/Substitution.lean`).
@@ -2214,7 +2218,7 @@ What exists:
 What is missing, with estimates (Lean lines unless stated):
 
 1. **`concrete verify`: built in rounds 3 to 5.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
-   (`Concrete/Native/DevCli.lean:102`, `Concrete/Native/VerifyCommand.lean:380`) selects the source's build itself
+   (`Concrete/Native/DevCli.lean`, `Concrete/Native/VerifyCommand.lean`) selects the source's build itself
    (`Driver.selectBuild`) and requires the published inventory to be exactly that build's files. It
    reads every file once into a snapshot, each within a bound: a receipt or certificate beyond the
    record limits is refused, a text file beyond 1 MiB or a native output beyond 1 GiB is incomplete.

@@ -7,8 +7,9 @@ import Concrete.NativeImage.Receipt
 `lcbImage p = true` states that the final-image checks accept the exact bytes of a published
 `lcb.exe` for its source, project, route and target: `p` (`LCBImageRead`) holds the published files as
 literals and the selection's route, path and target. `concrete verify` has the Lean kernel check it
-(`Concrete.Native.LcbImageCommand`) for every publication that holds `lcb.image-receipt`, so the
-acceptance of that image does not rest on the compiled code that wrote the receipt.
+(`Concrete.Native.LcbImageCommand`) for every publication that holds `lcb.image-receipt`, and the
+development CLI's `concrete verify-image` for every LCB image its compiled verifier accepts, so the
+acceptance of that image does not rest on compiled code.
 
 **What `lcbImage` evaluates**, all of it from `p`:
 
@@ -295,8 +296,9 @@ def imageSite (p : LCBImageRead) (h : LCBImageHints) : Bool :=
 def imageReturns (p : LCBImageRead) (h : LCBImageHints) (profile : Elf64.Profile) : Bool :=
   decide (returnsWordIn p.image h.certificate.window h.body h.ret profile = some h.word)
 
-/-- **The pieces**, in the order the command has the kernel check them: the backend, the certificate and
-the checks of the image first, the digests of its bytes, which cost more and refuse less, last. -/
+/-- **The pieces**, in the order the commands have the kernel check them: the backend, the certificate and
+the checks of the image first, the digests of its bytes last. The order is not by cost: `imageShown`, the
+first, is the most expensive piece. -/
 structure Pieces (p : LCBImageRead) (h : LCBImageHints) : Prop where
   shown : imageShown p = true
   written : imageWritten p h = true

@@ -1290,15 +1290,20 @@ Written by the writer of R-0743's stack-limit step; it changes no ruling above. 
    `concrete verify` recomputes it.
 5. **Replay.** A certificate of a stack-policy refusal holds the refused image's digest, the profile
    with the limit, and the manifest identity, and replays from the image's bytes (record format 10).
+   The digest is recorded only where there is an image: a target without a final-image checker is refused
+   before the link, and its certificate holds none.
    Replay makes `concrete build`'s checks in its order (`Certificate.BuildRefuses`), so a source the
    token or nesting limits refuse has no stack-policy certificate. It does not show that the build's
-   jobs link that image. The evidence producer can record such a certificate
-   (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build leaves nothing.
+   jobs link that image. The certificate says what evaluates its replay
+   (`Certificate.RefusalStage.evidence`): the kernel where there is no image and no Linux LCB assembly
+   to replay, else only compiled code. The evidence producer can record such a certificate
+   (`Evidence.Produce.refusal`); `concrete build` does not call it, so a refused build publishes neither a
+   generation nor a certificate. If removing its stage fails, the CLI reports it and the stage stays.
 6. **Profile.** The limit is `ImageTheorem.Profile.maxImageStackBytes`: the manifest's, or the 8 MiB
    default. Item 3 of the ruling on
    [an image's stack demand](#decided-2026-12-11-image-stack-demand) asks for this in the image claim,
    and it restores item 5 of the amendment. The fixed 8 MiB allowance of item 4 of the 2026-12-09
-   ruling, which item 3 of the 2026-12-11 interim ruling kept, held until this round. The separate
+   ruling, which item 3 of the 2026-12-11 interim ruling kept, held until this step (2026-12-16). The separate
    field `policyMaxStackBytes` is gone. Both replay terms and the kernel check of the published image
    (`Native.Verify.lcbImage`) take the limit from the manifest.
 7. **Controls.** Equal accepted and one byte below refused run through the CLI on both backends. No

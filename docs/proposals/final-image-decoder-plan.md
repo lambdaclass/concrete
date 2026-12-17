@@ -1120,7 +1120,8 @@ carries the evidence `EdgeEvidence.compilerChecked`: compiled code makes the ima
 does not change the file.
 
 **The kernel's check of the published image (round 3, 2026-12-16).** For a publication that holds
-`lcb.image-receipt`, `concrete verify` has the Lean kernel check the theorem
+`lcb.image-receipt`, `concrete verify` (and, since round 4 below, the development CLI's `concrete
+verify-image` for an LCB image) has the Lean kernel check the theorem
 `Native.Verify.lcbImage p = true`, where `p` holds the published `lcb.exe`, `lcb.cert` and
 `lcb.link.sha256` and the source, manifest, path, route and target as literals
 (`Concrete/Native/VerifyLcbImage.lean`, `Concrete/Native/LcbImageCommand.lean`). The term says that
