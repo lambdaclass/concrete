@@ -145,7 +145,7 @@ private def mnemonic (line : String) : String :=
 `subq $FRAME, %rsp` unless the frame is empty) nothing but `leave` may move the stack pointer, `leave`
 must be followed by `ret`, so nothing runs between them, and the frame pointer is named only in the
 one slot `-OFFSET(%rbp)` of a `movq` or `movl`: LCB's code for slice 0 has no other form, and another
-one is refused. -/
+one is refused. An instruction is a line that starts with a tab, as LCB prints it; the text of any other line is read only for register names. -/
 private def frameOf (body : List String) : Except String Frame := do
   let "\tpushq %rbp" :: "\tmovq %rsp, %rbp" :: rest := body | throw "not the expected prologue"
   let (size, rest) ← match rest with

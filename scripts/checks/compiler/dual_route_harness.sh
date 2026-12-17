@@ -304,7 +304,11 @@ if (cd -- "$answer_root" &&
     ok "native trace check: an unreadable policy file is a tool failure, not a failed validation"
   else
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
-    no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
+    # A status that is no answer (0 or 1) is a tool's failure: the harness gives none either.
+    case "$trace_rc" in
+      0 | 1) no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure" ;;
+      *) cat "$work/cli/trace-exception.log" >>"$BOUNDED_GATE_LOG"; exit "$trace_rc" ;;
+    esac
   fi
   # An absent published file is a failed check; one that cannot be read is a tool failure. Both
   # helpers that read a published directory are given one behind a symbolic link to itself.
@@ -323,7 +327,11 @@ if (cd -- "$answer_root" &&
       ok "$reader: a published file that cannot be read is a tool failure, not a failed check"
     else
       dual_route_show "$reader on an unreadable directory" "$work/cli/loop-$reader.out"
-      no "$reader: an unreadable published file gave status $reader_rc, not a tool failure"
+      # A status that is no answer (0 or 1) is a tool's failure: the harness gives none either.
+      case "$reader_rc" in
+        0 | 1) no "$reader: an unreadable published file gave status $reader_rc, not a tool failure" ;;
+        *) cat "$work/cli/loop-$reader.log" >>"$BOUNDED_GATE_LOG"; exit "$reader_rc" ;;
+      esac
     fi
   done
   # The trace check binds the directory to the files on disk and to the source it is given (both

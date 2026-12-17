@@ -2232,7 +2232,11 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   else
     cat "$work/ctl/replay-refused.out"
     echo "FAIL replay control on a refused source: expected a failed check naming it, got status $replay_rc"
-    check_failed "replay control: refused source"
+    # A status that is no answer (0 or 1) is a tool's failure: this gate gives none either.
+    case "$replay_rc" in
+      0 | 1) check_failed "replay control: refused source" ;;
+      *) cat "$work/ctl/replay-refused.log" >>"$BOUNDED_GATE_LOG"; exit "$replay_rc" ;;
+    esac
   fi
   # A build that a full disk stops is a tool failure (exit 3 and the site's `tool-failed` record, here
   # in a log of the control's own), never a failed check, which would count as a mutant's kill.
@@ -2249,7 +2253,11 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   else
     cat "$work/ctl/replay-disk-full.out"
     echo "FAIL replay control on a full disk: expected a tool failure naming it, got status $replay_rc"
-    check_failed "replay control: full disk"
+    # A status that is no answer (0 or 1) is a tool's failure: this gate gives none either.
+    case "$replay_rc" in
+      0 | 1) check_failed "replay control: full disk" ;;
+      *) cat "$work/ctl/replay-disk-full.log" >>"$BOUNDED_GATE_LOG"; exit "$replay_rc" ;;
+    esac
   fi
 fi
 
