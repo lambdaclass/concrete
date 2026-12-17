@@ -62,7 +62,8 @@ inductive Obligation where
 /-- An evidence reference for one obligation in the artifact's dependency graph: what checked the
 obligation when the artifact was produced, and the digest of what it checked. -/
 inductive EdgeEvidence where
-  /-- A check the kernel evaluates. -/
+  /-- A check the kernel evaluates. For a refusal, one whose replay the kernel reduces
+  (`Certificate.RefusalStage.kernelEvaluates`). -/
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
@@ -71,8 +72,9 @@ inductive EdgeEvidence where
   | ssaPass (payload : Driver.Slice1.SSAPassPayload (Digest .ssa))
   /-- A check compiled code evaluated when the artifact was produced, and no kernel did, so the node
   rests on the Lean compiler and runtime (`P_lean_compiler`, `P_lean_runtime`): the final image of an
-  image-validated binding (`Certificate.ImageBinding.finalEvidence`). A later kernel check of the same
-  image (`concrete verify`, `Native.Verify.lcbImage`) does not change the node. -/
+  image-validated binding (`Certificate.ImageBinding.finalEvidence`), and a stack-policy refusal of a
+  linked image or after the Linux LCB assembly (`Certificate.RefusalStage.evidence`). A later kernel check
+  of the same image (`concrete verify`, `Native.Verify.lcbImage`) does not change the node. -/
   | compilerChecked (evidence : Digest .evidence)
   deriving DecidableEq
 

@@ -474,7 +474,7 @@ theorem otherBundle_notExact {G : Type}
   exact work (congrArg Prod.snd (Except.ok.inj this)).symm
 
 /-- **A proposition does not name its run.** `Certificate.Replays` accepts a graph node's
-kernel-checked digest `d` when `Certificate.Checked` holds of `d` and the proposition, and
+digest `d` when `Certificate.Checked` holds of `d` and the proposition, and
 propositions that hold are equal (`propext`): a digest checked against the proposition
 `SSAPassExact` of one run's endpoints is checked against that of any other endpoints the
 proposition relates, by every reader `read` a claim registers

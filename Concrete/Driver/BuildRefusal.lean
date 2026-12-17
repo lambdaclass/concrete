@@ -20,7 +20,8 @@ the order is:
 `buildRefusal` is the first refusal of 1 to 4. `KernelEval.phasesSparse` evaluates the same order with the
 sparse parse (`KernelEval.phasesSparse_sound`); refusal replay and its producer run it. The kernel does not
 reduce the assembly the pinned backend's compatibility emitter makes for a Linux target
-(`Concrete.Evidence.Codecs`, header), so there only compiled code evaluates check 4.
+(`Concrete.Evidence.Codecs`, header), so there only compiled code evaluates check 4, and the evidence of a
+stack-policy refusal says so (`Certificate.RefusalStage.evidence`).
 
 Not in this order, because they read the host and not the program: the canonical-path check, the target
 and policy selection, and the native jobs. A build with both backends makes check 3 and 4 of LCB, then

@@ -15,8 +15,9 @@ backends (`answerLcbFile`, demand 64; `answerLlvmFile`, demand 32):
   zeroed) is refused at
   the largest limit, and the refusal replays;
 * a certificate is refused when only its profile's budget, only its refusal's limit, only its
-  refusal's number, only its image digest, only the verifier's image, only the verifier's manifest or only its format
-  number differs from what the producer records. Where the change is in the record, the certificate is the
+  refusal's number, only its image digest, only the verifier's image, only the verifier's manifest, only its
+  evidence tag or only its format number differs from what the producer records. The manifest changes by one
+  newline at its end, which changes its identity and neither the limit, the key's span nor the refusal. Where the change is in the record, the certificate is the
   producer's recorder's (`Produce.refusalRecord`), so its evidence is recorded for the change, and each part
   of the term is evaluated: only the part that binds what changed refuses it;
 * another image with the same demand, which the policy refuses with the same refusal, is refused, so the
@@ -27,8 +28,10 @@ backends (`answerLcbFile`, demand 64; `answerLlvmFile`, demand 32):
   policy's certificate, which the recorder makes, does not replay.
 
 The refusals without an image are evaluated by the kernel, except LCB's on x86_64-linux, whose assembly the
-kernel does not reduce (`Concrete.Evidence.Codecs`). That one, and the controls that hash and check image
-files of several kilobytes, are evaluated by compiled code (`#guard`).
+kernel does not reduce (`Concrete.Evidence.Codecs`). That one, and the controls on an image, whose stack
+demand the kernel does not reduce either, are evaluated by compiled code (`#guard`). The evidence each certificate records
+says which (`RefusalStage.evidence`): `tagged` requires the tag, and that the certificate with only the other
+tag does not replay.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayStackPolicy
@@ -93,14 +96,13 @@ private def changed (stage : RefusalStage → RefusalStage := id) (refusal : Ref
   fun refusal => (changed (refusal := refusal)).any fun c =>
     @decide _ (Replay.RefusalChecks.decidable lcb63 c) && !replay lcb63 c
 
--- Only the image digest, only the verifier's image (the LLVM image, another demand; the damaged image), only
--- the verifier's manifest (another limit that refuses the image too), and only the format number.
+-- Only the image digest, only the verifier's image (the LLVM image, another demand; the damaged image), and
+-- only the format number.
 #guard (changed (stage := fun | .stack p _ => .stack p (some (fixture .executable 3)) | s => s)).any
   fun c => !replay lcb63 c
 #guard (refused lcb63 lcbRefusal).any fun c =>
   !replay { lcb63 with image := some answerLlvmFile } c && !replay { lcb63 with image := some damaged } c &&
   !replay { lcb63 with image := none } c &&
-  !replay { lcb63 with manifest := some (manifest 62) } c &&
   !replay lcb63 { c with schemaVersion := 9 }
 
 /-- The LCB image with one more byte at the end of the file, which no segment or section holds. -/
@@ -112,6 +114,35 @@ private def longer : ByteArray := answerLcbFile.push 0
   Driver.imageStackDemand .aarch64Linux longer == some 64 &&
     Driver.stackPolicyRefusal i.manifest i.target i.backend i.image == some c.refusal &&
     @decide _ (Replay.RefusalChecks.decidable i c) && !replay i c
+
+-- Only the verifier's manifest, by a newline at its end: the stage is still the one the inputs select, and the
+-- replay recomputes the recorded refusal, so only the recorded manifest identity refuses it.
+#guard (refused lcb63 lcbRefusal).any fun c =>
+  let i := { lcb63 with manifest := some ((manifest 63).push 10) }
+  Replay.replayRefusal i.input i.manifest i.image c.stage c.refusal &&
+    decide (Replay.StageSelected i c.stage) && decide (Replay.IdentityChecks env i.input c.identity) &&
+    !decide (c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules) && !replay i c
+
+/-- The certificate with its refusal evidence under the other tag, `kernelChecked` for `compilerChecked` and
+the reverse, with the same digest, and nothing else changed. -/
+private def retagged (c : RefusalCertificate) : RefusalCertificate :=
+  { c with evidenceGraph := c.evidenceGraph.map fun n =>
+      { n with evidence := match n.evidence with
+        | .kernelChecked d => .compilerChecked d | .compilerChecked d => .kernelChecked d | e => e } }
+
+/-- The producer's certificate for `i` records `kernelChecked` evidence if `kernel`, else `compilerChecked`,
+and replays; with only the other tag it does not, while its refusal does. -/
+private def tagged (i : Replay.RefusalBuildInputs) (kernel : Bool) : Bool :=
+  (Produce.refusal i).any fun c =>
+    (if kernel then c.evidenceGraph matches [⟨0, .refusal, .kernelChecked _, []⟩]
+      else c.evidenceGraph matches [⟨0, .refusal, .compilerChecked _, []⟩]) &&
+    replay i c && !replay i (retagged c) &&
+    Replay.replayRefusal i.input i.manifest i.image (retagged c).stage (retagged c).refusal &&
+    (Replay.refusalEvidence (retagged c) == Replay.refusalEvidence c)
+
+-- A refusal of a linked image: only compiled code computes the image's demand.
+#guard tagged lcb63 false
+#guard tagged llvm31 false
 
 /-! ## A target without a final-image checker -/
 
@@ -132,6 +163,11 @@ example : outcome (unchecked .lcb .aarch64Macos) =
   decide +kernel
 #guard outcome (unchecked .lcb .x86_64Linux) ==
   some (.stackBudget "LCB" (.noChecker .x86_64Linux) 8388608 ⟨40, 55⟩, true)
+
+-- The evidence tag of each: the kernel evaluates the first two, and only compiled code the third.
+example : tagged (unchecked .llvm .x86_64Linux) true = true := by decide +kernel
+example : tagged (unchecked .lcb .aarch64Macos) true = true := by decide +kernel
+#guard tagged (unchecked .lcb .x86_64Linux) false
 
 /-! ## Earlier refusals win -/
 

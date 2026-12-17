@@ -213,9 +213,10 @@ def Checked (read : Digest .evidence → Prop → Prop) (d : Digest .evidence) (
 def HasEvidence (graph : List EvidenceNode) (goal : Obligation) (evidence : EdgeEvidence) : Prop :=
   ∃ node ∈ graph, node.obligation = goal ∧ node.evidence = evidence
 
+/-- The graph has a node for `goal` whose evidence is `evidence d`, for a digest `d` checked against `p`. -/
 def Replays (read : Digest .evidence → Prop → Prop) (graph : List EvidenceNode) (goal : Obligation)
-    (p : Prop) : Prop :=
-  ∃ d, HasEvidence graph goal (.kernelChecked d) ∧ Checked read d p
+    (evidence : Digest .evidence → EdgeEvidence) (p : Prop) : Prop :=
+  ∃ d, HasEvidence graph goal (evidence d) ∧ Checked read d p
 
 /-- Revocation is recursive in the graph, independently of the production status. -/
 inductive StillAccepted (revoked : Obligation → Prop) (graph : List EvidenceNode) :
@@ -1197,17 +1198,39 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     cases selected
     exact resolved
 
+/-- Whether the kernel evaluates the replay of a refusal at this stage (`Evidence.Replay.replayRefusal`). It
+does for the source stage and the target phase, which end before the assembly. A stack-policy stage also
+replays LCB's body assembly, which the kernel reduces only on the verified path (`lcbPath`): the
+compatibility emitter's, for the Linux targets, does not reduce. And where the stage records an image, the
+replay computes the image's stack demand (`Driver.imageStackDemand`), which does not reduce either (tried on
+the `answer` LLVM image). No theorem states what the kernel reduces: the controls
+(`ConcreteChecks.Evidence.ReplayRefusal`, `ReplayStackPolicy`) have it evaluate stages of the first kind. -/
+def RefusalStage.kernelEvaluates : RefusalStage → Bool
+  | .shared | .target _ _ => true
+  | .stack _ (some _) => false
+  | .stack profile none =>
+    match profile.backend with
+    | .llvm => true
+    | .lcb => decide (lcbPath profile.backendTarget = .lcbVerified)
+
+/-- The evidence of a refusal at this stage whose digest is `d`: `kernelChecked` where the kernel evaluates
+the replay, `compilerChecked` where only compiled code does. The producer records it and replay requires
+exactly it. -/
+def RefusalStage.evidence (stage : RefusalStage) (d : Digest .evidence) : EdgeEvidence :=
+  if stage.kernelEvaluates then .kernelChecked d else .compilerChecked d
+
 /-- Refusal-certificate validation at the registered boundary, with the evidence reader `read`: the
 schema version is the library's record format, the identity is the input's and the context's, the graph
-is ordered, every node is a refusal node, one kernel-checked node replays the refusal at the
-certificate's recorded stage and profile through the registered driver (`RegistryRefusalAt`), and the
+is ordered, every node is a refusal node, one node with the stage's evidence (`RefusalStage.evidence`)
+replays the refusal at the certificate's recorded stage and profile through the registered driver
+(`RegistryRefusalAt`), and the
 recorded manifest identity, language-rules version and stage's SSA work limit and image stack budget are
 the replayed project's (`RefusalStage.ProjectMatches`). -/
 def RegistryRefusalChecks (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext)
     (input : Stages.Input) (manifest image : Option ByteArray) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays read c.evidenceGraph .refusal (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
+  Replays read c.evidenceGraph .refusal c.stage.evidence (RegistryRefusalAt input manifest image c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
   c.stage.ProjectMatches manifest c.identity.manifest c.identity.languageRules
 

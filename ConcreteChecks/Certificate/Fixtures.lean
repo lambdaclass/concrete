@@ -693,7 +693,7 @@ theorem refusalOf_spec {input : Stages.Input} {stage : RefusalStage} {refusal : 
     ∃ work stack, manifestSelection manifest = some (c.identity.manifest, c.identity.languageRules, work, stack) ∧
       c.stage = stage ∧ c.refusal = refusal ∧ c.schemaVersion = Evidence.Records.format ∧
       Evidence.Replay.IdentityChecks testEnv input c.identity ∧
-      ∃ d, c.evidenceGraph = Evidence.Replay.refusalGraph d := by
+      ∃ d, c.evidenceGraph = Evidence.Replay.refusalGraph c.stage d := by
   obtain ⟨m, rules, w, stack, selected, stage, refusal, hm, hrules, version, identity, d, -, graph⟩ :=
     Evidence.Produce.refusalRecord_spec produced
   subst hm hrules

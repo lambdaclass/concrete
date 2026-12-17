@@ -16,7 +16,7 @@ evidence graph of a driver-attested image (`graph`). `Produce.refusal`
 records the refusal of `concrete build` at the backend and target the verifier's inputs name and
 the project's effective limits (`Driver.productionProfile`, run by
 `Driver.KernelEval.phasesSparse`), at the stage that refuses, with the evidence graph of a
-kernel-replayed refusal. Each takes the inputs the verifier hands its checked term, record bytes
+replayed refusal at that stage (`Replay.refusalGraph`). Each takes the inputs the verifier hands its checked term, record bytes
 excepted, and the receipt producers also take what a build chooses and records: the claim, the
 profile and the tool pins. So they record exactly what replay will compare.
 
@@ -43,14 +43,17 @@ every lowering path (the in-process assembly `Backend.EmitLCB.assemble`, `none` 
 the build does) and the receipt `lcbOn` records for the inputs with that body (`lcbPublish_check`);
 the body-assembly digest it records is that assembly's (`lcbPublish_assembled`), never a body the
 caller hands it. A caller needing the body takes it from here rather than running the compiler again.
- **Evidence.** A receipt's certificate graph is the SSA-pass graph of the selected run's fields
+
+**Evidence.** A receipt's certificate graph is the SSA-pass graph of the selected run's fields
 (`ssaGraph` of `Certificate.ssaFieldsOf`): where the run has fields (a Slice 1 run whose SSA endpoints
 are the registered passes' and have digests), one `.ssaPasses` node, depending on no node, carrying the
 payload of those fields; otherwise empty (Slice 0 records no per-build witness). The receipt's own graph
 is the driver-attested image's (`graph`): one open-premise node per premise of the lowering path and the
 final image depending on all of them, numbered after the certificate's nodes. A refusal certificate's
-graph is one kernel-checked refusal node whose evidence digest is that of the replayed stage and refusal
-(`Replay.refusalEvidence`). Other per-edge evidence (R-0582) comes with a new format and the checks that
+graph is one refusal node whose evidence digest is that of the replayed stage and refusal
+(`Replay.refusalEvidence`), marked `kernelChecked` where the kernel evaluates the replay and
+`compilerChecked` where only compiled code does (`RefusalStage.evidence`: the stack policy's refusal of a linked
+image or after the Linux LCB assembly). Other per-edge evidence (R-0582) comes with a new format and the checks that
 read it.
 -/
 
@@ -1017,13 +1020,14 @@ theorem llvmRecord_check_profile {registry : ClaimRegistry} {claim : Driver.Clai
 /-! ## Refusals -/
 
 /-- The refusal certificate of a refusal at `stage`: the identity, the stage and refusal, and one
-kernel-checked refusal node whose evidence is the digest of the replayed stage and refusal. -/
+refusal node whose evidence is the stage's (`RefusalStage.evidence`) of the digest of the replayed stage
+and refusal. -/
 def refusalRecord (i : RefusalBuildInputs) (stage : RefusalStage) (refusal : Refusal) :
     Option RefusalCertificate := do
   let (manifest, rules, _, _) ← manifestSelection i.manifest
   let id ← identity i.env i.input rules manifest
   let d ← Digest.shaList .evidence (Canonical.encode (stage, refusal))
-  pure ⟨Evidence.Records.format, id, stage, refusal, refusalGraph d⟩
+  pure ⟨Evidence.Records.format, id, stage, refusal, refusalGraph stage d⟩
 
 /-- The digest a stack-policy stage records of the refused image, `none` without one; no value for an
 image outside SHA-256's domain. -/
@@ -1083,7 +1087,7 @@ theorem refusalRecord_spec {i : RefusalBuildInputs} {stage : RefusalStage} {r : 
     ∃ m rules w stack, manifestSelection i.manifest = some (m, rules, w, stack) ∧
       c.stage = stage ∧ c.refusal = r ∧ c.identity.manifest = m ∧ c.identity.languageRules = rules ∧
       c.schemaVersion = Evidence.Records.format ∧ IdentityChecks i.env i.input c.identity ∧
-      ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph d := by
+      ∃ d, refusalEvidence c = some d ∧ c.evidenceGraph = refusalGraph c.stage d := by
   simp only [refusalRecord, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at recorded
   obtain ⟨⟨m, rules, w, stack⟩, hselection, id, hid, d, hd, rfl⟩ := recorded
   obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
