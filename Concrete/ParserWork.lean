@@ -1,5 +1,6 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.SealedEquations.Interfaces.Pipeline
+import ConcreteSpec.SealedEquations.StageGrammarCore
 import ConcreteSpec.SealedEquations.StageInterface
 import Concrete.LexWorkBound
 
