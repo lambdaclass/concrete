@@ -817,8 +817,10 @@ jobs:
         run: nix develop --command env LEAN_NUM_THREADS=4 lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean prepare
       - name: A crash ends at once (no crash reporter holds the process while it reads the core)
         run: |
-          cat /proc/sys/kernel/core_pattern
-          sudo sysctl -w kernel.core_pattern=core
+          # The x86-64 server already has this setting and refuses sudo.
+          if [ "$(cat /proc/sys/kernel/core_pattern)" != core ]; then
+            sudo sysctl -w kernel.core_pattern=core
+          fi
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
       - name: Every program of at most 14 tokens, on both routes and both backends
