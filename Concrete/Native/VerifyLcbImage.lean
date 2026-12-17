@@ -18,13 +18,17 @@ acceptance of that image does not rest on the compiled code that wrote the recei
    source, project, route and the published inventory: the certificate the image's bytes determine,
    accepted by `Arm64Check.check`, bound to the image's, the inventory's and the source's digests and to
    the backend the image's code shows;
-3. the registered run of the source on the route succeeds at the production profile, and the checks of
+3. that backend is LCB (`ImageBackend.imageBackend`): the certificate's writer takes either backend, so
+   step 2 alone accepts an image whose code shows LLVM's `write_all`, with an inventory that names it
+   `llvm.exe`;
+4. the registered run of the source on the route succeeds at the production profile, and the checks of
    the image against its output accept (`ImageReplay.replayCheckOn`, `ReturnCheck.wordsCheck`): the
    checks `NativeImage.Receipt.issue` makes of a traced image (`NativeImage.Receipt.imageChecks`).
 
 **What it establishes.** `lcbImage_sound`: the source-to-image correspondence (`Chain.SourceImage`)
-and O-IW at the image, from the bytes read, for the published file. `lcbImage_of_issue`: the term holds
-of every build the producer gives an image-validated receipt, so it is not stronger than the producer.
+and O-IW at the image, from the bytes read, for the published file, whose code shows the LCB backend.
+`lcbImage_of_issue`: the term holds of every build the producer gives an image-validated receipt, so it
+is not stronger than the producer.
 
 **What it does not cover.** The receipt file `lcb.image-receipt` itself (its digests, graph and tool
 pins) is compared by compiled code with the one the verifier derives (`Reproduce.checkImageRecords`);
@@ -93,6 +97,7 @@ def lcbImage (p : LCBImageRead) : Bool :=
     (match CertificateFile.issue p.image (p.claim loaded) with
       | .ok text => decide (text = p.certificate.bytes)
       | .error _ => false) &&
+    decide (ImageBackend.imageBackend p.image = some .lcb) &&
     match Driver.carriers (Driver.production (lcbProfileOf p.target loaded)) p.route loaded.input.stageSource with
     | .error _ => false
     | .ok c =>
@@ -102,12 +107,13 @@ def lcbImage (p : LCBImageRead) : Bool :=
 /-! ## What acceptance establishes -/
 
 /-- **What an accepted term says of the file it read**: the bytes load, the published certificate is the
-one the producer writes for the file, and the producer's checks of an image (`Receipt.imageChecks`)
-accept the file against the registered run's output, whatever the tool pins. -/
+one the producer writes for the file, the file's code shows the LCB backend, and the producer's checks of
+an image (`Receipt.imageChecks`) accept the file against the registered run's output, whatever the tool pins. -/
 theorem lcbImage_checks {p : LCBImageRead} (accepted : lcbImage p = true) {file : ByteArray}
     (read : p.image = LEBytes.ofByteArray file) :
     ∃ loaded, p.bytes.load = .ok loaded ∧
       CertificateFile.issue (LEBytes.ofByteArray file) (p.claim loaded) = .ok p.certificate.bytes ∧
+      ImageBackend.imageBackend (LEBytes.ofByteArray file) = some .lcb ∧
       ∃ c, Driver.carriers (Driver.production (lcbProfileOf p.target loaded)) p.route
           loaded.input.stageSource = .ok c ∧
         ∀ tools, NativeImage.Receipt.imageChecks (imageProfileOf p.target loaded tools) loaded.input
@@ -117,6 +123,7 @@ theorem lcbImage_checks {p : LCBImageRead} (accepted : lcbImage p = true) {file 
   · cases accepted
   next loaded load =>
   obtain ⟨certified, accepted⟩ := Bool.and_eq_true_iff.mp accepted
+  obtain ⟨certified, shown⟩ := Bool.and_eq_true_iff.mp certified
   split at certified
   case h_2 => cases certified
   next text issued =>
@@ -124,15 +131,15 @@ theorem lcbImage_checks {p : LCBImageRead} (accepted : lcbImage p = true) {file 
   · cases accepted
   next c ran =>
   obtain ⟨words, replay⟩ := Bool.and_eq_true_iff.mp accepted
-  rw [read] at issued words replay
-  exact ⟨loaded, load, of_decide_eq_true certified ▸ issued, c, ran, fun tools =>
+  rw [read] at issued shown words replay
+  exact ⟨loaded, load, of_decide_eq_true certified ▸ issued, of_decide_eq_true shown, c, ran, fun tools =>
     NativeImage.Receipt.imageChecks_ok.mpr ⟨words, replay⟩⟩
 
 /-- **An accepted term is the end-to-end claim of the published image, from the bytes read.** For every
 file whose bytes the term read: the path is admitted, the manifest's bytes resolve, the registered run
-from those bytes succeeds, the published certificate is the one the producer writes for the file, and
-under the registered reference and policy of the target, with any tool pins and intermediate views, the
-source program of those bytes corresponds with the file (`Chain.SourceImage`); and the file satisfies
+from those bytes succeeds, the published certificate is the one the producer writes for the file, the file's
+code shows the LCB backend, and under the registered reference and policy of the target, with any tool
+pins and intermediate views, the source program of those bytes corresponds with the file (`Chain.SourceImage`); and the file satisfies
 O-IW for the run's output (`Arm64Claim.ImageReturnWords`). It is `Receipt.issue_bytes_image` and
 `Receipt.issue_returnWords` without the premise that the compiled producer gave a receipt. -/
 theorem lcbImage_sound {p : LCBImageRead} (accepted : lcbImage p = true) {file : ByteArray}
@@ -142,6 +149,7 @@ theorem lcbImage_sound {p : LCBImageRead} (accepted : lcbImage p = true) {file :
       Driver.conFile path = true ∧
       Driver.Project.resolve (p.manifest.map Blob.array) = .ok loaded.resolution ∧
       CertificateFile.issue (LEBytes.ofByteArray file) (p.claim loaded) = .ok p.certificate.bytes ∧
+      ImageBackend.imageBackend (LEBytes.ofByteArray file) = some .lcb ∧
       ∃ output : Interfaces.LCBInput (lcbProfileOf p.target loaded),
         p.bytes.run .lcb p.route p.target = .ok ⟨loaded.resolution, output⟩ ∧
         (∃ reg, nativeReference p.target = some reg ∧
@@ -151,7 +159,7 @@ theorem lcbImage_sound {p : LCBImageRead} (accepted : lcbImage p = true) {file :
         ∃ aarch64 : p.target = .aarch64Linux,
           ∀ tools, ∀ views : Arm64Claim.Models (imageProfileOf p.target loaded tools) aarch64,
             Arm64Claim.ImageReturnWords views output file := by
-  obtain ⟨loaded, load, issued, c, ran, checked⟩ := lcbImage_checks accepted read
+  obtain ⟨loaded, load, issued, shown, c, ran, checked⟩ := lcbImage_checks accepted read
   obtain ⟨path, parsed, con, resolved, source⟩ := Driver.BuildBytes.load_ok load
   have run : Driver.run (Driver.production (lcbProfileOf p.target loaded)) p.route loaded.input.stageSource =
       .ok c.output := by
@@ -159,7 +167,7 @@ theorem lcbImage_sound {p : LCBImageRead} (accepted : lcbImage p = true) {file :
   have image := fun tools => NativeImage.Receipt.imageChecks_sourceImage ran (checked tools)
   have words := fun tools => NativeImage.Receipt.imageChecks_returnWords ran (checked tools)
   obtain ⟨reg, found, -⟩ := image []
-  refine ⟨path, loaded, parsed, con, resolved, issued, c.output, Driver.BuildBytes.run_of_load load run,
+  refine ⟨path, loaded, parsed, con, resolved, issued, shown, c.output, Driver.BuildBytes.run_of_load load run,
     ⟨reg, found, fun tools views => ?_⟩, (words []).1, fun tools views => (words tools).2 views⟩
   obtain ⟨reg', found', claim⟩ := image tools
   cases found.symm.trans found'
@@ -285,9 +293,10 @@ def imageSite (p : LCBImageRead) (h : LCBImageHints) : Bool :=
 def imageReturns (p : LCBImageRead) (h : LCBImageHints) (profile : Elf64.Profile) : Bool :=
   decide (returnsWordIn p.image h.certificate.window h.body h.ret profile = some h.word)
 
-/-- **The pieces**, in the order the command has the kernel check them: the certificate and the checks of
-the image first, the digests of its bytes, which cost more and refuse less, last. -/
+/-- **The pieces**, in the order the command has the kernel check them: the backend, the certificate and
+the checks of the image first, the digests of its bytes, which cost more and refuse less, last. -/
 structure Pieces (p : LCBImageRead) (h : LCBImageHints) : Prop where
+  shown : imageShown p = true
   written : imageWritten p h = true
   derived : imageDerived p h = true
   checked : imageChecked p h = true
@@ -298,7 +307,6 @@ structure Pieces (p : LCBImageRead) (h : LCBImageHints) : Prop where
   returns64k : imageReturns p h Elf64.aarch64Linux64k = true
   arms : Arms p h (h.diagnostics.length + 1)
   run : imageRun p h = true
-  shown : imageShown p = true
   listed : imageListed p h = true
   sourceDigests : imageSourceDigests p h = true
   digested : imageDigested p h = true
@@ -443,7 +451,7 @@ theorem lcbImage_of {p : LCBImageRead} {h : LCBImageHints} (k : Pieces p h) : lc
     unfold replayCheckOn ImageReplay.claimChecks
     simp [aarch64, derived, frontend, checked, window, observed, launch]
   unfold lcbImage
-  simp only [load, issued, ran, words, replay, decide_true, Bool.and_self]
+  simp only [load, issued, of_decide_eq_true k.shown, ran, words, replay, decide_true, Bool.and_self]
 
 /-! ## The producer's builds -/
 
@@ -475,7 +483,8 @@ theorem lcbImage_of_issue {env : Evidence.Replay.Environment} {policy : NativePo
   have replay' : replayCheckOn (imageProfileOf s.target s.loaded []) s.loaded.input
       (LEBytes.ofByteArray trace.lcbBuild.image) = true := replay
   unfold lcbImage
-  simp only [load, claim, wrote, written, ran', replay', decide_true, Bool.true_and, Bool.and_true]
+  simp only [load, claim, wrote, written, NativeImage.Receipt.issue_backend issued, ran', replay',
+    decide_true, Bool.true_and, Bool.and_true]
   exact words
 
 end Concrete.Native.Verify

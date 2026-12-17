@@ -1536,6 +1536,79 @@ theorem lists_join : ∀ {ls : List String}, (∀ s ∈ ls, ∃ d p, s = NativeP
       rw [this]
       exact rest.trans (List.suffix_append _ _).isInfix
 
+/-- A text `u` with no newline, and then a newline, inside a concatenation of lines ends one of them. -/
+theorem suffix_of_infix_join {u : Bytes} (one : 10 ∉ u) : ∀ {ls : List String},
+    (∀ s ∈ ls, ∃ v, s.toUTF8.data.toList = v ++ [10] ∧ 10 ∉ v) →
+    u ++ [10] <:+: (String.join ls).toUTF8.data.toList → ∃ s ∈ ls, u ++ [10] <:+ s.toUTF8.data.toList
+  | [], _, h => by
+    have := h.length_le
+    rw [show (String.join []).toUTF8.data.toList = [] from rfl] at this
+    simp at this
+  | y :: ls, lines, h => by
+    obtain ⟨v, hv, inner⟩ := lines y (List.mem_cons_self ..)
+    have join : (String.join (y :: ls)).toUTF8.data.toList = v ++ 10 :: (String.join ls).toUTF8.data.toList := by
+      change (String.join (y :: ls)).toByteArray.data.toList = _
+      rw [String.join_cons, String.toByteArray_append, ByteArray.data_append, Array.toList_append]
+      change y.toUTF8.data.toList ++ _ = _
+      rw [hv]; simp
+    rw [join] at h
+    obtain ⟨s, t, eq⟩ := h
+    have eq : (s ++ u) ++ 10 :: t = v ++ 10 :: (String.join ls).toUTF8.data.toList := by simpa using eq
+    rcases List.append_eq_append_iff.mp eq with ⟨a, ha, hb⟩ | ⟨a, ha, hb⟩
+    · rcases a with _ | ⟨x, a⟩
+      · exact ⟨y, List.mem_cons_self .., s, by rw [hv, ha]; simp⟩
+      · obtain ⟨rfl, -⟩ := List.cons.inj hb
+        exact absurd (ha ▸ by simp) inner
+    · rcases a with _ | ⟨x, a⟩
+      · exact ⟨y, List.mem_cons_self .., s, by rw [hv, ← List.append_nil v, ← ha]; simp⟩
+      · obtain ⟨rfl, later⟩ := List.cons.inj hb
+        have rest : u ++ [10] <:+: (String.join ls).toUTF8.data.toList := by
+          rcases List.append_eq_append_iff.mp ha with ⟨c, -, hd⟩ | ⟨c, -, hd⟩
+          · exact absurd (hd ▸ by simp) one
+          · rcases c with _ | ⟨z, c⟩
+            · exact absurd (show 10 ∈ u from (List.nil_append u ▸ hd) ▸ List.mem_cons_self ..) one
+            · obtain ⟨-, rfl⟩ := List.cons.inj hd
+              exact ⟨c, t, by rw [later]; simp⟩
+        obtain ⟨s, hs, suffix⟩ := suffix_of_infix_join one (fun s hs => lines s (List.mem_cons_of_mem _ hs)) rest
+        exact ⟨s, List.mem_cons_of_mem _ hs, suffix⟩
+
+theorem inventoryLine_append (d p : String) : (NativePolicy.inventoryLine d p).toUTF8.data.toList =
+    (d.toUTF8.data.toList ++ ("  ".toUTF8.data.toList ++ p.toUTF8.data.toList)) ++ [10] := by
+  change (d ++ "  " ++ p ++ "\n").toByteArray.data.toList =
+    (d.toByteArray.data.toList ++ ("  ".toByteArray.data.toList ++ p.toByteArray.data.toList)) ++
+      "\n".toByteArray.data.toList
+  simp only [String.toByteArray_append, ByteArray.data_append, Array.toList_append, List.append_assoc]
+
+/-- **An inventory of other files names no image of `backend`**: lines whose digests have no newline and
+whose paths are among `names`, each without a newline, at least as long with the two spaces before it as
+`backend`'s image name and not ending in it there, list no digest under that name. -/
+theorem not_lists_join {ls names : List String} {backend : Interfaces.BackendKind}
+    (lines : ∀ s ∈ ls, ∃ d p, p ∈ names ∧ 10 ∉ d.toUTF8.data.toList ∧ s = NativePolicy.inventoryLine d p)
+    (others : ∀ p ∈ names, 10 ∉ "  ".toUTF8.data.toList ++ p.toUTF8.data.toList ∧
+      (imageName backend).toUTF8.data.toList.length ≤ ("  ".toUTF8.data.toList ++ p.toUTF8.data.toList).length ∧
+      ¬ (imageName backend).toUTF8.data.toList <:+ "  ".toUTF8.data.toList ++ p.toUTF8.data.toList)
+    (digest : ByteArray) : ¬ Lists (String.join ls).toUTF8.data.toList (inventoryLineOf digest backend) := by
+  intro listed
+  have one : 10 ∉ (imageName backend).toUTF8.data.toList := by cases backend <;> decide
+  have inside : (imageName backend).toUTF8.data.toList ++ [10] <:+: (String.join ls).toUTF8.data.toList := by
+    obtain ⟨s, t, eq⟩ := listed
+    unfold inventoryLineOf at eq
+    rw [inventoryLine_append] at eq
+    rcases s with _ | ⟨x, s⟩
+    · exact ⟨(NativePolicy.digestHex digest).toUTF8.data.toList ++ "  ".toUTF8.data.toList, t, by
+        simpa using (List.cons.inj eq).2⟩
+    · exact ⟨s ++ 10 :: ((NativePolicy.digestHex digest).toUTF8.data.toList ++ "  ".toUTF8.data.toList), t, by
+        simpa using (List.cons.inj eq).2⟩
+  obtain ⟨_, mem, suffix⟩ := suffix_of_infix_join one (fun s hs => by
+    obtain ⟨d, p, hp, hd, rfl⟩ := lines s hs
+    exact ⟨_, inventoryLine_append d p, fun h => (List.mem_append.mp h).elim hd (others p hp).1⟩) inside
+  obtain ⟨d, p, hp, -, rfl⟩ := lines _ mem
+  rw [inventoryLine_append] at suffix
+  obtain ⟨s, eq⟩ := suffix
+  rw [← List.append_assoc] at eq
+  exact (others p hp).2.2 (List.suffix_of_suffix_length_le ⟨s, (List.append_inj_left' eq rfl)⟩
+    (List.suffix_append _ _) (others p hp).2.1)
+
 end Verify
 
 end Concrete.NativeImage.CertificateFile

@@ -97,9 +97,13 @@ def hintsOf (p : LCBImageRead) : LCBImageHints :=
 
 /-! ## Naming a refusal -/
 
+/-- The reason of an image certified for another backend than LCB. -/
+def notLcb : String := "the image's code does not show the LCB backend"
+
 /-- A check the image fails, found by compiled code in the order of `Verify.lcbImage`: the certificate the
-producer writes for the image (`CertificateFile.issue`), that it is the published one, and the registered
-run and the image checks against it (`NativeImage.Receipt.imageChecks`). -/
+producer writes for the image (`CertificateFile.issue`), that it is the published one, that the image's
+code shows the LCB backend, and the registered run and the image checks against it
+(`NativeImage.Receipt.imageChecks`). -/
 def reason (p : LCBImageRead) : String :=
   match p.bytes.load with
   | .error e => e.render
@@ -108,6 +112,7 @@ def reason (p : LCBImageRead) : String :=
     | .error e => (NativeImage.Receipt.Refusal.certificate e).render
     | .ok text =>
       if text ≠ p.certificate.bytes then NativeImage.Receipt.Refusal.undetermined.render
+      else if NativeImage.ImageBackend.imageBackend p.image ≠ some .lcb then notLcb
       else
         match Driver.carriers (Driver.production (lcbProfileOf p.target loaded)) p.route
             loaded.input.stageSource with
@@ -126,12 +131,13 @@ def pieces (p h : Expr) (arms : Nat) : List (Name × Expr) × List (Name × Expr
   let piece (name : Name) : Name × Expr := (name, mkApp2 (mkConst name) p h)
   let returns (profile : Name) : Name × Expr :=
     (``imageReturns ++ profile.componentsRev.head!, mkApp3 (mkConst ``imageReturns) p h (mkConst profile))
-  ([piece ``imageWritten, piece ``imageDerived, piece ``imageChecked, piece ``imageClaimed,
+  ([(``imageShown, mkApp (mkConst ``imageShown) p), piece ``imageWritten, piece ``imageDerived,
+      piece ``imageChecked, piece ``imageClaimed,
       piece ``imageSite, returns ``Elf64.aarch64Linux, returns ``Elf64.aarch64Linux16k,
       returns ``Elf64.aarch64Linux64k],
     (List.range arms).map fun i =>
       (``imageArm ++ Name.mkSimple s!"arm{i}", mkApp3 (mkConst ``imageArm) p h (mkRawNatLit i)),
-    [piece ``imageRun, (``imageShown, mkApp (mkConst ``imageShown) p), piece ``imageListed,
+    [piece ``imageRun, piece ``imageListed,
       piece ``imageSourceDigests, piece ``imageDigested, piece ``imageHashed])
 
 /-- What the kernel did with the image's theorem: checked it, at the summed cost of the pieces and the

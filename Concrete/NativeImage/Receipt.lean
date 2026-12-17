@@ -41,6 +41,8 @@ file's digest (`validated`): the conditional-stack claim, the premises that stay
   identifies `env` and resolves the pins as the trace does;
 - `issue_agrees`: that receipt and the certificate file name one project, source and route: the
   selection's;
+- `issue_backend`: the traced image's code shows the LCB backend, since the inventory of an LCB build
+  names no LLVM image (`inventory_not_llvm`);
 - `issue_stackStatus`: the decoded receipt lists the image's stack budget (`P_image_stack`) among its
   open premises;
 - `imageChecks_sourceImage`, `imageChecks_returnWords`: what the checks of step 3 establish of any image
@@ -454,6 +456,51 @@ theorem issue_sound {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
       rfl lowering hbir hinputs (validated_note.mpr note) (validated_admission d empty) ⟨c, ran, rfl, rfl⟩ rfl
       identifies reads ⟨pins, linked, resolves ▸ handoffs⟩ ⟨rfl, rfl⟩
   · exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, text, written, hd⟩
+
+/-- **The inventory of an LCB build names no LLVM image**: what the build publishes of a trace its plan
+accepts lists no SHA-256 as `llvm.exe`. -/
+theorem inventory_not_llvm {policy : NativePolicy.Policy} {cwd : System.FilePath} {p : Interfaces.Profile}
+    {output : Interfaces.LCBInput p} {plan : Native.Plan} {trace : Native.Trace}
+    (planned : Native.lcbPlan policy cwd output = .ok plan) (accepted : Native.check plan trace = .ok ())
+    (digest : ByteArray) :
+    ¬ CertificateFile.Lists (trace.inventory plan).toUTF8.data.toList
+      (CertificateFile.inventoryLineOf digest .llvm) := by
+  obtain ⟨ls, eq, lines, -⟩ := Native.Trace.inventory_lines plan trace
+  rw [eq]
+  refine CertificateFile.not_lists_join
+    (names := ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o", "lcb.exe"])
+    (fun s hs => ?_) (by decide +kernel) digest
+  obtain ⟨d, file, mem, one, rfl⟩ := lines s hs
+  refine ⟨d, file.1.toString, ?_, one, rfl⟩
+  obtain ⟨body, -, rfl⟩ := Native.lcbPlan_ok planned
+  obtain ⟨steps, -⟩ := Native.check_steps accepted
+  rcases List.mem_append.mp mem with mem | mem
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl <;> simp
+  · obtain ⟨r, hr, mem⟩ := List.mem_flatMap.mp mem
+    have out := (List.of_mem_zip mem).1
+    have step := steps ▸ List.mem_map_of_mem (f := Native.Record.step) hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at step
+    rcases step with step | step | step | step <;> rw [step] at out <;>
+      simp only [Native.Step.outputs_process, Native.Step.outputs_lower, NativePolicy.Policy.assemble_eq,
+        NativePolicy.Policy.codeJob_outputs, NativePolicy.Policy.link_outputs, List.mem_cons, List.not_mem_nil,
+        or_false] at out <;> rw [out] <;> decide
+
+/-- **The image of an issued receipt shows the LCB backend**: the certificate's binding takes the backend
+the image's code shows, which the build's inventory must name for the image, and the inventory of an LCB
+build names no LLVM image (`inventory_not_llvm`). -/
+theorem issue_backend {env : Environment} {policy : NativePolicy.Policy} {cwd : System.FilePath}
+    {s : Driver.Selection} {trace : Native.Trace} {text file : List UInt8}
+    (issued : issue env policy cwd s trace text = .ok file) :
+    ImageBackend.imageBackend (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some .lcb := by
+  obtain ⟨c, plan, ht, ⟨cert, -, verified⟩, -⟩ := issue_ok issued
+  obtain ⟨-, planned, accepted⟩ := traced_ok ht
+  obtain ⟨b, bound, -⟩ := CertificateFile.verifyWith_sound verified
+  obtain ⟨-, -, shown, named⟩ := CertificateFile.bindingOf_ok bound
+  obtain ⟨d, -, listed, -⟩ := CertificateFile.listedBackend_sound named
+  cases backend : b.backend with
+  | lcb => rw [shown, backend]
+  | llvm => exact absurd (backend ▸ listed) (inventory_not_llvm planned accepted d)
 
 /-- **An issued receipt and its certificate file name one build.** The certificate file is the writer's
 output under the binding `b` the traced image and the selection determine, and `b`'s project, source

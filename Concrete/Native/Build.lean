@@ -359,7 +359,8 @@ theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : Byt
   rw [NativeImage.CertificateFile.listedDigest_ofByteArray] at hd
   have mem := has path bytes d mem hd
   rw [named] at mem
-  have listed := NativeImage.CertificateFile.lists_join lines mem
+  have listed := NativeImage.CertificateFile.lists_join
+    (fun s hs => let ⟨d, file, _, _, eq⟩ := lines s hs; ⟨d, file.1.toString, eq⟩) mem
   rw [← eq] at listed
   exact listed
 
