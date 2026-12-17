@@ -72,7 +72,8 @@ Schema 2 uses Lean's compact JSON with sorted keys and a final LF. Its file
 and NAR digests are lowercase hexadecimal SHA-256. A file entry binds the
 declared path, fully resolved path, and bytes. A tool entry adds its pinned
 LLVM revision. The decoder selects a typed platform: x86_64 Linux with musl inputs,
-aarch64 Linux with Concrete's entry object and no libc, or macOS with the SDK input. The policy records the Nix reference graph's NAR hashes
+aarch64 Linux with Concrete's entry object and no libc (the installed profile), aarch64 Linux with musl
+inputs (comparison builds only), or macOS with the SDK input. The policy records the Nix reference graph's NAR hashes
 and the individual shared library identities. The Darwin policy binds the
 environment launcher's declared path, resolved target and bytes, and the SDK
 library stubs reached through reexports in linker traversal order.

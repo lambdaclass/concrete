@@ -242,12 +242,17 @@ kernel's check of an AArch64 Linux `lcb.exe`:
   `concrete verify` the LLVM declaration took 39 s and the LCB declaration 52 s. The run records no
   memory figure and no time for either whole command.
 
-The check of an image grows faster than the image, and it does not finish for every valid one. The
-largest image of an accepted program measured so far has 3,240 bytes (twelve additions): its check took
-148 s and 9.2 GB. On an image of 11,376 bytes, from a program `concrete build` refuses, the check stopped
-undecided at its budget after 15 min 27 s and 54 GB. No accepted program between those sizes has been
-measured, so `concrete verify` may be incomplete (exit 2) or run out of memory on one. An undecided check
-never counts as a pass (ISS-0201).
+The check of an AArch64 Linux image grows faster than the image, and it does not finish for every program
+that `concrete build` accepts. Measured on accepted programs that only add numbers (2026-12-17, the same
+x86_64 server, image check alone):
+
+* 12 additions: about 3 minutes and 10 GB;
+* 24 additions, each bound by its own `let`: 7 min 30 s and 22 GB;
+* 32 additions in one expression: 11 min 23 s and 34 GB;
+* 32 additions, each bound by its own `let`: not decided. The check stopped at its budget.
+
+For a program of about that size or larger, expect `concrete verify` to be incomplete (exit 2) or to run
+out of memory. An undecided check never counts as a pass (ISS-0201).
 
 CI runs `concrete verify` on both Linux targets and not on macOS, whose runner has less memory than
 the command needs.
@@ -588,6 +593,7 @@ statements and statuses in the generated
 Windows, Intel macOS, freestanding targets and non-Nix installation are outside
 the day-one scope. Language features outside the subset above are unsupported,
 including other types and arithmetic, mutable bindings, branches, loops,
-function calls, modules, borrowing and I/O. On aarch64-linux the stack an image needs is
-bounded and checked as described above; that the system provides that much stack is a premise. No other
+function calls, modules, borrowing and I/O. On aarch64-linux, an image whose
+stack-fact file reports an established bound needs at most that much stack, and a build whose manifest
+sets the limit publishes no other image; that the system provides that much stack is a premise. No other
 guarantee covers runtime resource exhaustion.

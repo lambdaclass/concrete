@@ -15,9 +15,11 @@ Concrete’s design requires explicit ownership, authority, failure handling and
 R-0575 owns the per-function report of these facts, their evidence and any unresolved obligations.
 The current CLI supports `build`, `verify`, `verify-image`, `facts` and `help` (the installed one has
 no `verify`); `concrete facts` prints the compiler's theorem
-coverage and premises. On aarch64-linux, `concrete build` computes each linked image's stack bound and
-enforces the project's stack limit; the other targets have no bound yet and refuse a manifest that sets
-the limit. Per-function facts and the other project budgets are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
+coverage and premises. On aarch64-linux, when `Concrete.toml` sets a stack limit, `concrete build`
+publishes only images whose computed stack bound is within it; without the key, an image whose bound is
+not established is still built and reported so. The other targets have no bound yet and refuse a manifest
+that sets the limit. The manifest can also set the SSA checker's work limit. Per-function facts and other
+project budgets are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
 [No hidden traps](docs/decisions.md#decided-project-no-hidden-traps).
 
 ## Why Concrete?
