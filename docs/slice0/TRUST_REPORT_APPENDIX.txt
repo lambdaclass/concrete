@@ -15,7 +15,7 @@ depends on exactly these axioms unless its entry says otherwise: propext, Classi
 Quot.sound.
 
 - `Concrete.Slice0EndToEnd.registered_refines` : `Concrete.Premises.Slice0SourceToLCB`
-  [5cec242ef747] (library Concrete)
+  [11d388150230] (library Concrete)
   **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the production
   bundle `passes` on an LCB profile lexes and parses its input into a surface program. The exact
   lexer and parser runs are stated together with their registered lexical and grammar judgments.
@@ -58,7 +58,7 @@ Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-- `Concrete.Driver.run_refines` : `Concrete.Premises.Slice0DriverRefines` [cd29f3e66db5] (library
+- `Concrete.Driver.run_refines` : `Concrete.Premises.Slice0DriverRefines` [2b7a6a734b00] (library
   Concrete)
   The driver's run on the production bundle at an LCB profile has the conclusion of the
   source-to-LCB theorem `Slice0EndToEnd.registered_refines` for its output: the exact lexer and
@@ -97,7 +97,7 @@ Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [70dcc7d77c60] (library
+- `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [df23a8496f85] (library
   Concrete)
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
@@ -114,7 +114,8 @@ Quot.sound.
       {output :
         Concrete.Interfaces.LCBInput
           (Concrete.Driver.productionProfile Concrete.Interfaces.BackendKind.lcb target
-            (Concrete.Driver.ssaWorkOf resolution.settings))},
+            (Concrete.Driver.ssaWorkOf resolution.settings)
+            (Concrete.Driver.imageStackBytesOf resolution.settings))},
       Concrete.Driver.BuildBytes.run Concrete.Interfaces.BackendKind.lcb route target bytes =
           Except.ok ⟨resolution, output⟩ →
         ∃ path,
@@ -128,7 +129,9 @@ Quot.sound.
                               (Concrete.Driver.production
                                 (Concrete.Driver.productionProfile
                                   Concrete.Interfaces.BackendKind.lcb target
-                                  (Concrete.Driver.ssaWorkOf resolution.settings)))).lexer.run
+                                  (Concrete.Driver.ssaWorkOf resolution.settings)
+                                  (Concrete.Driver.imageStackBytesOf
+                                    resolution.settings)))).lexer.run
                         (bytes.stageSource path) =
                       Except.ok stream ∧
                     Concrete.Interfaces.Lexes (bytes.stageSource path) stream ∧
@@ -136,7 +139,9 @@ Quot.sound.
                                   (Concrete.Driver.production
                                     (Concrete.Driver.productionProfile
                                       Concrete.Interfaces.BackendKind.lcb target
-                                      (Concrete.Driver.ssaWorkOf resolution.settings)))).parser.run
+                                      (Concrete.Driver.ssaWorkOf resolution.settings)
+                                      (Concrete.Driver.imageStackBytesOf
+                                        resolution.settings)))).parser.run
                             stream =
                           Except.ok ast ∧
                         ConcreteSpec.StageGrammar.ParsesWith
@@ -149,7 +154,7 @@ Quot.sound.
                                 (bytes.stageSource path).project program output
 
 - `Concrete.Slice0EndToEnd.registered_refines_llvm` : `Concrete.Premises.Slice0SourceToLLVM`
-  [ebd61cced705] (library Concrete)
+  [0ba424b70aff] (library Concrete)
   **Slice 0 source-to-LLVM theorem, the module endpoint.** Under the exact printer premise of the
   production bundle, a successful run of either Slice 0 route of `passes` on an LLVM profile lexes
   and parses its input into a surface program, with the exact lexer and parser runs and their
@@ -195,7 +200,7 @@ Quot.sound.
                       Concrete.Elab.surfaceProgram tree = Option.some program ∧
                         Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output
 
-- `Concrete.Driver.run_refines_llvm` : `Concrete.Premises.Slice0DriverLLVMRefines` [b72eeb016d11]
+- `Concrete.Driver.run_refines_llvm` : `Concrete.Premises.Slice0DriverLLVMRefines` [65362a56b803]
   (library Concrete)
   The driver's run on the production bundle at an LLVM profile has, under the printer premise, the
   conclusion of the source-to-LLVM theorem `Slice0EndToEnd.registered_refines_llvm` for its output:
@@ -238,7 +243,7 @@ Quot.sound.
                       Concrete.Elab.surfaceProgram tree = Option.some program ∧
                         Concrete.Slice0EndToEnd.SourceLLVMRefines input.project program output
 
-- `Concrete.Driver.bytes_refines_llvm` : `Concrete.Premises.Slice0BytesToLLVM` [73dc4ab8e94d]
+- `Concrete.Driver.bytes_refines_llvm` : `Concrete.Premises.Slice0BytesToLLVM` [3e607d9243c6]
   (library Concrete)
   **Slice 0 bytes-to-LLVM theorem.** Under the exact printer premise of the production bundle at the
   LLVM production profile the manifest's resolution selects, every successful run of either Slice 0
@@ -256,11 +261,13 @@ Quot.sound.
       {output :
         Concrete.Interfaces.LLVMInput
           (Concrete.Driver.productionProfile Concrete.Interfaces.BackendKind.llvm target
-            (Concrete.Driver.ssaWorkOf resolution.settings))},
+            (Concrete.Driver.ssaWorkOf resolution.settings)
+            (Concrete.Driver.imageStackBytesOf resolution.settings))},
       Concrete.Premises.P_registered_print
           (Concrete.Driver.production
             (Concrete.Driver.productionProfile Concrete.Interfaces.BackendKind.llvm target
-              (Concrete.Driver.ssaWorkOf resolution.settings))) →
+              (Concrete.Driver.ssaWorkOf resolution.settings)
+              (Concrete.Driver.imageStackBytesOf resolution.settings))) →
         Concrete.Driver.BuildBytes.run Concrete.Interfaces.BackendKind.llvm route target bytes =
             Except.ok ⟨resolution, output⟩ →
           ∃ path,
@@ -274,7 +281,9 @@ Quot.sound.
                                 (Concrete.Driver.production
                                   (Concrete.Driver.productionProfile
                                     Concrete.Interfaces.BackendKind.llvm target
-                                    (Concrete.Driver.ssaWorkOf resolution.settings)))).lexer.run
+                                    (Concrete.Driver.ssaWorkOf resolution.settings)
+                                    (Concrete.Driver.imageStackBytesOf
+                                      resolution.settings)))).lexer.run
                           (bytes.stageSource path) =
                         Except.ok stream ∧
                       Concrete.Interfaces.Lexes (bytes.stageSource path) stream ∧
@@ -282,7 +291,8 @@ Quot.sound.
                                     (Concrete.Driver.production
                                       (Concrete.Driver.productionProfile
                                         Concrete.Interfaces.BackendKind.llvm target
-                                        (Concrete.Driver.ssaWorkOf
+                                        (Concrete.Driver.ssaWorkOf resolution.settings)
+                                        (Concrete.Driver.imageStackBytesOf
                                           resolution.settings)))).parser.run
                               stream =
                             Except.ok ast ∧
@@ -295,7 +305,7 @@ Quot.sound.
                                 Concrete.Slice0EndToEnd.SourceLLVMRefines
                                   (bytes.stageSource path).project program output
 
-- `Concrete.Slice0EndToEnd.registered_lcb_image` : `Concrete.Premises.Slice0LCBImage` [0f1f1941b6f8]
+- `Concrete.Slice0EndToEnd.registered_lcb_image` : `Concrete.Premises.Slice0LCBImage` [21c204e36481]
   (library Concrete)
   **Registered LCB output to image.** On every route and native profile, every build whose pinned
   handoff consumes the exact output of a successful run of the production bundle
@@ -335,7 +345,7 @@ Quot.sound.
                     ∃ o, n.process.observes (build.image, env) o)
 
 - `Concrete.Slice0EndToEnd.registered_llvm_image` : `Concrete.Premises.Slice0LLVMImage`
-  [ce5b1f061671] (library Concrete)
+  [fb9573e13da1] (library Concrete)
   **Registered LLVM source to image, the native endpoint.** Under the exact printer premise, on
   every route and native profile, every build whose pinned handoff consumes the exact module pair of
   a successful run of the production bundle (`Premises.RegistryLLVMHandoffs`) and satisfies the
@@ -415,7 +425,7 @@ Quot.sound.
                                         Concrete.ImageTheorem.RunReady n build.image env →
                                           ∃ o, n.process.observes (build.image, env) o)
 
-- `Concrete.registeredSlice0Parsed_refines` : `Concrete.Premises.P_source_core` [8f407d5c139e]
+- `Concrete.registeredSlice0Parsed_refines` : `Concrete.Premises.P_source_core` [3ab17a81e9f2]
   (library Concrete)
   The Core result refines the source program decoded from the registered parser's tree, using the
   exact outputs of elaboration, eligibility and typing.
@@ -442,7 +452,7 @@ Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.PreparedSlice0Refines ast.source.project program core
 
-- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [2db3cdec9c43]
+- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [170b819ad3fd]
   (library Concrete)
   The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`.
   Hypotheses: =, `Concrete.Interfaces.Memory.HandoffWF`, =.
@@ -463,14 +473,14 @@ Quot.sound.
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
 - `Concrete.NativeImage.Receipt.issue_returnWords` : `Concrete.NativeImage.Receipt.RouteReturnWords`
-  [612c8ba2ebea] (library Concrete)
+  [b7fd150cbdd8] (library Concrete)
   **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`):
   `imageChecks_returnWords` of the producer's own checks.
   Hypotheses: none.
   Statement:
     Concrete.NativeImage.Receipt.RouteReturnWords
 
-- `Concrete.Native.lcb_tracedImage` [e7375234eb09] (library Concrete)
+- `Concrete.Native.lcb_tracedImage` [a50e23073b41] (library Concrete)
   **The traced LCB image.** For a run of a registered LCB chain from a ready input, the image an
   accepted trace of the run's plan linked corresponds with the source program (`Chain.SourceImage`)
   under the named LCB-path premises at the traced build (`Premises.RegistryLCBPremises`): the chain
@@ -568,7 +578,7 @@ Quot.sound.
                                                     n.process.observes (trace.lcbBuild.image, env)
                                                       o)
 
-- `Concrete.NativeImage.Receipt.issue_bytes_image` [3c9b50e57cac] (library Concrete)
+- `Concrete.NativeImage.Receipt.issue_bytes_image` [fe6045906621] (library Concrete)
   **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
   bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
   gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve
@@ -698,7 +708,7 @@ Quot.sound.
                                                                       views).process.observes
                                                                 (trace.lcbBuild.image, env) o)
 
-- `Concrete.Native.Verify.lcbImage_sound` [fdf82f1dc7c4] (library Concrete)
+- `Concrete.Native.Verify.lcbImage_sound` [99cdae2abba7] (library Concrete)
   **An accepted term is the end-to-end claim of the published image, from the bytes read.** For
   every file whose bytes the term read: the path is admitted, the manifest's bytes resolve, the
   registered run from those bytes succeeds, the published certificate is the one the producer writes
@@ -846,7 +856,7 @@ Quot.sound.
                                       aarch64),
                                   Concrete.NativeImage.Arm64Claim.ImageReturnWords views output file
 
-- `Concrete.Driver.Refusals.refusal_sound` [56971da483a5] (library Concrete)
+- `Concrete.Driver.Refusals.refusal_sound` [668f92b8c6ed] (library Concrete)
   **Refusal soundness at the driver entry.** Every refusal of the production run, on either route
   and at every profile, is classified by `Verdict`. The input is outside the slice-0 domain; or the
   specification forbids it under exactly the reported rule (for an input in the domain, every
@@ -914,7 +924,7 @@ Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.ok output →
         ∀ {rule : ConcreteSpec.Core.RuleId}, ¬Concrete.Driver.Refusals.Forbids route input rule
 
-- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [0390792aadbd] (library Concrete)
+- `Concrete.Driver.NoOverRefusal.accepted_or_stopped` [2517d064d65b] (library Concrete)
   **A slice-0 program no rule forbids is accepted or stops at a named budget**, on either route and
   at every profile.
   Hypotheses: wf (`Concrete.Interfaces.Source.WF`), slice (=), allowed (→).
@@ -983,7 +993,7 @@ Quot.sound.
             ConcreteChecks.IndependentSpec.Agreement.Raw.ofExisting
               (ConcreteSpec.Slice0Source.run p)
 
-- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [ba4196050b8c] (library ConcreteChecks)
+- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [5a29f7294482] (library ConcreteChecks)
   **Whole-file agreement on the fragment**, checked by the kernel: on every file of the fixed file
   list `fragment` (no other file) and on both routes, `Compare.verdict` is `.same`: both sides exit
   with the same status, both trap at the same site, or both refuse under the same rule at the same
@@ -1002,7 +1012,7 @@ B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`
 Each premise: id (trust class), assumed, its statement verbatim, what it locates, and the docstrings
 of those declarations and of the structure fields their definitions read.
 
-- `P_print` (implementation) [51925ab78b83], assumed
+- `P_print` (implementation) [18c45d4ba46e], assumed
   for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile
   target headers) match terminating observations and divergent traces and exclude wrong behavior.
   Locates: Concrete.Interfaces.P_print, Concrete.Premises.P_registered_print,
@@ -1259,7 +1269,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [45feb6bfc8c2], assumed
+- `P_build_orchestration` (implementation) [fcf9c44e694b], assumed
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -1415,7 +1425,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [10707cf2e05b], assumed
+- `P_lean_runtime` (environment) [1f590429cc03], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1442,7 +1452,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [df6e6260245d], assumed
+- `P_output_directory_exclusive` (environment) [d979c7e09963], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1493,7 +1503,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [5626b4ccbfe1], assumed
+- `P_replay_identity` (environment) [7b8bbc183f6f], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1509,14 +1519,14 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Evidence.Replay.sound`: **LCB replay soundness.** A passing check decodes the receipt
     file within the record limits to a receipt whose recorded claim selects an instance at the
     verifier's slice and route (`Driver.selectClaim`), whose recorded profile is the production
-    profile of its target and SSA work limit with its tool pins (`ProductionProfile`, so the first
-    conjunct of the tool handoff's `ToolPinsMatch` holds, `ToolPinsMatch.iff_pinned`) and whose
-    recorded target is the verifier's; that instance's run at the recorded profile gives a BIR
-    carrier and output, on the verified LCB path of the verifier's target the published body is the
-    kernel's assembly of that output (`KernelBody`), and at every replay context the environment
-    identifies, every native build the verifier read, and every native tools and note format under
-    which the certificate passes the tool handoff and the note is placed, the receipt passes
-    `RegistryReceiptChecks` at that selection, run and build.
+    profile of its target, SSA work limit and image stack budget with its tool pins
+    (`ProductionProfile`, so the first conjunct of the tool handoff's `ToolPinsMatch` holds,
+    `ToolPinsMatch.iff_pinned`) and whose recorded target is the verifier's; that instance's run at
+    the recorded profile gives a BIR carrier and output, on the verified LCB path of the verifier's
+    target the published body is the kernel's assembly of that output (`KernelBody`), and at every
+    replay context the environment identifies, every native build the verifier read, and every
+    native tools and note format under which the certificate passes the tool handoff and the note is
+    placed, the receipt passes `RegistryReceiptChecks` at that selection, run and build.
   `Concrete.Evidence.Replay.soundLLVM`: **LLVM replay soundness.** A passing check decodes the
     receipt file within the record limits to a receipt whose recorded claim selects an instance at
     the verifier's slice and route, whose recorded profile is the production profile with its tool
@@ -1530,11 +1540,12 @@ of those declarations and of the structure fields their definitions read.
     whenever its tool pins pass `ToolPinsMatch`.
   `Concrete.Evidence.Replay.soundRefusal`: **Refusal replay soundness.** A passing check decodes the
     file within the record limits to a refusal certificate whose refusal the registered driver gives
-    at the recorded stage and profile (`RegistryRefusalAt`), which is the refusal of `concrete
-    build` with the verifier's backend and target at the project's effective SSA work limit
-    (`Driver.build`), and at every replay context the environment identifies, the certificate passes
-    `RegistryRefusalChecks` for every evidence reader that reads its recorded refusal evidence
-    digest (`refusalEvidence`) as that replay.
+    at the recorded stage and profile (`RegistryRefusalAt`), which is what `concrete build` with the
+    verifier's backend and target refuses at the project's effective SSA work limit and image stack
+    budget (`Certificate.BuildRefuses`: what it refuses before the stack policy, or, when that is
+    nothing, the stack policy's refusal of the verifier's image), and at every replay context the
+    environment identifies, the certificate passes `RegistryRefusalChecks` for every evidence reader
+    that reads its recorded refusal evidence digest (`refusalEvidence`) as that replay.
 
 C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
 - leanchecker (replays in Lean's kernel): replays ConcreteSpec, ConcreteSpecEvidence, not Concrete,
@@ -1630,10 +1641,10 @@ E. TESTED only (tests, never proofs)
   sites) is checked by `#guard`, both routes, on the 3731 entries of `buildCorpus`; the kernel
   proves whole-file agreement only on the 139 files of `fragment` (A, `fragment_agrees`). The guard
   and both definitions follow; every landing, CI "Lean build".
-  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [e9c2ba2c532b]:
+  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [1f25c04746f1]:
     #guard ConcreteChecks.IndependentSpec.Compare.acceptedAgree
       ConcreteChecks.IndependentSpec.Compare.buildCorpus
-  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [96f322d83e0f]: The equivalence the two
+  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [33b51ec6cd46]: The equivalence the two
   semantics should satisfy: on every file and route, both accept with the same exit status, both
   trap at the same `+`, or both refuse with the same decided rule at the same primary offset (and,
   for an unsupported file, the same `required` slice). It is not proved; it is false, and `explain`
@@ -1644,7 +1655,7 @@ E. TESTED only (tests, never proofs)
             (ConcreteChecks.IndependentSpec.Slice0.run route bytes)
             (ConcreteChecks.IndependentSpec.Compare.existing route bytes) =
           ConcreteChecks.IndependentSpec.Compare.Verdict.same
-  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [5efcf5d9d9a4]: The weaker statement
+  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [90616917d7c8]: The weaker statement
   the enumeration supports with no exception: the two sides agree on which files are accepted and on
   the outcome of every accepted file (exit status or trap site).
     Prop :=
@@ -1686,8 +1697,9 @@ F. NEITHER PROVED NOR TESTED above
   the Lean compiler built, not by the kernel (ISS-0159, R-0754).
 - what the emitted LLVM modules mean: the LLVM theorems assume the printer contract over an opaque
   interpretation of the modules' bytes (R-0755).
-- resource exhaustion at run time: LCB has no exhaustion observation; `[policy] max-stack-bytes` is
-  not enforced (R-0754).
+- resource exhaustion at run time: LCB has no exhaustion observation; `[policy] max-stack-bytes`
+  bounds an image's stack demand only on aarch64-linux (elsewhere a manifest that sets it is
+  refused), and no theorem shows that the system provides that stack (R-0754).
 - that `concrete build` refuses a valid program nowhere outside `Driver.run`, which
   `Driver.NoOverRefusal.accepted_or_stopped` covers: not the source's token and nesting limits
   before it, nor the target, assembly, native tool and stack-policy steps around and after it
@@ -1711,9 +1723,10 @@ fixed
   image-validated receipt, to the specification except under named premises.
 - B3 (confirmed, documented scope): receipts are now published (`Native.receiptRecords`); replay
   `check` requires the production profile (`Certificate.ProductionProfile`: the production
-  `maxBIRSlots` and image-stack bound, and the pins' invocations as the profile's tools, one per
-  handoff role), so the first conjunct of `ToolPinsMatch` holds; that each pin resolves to a binary
-  with its digest stays a hypothesis of `Replay.sound` (a native-handoff premise).
+  `maxBIRSlots`, and the pins' invocations as the profile's tools, one per handoff role) with the
+  project's SSA work limit and image-stack budget (`Certificate.ProjectMatches`), so the first
+  conjunct of `ToolPinsMatch` holds; that each pin resolves to a binary with its digest stays a
+  hypothesis of `Replay.sound` (a native-handoff premise).
 - B4 (confirmed, documented scope): `native_trace_check.lean` binds the roots to the given source
   and the files on disk to the inventory, but accepts a tool output replaced together with its
   digest in both the inventory and the trace.

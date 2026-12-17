@@ -1,4 +1,4 @@
-sha256	dd9c5d571cde9f768cc76971880eec98627d84908018751d4e1866a76f679118	13639
+sha256	52cd82cbf8f969356ecbc02918cd565983275db64609ce65bed5b8c10f987d5c	13649
 Complement	inductive	bad2d558bad1b9f6
 Complement.complement	def	67430be04aa6432d
 Complement.mk	ctor	883cb45d89c6fd85
@@ -3424,8 +3424,10 @@ ConcreteSpec.Project.Manifest.float?.exponent.match_3	def	eb99dd27ba5db772
 ConcreteSpec.Project.Manifest.scalar?	def	9190c3f54e2c57dd
 ConcreteSpec.Project.Manifest.ByteSpan	inductive	b45e43a7e7eefcfe
 ConcreteSpec.Project.Manifest.ByteSpan.mk	ctor	6a35fb4065dcfdc6
+ConcreteSpec.Project.Manifest.ByteSpan.rec	recursor	26628ec18fc41519
 ConcreteSpec.Project.Manifest.ByteSpan.stop	def	0d1f995303943382
 ConcreteSpec.Project.Manifest.ByteSpan.start	def	9a34d2bd96a5af6c
+ConcreteSpec.Project.Manifest.ByteSpan.casesOn	def	7d12d8081014e0cf
 ConcreteSpec.Project.Manifest.Document	inductive	4329d003147d35ac
 ConcreteSpec.Project.Manifest.Document.mk	ctor	55b62cf6a7daf8b5
 ConcreteSpec.Project.Manifest.Document.tables	def	9a80c265bf63da35
@@ -3433,6 +3435,7 @@ ConcreteSpec.Project.Manifest.Document.entries	def	8fbb09fd85442f37
 ConcreteSpec.Project.Manifest.Settings	inductive	1d1239bb21e0e9fc
 ConcreteSpec.Project.Manifest.Settings.standalone	def	fe6a382970ec41df
 ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks	def	bb76eb4bcf53c21c
+ConcreteSpec.Project.Manifest.Settings.maxStackBytes	def	b61832e8edd43c44
 ConcreteSpec.Project.Manifest.Settings.mk	ctor	6e18d0c754f655a1
 ConcreteSpec.Project.Manifest.atomChar	def	8abf033c5e74f4ff
 ConcreteSpec.Project.Manifest.integer?	def	e80b314593295c16
@@ -9172,6 +9175,12 @@ Concrete.Slice0EndToEnd.SourceLLVMRefines	def	5cfe9838434d5f9e
 Concrete.Slice0EndToEnd.LLVMInterpretation	def	bddd3ddfe16191fa
 Concrete.Slice0EndToEnd.SourceLLVMRefinesUnder	def	8780101c025b9fd3
 Concrete.Slice0EndToEnd.passes	def	b20d08b41deba834
+Concrete.StackShortfall	inductive	bc0aa9ec30f676ef
+Concrete.StackShortfall.notAccepted	ctor	81a0d330df44e8ca
+Concrete.StackShortfall.rec	recursor	b2b82f1d3fb7d1d2
+Concrete.StackShortfall.casesOn	def	530e197dc9d2cccc
+Concrete.StackShortfall.exceeds	ctor	2d9305d85b9665c9
+Concrete.StackShortfall.noChecker	ctor	d7edf5504e85ee79
 Concrete.ManifestRefusal	inductive	a726449fd6a17f6d
 Concrete.ManifestRefusal.languagePin	ctor	c22a6836a95389ee
 Concrete.ManifestRefusal.read	ctor	44ef41f597d5a053
@@ -9286,7 +9295,7 @@ Concrete.Lex.LosslessStream	inductive	921e88d12b4ac7fc
 Concrete.Lex.LosslessStream.pieces	def	c34805666f5b3b74
 Concrete.Lex.LosslessStream.source	def	3452f5e2a2198390
 Concrete.Lex.scannerFailure	def	32f8ac1ea85612a9
-Concrete.Lex.scannerFailure._sparseCasesOn_1	def	b502960df1f3760b
+Concrete.Lex.scannerFailure._sparseCasesOn_1	def	0aa86f84b520903f
 Concrete.Lex.scannerFailure._sparseCasesOn_2	def	a478ed030b26a9ea
 Concrete.Lex.scannerFailure.match_1	def	4a75d3db2f9341e3
 Concrete.Lex.longestMatchAux	def	99cbd641f7ad9d8a
@@ -9329,7 +9338,7 @@ Concrete.Lex.scanLine.match_1	def	57858da00da9ba15
 Concrete.Lex.secondOk	def	8ce57eae71fb1923
 Concrete.Lex.sourceAt	def	f67cc444507f7af0
 Concrete.Lex.lexStream	def	21a5b3fc8021b6c1
-Concrete.Lex.lexStream.match_1	def	49fc33a2859b8c8a
+Concrete.Lex.lexStream.match_1	def	58b63d5a43374af9
 Concrete.Lex.lexStream.match_3	def	03fea7b7ef30defb
 Concrete.Lex.lexStream.match_5	def	ba0b0be34ef30e42
 Concrete.Lex.lexStream._proof_1	theorem	31aec7208b127e82
@@ -9379,7 +9388,7 @@ Concrete.Parse.ofLexRefusal.match_1	def	cd84cf656ef546ca
 Concrete.Driver.BuildBytes	inductive	16f0b47c8f9a5414
 Concrete.Driver.BuildBytes.stageSource	def	5e204c389ba73f9b
 Concrete.Driver.BuildBytes.mk	ctor	82c98ccb6c4cd40a
-Concrete.Driver.BuildBytes.run	def	22f8d4b4df8f9e26
+Concrete.Driver.BuildBytes.run	def	ac337d783427b3e3
 Concrete.Driver.BuildBytes.load	def	d3dede0a2e4c2cf8
 Concrete.Driver.BuildBytes.load.match_1	def	05ddc28472d94329
 Concrete.Driver.BuildBytes.load.match_3	def	616e6fd624d17470
@@ -9395,7 +9404,8 @@ Concrete.Driver.production	def	e7d9175929bf584b
 Concrete.Driver.resourceName	def	5a0cedc1df4502c7
 Concrete.Driver.admitArgument	def	199d0cc078332cde
 Concrete.Driver.resolveManifest	def	e66fe8b43557ff53
-Concrete.Driver.productionProfile	def	c0d8166e13daa49d
+Concrete.Driver.imageStackBytesOf	def	21674a0a95fd30bf
+Concrete.Driver.productionProfile	def	9c8e209553a1d93f
 Concrete.Driver.productionSSAWork	def	9d9ee89ad8d26f99
 Concrete.Driver.productionBIRSlots	def	f56f2b7e64b67c60
 Concrete.Driver.productionImageStackBytes	def	633e43fe83d52f1a
@@ -11572,18 +11582,18 @@ Concrete.Backend.EmitLLVM.SplitEdge.predIndex	def	7ddd11ad4f34a137
 Concrete.Refusal	inductive	43ba9208e6ef2dbe
 Concrete.Refusal.usageError	ctor	26e4c2f711a21260
 Concrete.Refusal.sourceLimit	ctor	4047af1a412e22f0
-Concrete.Refusal.stackBudget	ctor	ec1b796bcd394423
+Concrete.Refusal.stackBudget	ctor	a47d89a7837adc5b
 Concrete.Refusal.toolFailure	ctor	e88f352d54d8cf86
 Concrete.Refusal.backendProfile	ctor	42a5455a9f876845
 Concrete.Refusal.ofParseRefusal	def	3edc3b8d478ec5b5
 Concrete.Refusal.ofParseRefusal.match_1	def	d9f482d0186594bb
 Concrete.Refusal.backendResource	ctor	3e1ff751184d349a
 Concrete.Refusal.missingLocation	ctor	c25ab396b6607ff0
-Concrete.Refusal.rec	recursor	3e17cc2d6963ed3f
+Concrete.Refusal.rec	recursor	eb3d1bbf869f7e3f
 Concrete.Refusal.path	ctor	22095face301018d
 Concrete.Refusal.source	ctor	ba6fd7a3e359ed30
-Concrete.Refusal.casesOn	def	7628fedca15707d7
-Concrete.Refusal.ctorIdx	def	a54ceb310fe0299c
+Concrete.Refusal.casesOn	def	b42003ac956e961c
+Concrete.Refusal.ctorIdx	def	dc434b40e697ed92
 Concrete.Refusal.ssaWork	ctor	ca210d2f15fab522
 Concrete.Refusal.internal	ctor	b659086cfe27cbaf
 Concrete.Refusal.manifest	ctor	d44848d8e0cf6538
@@ -11663,7 +11673,7 @@ Concrete.Premises.RegistryLCBBuild.compilerIdentity	def	ebb343894e732ae8
 Concrete.Premises.RegistryLCBBuild.mk	ctor	8946ef7b7ce88fae
 Concrete.Premises.RegistryLCBBuild.image	def	4da9cf8bda6b9994
 Concrete.Premises.RegistryLCBBuild.revision	def	209f7be781005859
-Concrete.Premises.Slice0BytesToLCB	def	5cf28316f4528347
+Concrete.Premises.Slice0BytesToLCB	def	f17cc025383a4aa0
 Concrete.Premises.RegistryLLVMBuild	inductive	f255aaeb2b8eff0b
 Concrete.Premises.RegistryLLVMBuild.linkInputs	def	c710daa14014afe2
 Concrete.Premises.RegistryLLVMBuild.launcherObject	def	d7350d02eecf54f5
