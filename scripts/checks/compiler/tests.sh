@@ -316,13 +316,14 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
     "$isa_dir/.lake/build/bin/isa-conformance" local
   # The metering files import the checked program module, the zero-sized discovery module it
   # meters against the same work budget and, through the work plant below, a copy of the Work
-  # module compiled against the built imports of Work: Lake builds those three modules (with their
-  # import closures) and nothing else.
+  # module compiled against the built imports of Work; the front end's part reads the compiled code
+  # of the command line. Lake builds those four modules (with their import closures) and nothing else.
   metering_program=Concrete.Memory.SSARenamingCheck.Program
   metering_discovery=Concrete.SSA.ZSTErasure.Discovery
   work_module=Concrete/Memory/SSARenamingCheck/Work
+  metering_command_line=Concrete.Native.DevCli
   build tests:ssa-metering-imports -c lake_class ssa-metering-imports "$work/ssa-metering-imports.log" bounded 1800 \
-    lake build "$metering_program" "$metering_discovery" "${work_module//\//.}"
+    lake build "$metering_program" "$metering_discovery" "${work_module//\//.}" "$metering_command_line"
   metering="$work/ssa-metering.lean"
   metering_helper="$work/SSAMeteringFixture.lean"
   cat >"$metering_helper" <<'LEAN'
@@ -421,22 +422,27 @@ LEAN
   metering_lean=(lake env bash -c
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
   build tests:ssa-metering -c lake_class ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
-  metering_plant() {
+  # Run one command after the audit's text; it must report exactly the planted diagnostic.
+  metering_control() {
     local root=$1
-    local operations=$2
+    local command=$2
+    local diagnostic=$3
     local file="$work/ssa-metering-$root.lean"
     local log="$work/ssa-metering-$root.log"
     local rc=0
     cp "$metering" "$file"
-    printf '#ssa_metering_plant %s\n' "$root" >>"$file"
+    printf '%s\n' "$command" >>"$file"
     bounded_tool -c lake_class -l "$log" tests:ssa-metering-plant bounded 60 "${metering_lean[@]}" "$file" >"$log" 2>&1 || rc=$?
     if [[ $rc != 1 ]] ||
         [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$log") != 1 ]] ||
-        ! has_match -E "unmetered SSA traversal in $root: $operations" <"$log"; then
+        ! has_match -E "$diagnostic" <"$log"; then
       cat "$log" >&2
       echo "FAIL SSA metering control $root: expected only the planted diagnostic" >&2
       exit 1
     fi
+  }
+  metering_plant() {
+    metering_control "$1" "#ssa_metering_plant $1" "unmetered SSA traversal in $1: $2"
   }
   metering_plant directTraversal 'List\.map'
   metering_plant letTraversal 'List\.map'
@@ -490,6 +496,62 @@ LEAN
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work_plant")
   metering_plant workWrapper 'Concrete\.Memory\.SSARenamingCheck\.underchargedHelper → List\.map'
   echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
+  # The front end: the driver's compiled code runs the metered functions and nothing they replace.
+  metering="$work/front-end-metering.lean"
+  printf 'import %s\n' "$metering_command_line" >"$metering"
+  cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
+  cat >>"$metering" <<'LEAN'
+
+open Concrete.Interfaces ConcreteSpec.StageInterface
+
+def plantedScanner (bytes : List UInt8) := Concrete.Lex.checkSource bytes
+def plantedElaborator := @Concrete.IntegratedCore.elaborate
+def plantedParserEntry := @parserEntry
+def plantedRegistryParser {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (stream : TokenStream) := (registry passes).parser.run stream
+def plantedLoop : List Nat → Nat → Nat
+  | [], count => count
+  | _ :: rest, count => plantedLoop rest (count + 1)
+def plantedWalk (cells : List Nat) : Nat := cells.length
+
+LEAN
+  metering_lean=(lake env lean -DwarningAsError=true -DautoImplicit=false)
+  metering_positive="$work/front-end-metering-positive.lean"
+  cp "$metering" "$metering_positive"
+  printf '#front_end_metering\n' >>"$metering_positive"
+  build tests:front-end-metering -c lake_class front-end-metering "$work/front-end-metering.log" bounded 60 \
+    "${metering_lean[@]}" "$metering_positive"
+  front_end_plant() {
+    metering_control "$2" "#front_end_$1 $2" "unmetered front end: $3"
+  }
+  front_end_plant driver plantedScanner 'plantedScanner runs Concrete\.Lex\.checkSource'
+  front_end_plant driver plantedElaborator '.* runs Concrete(\.IntegratedCore\.elaborate|Spec\.StageGrammar\.decodeSurface0)'
+  front_end_plant driver plantedParserEntry '.*parserEntry.* runs ConcreteSpec\.StageGrammar\.ParserEngine\.run'
+  front_end_plant driver plantedRegistryParser "plantedRegistryParser.* reads the registry's parser"
+  front_end_plant loops plantedLoop 'plantedLoop runs the unreviewed loop plantedLoop'
+  front_end_plant loops plantedWalk 'plantedWalk calls List\.lengthTR'
+  # Plant a walk to the end of the file in the string arm itself, at each scalar, without a charge.
+  # Every theorem of the module still proves; only the compiled code shows the walk.
+  lex_module=Concrete/LexWork
+  lex_plant="$work/lex-plant"
+  mkdir -p "$lex_plant"
+  cp -as "$PWD/.lake/build/lib/lean/Concrete" "$lex_plant/"
+  rm -f "$lex_plant/$lex_module.olean" "$lex_plant/$lex_module.olean.private" "$lex_plant/$lex_module.olean.server"
+  sed 's/\(else stringLoop input .* (spent + 1\))$/\1 + input.length - input.length)/' "$lex_module.lean" \
+    >"$lex_plant/$lex_module.lean"
+  if cmp -s "$lex_module.lean" "$lex_plant/$lex_module.lean"; then
+    echo "FAIL front end metering: the string arm's planted walk changed nothing" >&2
+    exit 1
+  fi
+  build tests:front-end-lex-plant -c lake_class front-end-lex-plant "$work/front-end-lex-plant.log" bounded 60 \
+    lake env lean --root="$lex_plant" -o "$lex_plant/$lex_module.olean" "$lex_plant/$lex_module.lean"
+  metering="$work/front-end-lex.lean"
+  printf 'import %s\n' "$metering_program" "$metering_discovery" "${lex_module//\//.}" >"$metering"
+  cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
+  metering_lean=(lake env bash -c
+    'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$lex_plant")
+  front_end_plant loops Concrete.Lex.lexStreamRun 'Concrete\.Lex\.stringLoop calls List\.lengthTR'
+  echo "ok   the compiled front end runs the metered scanner, parser entry and elaboration and no planted walk"
   bounded_tool -c bounded_gate_class tests:ssa-work-budget bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI jobs "Mutation controls (Lean, shard K of 2)").

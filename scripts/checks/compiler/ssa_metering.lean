@@ -1,5 +1,7 @@
 import Lean.Compiler.CSimpAttr
+import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.LCNF.DependsOn
 import Lean.Compiler.LCNF.PhaseExt
 import Lean.Elab.Command
 import Lean.Meta
@@ -2410,3 +2412,207 @@ elab "#ssa_metering_plant" name:ident : command =>
   liftTermElabM (runAudit (some name.getId))
 
 end SSAMetering
+
+/-!
+## The front end's compiled code
+
+The refusal work theorem (`Concrete.Driver.refusal_work`) bounds the charges of `Lex.lexStreamWork`,
+`ParserWork.parserStageWork` and `ElaborationWork.elaborateWork`. This part checks, on the compiler's
+intermediate code, from which the C is printed declaration by declaration, that the driver runs
+those functions and that they make no list walk outside a reviewed charge. It reads code, not
+definitions: a `@[csimp]` replacement, a specialization or an inlined body is seen as it runs.
+
+1. `auditReplaced`: the Slice 0 driver reaches the three metered functions and none of the
+   definitions they replace (`unmetered`); the command line reaches no unmetered scanner.
+   `auditSealedParser`: the sealed registry builds a record that holds the sealed parser entry, so
+   that entry's code is in the program; the driver reaches it only through `registry`, and no code
+   the driver reaches outside the registry reads the record's parser.
+2. `auditLoops`: in the code reached from a metered function, every recursive function is on
+   `loops`, and every toolchain function is on `constantTime` or called from a reviewed `site`.
+
+What it does not decide: the other commands' elaboration (the certificate checker's frontend and
+the Slice 1 passes run `decodeSurface0` and `IntegratedCore.elaborate`); that a loop on the list charges what it does, which is read from its
+definition, and the cost of a program constant (a declaration without parameters), which is
+computed once whatever the source.
+-/
+
+namespace FrontEndMetering
+
+open Lean.IR (FnBody)
+
+/-- The source name of a compiled declaration: without the private prefix and the suffixes the
+compiler adds (`_redArg`, `_lam_0`, `_boxed`, `_at_….spec_0`, `_closed_0`). -/
+def sourceName (name : Name) : Name :=
+  (privateToUserName name).components.takeWhile (fun part => !part.toString.startsWith "_")
+    |>.foldl (· ++ ·) .anonymous
+
+partial def callees : FnBody → List Name
+  | .vdecl _ _ e rest =>
+    (match e with | .fap f _ | .pap f _ => [f] | _ => []) ++ callees rest
+  | .jdecl _ _ value rest => callees value ++ callees rest
+  | .case _ _ _ alternatives => alternatives.toList.flatMap (callees ·.body)
+  | body => if body.isTerminal then [] else callees body.body
+
+def calls (env : Environment) (name : Name) : List Name :=
+  match Lean.IR.findEnvDecl env name with
+  | some (.fdecl (body := body) ..) => callees body
+  | _ => []
+
+/-- Declared by the toolchain. A name the compiler added belongs to the declaration it extends. -/
+partial def ofToolchain (env : Environment) (name : Name) : Bool :=
+  match env.getModuleIdxFor? name with
+  | some index => [`Init, `Std, `Lean].contains env.header.moduleNames[index]!.getRoot
+  | none => (Lean.IR.findEnvDecl env name).isNone && !name.isAnonymous && ofToolchain env name.getPrefix
+
+def isConstant (env : Environment) (name : Name) : Bool :=
+  match Lean.IR.findEnvDecl env name with
+  | some decl => decl.params.isEmpty
+  | none => false
+
+/-- The compiled names reached from `pending`; the calls of a name that `stop` accepts are not followed. -/
+partial def reach (env : Environment) (stop : Name → Bool) (pending : List Name) (seen : NameSet := {}) : NameSet :=
+  match pending with
+  | [] => seen
+  | name :: rest =>
+    if seen.contains name then reach env stop rest seen
+    else reach env stop ((if stop name then [] else calls env name) ++ rest) (seen.insert name)
+
+/-- What the driver must run. -/
+def metered : List Name :=
+  [`Concrete.Lex.lexStreamRun, `Concrete.ParserWork.parseRun, `Concrete.ElaborationWork.elaborateRun]
+
+/-- The scanner the proofs read, which no command may run. -/
+def unmeteredScanner : List Name :=
+  [`lexStream, `lexLossless, `lex, `tokens, `nextToken, `stringBody, `identifier, `scanIdentBody,
+    `checkSource].map (`Concrete.Lex ++ ·)
+
+/-- The definitions the proofs read, none of which the Slice 0 driver may run. -/
+def unmetered : List Name :=
+  unmeteredScanner ++ [`Concrete.ParserWork.parse, `Concrete.ElaborationWork.elaborate,
+    `Concrete.IntegratedCore.elaborate, `ConcreteSpec.StageGrammar.decodeSurface0]
+
+def registry : Name := `Concrete.Interfaces.registry
+def registryType : Name := `Concrete.Interfaces.Registry
+
+/-- The sealed parser entry and the two walks it makes outside the machine. -/
+def sealedParser : List Name :=
+  [`Concrete.Interfaces.parserEntry, `ConcreteSpec.StageGrammar.ParserEngine.run,
+    `ConcreteSpec.StageInterface.eofFileSpan, `ConcreteSpec.StageInterface.ParserView.validateCoordinates]
+
+/-- Loops whose own definition counts what they visit: those of the metered front end, whose result
+carries the charge, and the sealed parser machine, whose result carries its steps. -/
+def loops : List Name :=
+  [`lengthLoop, `mapLoop, `foldlLoop, `foldTakeLoop, `pushLoop, `bytesLoop, `decodeLoopWork, `scanIdentLoop,
+    `textLoop, `lookupLoop, `digitsLoop, `matchLoop, `prefixRestWork, `stringLoop, `tokensLoop,
+    `Bridge.retainLoop, `Bridge.entriesLoop].map (`Concrete.Lex ++ ·) ++
+  [`positionsLoop, `viewLoop, `tablesLoop, `tokensCheck].map (`Concrete.ParserWork ++ ·) ++
+  [`decodeExprWork, `decodeAtomWork, `decodeProductWork, `decodeSumTailWork,
+    `decodeBodyWork].map (`Concrete.ElaborationWork ++ ·) ++
+  [`ConcreteSpec.WorkM.reverseInto, `ConcreteSpec.StageGrammar.parseSymbol, `ConcreteSpec.StageGrammar.parseArgs,
+    `ConcreteSpec.StageGrammar.Action.eval]
+
+/-- Toolchain functions that visit no cell of their operands beyond the first. `Array.push` and
+`ByteArray.push` write into capacity reserved for every cell. The width of a `Nat` is not counted. -/
+def constantTime : List Name :=
+  [``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``instDecidableEqNat, ``UInt8.ofNat,
+    ``UInt8.toNat, ``Char.ofNat, ``Char.utf8Size, ``List.head?, ``List.instDecidableEqNil, ``Array.size,
+    ``Array.getInternal, ``Array.getInternalBorrowed, ``Array.emptyWithCapacity, ``Array.push,
+    ``ByteArray.emptyWithCapacity, ``ByteArray.push, ``String.utf8ByteSize]
+
+/-- Toolchain functions that visit their operand, each with the only functions that may call it and
+why the visit is paid there. -/
+def sites : List (Name × List Name) :=
+  [ -- A chunk of at most four bytes (`decodeStepWork`); the prefix of a radix, at most two scalars.
+    (``List.lengthTR, [`Concrete.Lex.decodeLoopWork, `Concrete.Lex.integerFailureWork,
+      `Concrete.Lex.digitRunFailureWork]),
+    -- The first two scalars of a digit run.
+    (`List.takeTR.go, [`Concrete.Lex.digitRunFailureWork]),
+    -- The closed suffix spellings, of at most five scalars (`decodeSuffixWork`).
+    (``instDecidableEqList, [`Concrete.Lex.decodeSuffix]),
+    -- No more than the bytes of the catalog's spelling (`catalogWidth`).
+    (``String.decEq, [`Concrete.Lex.lookupLoop]),
+    -- The bytes of the piece, paid four times each (`Bridge.pieceBytes`).
+    (``String.toUTF8, [`Concrete.Lex.Bridge.retainPiece]),
+    (``ByteArray.data, [`Concrete.Lex.Bridge.retainPiece]),
+    (``ByteArray.extract, [`Concrete.Lex.Bridge.retainPiece]),
+    -- Every cell, paid by `toListWork`; the piece's bytes, as above.
+    (``Array.toList, [`Concrete.Lex.toListWork, `Concrete.Lex.Bridge.retainPiece]),
+    -- The character's bytes and the text's growth, paid by the loop.
+    (``String.push, [`Concrete.Lex.textLoop])]
+
+/-- Reports the calls of `forbidden` that `reached` makes. A compiler-made name belongs to its source
+name, so a call inside one source function (a lambda, a specialization) is not a call of it. -/
+def auditCalls (env : Environment) (reached forbidden : List Name) : CoreM Unit := do
+  for caller in reached do
+    for callee in calls env caller do
+      let callee := sourceName callee
+      if forbidden.contains callee && callee != sourceName caller then
+        throwError "unmetered front end: {caller} runs {callee}"
+
+/-- Reports code reached from `roots` that runs a definition the metered front end replaces. -/
+def auditReplaced (roots replaced : List Name) : CoreM Unit := do
+  let env ← getEnv
+  let reached := (reach env (ofToolchain env) roots).toList
+  for name in metered do
+    unless reached.any (sourceName · == name) do
+      throwError "unmetered front end: {roots} do not run {name}"
+  auditCalls env reached replaced
+
+/-- Field 1 of the registry is its parser: a projection reads it, or a case analysis that uses it. -/
+partial def readsParser : Compiler.LCNF.Code .pure → Bool
+  | .let decl rest =>
+    (match decl.value with
+      | .proj typeName index _ _ => typeName == registryType && index == 1
+      | .const name .. => name == registryType ++ `parser
+      | _ => false) || readsParser rest
+  | .fun decl rest _ | .jp decl rest => readsParser decl.value || readsParser rest
+  | .cases cases => cases.alts.any fun
+    | .alt _ fields code _ =>
+      (cases.typeName == registryType && fields[1]?.any (code.dependsOn <| ({} : FVarIdSet).insert ·.fvarId)) ||
+        readsParser code
+    | .default code => readsParser code
+  | _ => false
+
+/-- Reports code reached from `roots` that runs the sealed parser entry. -/
+def auditSealedParser (roots : List Name) : CoreM Unit := do
+  let env ← getEnv
+  let stop name := ofToolchain env name || sourceName name == registry
+  let reached := (reach env stop roots).toList.filter (sourceName · != registry)
+  auditCalls env reached sealedParser
+  for name in reached do
+    if let some { value := .code code, .. } := Compiler.LCNF.getDeclCore? env Compiler.LCNF.monoExt name then
+      if readsParser code then
+        throwError "unmetered front end: {name} reads the registry's parser"
+
+def auditLoops (root : Name) : CoreM Unit := do
+  let env ← getEnv
+  let stop name := ofToolchain env name || isConstant env name
+  for name in (reach env stop [root]).toList do
+    if stop name then continue
+    let caller := sourceName name
+    if (reach env stop (calls env name)).contains name && !loops.contains caller then
+      throwError "unmetered front end: {root} runs the unreviewed loop {caller}"
+    for callee in calls env name do
+      let callee' := sourceName callee
+      if ofToolchain env callee && !constantTime.contains callee' &&
+          !sites.any (fun (operation, callers) => operation == callee' && callers.contains caller) then
+        throwError "unmetered front end: {caller} calls {callee'}"
+
+/-- The Slice 0 driver: its passes and the functions that run them. -/
+def driver : List Name :=
+  [`production, `run, `front, `carriers, `uncheckedCore].map (`Concrete.Driver ++ ·)
+
+elab "#front_end_metering" : command => liftCoreM do
+  auditReplaced driver unmetered
+  auditSealedParser driver
+  auditReplaced [`Concrete.Native.DevCli.run] unmeteredScanner
+  metered.forM auditLoops
+
+/-- The driver with one more function. -/
+elab "#front_end_driver" name:ident : command => liftCoreM do
+  auditReplaced (name.getId :: driver) unmetered
+  auditSealedParser (name.getId :: driver)
+
+elab "#front_end_loops" name:ident : command => liftCoreM (auditLoops name.getId)
+
+end FrontEndMetering
