@@ -56,9 +56,9 @@ inductive Expected where
   | exit (status : Nat)
   /-- The build succeeds; each image exits with `status`, empty stdout, and exactly `stderr`. -/
   | trap (status : Nat) (stderr : ByteArray)
-  /-- The build is refused with exit status 1, citing `rule` at bytes `[start, stop)`, whose first
-  byte is at `line` and `col`. -/
-  | refuse (rule : String) (start stop line col : Nat)
+  /-- The build is refused at `stage` with exit status 1, citing `rule` at bytes `[start, stop)`, whose
+  first byte is at `line` and `col`. -/
+  | refuse (stage : Stage) (rule : String) (start stop line col : Nat)
   /-- The specification gives no comparable answer. -/
   | gap (reason : String)
 
@@ -66,7 +66,7 @@ instance : BEq Expected where
   beq
     | .exit a, .exit b => a == b
     | .trap a e, .trap b f => a == b && e.data == f.data
-    | .refuse r a b l c, .refuse r' a' b' l' c' => r == r' && a == a' && b == b' && l == l' && c == c'
+    | .refuse s r a b l c, .refuse s' r' a' b' l' c' => s == s' && r == r' && a == a' && b == b' && l == l' && c == c'
     | .gap a, .gap b => a == b
     | _, _ => false
 
@@ -76,7 +76,7 @@ def text (b : ByteArray) : String := (String.fromUTF8? b).getD s!"<{b.size} non-
 def Expected.render : Expected → String
   | .exit n => s!"exit {n}"
   | .trap n e => s!"trap {n} {(text e).quote}"
-  | .refuse r a b line col => s!"refuse {r} {line}:{col} {a}..{b}"
+  | .refuse stage r a b line col => s!"refuse {stage.render} {r} {line}:{col} {a}..{b}"
   | .gap why => s!"gap {why}"
 
 /-- What a build and its images must do for a program with this source result, whose run writes
@@ -84,7 +84,7 @@ def Expected.render : Expected → String
 def Outcome.expected (stderr : ByteArray) : Outcome → Expected
   | .returns _ exit => .exit exit
   | .traps exit _ => .trap exit stderr
-  | .refuses r => .refuse (ruleText r.rule) r.place.start r.place.stop r.place.line r.place.column
+  | .refuses r => .refuse r.stage (ruleText r.rule) r.place.start r.place.stop r.place.line r.place.column
 
 /-- The specification's answer for a file on a route. -/
 inductive Answer where

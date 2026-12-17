@@ -94,7 +94,7 @@ the bytes of the build's stderr (a refusal is judged by its text); an `INFRA` li
 observation, records `-`. `run` judges the trace as the line records it (`Observation.trace` reads
 it back before `judge`), so a later reading of the line judges exactly what `run` judged. The log's
 header names the harness version
-(`slice0-exhaustive v5`), the space and its bound, the number of
+(`slice0-exhaustive v6`), the space and its bound, the number of
 cases and a hash of every case (route and bytes), so a log written by another enumeration is
 refused. Every line is bound to the identity of what produced it (`Identity`): the SHA-256 of the
 staged `concrete` executable, of the staged unchecked builder, of the staged runtime closure (the
@@ -110,8 +110,9 @@ refused, naming its file, line number and id (use a fresh directory). Among thos
 every id whose last line has a final verdict (`pass`, `MISMATCH`, `GAP`) and retries `TIMEOUT` and
 `INFRA`; the shard's standing at the end is its log's, read and judged again. A log
 without a final newline, a noncanonical header or declaration (so also a header of `0` shards), a
-log of another harness version (every log before `v5`, whose `pass` lines record no observation and
-were judged by an observer that could take another child's ending), an identity declared twice, a
+log of another harness version (every log before `v6`: a `v5` refusal is recorded without its
+stage, and before `v5` a `pass` line records no observation and was judged by an observer that could
+take another child's ending), an identity declared twice, a
 malformed line or trace (`parseLog`), an id outside the shard, a line under an undeclared
 identity, or a duplicate final verdict under one identity is refused. `--seconds` stops taking new
 cases after that many seconds, so a slice can be resumed later.
@@ -172,7 +173,7 @@ open System Exhaustive
 
 namespace Exhaustive.Harness
 
-def version : String := "slice0-exhaustive v5"
+def version : String := "slice0-exhaustive v6"
 
 /-! ## Processes -/
 
@@ -704,10 +705,26 @@ def judgeStop (o : ObservationTrace) (status : Nat) (ok : String → Bool) : Ver
     !o.outputExists && ok (text o.buildStderr) then .pass
   else .mismatch
 
+/-- Whether the line the compiler prints opens as a refusal at `stage` by `rule` at byte `start` does
+(`Concrete.Refusal.renderIn`): `encoding` and `lex` cite the same rule and differ only
+here. The rule, cited at the end of the line, tells apart the stages that open alike. -/
+def opensAs (stage : Stage) (rule : String) (start : Nat) (line : String) : Bool :=
+  let syntax_ := "SYNTAX: syntax error: "
+  let encoding := s!"{syntax_}invalid source at byte "
+  match stage with
+  | .encoding => line.startsWith s!"{encoding}{start}: "
+  | .lex | .parse => line.startsWith syntax_ && !line.startsWith encoding
+  | .eligibility => line.startsWith "SLICE-0: not supported in slice 0: "
+  | .surface =>
+    line.startsWith (if rule == ruleText ⟨``ConcreteSpec.Core.Slice0Rules.EntryName, 1⟩ then
+      "SLICE-0: expected the entry point 'main' " else "CORE-CHECK: checker refusal: ")
+  | .core => line.startsWith "CORE-CHECK: checker refusal: "
+
 /-- Compare one recorded observation of the program at `path` with the specification's answer. An image's output is compared
 by its SHA-256 (`RunTrace`): no output is the digest of no bytes, and a trap line is the digest of
 the expected bytes (an expectation beyond SHA-256's length bound matches nothing). A refusal is
-judged by the build's stderr bytes, which the trace keeps. -/
+judged by the build's stderr bytes, which the trace keeps: one line that opens as a refusal at the
+expected stage (`opensAs`) and ends with the expected citation. -/
 def judge (e : Expected) (o : ObservationTrace) (path : String := casePath) : Verdict :=
   if o.build.ending == .timedOut then .timeout else
   let empty := Concrete.NativePolicy.hexDigest .empty
@@ -716,9 +733,9 @@ def judge (e : Expected) (o : ObservationTrace) (path : String := casePath) : Ve
   | .exit n => judgeImages o fun r => r.ending == .exited n && some r.stdout == empty && some r.stderr == empty
   | .trap n bytes => judgeImages o fun r =>
     r.ending == .exited n && some r.stdout == empty && some r.stderr == Concrete.NativePolicy.hexDigest bytes
-  | .refuse rule start stop line col =>
+  | .refuse stage rule start stop line col =>
     let cite := s!" [rule {rule}, {path}:{line}:{col}, bytes {start}..{stop}]\n"
-    judgeStop o 1 fun err => err.endsWith cite && (err.splitOn "\n").length == 2
+    judgeStop o 1 fun err => opensAs stage rule start err && err.endsWith cite && (err.splitOn "\n").length == 2
 
 /-- The verdict of a case, from the specification's answer for it (or why there is none) and the
 observation recorded of it (`none`: the harness could not observe it): `judge`, or `INFRA` without
@@ -1007,8 +1024,8 @@ structure Log where
 declaration or a case line, `id, family, route, verdict, identity, expected, trace`, followed, when
 the verdict is not `pass`, by the detail and the source (`lineFor`): seven fields on a `pass` line,
 nine on any other. Refused: text without a final newline; a malformed or noncanonical header or
-declaration; a header of another harness version (so every log written before `v5`, whose `pass`
-lines carry no observation, is refused before its lines are read); an identity declared twice; a
+declaration; a header of another harness version (so every log written before `v6` is
+refused before its lines are read); an identity declared twice; a
 case line with another number of fields, an id with a leading zero, an unknown verdict, a trace that
 `ObservationTrace.parse?` refuses (on an `INFRA` line the trace must be `-`, and on no other line
 may it be), an id outside the shard or an identity not declared above it; and a second line for an
@@ -1190,7 +1207,7 @@ def count (args : List String) : IO UInt32 := do
     let cls := match expect c with
       | .ok (.exit _) => "exit"
       | .ok (.trap ..) => "trap"
-      | .ok (.refuse rule ..) => s!"refuse {rule}"
+      | .ok (.refuse _ rule ..) => s!"refuse {rule}"
       | .ok (.gap why) => s!"gap {why}"
       | .error e => s!"harness error {e}"
     if cls.startsWith "harness" || cls.startsWith "gap" then failures := failures + 1
@@ -1575,10 +1592,10 @@ def selftest (args : List String) : IO UInt32 := do
   let et ← IO.ofExcept (expect ⟨.unchecked, overflow⟩)
   let ew ← IO.ofExcept (expect ⟨.unchecked, wide⟩)
   check s!"spec, checked: return 20 + 22 → {ea.render}" (ea == .exit 42)
-  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse additionFits 35 36 2 16)
+  check s!"spec, checked: return 200 + 100 → {er.render}" (er == .refuse .core additionFits 35 36 2 16)
   check s!"spec, unchecked: return 20 + 22 → {eu.render}" (eu == .exit 42)
   check s!"spec, unchecked: return 200 + 100 → {et.render}" (et == .trap 134 trapBytes)
-  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse literalTyped 31 34 2 12)
+  check s!"spec, unchecked: return 256 → {ew.render}" (ew == .refuse .core literalTyped 31 34 2 12)
   -- An observation's verdict as `run` gives it: `judge` on its trace as a log line records it
   -- (`Observation.trace`); `none` when it has no such trace.
   let judged (e : Expected) (o : Observation) : Option Verdict := o.trace.toOption.map (judge e)
@@ -1595,11 +1612,12 @@ def selftest (args : List String) : IO UInt32 := do
     check s!"observed {o.render} matches {e.render}" (judged e o == some .pass)
   -- Planted wrong answers on the expectation side.
   for (label, planted, o) in [("exit 43 for the accepted program", Expected.exit 43, oa),
-      ("a refusal for the accepted program", .refuse additionFits 35 36 2 16, oa),
-      ("another byte range for the refused program", .refuse additionFits 31 34 2 16, or_),
-      ("another column for the refused program", .refuse additionFits 35 36 2 17, or_),
-      ("another line for the refused program", .refuse additionFits 35 36 1 16, or_),
-      ("another rule for the refused program", .refuse literalTyped 35 36 2 16, or_),
+      ("a refusal for the accepted program", .refuse .core additionFits 35 36 2 16, oa),
+      ("another byte range for the refused program", .refuse .core additionFits 31 34 2 16, or_),
+      ("another column for the refused program", .refuse .core additionFits 35 36 2 17, or_),
+      ("another line for the refused program", .refuse .core additionFits 35 36 1 16, or_),
+      ("another rule for the refused program", .refuse .core literalTyped 35 36 2 16, or_),
+      ("another stage alone for the refused program", .refuse .eligibility additionFits 35 36 2 16, or_),
       ("exit 44 for the refused program", .exit 44, or_),
       ("exit 134 for the trapping program", .exit 134, ot),
       ("another trap line for the trapping program",
@@ -2073,7 +2091,7 @@ def selftest (args : List String) : IO UInt32 := do
   check s!"a resumed run refuses a v4 log: {v4Resume}" ((v4Resume.splitOn "a slice0-exhaustive v4 log").length == 2)
   let v4Summary ← try pure s!"read {(← readLogs v4Logs).size} logs" catch e => pure (toString e)
   check s!"summary refuses a v4 log: {v4Summary}" ((v4Summary.splitOn "a slice0-exhaustive v4 log").length == 2)
-  -- No recorded verdict is taken as it stands: a v5 log whose real pass line of a trapping case
+  -- No recorded verdict is taken as it stands: a log whose real pass line of a trapping case
   -- has its llvm image's ending changed from `exited:134:34304` (exit 134) to `signaled:6:134`
   -- (death by SIGABRT with a core dump, a well-formed trace that `judge` finds a mismatch), and
   -- nothing else changed. The log still reads (`parseLog`). Unchanged, resume runs nothing and
@@ -2223,7 +2241,8 @@ def Demand.render : Demand → String
   | .cutoff line => s!"exit 2, {line.quote}"
 
 /-- The scanner stops first; the backend's limit applies to a program the front end accepts. The
-builders do not print a refusal's required slice, so only the specification is held to it. -/
+builders do not print a refusal's required slice, so only the specification is held to it; a refusal's
+stage is held to the opening of the printed line (`opensAs`). -/
 def demandOf (f : Inventory.Fixture) (route : Route) : Demand :=
   let backend := f.lcb.map fun c => match route with
     | .checked => c.checked
@@ -2268,6 +2287,8 @@ def inventory (args : List String) : IO UInt32 := do
   let json ← IO.ofExcept (Lean.Json.parse text)
   for p in plants do
     check s!"planted expectation: {p.fixture}: {p.subject} {p.field}" (p.caught json rows)
+  for p in stderrPlants do
+    check s!"planted stderr: {p.fixture}: {p.route.render}: {p.stderr.quote}" (p.caught rows)
   let absent := (Inventory.edit ["fixtures", "answer.con"] (fun _ => none) json).compress
   check "planted expectation: answer.con has no row" <|
     match ← ((← IO.ofExcept (Inventory.parse absent)).check fixtureRoot).run with
@@ -2314,8 +2335,15 @@ def inventory (args : List String) : IO UInt32 := do
       let some trace := observed[(name, route.render)]? | throw "no observation"
       let verdict := (demandOf (change f) route).judge f.path trace
       unless verdict == .mismatch do throw s!"judged {verdict.render}"
-  let limit := "review/digits_over_limit.con"
+  let limit := Inventory.overLimit
+  -- The stage alone: both cite `Lexed@2`, and the rest of the row stays right.
+  let restage (stage : Stage) : Exhaustive.Outcome → Exhaustive.Outcome
+    | .refuses r => .refuses { r with stage }
+    | other => other
   for route in [Route.checked, .unchecked] do
+    for (name, stage) in [("review/bad_utf8.con", Stage.lex), ("review/lex_before_parse.con", .encoding)] do
+      wrong s!"the stage {stage.render} alone" name route fun f =>
+        { f with checked := restage stage f.checked, unchecked := restage stage f.unchecked }
     wrong "the source refusal in place of the scanner's limit" limit route ({ · with scanner := none })
     wrong "another digit at the scanner's limit" limit route fun f =>
       { f with scanner := f.scanner.map fun c => { c with place := { c.place with start := c.place.start - 1 } } }
@@ -2323,7 +2351,7 @@ def inventory (args : List String) : IO UInt32 := do
       let more (c : Inventory.BackendCutoff) := { c with measured := c.measured + 1 }
       { f with lcb := f.lcb.map fun c => ⟨more c.checked, more c.unchecked⟩ }
     wrong "an image in place of the backend's limit" "lcb_value_limit.con" route ({ · with lcb := none })
-  wrong "the scanner's limit one digit early" "review/digits_at_limit.con" .checked fun f =>
+  wrong "the scanner's limit one digit early" Inventory.atLimit .checked fun f =>
     { f with scanner := (rows.find? (·.1.name == limit)).bind (·.1.scanner) }
   wrong "another site number alone" "two_site_second_trap.con" .unchecked fun f =>
     { f with unchecked := match f.unchecked with

@@ -1,14 +1,36 @@
 {
   "spec_revision": "6fd5ff4c35a84ec915ec37c1cd62efd72d3c586d",
   "pending_rulings": {
-    "duplicate-binder": "Is the location of FreshLocal the second binder, its whole binding or the first binder?",
-    "entry-name": "Is the location of EntryName the function's name or the whole function?",
-    "later-form": "Does slice 0 already report a decided later-slice spelling as not supported in this slice?",
-    "lexical-offset": "Is the location of a refusal inside a lexical unit the byte that stops the unit or the first byte of the unit?",
-    "literal-location": "Is the location of LiteralTyped the literal or the binding whose type it does not fit?",
-    "site-number": "What does `site <id>` in the trap line number (ISS-0151)?",
-    "suffix": "Is the location of ExpectedTypeLiteral the suffixed literal or its suffix?",
-    "unused-local": "Is the location of LocalsUsed the return, where the obligation fails, or the unused binder?"
+    "duplicate-binder": {
+      "question": "Where is the refusal of a second binding of one name (FreshLocal)?",
+      "applies": [{"rule": "FreshLocal@1"}]},
+    "entry-name": {
+      "question": "Where is the refusal of an entry function that is not named main (EntryName)?",
+      "applies": [{"rule": "EntryName@1"}]},
+    "later-form": {
+      "question": "Does slice 0 refuse a spelling or a production decided for a later slice as unsupported, or as malformed?",
+      "applies": [{"later_form": true}]},
+    "lexical-offset": {
+      "question": "Is a refusal inside a unit of the source located where the unit fails, or at the unit's first byte?",
+      "applies": [{"inside_unit": true}]},
+    "literal-location": {
+      "question": "Where is the refusal of a literal that does not fit its type (LiteralTyped)?",
+      "applies": [{"rule": "LiteralTyped@1"}]},
+    "site-number": {
+      "question": "What does `site <id>` in the trap line number (ISS-0151)?",
+      "applies": [{"trap_site_over": 0}, {"trap_pluses_over": 1}]},
+    "suffix": {
+      "question": "Which stage and rule refuse a suffixed literal such as 42u8, with which required slice, and where?",
+      "applies": [{"rule": "ExpectedTypeLiteral@1"}]},
+    "unused-local": {
+      "question": "Where is the refusal of an unused local (LocalsUsed), and does it precede a later statement's error?",
+      "applies": [{"rule": "LocalsUsed@1"}]}
+  },
+  "uncited_rules": {
+    "Admitted@1": "The conjunction of the Core rules; a refusal cites the one that fails.",
+    "NamedBinding@1": "The slice-0 grammar has no wildcard binding, so AdmittedProduction refuses one first.",
+    "ParserCanStep@1": "A property of the parser table's steps, not of a program.",
+    "Predictive@1": "A property of the grammar, not of a program."
   },
   "fixtures": {
     "after_return.con": {
@@ -87,6 +109,8 @@
     "review/arrow_split.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 12, "stop": 13, "line": 1, "column": 13}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 12, "stop": 13, "line": 1, "column": 13}},
+      "unit": 12,
+      "later": {"form": ">", "slice": 3},
       "pending": ["later-form"]},
     "review/ascii_name.con": {
       "checked": {"returns": 42, "exit": 42},
@@ -94,26 +118,32 @@
     "review/bad_byte_escape.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/bad_hex_digit.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 28, "stop": 29, "line": 1, "column": 29}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 28, "stop": 29, "line": 1, "column": 29}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/bad_label.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/bad_string_escape.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 30, "stop": 31, "line": 1, "column": 31}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 30, "stop": 31, "line": 1, "column": 31}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/bad_suffix.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 30, "line": 1, "column": 28}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 30, "line": 1, "column": 28}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/bad_utf8.con": {
       "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
-      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unit": 6},
     "review/bare_cr_comment.con": {
       "checked": {"returns": 42, "exit": 42},
       "unchecked": {"returns": 42, "exit": 42}},
@@ -133,6 +163,8 @@
     "review/digit_separator.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 28, "line": 1, "column": 27}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 28, "line": 1, "column": 27}},
+      "unit": 25,
+      "later": {"form": "4_2", "slice": 2},
       "pending": ["later-form", "lexical-offset"]},
     "review/digits_at_limit.con": {
       "checked": {"refuses": {"stage": "core", "rule": "LiteralTyped@1", "start": 25, "stop": 1049, "line": 1, "column": 26}},
@@ -152,13 +184,16 @@
       "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 34, "stop": 38, "line": 2, "column": 17, "required": 3}}},
     "review/embedded_bom.con": {
       "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
-      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unit": 6},
     "review/embedded_nul.con": {
       "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
-      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unit": 6},
     "review/encoding_before_lex.con": {
       "checked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 31, "stop": 34, "line": 1, "column": 32}},
-      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 31, "stop": 34, "line": 1, "column": 32}}},
+      "unchecked": {"refuses": {"stage": "encoding", "rule": "Lexed@2", "start": 31, "stop": 34, "line": 1, "column": 32}},
+      "unit": 31},
     "review/entry_name.con": {
       "checked": {"refuses": {"stage": "surface", "rule": "EntryName@1", "start": 3, "stop": 8, "line": 1, "column": 4}},
       "unchecked": {"refuses": {"stage": "surface", "rule": "EntryName@1", "start": 3, "stop": 8, "line": 1, "column": 4}},
@@ -166,6 +201,7 @@
     "review/entry_parameter.con": {
       "checked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 8, "stop": 9, "line": 1, "column": 9}},
       "unchecked": {"refuses": {"stage": "parse", "rule": "Parsed@1", "start": 8, "stop": 9, "line": 1, "column": 9}},
+      "later": {"form": "x: u8", "slice": 5},
       "pending": ["later-form"]},
     "review/entry_result.con": {
       "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 13, "stop": 16, "line": 1, "column": 14, "required": 5}},
@@ -179,6 +215,7 @@
     "review/leading_zero.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 27, "line": 1, "column": 27}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 26, "stop": 27, "line": 1, "column": 27}},
+      "unit": 25,
       "pending": ["lexical-offset"]},
     "review/left_associative.con": {
       "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 29, "stop": 30, "line": 1, "column": 30}},
@@ -186,7 +223,8 @@
       "pending": ["site-number"]},
     "review/lex_before_parse.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
-      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 27, "stop": 28, "line": 1, "column": 28}},
+      "unit": 27},
     "review/literal_max.con": {
       "checked": {"returns": 255, "exit": 255},
       "unchecked": {"returns": 255, "exit": 255}},
@@ -196,7 +234,8 @@
       "pending": ["literal-location"]},
     "review/nonascii_name.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 22, "stop": 24, "line": 1, "column": 23}},
-      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 22, "stop": 24, "line": 1, "column": 23}}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 22, "stop": 24, "line": 1, "column": 23}},
+      "unit": 22},
     "review/octal_literal.con": {
       "checked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}},
       "unchecked": {"refuses": {"stage": "eligibility", "rule": "DecimalLiteral@1", "start": 25, "stop": 29, "line": 1, "column": 26, "required": 2}}},
@@ -209,10 +248,12 @@
     "review/raw_bidi_comment.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unit": 0,
       "pending": ["lexical-offset"]},
     "review/raw_control_comment.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 7, "line": 1, "column": 7}},
+      "unit": 0,
       "pending": ["lexical-offset"]},
     "review/right_grouped.con": {
       "checked": {"refuses": {"stage": "core", "rule": "AdditionFits@1", "start": 29, "stop": 30, "line": 1, "column": 30}},
@@ -230,7 +271,8 @@
       "unchecked": {"refuses": {"stage": "surface", "rule": "UnreservedLocal@2", "start": 22, "stop": 26, "line": 1, "column": 23}}},
     "review/shebang.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 0, "stop": 1, "line": 1, "column": 1}},
-      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 0, "stop": 1, "line": 1, "column": 1}}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 0, "stop": 1, "line": 1, "column": 1}},
+      "unit": 0},
     "review/string_token.con": {
       "checked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 32, "line": 1, "column": 26, "required": 11}},
       "unchecked": {"refuses": {"stage": "eligibility", "rule": "AdmittedProduction@3", "start": 25, "stop": 32, "line": 1, "column": 26, "required": 11}}},
@@ -249,10 +291,12 @@
     "review/unicode_line_separator.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
       "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 6, "stop": 9, "line": 1, "column": 7}},
+      "unit": 0,
       "pending": ["lexical-offset"]},
     "review/unicode_space.con": {
       "checked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 2, "stop": 4, "line": 1, "column": 3}},
-      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 2, "stop": 4, "line": 1, "column": 3}}},
+      "unchecked": {"refuses": {"stage": "lex", "rule": "Lexed@2", "start": 2, "stop": 4, "line": 1, "column": 3}},
+      "unit": 2},
     "review/unused_local.con": {
       "checked": {"refuses": {"stage": "core", "rule": "LocalsUsed@1", "start": 34, "stop": 44, "line": 1, "column": 35}},
       "unchecked": {"refuses": {"stage": "core", "rule": "LocalsUsed@1", "start": 34, "stop": 44, "line": 1, "column": 35}},

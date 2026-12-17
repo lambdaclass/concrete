@@ -95,11 +95,72 @@ private def controls (root : System.FilePath) (text : String) (manifest : List S
   rejects (plant (refusal "after_return.con" ++ ["required"]) 1) "exactly an eligibility refusal has a required slice"
   rejects (plant ["fixtures", "overflow.con", "unchecked", "exit"] 135) "slice 0 traps at a plus, with status 134"
   rejects (plant ["fixtures", "boundary.con", "unchecked", "exit"] 254) "a returned value is a u8 and the exit status"
-  -- The pending rulings.
-  for (name, ruling) in [("review/literal_too_large.con", "literal-location"), ("trap.con", "site-number")] do
-    rejects (remove ["fixtures", name, "pending"]) s!"{name}: the expectation depends on the pending ruling \"{ruling}\""
+  -- The registered rules.
+  rejects (remove ["uncited_rules", "Predictive@1"])
+    "no row cites the registered rule ConcreteSpec.Core.Slice0Rules.Predictive@1, and uncited_rules gives no reason"
+  rejects (plant ["uncited_rules", "Returns@1"] (.str "unused"))
+    "uncited_rules: a row cites ConcreteSpec.Core.Slice0Rules.Returns@1"
+  -- The scanner's boundary: the limit the row records, and one changed program at a time.
+  let limited := ["fixtures", Inventory.overLimit, "scanner", "limit"]
+  rejects (plant limited 1023) s!"{Inventory.atLimit}: expected a decimal return literal of 1023 digits"
+  let some limit := ((← Inventory.parse text).fixtures.findSome? (·.scanner)).map (·.limit)
+    | throw "no row has a scanner limit"
+  for (name, digits) in [(Inventory.atLimit, limit), (Inventory.overLimit, limit + 1)] do
+    let source ← IO.FS.readBinFile (root / name)
+    let first := "fn main() -> u8 { return ".utf8ByteSize
+    require (Inventory.returnsLiteral digits source) s!"{name}: not the boundary program"
+    for (change, wrong) in [("a leading zero", source.set! first '0'.toUInt8),
+        ("a separator", source.set! (first + 1) '_'.toUInt8),
+        ("one digit more", source.extract 0 first ++ "1".toUTF8 ++ source.extract first source.size),
+        ("a comment after it", source ++ "//\n".toUTF8)] do
+      require (!Inventory.returnsLiteral digits wrong) s!"control accepted {change} in {name}"
+  -- The units and the later forms.
+  rejects (remove ["fixtures", "review/shebang.con", "unit"]) "exactly an encoding or lexical refusal has a unit"
+  rejects (plant ["fixtures", "after_return.con", "unit"] 0) "exactly an encoding or lexical refusal has a unit"
+  rejects (plant ["fixtures", "review/shebang.con", "unit"] 1) "the unit starts after the refusal"
+  rejects (plant ["fixtures", "multiply.con", "later"] (json% {"form": "*", "slice": 2}))
+    "a later form is recorded where the program is refused as malformed"
+  rejects (plant ["fixtures", "syntax_error.con", "later"] (json% {"form": "&", "slice": 2}))
+    "the later form is not text of the program"
+  -- The pending rulings, whichever are open. One marker alone, removed from each row that has it:
+  let inventory ← Inventory.parse text
+  for f in inventory.fixtures do
+    for name in f.pending do
+      let others := Json.arr ((f.pending.filter (· != name)).map Json.str).toArray
+      rejects (plant ["fixtures", f.name, "pending"] others)
+        s!"{f.name}: the expectation depends on the pending ruling {name.quote}"
+  -- A ruling that confirms today's results removes its question and its markers, and nothing else:
+  let ratify (data : Json) (name : String) : Json :=
+    inventory.fixtures.foldl (init := Inventory.edit ["pending_rulings", name] (fun _ => none) data) fun data f =>
+      if !f.pending.contains name then data else
+        Inventory.edit ["fixtures", f.name, "pending"] (fun
+          | .arr names => some (.arr (names.filter (· != .str name)))
+          | other => some other) data
+  for ruling in inventory.rulings do
+    discard (check root (ratify data ruling.name).compress manifest)
+  let settled := inventory.rulings.foldl (fun data ruling => ratify data ruling.name) data
+  discard (check root settled.compress manifest)
+  -- Each property a question can apply to, on the inventory without open questions: a planted question
+  -- demands its marker on a row that has the property.
+  let asks (applies : Json) (change : Json → Json) : String :=
+    (Inventory.edit ["pending_rulings", "planted"]
+      (fun _ => some (.mkObj [("question", .str "Planted?"), ("applies", .arr #[applies])])) (change settled)).compress
+  let set (path : List String) (new : Json) := Inventory.edit path (fun _ => some new)
+  for (applies, change) in [
+      (json% {"rule": "Returns@1"}, id),
+      (json% {"inside_unit": true}, set ["fixtures", "review/unicode_space.con", "unit"] 1),
+      (json% {"later_form": true}, set ["fixtures", "syntax_error.con", "later"] (json% {"form": "42", "slice": 2})),
+      (json% {"trap_site_over": 0}, set ["fixtures", "overflow.con", "unchecked", "traps", "site"] 1),
+      (json% {"trap_pluses_over": 1}, id)] do
+    rejects (asks applies change) "the expectation depends on the pending ruling \"planted\""
+  rejects (asks (json% {"rule": "LiteralTyped@1", "later_form": true}) id) "expected one known property"
+  rejects (asks (json% {"color": "red"}) id) "expected one known property"
+  rejects (asks (json% {"rule": "NamedBinding@1"}) id) "no row depends on the pending ruling \"planted\""
   rejects (plant ["fixtures", "zero.con", "pending"] (.arr #[.str "invented"])) "pending names no ruling \"invented\""
-  rejects (plant ["pending_rulings", "invented"] (.str "Is this used?")) "no row depends on the pending ruling \"invented\""
+  rejects (set ["fixtures", "zero.con", "pending"] (.arr #[.str "planted"])
+      (Inventory.edit ["pending_rulings", "planted"]
+        (fun _ => some (json% {"question": "Planted?", "applies": []})) settled)).compress
+    "zero.con: the expectation does not depend on the pending ruling \"planted\""
   -- The manifest.
   let drift := "the expectation disagrees with the test manifest"
   for (name, path, new) in [

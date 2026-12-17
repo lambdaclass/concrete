@@ -9,8 +9,14 @@ the source result the decisions require: the `Exhaustive.Outcome` a reviewer wor
 decision record and the bytes of the file. `parse` reads it, strictly: a repeated, missing or unknown
 key, a number that is not a plain natural number and an unregistered rule are refused. `Inventory.check`
 compares it with the source files, which needs no evaluator: the same files, every place inside its
-file with the line and column its offset has, and a named ruling for every expectation the decisions do
-not settle.
+file with the line and column its offset has, every registered slice-0 rule cited by a row or listed
+with the reason none cites it, and on each row exactly the open rulings the inventory's own data says
+it depends on.
+
+Which questions are open, and which rows depend on one, is data: each entry of `pending_rulings` gives
+the question and its `applies`, the properties of a row that make it depend on the answer (`Selector`).
+A ruling is entered by removing the question and its markers and, where it changes a result, the rows'
+results; no code here or in the consumers names a question.
 
 It runs no part of the compiler and none of the specification's evaluator. Its consumers do:
 
@@ -184,6 +190,13 @@ structure BackendCutoffs where
   checked : BackendCutoff
   unchecked : BackendCutoff
 
+/-- Text of the program that is decided for a later slice, where slice 0 refuses the program as
+malformed. -/
+structure LaterForm where
+  form : String
+  /-- The first slice that has the form. -/
+  slice : Nat
+
 structure Fixture where
   /-- The path of the program under `tests/slice0`. -/
   name : String
@@ -191,8 +204,31 @@ structure Fixture where
   unchecked : Exhaustive.Outcome
   /-- The open questions whose ruling can change this row; it records today's behavior. -/
   pending : List String
+  /-- On an encoding or lexical refusal, the first byte of the unit the source fails to complete: the
+  UTF-8 sequence, scalar, comment or token. -/
+  unit : Option Nat
+  later : Option LaterForm
   scanner : Option ScannerCutoff
   lcb : Option BackendCutoffs
+
+/-- A property of a row, as `applies` of an open question names it. -/
+inductive Selector where
+  /-- `{"rule": R}`: a route refuses the program by `R`. -/
+  | rule (rule : RuleId)
+  /-- `{"inside_unit": true}`: the refusal is located after the first byte of its `unit`. -/
+  | insideUnit
+  /-- `{"later_form": true}`: the row has a `later` form. -/
+  | laterForm
+  /-- `{"trap_site_over": N}`: a route traps with a site number greater than `N`. -/
+  | trapSiteOver (bound : Nat)
+  /-- `{"trap_pluses_over": N}`: a route traps and the file has more than `N` bytes `+`. -/
+  | trapPlusesOver (bound : Nat)
+
+/-- A question the decisions leave open. A row depends on it when one of `applies` holds of the row. -/
+structure Ruling where
+  name : String
+  question : String
+  applies : List Selector
 
 def Fixture.outcome (f : Fixture) : Route → Exhaustive.Outcome
   | .checked => f.checked
@@ -207,14 +243,15 @@ open ConcreteSpec.Core (RuleId slice0Rules)
 structure Inventory where
   /-- The revision of the specification the expectations were worked out at. -/
   revision : String
-  /-- Every open question by name. -/
-  rulings : List (String × String)
+  rulings : List Ruling
+  /-- The registered rules that no row cites, each with the reason. -/
+  uncited : List (RuleId × String)
   fixtures : List Fixture
 
 namespace Inventory
 
 private def fixture (name : String) (value : Json) : Except String Fixture := do
-  let field ← object name ["checked", "unchecked"] ["pending", "scanner", "lcb"] value
+  let field ← object name ["checked", "unchecked"] ["pending", "unit", "later", "scanner", "lcb"] value
   let optional {α : Type} (key : String) (read : Json → Except String α) : Except String (Option α) :=
     match field key with
     | .null => return none
@@ -226,6 +263,11 @@ private def fixture (name : String) (value : Json) : Except String Fixture := do
     pending := (← optional "pending" fun value => do
       let .arr names := value | throw s!"{name}: pending: expected an array"
       names.toList.mapM (string s!"{name}: pending")).getD []
+    unit := ← optional "unit" (nat s!"{name}: unit")
+    later := ← optional "later" fun value => do
+      let what := s!"{name}: later"
+      let field ← object what ["form", "slice"] [] value
+      return ⟨← string what (field "form"), ← nat what (field "slice")⟩
     scanner := ← optional "scanner" fun value => do
       let what := s!"{name}: scanner"
       let field ← object what ("rule" :: "limit" :: placeKeys) [] value
@@ -238,13 +280,34 @@ private def fixture (name : String) (value : Json) : Except String Fixture := do
         return ⟨← string what (field "resource"), ← nat what (field "measured"), ← nat what (field "limit")⟩
       return ⟨← cutoff (routes "checked"), ← cutoff (routes "unchecked")⟩ }
 
+private def selector (what : String) (value : Json) : Except String Selector := do
+  let .obj fields := value | throw s!"{what}: expected an object"
+  let holds (selector : Selector) : Json → Except String Selector
+    | .bool true => return selector
+    | _ => throw s!"{what}: expected true"
+  match fields.toList with
+  | [("rule", r)] => return .rule (← rule what (← string what r))
+  | [("inside_unit", v)] => holds .insideUnit v
+  | [("later_form", v)] => holds .laterForm v
+  | [("trap_site_over", n)] => return .trapSiteOver (← nat what n)
+  | [("trap_pluses_over", n)] => return .trapPlusesOver (← nat what n)
+  | _ => throw s!"{what}: expected one known property"
+
+private def ruling (name : String) (value : Json) : Except String Ruling := do
+  let what := s!"pending_rulings: {name}"
+  let field ← object what ["question", "applies"] [] value
+  let .arr applies := field "applies" | throw s!"{what}: applies: expected an array"
+  return ⟨name, ← string what (field "question"), ← applies.toList.mapM (selector what)⟩
+
 /-- Read the inventory. This checks its form only; `check` compares it with the source files. -/
 def parse (text : String) : Except String Inventory := do
-  let field ← object "inventory" ["spec_revision", "pending_rulings", "fixtures"] [] (← decodeJson text)
+  let field ← object "inventory" ["spec_revision", "pending_rulings", "uncited_rules", "fixtures"] [] (← decodeJson text)
   let .obj rulings := field "pending_rulings" | throw "pending_rulings must be an object"
+  let .obj uncited := field "uncited_rules" | throw "uncited_rules must be an object"
   let .obj rows := field "fixtures" | throw "fixtures must be an object"
   return ⟨← string "spec_revision" (field "spec_revision"),
-    ← rulings.toList.mapM fun (name, question) => return (name, ← string name question),
+    ← rulings.toList.mapM fun (name, value) => ruling name value,
+    ← uncited.toList.mapM fun (name, reason) => return (← rule "uncited_rules" name, ← string name reason),
     ← rows.toList.mapM fun (name, row) => fixture name row⟩
 
 /-- `value` with the member at `path` replaced by `change` of it (`none`: removed). Controls plant
@@ -259,14 +322,6 @@ def edit (path : List String) (change : Json → Option Json) (value : Json) : J
   | _, _ => value
 
 /-! ## Agreement with the source files -/
-
-/-- The question that a refusal by `rule` leaves open, whatever the program: where its location is. -/
-private def locationQuestion (rule : RuleId) : Option String :=
-  [(``ConcreteSpec.Core.Slice0Rules.LocalsUsed, "unused-local"),
-    (``ConcreteSpec.Core.Slice0Rules.EntryName, "entry-name"),
-    (``ConcreteSpec.Core.Slice0Rules.FreshLocal, "duplicate-binder"),
-    (``ConcreteSpec.Core.Slice0Rules.ExpectedTypeLiteral, "suffix"),
-    (``ConcreteSpec.Core.Slice0Rules.LiteralTyped, "literal-location")].lookup rule.name
 
 /-- The place of the bytes `start..stop` of `source`. -/
 def placeAt (source : ByteArray) (start stop : Nat) : Place :=
@@ -293,28 +348,81 @@ private def checkOutcome (what : String) (source : ByteArray) : Exhaustive.Outco
     require (refused.required.isSome == (refused.stage == .eligibility))
       s!"{what}: exactly an eligibility refusal has a required slice"
 
-/-- The names of the open questions the row must give, from its expectations and its source. The
-decisions number one trap site: the only addition of a program without bindings, 0
-(docs/decisions.md#decided-2026-11-28-refusal-precedence). -/
-private def questions (f : Fixture) (source : ByteArray) : List String :=
-  let ofOutcome : Exhaustive.Outcome → List String
-    | .returns .. => []
-    | .traps _ trap =>
-      if trap.site != 0 || (source.toList.filter (· == '+'.toUInt8)).length > 1 then ["site-number"] else []
-    | .refuses refused => (locationQuestion refused.rule).toList
-  (ofOutcome f.checked ++ ofOutcome f.unchecked).eraseDups
+/-- Whether `selector` holds of the row `f`, whose program is `source`. -/
+def Selector.selects (f : Fixture) (source : ByteArray) (selector : Selector) : Bool :=
+  [f.checked, f.unchecked].any fun outcome => match selector, outcome with
+    | .rule cited, .refuses refused => refused.rule == cited
+    | .insideUnit, .refuses refused => f.unit.any (· < refused.place.start)
+    | .laterForm, _ => f.later.isSome
+    | .trapSiteOver bound, .traps _ trap => bound < trap.site
+    | .trapPlusesOver bound, .traps .. => bound < (source.toList.filter (· == '+'.toUInt8)).length
+    | _, _ => false
+
+private def checkPending (rulings : List Ruling) (f : Fixture) (source : ByteArray) : Except String Unit := do
+  let depends := (rulings.filter (·.applies.any (·.selects f source))).map (·.name)
+  for name in depends do
+    require (f.pending.contains name) s!"{f.name}: the expectation depends on the pending ruling {name.quote}"
+  for name in f.pending do
+    require (rulings.any (·.name == name)) s!"{f.name}: pending names no ruling {name.quote}"
+    require (depends.contains name) s!"{f.name}: the expectation does not depend on the pending ruling {name.quote}"
+  require (f.pending.eraseDups == f.pending) s!"{f.name}: pending repeats a ruling"
 
 private def checkFixture (inventory : Inventory) (f : Fixture) (source : ByteArray) : Except String Unit := do
   checkOutcome s!"{f.name}: checked" source f.checked
   checkOutcome s!"{f.name}: unchecked" source f.unchecked
+  let refusals := [f.checked, f.unchecked].filterMap fun
+    | .refuses refused => some refused
+    | _ => none
+  let unread := refusals.filter fun r => [Stage.encoding, .lex].contains r.stage
+  require (f.unit.isSome == !unread.isEmpty) s!"{f.name}: exactly an encoding or lexical refusal has a unit"
+  require (unread.all fun r => f.unit.all (· ≤ r.place.start)) s!"{f.name}: the unit starts after the refusal"
+  if let some later := f.later then
+    require (refusals.any fun r => [Stage.lex, .parse].contains r.stage)
+      s!"{f.name}: a later form is recorded where the program is refused as malformed"
+    require (0 < later.slice && later.form != "" &&
+        ((String.fromUTF8? source).any fun text => (text.splitOn later.form).length > 1))
+      s!"{f.name}: the later form is not text of the program, or has no later slice"
   if let some cutoff := f.scanner then
     checkPlace s!"{f.name}: scanner" source cutoff.place
     require (slice0Rules.contains cutoff.rule)
       s!"{f.name}: scanner: {ruleText cutoff.rule} is not the registered revision"
-  for name in f.pending do
-    require (inventory.rulings.lookup name).isSome s!"{f.name}: pending names no ruling {name.quote}"
-  for name in questions f source do
-    require (f.pending.contains name) s!"{f.name}: the expectation depends on the pending ruling {name.quote}"
+  checkPending inventory.rulings f source
+
+/-- Every registered slice-0 rule is cited by a row or listed in `uncited_rules`, and not both, so a
+newly registered judgment needs a program or a reason. -/
+private def checkRules (inventory : Inventory) : Except String Unit := do
+  let cited := inventory.fixtures.flatMap fun f =>
+    ([f.checked, f.unchecked].filterMap fun
+      | .refuses refused => some refused.rule
+      | _ => none) ++ (f.scanner.map (·.rule)).toList
+  for (rule, _) in inventory.uncited do
+    require (slice0Rules.contains rule) s!"uncited_rules: {ruleText rule} is not the registered revision"
+    require (!cited.contains rule) s!"uncited_rules: a row cites {ruleText rule}"
+  for rule in slice0Rules do
+    require (cited.contains rule || inventory.uncited.any (·.1 == rule))
+      s!"no row cites the registered rule {ruleText rule}, and uncited_rules gives no reason"
+
+/-- The two programs on either side of the scanner's digit limit. -/
+def atLimit : String := "review/digits_at_limit.con"
+def overLimit : String := "review/digits_over_limit.con"
+
+/-- Whether `source` is `main` returning one decimal literal of exactly `digits` digits without a
+leading zero, and nothing else. -/
+def returnsLiteral (digits : Nat) (source : ByteArray) : Bool :=
+  -- The braces are escaped: the trust ban reads a string as plain and as interpolated text, and
+  -- requires both readings to end together.
+  let stem := "fn main() -> u8 \x7b return ".toUTF8.toList
+  let literal := (source.toList.drop stem.length).take digits
+  source.toList == stem ++ literal ++ "; \x7d\n".toUTF8.toList && literal.length == digits &&
+    literal.head? != some '0'.toUInt8 && literal.all fun b => '0'.toUInt8 ≤ b && b ≤ '9'.toUInt8
+
+/-- The limit is the one the row past it records; the programs have that many digits and one more. -/
+private def checkBoundary (rows : List (Fixture × ByteArray)) : Except String Unit := do
+  let some cutoff := (rows.find? (·.1.name == overLimit)).bind (·.1.scanner)
+    | throw s!"{overLimit}: no scanner limit"
+  for (name, digits) in [(atLimit, cutoff.limit), (overLimit, cutoff.limit + 1)] do
+    require ((rows.find? (·.1.name == name)).any (returnsLiteral digits ·.2))
+      s!"{name}: expected a decimal return literal of {digits} digits"
 
 private partial def sourceNames (root : System.FilePath) (stem := "") : IO (List String) := do
   let mut names := []
@@ -336,14 +444,18 @@ def check (inventory : Inventory) (root : System.FilePath) : ExceptT String IO (
   let extra := rows.filter (!names.contains ·)
   require (missing.isEmpty && extra.isEmpty)
     s!"programs without an expectation: {missing}; expectations without a program: {extra}"
-  for (name, _) in inventory.rulings do
-    require (inventory.fixtures.any (·.pending.contains name)) s!"no row depends on the pending ruling {name.quote}"
-  inventory.fixtures.mapM fun f => do
+  checkRules inventory
+  let checked ← inventory.fixtures.mapM fun f => do
     let path := root / f.name
     require ((← path.symlinkMetadata).type == .file) s!"{f.name}: the program must be a regular file"
     let source ← IO.FS.readBinFile path
     checkFixture inventory f source
     return (f, source)
+  for ruling in inventory.rulings do
+    require (inventory.fixtures.any (·.pending.contains ruling.name))
+      s!"no row depends on the pending ruling {ruling.name.quote}"
+  checkBoundary checked
+  return checked
 
 end Inventory
 end Exhaustive
