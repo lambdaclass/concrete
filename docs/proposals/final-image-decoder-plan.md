@@ -1136,9 +1136,12 @@ and graph of that file are compared in compiled code.
 Cost: evaluated as written, the term recomputes each value at every use (`trap` was stopped after eight
 minutes at 78 GB). The proof (`lcbImage_of`) compares each value with a literal once and gives each piece
 its own declaration, whose memory the kernel frees. On `x86_64-linux`, `answer` takes 41 s and the largest
-program of `tests/slice0` that `concrete build` publishes (`bindings`) 56 s, both under 4 GB; the largest
-unchecked images take 178 s (`trap`) and 222 s (`bindings`), at 5.6 and 5.9 GB. So the check is part of
-`concrete verify`, not a command of its own.
+program of `tests/slice0` that `concrete build` publishes (`bindings`) 56 s, both under 4 GB; the
+unchecked images of `trap` and `bindings` take 178 s and 222 s, at 5.6 and 5.9 GB. So the check is part of
+`concrete verify`, not a command of its own. It does not fit every image (2026-12-17, ISS-0201): the kernel
+does not decide the largest unchecked image, `twelve_site_last_trap` (11,376 bytes, certificate 35,869),
+within its budget, after 15 minutes and at 52.8 GB; the same twelve additions without the overflow, which
+`concrete build` accepts (3,240 bytes, certificate 10,064), take 148 s and 9.2 GB.
 
 **The backend, and an image the installed compiler published (round 4, 2026-12-17).** Two gaps of the
 round 3 review:

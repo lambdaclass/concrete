@@ -6,12 +6,12 @@ END THEOREM, checked by the Lean kernel (axioms: propext, Classical.choice, Quot
 `Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [df23a8496f85]
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
-  SSA work limit the manifest's resolution selects, admitted the `SOURCE` argument's bytes as
-  `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's resolution
-  (`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path` and the
-  source file's bytes: the exact lexer and parser runs with their registered lexical and grammar
-  judgments, the decoded surface program, its safety and behavioral refinement by the emitted LCB
-  output (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`).
+  SSA work limit and image stack budget the manifest's resolution selects, admitted the `SOURCE`
+  argument's bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's
+  resolution (`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path`
+  and the source file's bytes: the exact lexer and parser runs with their registered lexical and
+  grammar judgments, the decoded surface program, its safety and behavioral refinement by the
+  emitted LCB output (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`).
   Hypotheses: ran (=).
 From the loaded source: `Concrete.Slice0EndToEnd.registered_refines` [11d388150230] (composed).
 To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [21c204e36481]. Hypotheses:

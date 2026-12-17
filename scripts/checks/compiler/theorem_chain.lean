@@ -1660,8 +1660,8 @@ private def checkDriver (inputs : Inputs) (entry : ChainEntry) : MetaM (Except S
 
 /-- The contract of the chain's byte root: every run from the bytes `concrete build` reads
 (`TheoremChainContracts.bytesRun` of the key's selected instance, on every target, at the
-production profile whose SSA work limit the resolved manifest selects), under the route's named
-premises of the instance's bundle at that profile, admitted the argument's bytes as a `.con` path,
+production profile whose SSA work limit and image stack budget the resolved manifest selects), under the
+route's named premises of the instance's bundle at that profile, admitted the argument's bytes as a `.con` path,
 resolved the manifest's bytes to the run's resolution and has the backend's conclusion on the stage
 source that path and the source file's bytes denote (`TheoremChainContracts.bytesPost`). -/
 private def bytesContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) := do

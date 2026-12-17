@@ -101,12 +101,12 @@ Quot.sound.
   Concrete)
   **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
   bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
-  SSA work limit the manifest's resolution selects, admitted the `SOURCE` argument's bytes as
-  `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's resolution
-  (`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path` and the
-  source file's bytes: the exact lexer and parser runs with their registered lexical and grammar
-  judgments, the decoded surface program, its safety and behavioral refinement by the emitted LCB
-  output (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`).
+  SSA work limit and image stack budget the manifest's resolution selects, admitted the `SOURCE`
+  argument's bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's
+  resolution (`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path`
+  and the source file's bytes: the exact lexer and parser runs with their registered lexical and
+  grammar judgments, the decoded surface program, its safety and behavioral refinement by the
+  emitted LCB output (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`).
   Hypotheses: ran (=).
   Statement:
     ∀ {target : Concrete.Backend.LCB.Target} (route : Concrete.Interfaces.Route)
@@ -583,11 +583,12 @@ Quot.sound.
   bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
   gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve
   to the selection's resolution; the run `issue` traces is the registered run from those bytes
-  (`Driver.BuildBytes.run`), at the production profile whose SSA work limit that resolution selects;
-  and under the registered reference and policy of the selection's target, with any intermediate
-  views, the source program of `path` and the source file's bytes corresponds with the traced image
-  (`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the LCB output of that
-  same run, to the image, with no assembler, linker, lowering, runtime or decoding premise.
+  (`Driver.BuildBytes.run`), at the production profile whose SSA work limit and image stack budget
+  that resolution selects; and under the registered reference and policy of the selection's target,
+  with any intermediate views, the source program of `path` and the source file's bytes corresponds
+  with the traced image (`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the
+  LCB output of that same run, to the image, with no assembler, linker, lowering, runtime or
+  decoding premise.
   Hypotheses: load (=), issued (=). Conditions inside the conclusion:
   `Concrete.ImageTheorem.LaunchReady`, `ConcreteSpec.Transition.Semantics.finite`,
   `Concrete.ImageTheorem.RunReady`, `ConcreteSpec.Transition.Semantics.result`,
@@ -1503,7 +1504,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [7b8bbc183f6f], assumed
+- `P_replay_identity` (environment) [dce8d525b4ce], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates

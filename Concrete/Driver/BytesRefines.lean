@@ -9,8 +9,8 @@ import Concrete.Driver.Refines
 `SOURCE` argument's bytes, the root manifest's bytes or its absence, and the source file's bytes.
 Their hypothesis is the success of the run on those bytes (`BuildBytes.run`), which admits the
 path, resolves the manifest and loads the file inside the proof; their conclusion names the
-admitted path, the manifest's resolution (which fixes the profile's SSA work limit) and the
-single-file project the path and the file's bytes denote (`BuildBytes.project`), so no loaded
+admitted path, the manifest's resolution (which fixes the profile's SSA work limit and image stack
+budget) and the single-file project the path and the file's bytes denote (`BuildBytes.project`), so no loaded
 `Source` is taken from the caller.
 
 The step from the bytes to the loaded source is `BuildBytes.run_ok`, a theorem: no catalog premise
@@ -28,7 +28,7 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-- **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the
 production bundle from the bytes one `concrete build` reads, at the LCB production profile on
-`target` whose SSA work limit the manifest's resolution selects, admitted the `SOURCE` argument's
+`target` whose SSA work limit and image stack budget the manifest's resolution selects, admitted the `SOURCE` argument's
 bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's resolution
 (`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path` and the source file's bytes: the
 exact lexer and parser runs with their registered lexical and grammar judgments, the decoded

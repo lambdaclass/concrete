@@ -1016,7 +1016,7 @@ indexed by the key and the full profile, so the build's phases (`ClaimSelection.
 `ClaimSelection.finish`) and replay's run binding (`Certificate.InstanceRunAt`) run the selected
 instance at exactly that profile. The codec family is a parameter: replay registers an evidence
 reader (`Certificate.ClaimEvidence`; every record is encoded by the library's fixed codecs,
-`Evidence.Records`), and the CLI, which records no evidence yet, registers none (`cliClaims`). -/
+`Evidence.Records`), and the CLI's selection, whose claim enters no record, registers none (`cliClaims`). -/
 
 /-- The claim a key registers and its codec. -/
 structure ClaimEntry (Codec : Slice → Type) (key : InstanceKey) where

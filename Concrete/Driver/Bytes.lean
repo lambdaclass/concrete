@@ -22,8 +22,8 @@ and the canonical check; `BuildBytes.cliReadManifest`: `Project.readManifest`;
 over the worlds the reads run in, that when the reads return a place, a manifest and a source,
 `loadVia` returns `load` of the argument's bytes and those bytes; `BuildBytes.loadCli_reads` is that
 theorem at the CLI's own reads. `BuildBytes.run` runs the registered chain of `backend` on `route`
-from those bytes, at the production profile whose SSA work limit the manifest selects
-(`ssaWorkOf`); on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
+from those bytes, at the production profile whose SSA work limit (`ssaWorkOf`) and image
+stack budget (`imageStackBytesOf`) the manifest selects; on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
 claim selection runs (`cliClaims_build`). `selectBuild` also refuses, outside `BuildBytes.run`, a
 source past the token or nesting limit (`sourceLimitRefusal`, before the source phase) and, on a
 target without a final-image checker, a manifest that sets `[policy] max-stack-bytes`
@@ -145,7 +145,7 @@ def BuildBytes.load (bytes : BuildBytes) : Except Refusal Loaded :=
       | .ok input => .ok ⟨bytes.manifest, resolution, resolved, input⟩
 
 /-- The run of the registered chain of `backend` on `route` from the bytes, at the production
-profile on `target` whose SSA work limit the manifest selects, with the CLI's refusals. -/
+profile on `target` whose SSA work limit and image stack budget the manifest selects, with the CLI's refusals. -/
 def BuildBytes.run (backend : BackendKind) (route : Route) (target : Backend.LCB.Target)
     (bytes : BuildBytes) :
     Except Refusal

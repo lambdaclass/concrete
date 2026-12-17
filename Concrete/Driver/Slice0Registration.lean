@@ -168,8 +168,9 @@ def slice0Claims {Codec : Slice → Type} (format : {slice : Slice} → Codec sl
     else none
   format := format
 
-/-- The registration `concrete build` selects through: the Slice 0 claims, without a codec, since
-the CLI records no evidence before step 7d.4 (ISS-0160), in format 0. -/
+/-- The registration `concrete build` selects through: the Slice 0 claims, without a codec, in format 0.
+The selection runs the instance and its claim enters no record: the published receipts record the claim of
+their own registration (`Native.Receipt.registry`) at the same key, in the library's record format. -/
 def cliClaims : ClaimRegistry (fun _ => Unit) := slice0Claims (fun _ => 0) ()
 
 /-- The claim `concrete build` requests at a key. -/

@@ -568,7 +568,8 @@ theorem issue_image {env : Environment} {policy : NativePolicy.Policy} {cwd : Sy
 bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
 gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve to
 the selection's resolution; the run `issue` traces is the registered run from those bytes
-(`Driver.BuildBytes.run`), at the production profile whose SSA work limit that resolution selects;
+(`Driver.BuildBytes.run`), at the production profile whose SSA work limit and image stack budget that
+resolution selects;
 and under the registered reference and policy of the selection's target, with any intermediate views,
 the source program of `path` and the source file's bytes corresponds with the traced image
 (`Chain.SourceImage`). It extends `Driver.bytes_refines`, which ends at the LCB output of that same

@@ -150,7 +150,7 @@ abbrev Slice0DriverLLVMRefines : Prop :=
 /-- **The bytes-to-LCB statement.** Every successful run of either Slice 0 route of the production
 bundle from the bytes one `concrete build` reads (`Driver.BuildBytes`: the `SOURCE` argument, the
 root manifest or its absence, the source file), at the LCB production profile whose SSA work limit
-the resolved manifest selects, admitted the argument's bytes as a path naming a `.con` file,
+and image stack budget the resolved manifest selects, admitted the argument's bytes as a path naming a `.con` file,
 resolved the manifest's bytes to the run's resolution, and has the driver's source-to-LCB
 conclusion on the stage source of that path and the file's bytes: the exact lexer and parser
 runs with their registered judgments, the decoded surface program, its safety and behavioral
