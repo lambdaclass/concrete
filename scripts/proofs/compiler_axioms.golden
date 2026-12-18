@@ -3379,6 +3379,8 @@ Concrete.ElaborationWork.sumTailStep._sparseCasesOn_7.else_eq	propext
 Concrete.ElaborationWork.sumTailStep._sparseCasesOn_8.else_eq	propext
 Concrete.ElaborationWork.sumTailStep._sparseCasesOn_9.else_eq	propext
 Concrete.ElaborationWork.sumTailStep.eq_1	Quot.sound propext
+Concrete.ElaborationWork.sumTailStep.eq_2	Quot.sound propext
+Concrete.ElaborationWork.sumTailStep.eq_3	Quot.sound propext
 Concrete.ElaborationWork.tokenPayload._sparseCasesOn_1.else_eq	propext
 Concrete.ElaborationWork.tokenPayload.eq_1	propext
 Concrete.ElaborationWork.tokenPayload.eq_2	propext
@@ -7015,7 +7017,6 @@ Concrete.Lex.tokens.eq_1	Classical.choice Quot.sound propext
 Concrete.Lex.tokens.eq_2	Classical.choice Quot.sound propext
 Concrete.Lex.tokens.eq_3	Classical.choice Quot.sound propext
 Concrete.Lex.tokens.eq_def	Classical.choice Quot.sound propext
-Concrete.Lex.tokensLoop.eq_1	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_cost	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_cost._proof_1_12	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_cost._proof_1_13	Classical.choice Quot.sound propext
@@ -7023,6 +7024,7 @@ Concrete.Lex.tokensLoop_cost._proof_1_5	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_cost._proof_1_6	Quot.sound propext
 Concrete.Lex.tokensLoop_cost._proof_1_7	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_cost._proof_1_8	Quot.sound propext
+Concrete.Lex.tokensLoop_eq	Classical.choice Quot.sound propext
 Concrete.Lex.tokensLoop_result	Classical.choice Quot.sound propext
 Concrete.Lex.tokensStep._proof_1	propext
 Concrete.Lex.tokensStep._proof_2	propext
@@ -16929,16 +16931,16 @@ _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._pr
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_22	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_23	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_28	Quot.sound propext
+_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_29	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_30	Quot.sound propext
-_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_31	Quot.sound propext
-_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_34	Quot.sound propext
-_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_35	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_36	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_37	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_38	Quot.sound propext
+_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_39	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_40	Quot.sound propext
-_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_43	Quot.sound propext
+_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_41	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_44	Quot.sound propext
+_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeExpr_spec._proof_1_45	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeProductWork.match_1._arg_pusher	propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeProductWork.match_1.eq_1	propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeProductWork.match_1.eq_2	propext
@@ -16950,6 +16952,7 @@ _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeStatement_spe
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeStatement_spec._proof_1_18	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeStatement_spec._proof_1_19	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeStatement_spec._proof_1_20	Quot.sound propext
+_private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeSumTailWork_eq	Quot.sound propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeSurfaceWork.match_1.eq_1	propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.decodeSurfaceWork.match_1.eq_2	propext
 _private.Concrete.ElaborationWork.0.Concrete.ElaborationWork.elaborateWork.match_1.eq_1	
