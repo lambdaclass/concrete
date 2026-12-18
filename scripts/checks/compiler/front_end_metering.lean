@@ -5,20 +5,32 @@ import Concrete.CheckAnswer
 
 `scripts/checks/compiler/ssa_metering.lean` ("The front end's compiled code") checks the code the compiler
 builds for the charged front end. This program runs it: once on the tree, where it must pass, and once on
-each planted fault, where it must fail with exactly one error, the planted one.
+each planted fault, where it must fail with exactly one error, the planted one; a positive control must pass.
 
-* Planted functions, appended after the audit's text: a driver that runs an unmetered definition, an
-  unreviewed loop, a toolchain walk, and one fault of each kind the charge audit reports (`plants`).
-* Planted modules: a copy of `Concrete/LexWork.lean`, `Concrete/LexWorkBound.lean` or
-  `Concrete/ElaborationWork.lean` changed in one place, compiled into a directory of its own that comes
-  first on `LEAN_PATH` (`mutations`), with the modules after it that a control names. Every other module is
-  the tree's. Among them are the reviewers' faults: an uncharged walk in the string loop's step, alone and
-  read through a charge's result, also as `result - result`; a walk to the end of the file at each token,
-  whose charge the step cannot drop, so the lexer's bound proof refuses it; that walk's total handed on
-  as a number and dropped (`fun stop _`), and the elaborator's own total dropped the same way, which the
-  audit refuses; the string arm before ISS-0200 (`rescanSpell`) put in the lexer's bounded root with its
-  bound derived from the production arm's, which does not prove it (no proof can, `rescan_not_bounded`);
-  and that arm run by the root without the bound, which the audit refuses.
+* Planted functions, appended after the audit's text (`plants`): a driver that runs an unmetered
+  definition, an unreviewed loop, a toolchain walk, and one fault of each kind the charge audit reports.
+  Among them are the shapes of round 5 that the audit's allow-list refuses: a charge given to
+  `Function.const`, a charge captured by a closure that never runs, a charge applied to a function value, a
+  charge given to an operation of `WorkM`'s instance that is not listed (`<$>`), a charge given to code
+  without a definition (`@[extern]`), a charge given to a function whose `@[implemented_by]` code drops it,
+  and a new loop of `WorkLoop.run` whose step is not listed, or is a
+  lambda.
+* Text that no longer compiles (`unwritable`): the reviewers' walk at each token whose charge
+  `WorkLoop.Total.thread` handed on with the walk's result and `Function.const` then dropped. `Total` is
+  deleted, so no code is handed a loop's total.
+* Planted modules (`mutations`): a copy of `Concrete/LexWork.lean` or `Concrete/LexWorkBound.lean` changed
+  in one place, compiled into a directory of its own that comes first on `LEAN_PATH`, with the modules after
+  it that a control names, and the proof lines a control names changed with it. Every other module is the
+  tree's. Among them are the reviewers' faults: an uncharged walk in the string loop's step, alone and read
+  through a charge's result, also as `result - result`; a walk to the end of the file at each token, whose
+  charge the step returns, so the lexer's bound proof refuses it; that walk's total handed on as a number
+  and dropped (`fun stop _`), which the audit refuses; the production spelling rule choosing between its
+  own spelling and the arm before ISS-0200 (`rescanSpell`) through a polymorphic `prefer`, or through a
+  fallback computed before its thunk, both of which compile with the lexer's bound and are refused by the
+  audit, and, as the positive control, through a fallback computed inside its thunk, which passes;
+  `rescanSpell` put in the lexer's bounded root with its bound derived from the production arm's, which does
+  not prove it (no proof can, `rescan_not_bounded`); and that arm run by the root without the bound, which
+  the audit refuses.
 
 Usage: `lake lean scripts/checks/compiler/front_end_metering.lean -- --run
 scripts/checks/compiler/front_end_metering.lean WORK`, from the workspace, with `WORK` a new directory for the
@@ -61,6 +73,30 @@ def plantedDrop (cells : List Nat) : Nat :=
   let _counted := Concrete.Lex.lengthWork cells
   0
 def plantedDropParameter (_counted : ConcreteSpec.WorkM Nat) : Nat := 0
+def plantedConst (cells : List Nat) : ConcreteSpec.WorkM Unit :=
+  Function.const _ (pure ()) (Concrete.Lex.lengthWork cells)
+def plantedUnusedClosure (cells : List Nat) : ConcreteSpec.WorkM Nat :=
+  let counted := Concrete.Lex.lengthWork cells
+  let _keep := fun (_ : Unit) => counted
+  pure 0
+def plantedFunctionValue (run : ConcreteSpec.WorkM Nat → ConcreteSpec.WorkM Nat) (cells : List Nat) :
+    ConcreteSpec.WorkM Nat :=
+  run (Concrete.Lex.lengthWork cells)
+def plantedMap (cells : List Nat) : ConcreteSpec.WorkM Nat := (· + 1) <$> Concrete.Lex.lengthWork cells
+@[extern \"planted_extern\"] opaque plantedExtern (counted : ConcreteSpec.WorkM Nat) : Nat
+def plantedToExtern (cells : List Nat) : Nat := plantedExtern (Concrete.Lex.lengthWork cells)
+def plantedDropImplementation (_counted : ConcreteSpec.WorkM Nat) : ConcreteSpec.WorkM Nat := pure 0
+@[implemented_by plantedDropImplementation]
+def plantedKeep (counted : ConcreteSpec.WorkM Nat) : ConcreteSpec.WorkM Nat := counted
+def plantedImplemented (cells : List Nat) : ConcreteSpec.WorkM Nat := plantedKeep (Concrete.Lex.lengthWork cells)
+def plantedSkipStep : (s : List Nat) → ConcreteSpec.WorkM (Concrete.WorkLoop.Next List.length s Unit)
+  | [] => pure (.inl ())
+  | _ :: rest => pure (.inr ⟨rest, Nat.lt_succ_self _⟩)
+def plantedSkip (cells : List Nat) : ConcreteSpec.WorkM Unit := Concrete.WorkLoop.run _ plantedSkipStep cells
+def plantedLambdaLoop (cells : List Nat) : ConcreteSpec.WorkM Unit :=
+  Concrete.WorkLoop.run List.length (fun
+    | [] => pure (.inl ())
+    | _ :: rest => pure (.inr ⟨rest, Nat.lt_succ_self _⟩)) cells
 "
 
 /-- A command after the planted definitions, and the one error it must report. -/
@@ -79,7 +115,32 @@ def plants : List (String × String × String) := [
     "plantedExit leaves a charge outside a root (Concrete.BoundedWork.run)"),
   ("held", "#front_end_charges plantedHeld", "plantedHeld holds a charge as data"),
   ("drop", "#front_end_charges plantedDrop", "plantedDrop drops a charge (_counted)"),
-  ("drop-parameter", "#front_end_charges plantedDropParameter", "plantedDropParameter drops a charge (_counted)")]
+  ("drop-parameter", "#front_end_charges plantedDropParameter", "plantedDropParameter drops a charge (_counted)"),
+  -- The reviewers' shapes of round 5 that are not in the lexer, and the other refusals of the allow-list.
+  ("const", "#front_end_charges plantedConst", "plantedConst hands a charge to a toolchain function (Function.const)"),
+  ("unused-closure", "#front_end_charges plantedUnusedClosure",
+    "plantedUnusedClosure captures a charge in a closure that does not run on every path (counted)"),
+  ("function-value", "#front_end_charges plantedFunctionValue",
+    "plantedFunctionValue hands a charge to a function value (run)"),
+  ("map", "#front_end_charges plantedMap",
+    "plantedMap hands a charge to an operation that is not listed (ConcreteSpec.WorkM.instMonad [toApplicative, toFunctor, map])"),
+  ("extern", "#front_end_charges plantedToExtern",
+    "plantedExtern takes a charge into code it has no definition of"),
+  ("implemented-by", "#front_end_charges plantedImplemented",
+    "plantedDropImplementation drops a charge (_counted)"),
+  ("skip-step", "#front_end_loops plantedSkip", "plantedSkip runs the unreviewed loop plantedSkipStep (WorkLoop.run)"),
+  ("lambda-step", "#front_end_loops plantedLambdaLoop",
+    "plantedLambdaLoop runs a loop whose step is not a named function")]
+
+/-- Text that no longer compiles, because what it uses is deleted, with the one error it must report:
+the reviewers' walk at each token whose charge `WorkLoop.Total.thread` handed on with its result and
+`Function.const` dropped (round 5), which needs a total that code can hold. -/
+def unwritable : List (String × String × String) := [
+  ("total-thread", "open ConcreteSpec ConcreteSpec.Surface0 Concrete Concrete.Lex\n" ++
+    "def plantedThread (pos : Position) (lexeme : List Nat) : WorkM Position :=\n" ++
+    "  WorkLoop.Total.zero.thread (foldlWork Position.advance pos lexeme) fun stop t =>\n" ++
+    "  (Function.const WorkLoop.Total WorkLoop.Total.zero t).charge >>= fun _ => pure stop\n",
+    "Unknown identifier `WorkLoop.Total.zero.thread`")]
 
 /-- A module changed in one place. `command` runs after the audit's text on the changed module; with no
 command, compiling the module, or else the last of its `dependents`, must fail with `diagnostic`. -/
@@ -94,14 +155,56 @@ structure Mutation where
   proofs : List (String × String) := []
   /-- Modules compiled after the changed one, against it; with no command, the last must fail. -/
   dependents : List String := []
+  /-- Proof lines in a dependent (`Concrete/Name`) that the planted shape needs changed with it, each present
+  exactly once. -/
+  dependentProofs : List (String × String × String) := []
+  /-- The command must pass: a positive control, whose `diagnostic` is what it shows. -/
+  passes : Bool := false
   diagnostic : String
   detail : String := ""
 
 /-- Where the string loop's step pays for a scalar it keeps. -/
 def stringArm : String := "    WorkM.charge 1\n    if ForbiddenRaw c then return .inl (.error (.rawForbidden c, consumed))\n"
 
+/-- The arm before ISS-0200. -/
+def rescanRule : String :=
+  "/-- The string arm before ISS-0200: two walks to the end of the file for each literal. -/\n" ++
+  "def rescanSpell : StringSpelling := fun input _ rest => do\n" ++
+  "  let whole ← lengthWork input\n" ++
+  "  let left ← lengthWork rest\n" ++
+  "  let (spelling, _) ← foldTakeWork (fun acc c => c :: acc) (whole - left) [] input\n" ++
+  "  WorkM.reverse spelling\n"
+
+/-- The production spelling rule and the arm before ISS-0200 after it, which the spelling controls reorder. -/
+def spellRules : String :=
+  "/-- The production arm: the scanner has already built the spelling. -/\n" ++
+  "@[inline] def consumedSpell : StringSpelling := fun _ taken _ => do\n" ++
+  "  WorkM.charge 1\n" ++
+  "  return 34 :: taken\n\n" ++ rescanRule
+
+/-- The production rule after `rescanSpell`, choosing between its own spelling and `rescanSpell`'s through
+`helper`, which `consumedSpell` calls with `call`. -/
+def spellThrough (helper call : String) : String :=
+  rescanRule ++ "\n" ++ helper ++ "\n\n/-- The production arm: the scanner has already built the spelling. -/\n" ++
+    "@[inline] def consumedSpell : StringSpelling := fun input taken rest =>\n" ++ call ++ "\n"
+
+/-- Where the lexer's bound reads the production rule's charge. -/
+def spellBound : String :=
+  "                stringScanUnits, consumedSpell, WorkM.charge_cost, List.length_cons] at *\n"
+
+/-- A spelling control's change to that proof: it also unfolds `helper` and its test. -/
+def spellBoundThrough (helper : String) : String × String × String :=
+  ("Concrete/LexWorkBound", spellBound, spellBound.replace "consumedSpell," s!"consumedSpell, {helper}, ↓reduceIte,")
+
 /-- Where the token loop's step pays for the walk over a token's lexeme. -/
 def tokenArm : String := "          let stop ← foldlWork Position.advance pos lexeme\n"
+
+/-- A spelling rule that runs `fallback` only when the fast spelling is not chosen (Codex, round 5). -/
+def fallbackHelper : String :=
+  "@[noinline] def spellWithFallback (fast : Bool) (taken : List Nat)\n" ++
+  "    (fallback : Unit → WorkM (List Nat)) : WorkM (List Nat) :=\n" ++
+  "  if fast then do WorkM.charge 1; return 34 :: taken\n" ++
+  "  else fallback ()"
 
 def mutations : List Mutation := [
   -- An uncharged walk to the end of the file at each scalar of a string, which every theorem accepts.
@@ -125,7 +228,8 @@ def mutations : List Mutation := [
     planted := "          let _extra ← lengthWork rest\n" ++ tokenArm,
     command := none, dependents := ["Concrete/LexWorkBound"],
     diagnostic := "Concrete/LexWorkBound.lean",
-    detail := "omega could not prove the goal" },
+    -- The bound's `omega` fails on the step's added charge, not on some other goal of the module.
+    detail := "(lengthWork rest).cost" },
   -- The token's walk handed on as a number, its total dropped (`fun stop _`): the audit refuses the total
   -- given to code as a number.
   { name := "token-thread", module := "Concrete/LexWork",
@@ -137,19 +241,33 @@ def mutations : List Mutation := [
       "              simp only [WorkM.thread_eq, work_pure_result, foldlWork_result, Sum.elim_inr]\n")],
     command := "#front_end_charges Concrete.Lex.lexStreamWork",
     diagnostic := "Concrete.Lex.tokensStep hands a charge's total to its code as a number (WorkM.thread)" },
-  -- The loop that makes its own call drops the total the product's charge was added to (`fun rhs _`), and
-  -- goes on with the one before it.
-  { name := "sum-total", module := "Concrete/ElaborationWork",
-    original := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs spent =>\n",
-    planted := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs _ =>\n",
-    -- The charge is smaller, so the bound still holds; the proof only stops adding the dropped units.
-    proofs := [("    simp only [work_bind_cost, WorkLoop.Total.charge_cost, WorkLoop.Total.add_units, work_pure_cost]\n" ++
-        "    omega\n  case case10 =>",
-      "    simp only [work_bind_cost, WorkLoop.Total.charge_cost, work_pure_cost]\n    omega\n  case case10 =>"),
-      ("Nat.le_trans (work _).2 (by simp only [WorkLoop.Total.add_units]; omega)⟩",
-        "Nat.le_trans (work _).2 (by omega)⟩")],
-    command := "#front_end_charges Concrete.ElaborationWork.elaborateRun",
-    diagnostic := "Concrete.ElaborationWork.decodeSumTailWork drops a charge" },
+  -- Round 5's eager fallback (Codex): a polymorphic selector computes both spellings and keeps the fast one's
+  -- charge, so the rescan runs uncharged. Both lexer modules and the bound compile; the audit refuses the
+  -- charge given to a generic parameter.
+  { name := "prefer", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough
+      "@[noinline] def prefer {α : Type} (fast : Bool) (a b : α) : α :=\n  if fast then a else b"
+      "  prefer true (do WorkM.charge 1; return 34 :: taken)\n    (rescanSpell input taken rest)",
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "prefer"],
+    diagnostic := "Concrete.Lex.consumedSpell hands a charge to a generic parameter (Concrete.Lex.prefer)" },
+  -- The same fallback computed before its thunk is built (Codex): the selected branch never runs the
+  -- closure, so the rescan's charge is dropped. The audit refuses the captured charge.
+  { name := "fallback", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough fallbackHelper
+      "  let spare := rescanSpell input taken rest\n  spellWithFallback true taken (fun _ => spare)",
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "spellWithFallback"],
+    diagnostic :=
+      "Concrete.Lex.consumedSpell captures a charge in a closure that does not run on every path (spare)" },
+  -- Positive: the fallback computed inside its thunk, which runs only when it is chosen, passes.
+  { name := "fallback-thunk", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough fallbackHelper
+      "  spellWithFallback true taken (fun _ => rescanSpell input taken rest)",
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "spellWithFallback"],
+    passes := true,
+    diagnostic := "a fallback computed inside its thunk passes" },
   -- The arm before ISS-0200 in the lexer's bounded root, its bound proved from the production arm's: the
   -- production arm's charge says nothing of this arm's. No proof can take its place: some file costs this
   -- arm more than the bound allows (`rescan_not_bounded`, from `rescan_unbounded`).
@@ -233,6 +351,10 @@ def main (args : List String) : IO UInt32 := check do
     let file := s!"{work}/plant-{name}.lean"
     IO.FS.writeFile file (header ++ auditText ++ plantedDefinitions ++ "\n" ++ command ++ "\n")
     expectOne name (← lean leanPath "" file) diagnostic
+  for (name, text, diagnostic) in unwritable do
+    let file := s!"{work}/unwritable-{name}.lean"
+    IO.FS.writeFile file (header ++ text)
+    expectOne name (← lean leanPath "" file) diagnostic
   for mutation in mutations do
     let source ← IO.FS.readFile s!"{mutation.module}.lean"
     let mut planted := source
@@ -249,7 +371,14 @@ def main (args : List String) : IO UInt32 := check do
     for dependent in mutation.dependents do
       unless compiled.exitCode == 0 do
         fail s!"control {mutation.name}: a module before {dependent} does not compile:\n{compiled.stdout}{compiled.stderr}"
-      IO.FS.writeFile s!"{root}/{dependent}.lean" (← IO.FS.readFile s!"{dependent}.lean")
+      let text ← IO.FS.readFile s!"{dependent}.lean"
+      let mut changed := text
+      for (module, original, replacement) in mutation.dependentProofs do
+        if module == dependent then
+          unless (text.splitOn original).length == 2 && original != replacement do
+            fail s!"control {mutation.name}: the text it changes is not in {dependent}.lean exactly once"
+          changed := changed.replace original replacement
+      IO.FS.writeFile s!"{root}/{dependent}.lean" changed
       compiled ← compile dependent
     match mutation.command with
     | none => expectOne mutation.name compiled mutation.diagnostic mutation.detail
@@ -260,7 +389,12 @@ def main (args : List String) : IO UInt32 := check do
       let imports := [modules[1]!, modules[2]!, mutation.module.replace "/" "."]
       let fixture := s!"{root}/audit.lean"
       IO.FS.writeFile fixture (String.join (imports.map (s!"import {·}\n")) ++ auditText ++ "\n" ++ command ++ "\n")
-      expectOne mutation.name (← lean leanPath root fixture) mutation.diagnostic
+      let ran ← lean leanPath root fixture
+      if mutation.passes then
+        unless ran.exitCode == 0 && errors (ran.stdout ++ ran.stderr) == [] do
+          fail s!"control {mutation.name}: expected to pass:\n{ran.stdout}{ran.stderr}"
+        IO.println s!"ok   front end metering control {mutation.name}: {mutation.diagnostic}"
+      else expectOne mutation.name ran mutation.diagnostic
 
 end FrontEndMeteringControls
 
