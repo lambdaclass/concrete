@@ -44,30 +44,48 @@ counted one.
 Core checkers are roots of its scan of the definitions. For the lexer, the parser entry and the elaborator it
 reads the code the compiler builds:
 * the driver reaches the three roots and none of the definitions they replace;
-* in every function reached from a root, before the compiler optimizes it, a charge (`WorkM α`, or a type
-  built over `WorkM`) flows only where it is run, on every path: returned or passed to a join point; given to
-  a listed operation at the argument it runs (`bind`'s first action, `WorkM.attach`, the cast
-  `Eq.ndrec_symm`); given to a project function whose own type declares that parameter a charge, which is
-  audited in turn; or captured by a closure that runs it and is itself run. Every other flow is reported: a
-  capture by a closure that does not run on every path, a generic parameter, a toolchain function, an
-  operation that is not listed, a function value, a data structure, code without a definition, a charge
-  not run on some path, a read of a charge's result or cost, and a charge ended outside a root;
-* every `WorkLoop.run` reached is given a step on a list of reviewed steps, every other recursive function
-  reached is on a list of reviewed loops, and every toolchain function called is constant-time or called
-  from a reviewed site.
+* in every function reached from a root, before the compiler optimizes it, a charge carrier flows only
+  where the audit allows it. A carrier is a value whose type mentions a charge anywhere: a charge
+  (`WorkM α`, or a type built over `WorkM`), a function that takes or gives one after any number of arrows
+  (`Unit → WorkM α`), a type applied to one (`List (WorkM α)`), or a type of the project whose definition or
+  whose constructors' fields mention one (`Lex.StringSpelling`, `BoundedWork`); a class (`Monad WorkM`) is
+  not one. This is the full list of the flows it allows:
+  - returned, or passed to a join point;
+  - passed to a listed operation at an argument it runs: `bind`'s action and next function, `WorkM.attach`'s
+    action, the cast `Eq.ndrec_symm`, `WorkLoop.run`'s step;
+  - passed, in an application that supplies every parameter, to a project function at a parameter whose
+    declared type is itself a carrier; that function is audited in turn;
+  - captured by a closure: a charge it captures must be run by the closure on every path, and the closure
+    must itself be run (applied, or passed as `bind`'s next function); what its body does with anything it
+    captures is audited like any other code;
+  - the root's own bundle: the charged function given to `BoundedWork.mk` as its `work`, and the bundle
+    given to `BoundedWork.run` in a root.
+
+  A charge must be run in one of these ways on every path. Everything else is refused, each with its own
+  diagnostic: a carrier given to a local function (a join point is jumped to, not applied); a carrier in a
+  partial application, given as an argument or captured by the local function applied; a carrier given to
+  a generic or other non-carrier parameter (`α`, `Unit → α`); to a toolchain function; to an operation that
+  is not listed, or at an argument a listed one does not run; to a function value; to a constructor, or held
+  as data; a carrier projected or taken apart by a case; a carrier given to code without a definition; a
+  closure that does not run a charge it captures on every path; a charge not run on some path; a read of a
+  charge's result or cost; and a charge ended outside a root. A variable whose type the audit does not know
+  is taken as a carrier, so a case it cannot resolve is refused;
+* every `WorkLoop.run` reached is given a step on a list of reviewed steps, by name or in a closure that
+  applies it to all its arguments, every other recursive function reached is on a list of reviewed loops,
+  and every toolchain function called is constant-time or called from a reviewed site.
 
 Every loop of the lexer, the coordinate check and the elaborator's sum of terms is a step of `WorkLoop.run`,
 which holds the running total itself and adds the charge each step returns: no code receives a loop's total,
 so none can drop or shrink it. The sum of terms is a `run` whose step decodes each product with the
 decoder's own call (`ElaborationWork.sumTailStep`); the decoder's functions, which call each other on
-smaller trees through `bind`, and the sealed parser machine are on the list of reviewed loops. What a step
-does inside, the audit's allow-list decides: a charge computed in a step either reaches the charge the step
-returns, or is reported. So a walk added to a charged function is either charged, or reported as a toolchain
-walk, an unreviewed loop or step, or a charge that does not flow where it is run.
+smaller trees through `bind`, and the sealed parser machine are on the list of reviewed loops. What a step's
+code does with a charge it computes, or with any other carrier, is limited to the flows listed above.
 
-What is not caught (ISS-0205): a step, or a loop on the reviewed list, that charges less than the work it
-does. That each step charges what it does, the numerals of its constant-size tests, and that the listed
-operations run the charge they are given, are read from the definitions; none is a theorem or a check.
+**The audit checks the shape of the compiled code; it is not a proof that each charge matches the work it
+stands for.** What is not caught (ISS-0205): a step, or a loop on the reviewed list, that charges less than
+the work it does. That each step charges what it does, the numerals of its constant-size tests, and that the
+listed operations run the carriers they are given, are read from the definitions; none is a theorem or a
+check.
 
 **The sealed parser entry.** The sealed registry (`Interfaces.registry`) builds a record whose parser slot holds
 the uncharged entry, which checks the coordinates in its own code and walks the entry file once more for its end.

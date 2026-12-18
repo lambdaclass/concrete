@@ -15,9 +15,10 @@ decodes each product with the decoder's own call) is a `run` too: the step's cal
 charge is in the step's.
 
 What `run` adds is exactly the charges its steps return. Whether a charge computed inside a step reaches that
-return is not something `run` decides; the front end's audit (`scripts/checks/compiler/ssa_metering.lean`,
-`auditCharges`) allows a charge to flow only into a bind, into the result, or into a charged function's own
-charge parameter.
+return is not something `run` decides. The front end's audit (`scripts/checks/compiler/ssa_metering.lean`,
+`auditCharges`) restricts where a step's code may pass a charge, or any value whose type mentions one, to the
+flows listed in `Concrete.Driver.RefusalWork` ("What is audited and what is read"); it checks the shape of the
+code, not that each charge matches the work it stands for (ISS-0205).
 -/
 
 namespace Concrete

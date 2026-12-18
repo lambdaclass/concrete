@@ -24,16 +24,26 @@ declaration can let the roots end a charge and forbid this module's other functi
 `scripts/checks/compiler/ssa_metering.lean` ("The front end's compiled code") checks the code the
 compiler builds:
 * the driver reaches these roots, not the definitions they replace;
-* in every function reached from a root, before the compiler optimizes it, a charge flows only where it
-  is run on every path: returned, given to `bind` (or `WorkM.attach`, or a cast), given to a function whose
-  own type declares that parameter a charge, or captured by a closure that runs it and is itself run;
-  every other flow is reported (a closure that does not run, a generic parameter, a toolchain function, a
-  function value, a data structure, a read of its result or cost);
-* every `WorkLoop.run` reached is given a reviewed step, every other recursive function reached is a
-  reviewed loop, and every toolchain function called is constant-time or called from a reviewed site.
+* in every function reached from a root, before the compiler optimizes it, a charge carrier (a value whose
+  type mentions a charge anywhere: after arrows, inside a type of the project, under a type application)
+  flows only where the audit allows it: returned or passed to a join point; given to a listed operation at
+  an argument it runs (`bind`'s action and next function, `WorkM.attach`, a cast, `WorkLoop.run`'s step);
+  given, in an application that supplies every parameter, to a project function at a parameter whose
+  declared type is a carrier, that function audited in turn; captured by a closure (a captured charge run by
+  the closure on every path, the closure itself run); or the root's own bundle (`BoundedWork.mk`, then
+  `BoundedWork.run`). A charge must be run on every path. Everything else is refused: a carrier given to a
+  local function, in a partial application, to a generic or other non-carrier parameter, to a toolchain
+  function, to an operation that is not listed, to a function value or a constructor, held as data,
+  projected or taken apart, or given to code without a definition; a read of a charge's result or cost; and
+  a variable whose type the audit does not know. The full list is in `Concrete.Driver.RefusalWork` ("What is
+  audited and what is read");
+* every `WorkLoop.run` reached is given a reviewed step, by name or in a closure that applies it to all its
+  arguments (`tokensLoop`), every other recursive function reached is a reviewed loop, and every toolchain
+  function called is constant-time or called from a reviewed site.
 
-It does not catch a step that charges less than the work it does (ISS-0205; `Concrete.Driver.RefusalWork`,
-"What is not caught").
+The audit checks the shape of the compiled code; it does not prove that a charge matches the work it stands
+for. It does not catch a step that charges less than the work it does (ISS-0205;
+`Concrete.Driver.RefusalWork`, "What is not caught").
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
 of the runtime, or one test of a function that neither loops nor recurses. A function of the last
@@ -45,7 +55,7 @@ before ISS-0200 and pays for both walks to the end of the file. No linear bound 
 **Every pass is a loop of `WorkLoop.run`**, the trial of a spelling (`prefixRestWork`) included: a step
 from a state, which does its work in `WorkM` and gives the result or the next state. `run` holds the running
 total, adds the charge each step returns to it and makes the next call itself, so no code here receives a
-total. A charge a step computes reaches the charge it returns, or the audit reports it. The specialized loop
+total. Where a step may pass a charge it computes is limited to the audit's flows above. The specialized loop
 is the compiled form, and the native stack stays constant. What the passes pay for:
 
 * a list built by a loop is built reversed, and reversing it is a second pass, charged
