@@ -30,13 +30,15 @@
   refuses, and the string arm before ISS-0200 put in the lexer's root, where the production arm's bound does
   not prove its own (no proof can: it exceeds that bound on some file, `Concrete.Lex.rescan_not_bounded`), or
   run there without the bound, which the audit refuses.
-  Cost of `concrete build`, measured on the development host (2026-12-17) against the build before this work:
-  - user plus system time, best of 15 interleaved runs, on the one-MiB fuzz sources: empty strings 0.30–0.31 s
-    before and 0.30–0.33 s after, a comment 0.20–0.21 s and 0.18–0.19 s, identifiers 0.17–0.19 s and
-    0.18–0.21 s, UTF-8 0.18–0.20 s and 0.15–0.16 s;
-  - the 45 programs of `tests/slice0`, best of 5: 12.87 s before, 12.57 s after;
-  - instructions: 3 to 14 % fewer on strings, comments, bad bytes and UTF-8, and 11 % more on identifiers and
-    digits;
-  - a 1.6 MB file of empty strings: 4 % fewer instructions and 10 % less memory, and 4 to 7 % more wall time
-    (0.46 s before, 0.48–0.50 s after).
+  Cost of `concrete build`, measured on the development host (2026-12-18) against the build before the loops
+  moved onto `WorkLoop.run` (b78f23ef5):
+  - user plus system time, best and median of 15 interleaved runs, on the one-MiB fuzz sources: empty strings
+    0.29/0.30 s before and 0.43/0.44 s after, a comment 0.18/0.18 s and 0.22/0.23 s, identifiers 0.19/0.19 s
+    and 0.20/0.21 s, UTF-8 0.15/0.16 s and 0.18/0.18 s, digits 0.18/0.18 s and 0.21/0.21 s; a 1.6 MB file of
+    empty strings 0.48/0.48 s and 0.68/0.69 s; peak memory within 0.1 %;
+  - the 45 programs of `tests/slice0`, best of 5: 1.80 s before and after;
+  - instructions on 100 KB sources (callgrind, start-up included): 22 % more on empty strings, 16 % on a
+    comment, 12 % on UTF-8, 8 % on digits, 7 % on identifiers. The loop's state is a tuple the compiled loop
+    does not take apart, and a step that binds a charged call (the punctuation table's trial, the token's
+    walk) builds the charge and the next state as objects where the threaded loop made a tail call.
 - The manifest recognizer's quadratic time within the 64 KiB manifest limit is recorded (ISS-0203).
