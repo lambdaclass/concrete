@@ -707,38 +707,54 @@ def positionalValueWork (radix : Radix) (digits : List Nat) : WorkM Nat :=
           List.append_assoc]
     · rfl
 
-def prefixRestWork : List Nat → List Nat → WorkM (Option (List Nat))
-  | [], input => pure (some input)
-  | _ :: _, [] => do WorkM.charge 1; return none
-  | a :: token, b :: input => do
+/-- One cell of a spelling's trial: a unit for each cell compared. -/
+@[inline] private def prefixRestStep :
+    (s : List Nat × List Nat) → WorkM (WorkLoop.Next (·.1.length) s (Option (List Nat)))
+  | ([], input) => pure (.inl (some input))
+  | (_ :: _, []) => do
     WorkM.charge 1
-    if a = b then prefixRestWork token input else return none
+    return .inl none
+  | (a :: token, b :: input) => do
+    WorkM.charge 1
+    if a = b then return .inr ⟨(token, input), Nat.lt_succ_self _⟩ else return .inl none
+
+/-- Whether `token` begins `input`, and the input after it. -/
+def prefixRestWork (token input : List Nat) : WorkM (Option (List Nat)) :=
+  WorkLoop.run _ prefixRestStep (token, input)
+
+private theorem prefixRestWork_eq (token input : List Nat) :
+    (prefixRestWork token input).result = prefixRest token input ∧
+      (prefixRestWork token input).cost ≤ token.length := by
+  induction token generalizing input with
+  | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_stop (step := prefixRestStep) (s := ([], input)) rfl
+    exact ⟨same, Nat.le_of_eq cost⟩
+  | cons a token ih =>
+    cases input with
+    | nil =>
+      obtain ⟨same, cost⟩ := WorkLoop.run_stop (step := prefixRestStep) (s := (a :: token, [])) rfl
+      exact ⟨same, by unfold prefixRestWork; rw [cost]; simp only [prefixRestStep, work_bind_cost,
+        WorkM.charge_cost, work_pure_cost, List.length_cons]; omega⟩
+    | cons b input =>
+      obtain ⟨same, cost⟩ := WorkLoop.run_step _ prefixRestStep (a :: token, b :: input)
+      unfold prefixRestWork
+      rw [same, cost]
+      by_cases equal : a = b
+      · obtain ⟨same', cost'⟩ := ih input
+        unfold prefixRestWork at same' cost'
+        simp only [prefixRestStep, equal, ↓reduceIte, work_bind_result, work_bind_cost, WorkM.charge_cost,
+          work_pure_result, work_pure_cost, prefixRest, List.length_cons]
+        exact ⟨same', by omega⟩
+      · simp only [prefixRestStep, equal, ↓reduceIte, work_bind_result, work_bind_cost, WorkM.charge_cost,
+          work_pure_result, work_pure_cost, prefixRest, List.length_cons]
+        exact ⟨trivial, by omega⟩
 
 @[simp] theorem prefixRestWork_result (token input : List Nat) :
-    (prefixRestWork token input).result = prefixRest token input := by
-  induction token generalizing input with
-  | nil => cases input <;> rfl
-  | cons a token ih =>
-    cases input with
-    | nil => rfl
-    | cons b input =>
-      simp only [prefixRestWork, prefixRest, work_bind_result]
-      split
-      · exact ih input
-      · rfl
+    (prefixRestWork token input).result = prefixRest token input :=
+  (prefixRestWork_eq token input).1
 
-theorem prefixRestWork_cost (token input : List Nat) : (prefixRestWork token input).cost ≤ token.length := by
-  induction token generalizing input with
-  | nil => cases input <;> exact Nat.zero_le _
-  | cons a token ih =>
-    cases input with
-    | nil => simp [prefixRestWork, work_bind_cost, work_pure_cost]
-    | cons b input =>
-      have next := ih input
-      simp only [prefixRestWork, work_bind_cost, WorkM.charge_cost, List.length_cons]
-      split
-      · omega
-      · simp only [work_pure_cost]; omega
+theorem prefixRestWork_cost (token input : List Nat) : (prefixRestWork token input).cost ≤ token.length :=
+  (prefixRestWork_eq token input).2
 
 /-- Whether the first cells are both there and differ: one test, which ends most trials. -/
 private def headsDiffer : List Nat → List Nat → Bool

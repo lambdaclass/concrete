@@ -5,17 +5,19 @@ import ConcreteSpec.Spec.Work
 
 A loop of the charged front end is written as one step (`WorkLoop.run`): from a state, the step does its
 work in `WorkM` and gives either the loop's result or the next state, smaller under a measure. `run`
-holds the running total, adds the charge of each step to it, makes the next call itself (a tail call, so the native stack stays constant) and charges the total when a step
-gives the result. No code outside this module receives the total, so no step can drop it, shrink it or
-leave it out of the result: what a step does in `WorkM` is in the loop's charge.
+holds the running total, adds the charge of each step to it, makes the next call itself (a tail call, so the
+native stack stays constant) and charges the total when a step gives the result. No code outside this module
+receives the total, so no step can drop it, shrink it or leave it out of the result: the charge each step
+returns is in the loop's charge.
 
-`WorkLoop.Total` is for a loop that cannot be a `run`: `ElaborationWork.decodeSumTailWork`, one of the
-decoder's mutually recursive functions, whose recursion Lean checks on the tree and which therefore makes
-its own call. Its total is a `Total`, which code can start at zero, add to, charge, and hand on through
-`Total.thread`; nothing else in this module reads it. Lean does not stop other code from reading its
-field, which the proofs need; the front end's audit (`scripts/checks/compiler/ssa_metering.lean`) treats a
-`Total` as a charge, so code that reads it, takes it apart, holds it as data or leaves it unused on some
-path is reported.
+A loop whose step calls the function that runs the loop (`ElaborationWork.decodeSumTailWork`, whose step
+decodes each product with the decoder's own call) is a `run` too: the step's call is inside the step, so its
+charge is in the step's.
+
+What `run` adds is exactly the charges its steps return. Whether a charge computed inside a step reaches that
+return is not something `run` decides; the front end's audit (`scripts/checks/compiler/ssa_metering.lean`,
+`auditCharges`) allows a charge to flow only into a bind, into the result, or into a charged function's own
+charge parameter.
 -/
 
 namespace Concrete
@@ -115,32 +117,5 @@ theorem run_eq (measure : σ → Nat) (step : (s : σ) → WorkM (Next measure s
     simp only [Bind.bind, WorkM.bind]
     cases (step s).result <;> rfl
 
-/-- The total of a loop that makes its own call. Code starts it at `zero`, adds to it, charges it and
-hands it on (`thread`); `units` is for the proofs. -/
-structure Total where
-  private mk ::
-  units : Nat
-
-namespace Total
-
-def zero : Total := ⟨0⟩
-
-@[inline] def add (total : Total) (work : Nat) : Total := ⟨total.units + work⟩
-
-@[inline] def charge (total : Total) : WorkM Unit := WorkM.charge total.units
-
-/-- Run `first`, then call `next` with its result and the total with its charge added. The call of `next`
-is the last thing done, so a loop that hands its total on runs in constant stack. -/
-@[inline] def thread (total : Total) (first : WorkM α) (next : α → Total → WorkM β) : WorkM β :=
-  next first.result (total.add first.cost)
-
-@[simp] theorem zero_units : zero.units = 0 := rfl
-@[simp] theorem add_units (total : Total) (work : Nat) : (total.add work).units = total.units + work := rfl
-@[simp] theorem charge_cost (total : Total) : total.charge.cost = total.units := rfl
-
-theorem thread_eq (total : Total) (first : WorkM α) (next : α → Total → WorkM β) :
-    total.thread first next = next first.result (total.add first.cost) := rfl
-
-end Total
 end WorkLoop
 end Concrete
