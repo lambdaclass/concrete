@@ -59,15 +59,15 @@ reads the code the compiler builds:
 Every loop of the lexer, the coordinate check and the elaborator's sum of terms is a step of `WorkLoop.run`,
 which holds the running total itself and adds the charge each step returns: no code receives a loop's total,
 so none can drop or shrink it. The sum of terms is a `run` whose step decodes each product with the
-decoder's own call (`ElaborationWork.sumTailStep`); the decoder's other functions and the sealed parser
-machine recurse through `bind` and are on the list of reviewed loops. What a step does inside, the audit's
-allow-list decides: a charge computed in a step either reaches the charge the step returns, or is reported.
-So a walk added to a charged function is either charged, or reported as a toolchain walk, an unreviewed loop
-or step, or a charge that does not flow where it is run.
+decoder's own call (`ElaborationWork.sumTailStep`); the decoder's functions, which call each other on
+smaller trees through `bind`, and the sealed parser machine are on the list of reviewed loops. What a step
+does inside, the audit's allow-list decides: a charge computed in a step either reaches the charge the step
+returns, or is reported. So a walk added to a charged function is either charged, or reported as a toolchain
+walk, an unreviewed loop or step, or a charge that does not flow where it is run.
 
-What is not caught: a step, or a loop on the reviewed list, that charges less than the work it does. That
-each step charges what it does, the numerals of its constant-size tests, and that the listed operations run
-the charge they are given, are read from the definitions; none is a theorem or a check.
+What is not caught (ISS-0205): a step, or a loop on the reviewed list, that charges less than the work it
+does. That each step charges what it does, the numerals of its constant-size tests, and that the listed
+operations run the charge they are given, are read from the definitions; none is a theorem or a check.
 
 **The sealed parser entry.** The sealed registry (`Interfaces.registry`) builds a record whose parser slot holds
 the uncharged entry, which checks the coordinates in its own code and walks the entry file once more for its end.

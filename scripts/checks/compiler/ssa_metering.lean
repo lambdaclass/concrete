@@ -2715,9 +2715,9 @@ structure Operation where
 /-- The only operations a charge may be passed to: `bind`, as `WorkM.bind` or as the field of `WorkM`'s
 monad instance that `do` notation reaches (`WorkM.instMonad`, then `Monad.toBind`, then `Bind.bind`), and
 `WorkM.attach`, which keeps the charge and adds its result's equation, and `Eq.ndrec_symm`, the cast a
-`match` with an equation inserts, which returns its argument `m` (argument 3) unchanged. `pure` holds its argument as data,
-`WorkM.charge` and `WorkLoop.run` take no charge, and a charge passed to any other operation of `WorkM`, of
-its instance or of the toolchain is refused. -/
+`match` with an equation inserts, which returns its argument `m` (argument 3) unchanged. `pure` holds its
+argument as data, `WorkM.charge` and `WorkLoop.run` take no charge, and a charge passed to any other
+operation of `WorkM`, of its instance or of the toolchain is refused. -/
 def operations : List Operation :=
   [{ head := workType ++ `bind, fields := [], first := 2, next := some 3 },
    { head := workType ++ `instMonad, fields := [`toBind, `bind], first := 2, next := some 3 },
@@ -2973,8 +2973,10 @@ def auditSteps (root : Name) : CoreM Unit := MetaM.run' do
       match step with
       | some step =>
         unless steps.contains (privateToUserName step) do
-          throwError "unmetered front end: {privateToUserName name} runs the unreviewed loop {privateToUserName step} (WorkLoop.run)"
-      | none => throwError "unmetered front end: {privateToUserName name} runs a loop whose step is not a named function"
+          throwError
+            "unmetered front end: {privateToUserName name} runs the unreviewed loop {privateToUserName step} (WorkLoop.run)"
+      | none =>
+        throwError "unmetered front end: {privateToUserName name} runs a loop whose step is not a named function"
 
 /-- The Slice 0 driver: its passes and the functions that run them. -/
 def driver : List Name :=

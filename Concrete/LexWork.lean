@@ -32,8 +32,8 @@ compiler builds:
 * every `WorkLoop.run` reached is given a reviewed step, every other recursive function reached is a
   reviewed loop, and every toolchain function called is constant-time or called from a reviewed site.
 
-It does not catch a step that charges less than the work it does (`Concrete.Driver.RefusalWork`, "What is
-not caught").
+It does not catch a step that charges less than the work it does (ISS-0205; `Concrete.Driver.RefusalWork`,
+"What is not caught").
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
 of the runtime, or one test of a function that neither loops nor recurses. A function of the last
