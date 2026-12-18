@@ -3033,13 +3033,15 @@ partial def ChargeScan.code (root : Bool) (scan : ChargeScan) : Code .pure → M
     | .fvar f args =>
       let name := scan.names.getD f f.name
       let charged := charged args
-      -- A local function's parameters are not declared carriers that an audited constant runs.
+      -- A local function that captures a carrier: another name for it captures it too, and applying it to
+      -- part of its arguments is a partial application.
       if scan.capturing.contains f then
         if args.isEmpty then scan := { scan with capturing := scan.capturing.insert decl.fvarId }
         else if charged.isEmpty && leavesFunction then
           scan := scan.report s!"hands a charge to a partial application ({name})"
       match scan.heads.getD f .unknown with
       | .local =>
+        -- A local function's parameters are not declared carriers of a constant that is audited.
         if !charged.isEmpty then scan := scan.report s!"hands a charge to a local function ({name})"
       | head =>
         if !charged.isEmpty && leavesFunction then
