@@ -220,9 +220,10 @@ A directory that holds no receipt is refused first. After that, a source or
 `Concrete.toml` that `concrete build` refuses is refused before those checks, with the line and exit status `concrete build` gives it (a cited place is
 named `path:line:col`, below).
 
-A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
-bound, it cannot import the compiler's environment, or the kernel exceeds its
-budget.
+A run is incomplete, and exits 2, when it cannot read a file, a text file, object or
+executable exceeds its bound, it cannot import the compiler's environment, or the kernel
+exceeds its budget. An evidence receipt, an image-validated receipt or a pre-link certificate
+longer than the record limits is refused instead, and exits 1 (above).
 
 Measured on `tests/slice0/answer.con` on an x86_64 Linux server that was running other jobs
 (2026-12-17, compiler at commit `361b55c79`):
@@ -387,13 +388,16 @@ whole build.
 | --- | --- |
 | 0 | The build is published. |
 | 1 | The source, the form of its path, or `Concrete.toml` is refused, including a `Concrete.toml` that is too large or cannot be read; or the stack limit is not met. |
-| 2 | The build did not finish: the source exceeds a size limit, a work or backend limit is reached, the backend does not support something, or a tool or another file operation fails. |
+| 2 | The build did not finish: the source exceeds a size limit, an integer literal has more digits than the scanner reads (`RESOURCE: integer digit at byte … exceeds limit …`), a work or backend limit is reached, the backend does not support something, or a tool or another file operation fails. |
 | 3 | The command line is wrong, for example a source file whose name does not end in `.con`. |
-| 4 | An internal error of the compiler. |
+| 4 | An internal error of the compiler: a parser transition the tables do not allow (`INTERNAL: compiler failure: invalid parser transition`), a Core checker refusal that cites no location, or another internal failure. On a slice 0 source the production run reports none (`Driver.NoOverRefusal.no_internal_failure`, below). |
 
-The fixture list [tests/manifest.tsv](../../tests/manifest.tsv) has the expected result of each program
-the compiler tests run, the [specification's list](../grammar/slice0-fixtures.json) has the expected
-result of every program under `tests/slice0`, and [Refusal.lean](../../Concrete/Refusal.lean) defines the kinds and the exit statuses.
+The fixture list [tests/manifest.tsv](../../tests/manifest.tsv) has the expected result of every test file
+under `tests/` except the slice 0 review programs (`tests/slice0/review/*.con`), the goldens under
+`tests/golden/` and the slice 1 conformance suite (`tests/slice1/conformance.jsonl`, which holds its own
+expected results). The [specification's list](../grammar/slice0-fixtures.json) has the expected result of
+every program under `tests/slice0`, the review programs included, and CI runs each of them against the
+specification and both builders. [Refusal.lean](../../Concrete/Refusal.lean) defines the kinds and the exit statuses.
 
 ## Proof boundary
 

@@ -24,8 +24,7 @@ private def profile : Profile := productionProfile .lcb .x86_64Linux productionS
 
 private def sourceOf (text : String) : Source := Parse.sourceOfBytes text.toUTF8
 
-deriving instance DecidableEq for LexRefusal, ElabRefusal, BridgeRefusal, ConcreteSpec.Admission.Refusal,
-  AdmissionFailure
+deriving instance DecidableEq for LexRefusal, ElabRefusal, BridgeRefusal, AdmissionFailure
 
 /-- Equality of the failures a front end reports: the constructor and its whole payload. The unchecked
 route reports the preparation's and the Core checker's failures as stage failures of admission; any other

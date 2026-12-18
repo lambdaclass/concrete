@@ -38,9 +38,7 @@ How the coordinator applies it (not rulings):
    ([list](../ConcreteChecks/IndependentSpec/Compare.lean)), stay open and do not block slice 0.
 2. The question `site-number` is about the trap line of an accepted program, which the question to the
    owner did not describe. Slice 0 keeps today's number, and the question stays open.
-3. The recommendation's timing is the plan: the owner is asked each question, and the messages are fixed,
-   before slice 2. That includes the fixes of F4 and F5, already ruled for the independent semantics.
-4. Slice 0's texts say that F1 to F6 are known differences, and do not claim that the two semantics agree
+3. Slice 0's texts say that F1 to F6 are known differences, and do not claim that the two semantics agree
    on every refusal. Whether R-0758's comparison over [R-0756](../ROADMAP.md#r-0756)'s enumeration, which
    would have to allow for F1 to F6, must run before slice 0 closes is a separate question.
 
