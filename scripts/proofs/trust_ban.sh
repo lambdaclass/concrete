@@ -468,9 +468,9 @@ echo "=== A: compiler substitutions ==="
 #          adaptGraph_eq_adaptGraphFast).
 #   csimp  Lex.lexStream → lexStreamRun, Lex.lexLossless → lexLosslessRun, Lex.lex → lexRun,
 #          ParserWork.parse → parseRun, ElaborationWork.elaborate → elaborateRun: each replacement is
-#          the result of the metered function the refusal work theorem bounds, proved equal
-#          (Concrete/{LexWork,ParserWork,ElaborationWork}.lean, `*_eq_run`); the front end's part of
-#          the metering audit checks that the driver's compiled code runs them.
+#          the result of a BoundedWork that holds the metered function the refusal work theorem bounds and
+#          its bound, proved equal (Concrete/{LexWorkBound,ParserWork,ElaborationWork}.lean, `*_eq_run`);
+#          the front end's part of the metering audit checks that the driver's compiled code runs them.
 #   csimp  SourcePath.scan → scanTR: an accumulator loop proved equal
 #          (ConcreteSpec/Spec/Ident.lean, `scan_eq_tr`), unmetered and not reached from a metering root.
 #   csimp  NameTrie.lookupWithWork → lookupWithWorkTR, NameTrie.insertWithWork → insertWithWorkTR:

@@ -402,15 +402,6 @@ def astWeight (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).s
 def elaborate (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
     Except ElabRefusal (AdmissionInput (sliceLanguage slice0)) := IntegratedCore.elaborate slice0 ast
 
-/-- The code of `elaborate` (`elaborate_eq_run`). -/
-def elaborateRun (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
-    Except ElabRefusal (AdmissionInput (sliceLanguage slice0)) := (elaborateWork ast).finish
-
-/-- The compiler runs the charged decoder for the registered elaborator, wherever this module is
-imported. -/
-@[csimp] theorem elaborate_eq_run : @elaborate = @elaborateRun :=
-  funext fun ast => (elaborateWork_result ast).symm
-
 theorem elaborateWork_cost (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
     (elaborateWork ast).cost ≤ 16 * astWeight ast + 3 := by
   obtain ⟨source, tree⟩ := ast
@@ -424,6 +415,18 @@ theorem elaborateWork_cost (ast : Parsed ((sliceGrammar slice0).value (sliceGram
       split <;> simp only [work_pure_cost] <;> omega
   · simp only [work_pure_cost]
     omega
+
+/-- The charged decoder, the elaborator it computes and its bound. -/
+def elaborateBounded : BoundedWork elaborate fun ast => 16 * astWeight ast + 3 :=
+  ⟨elaborateWork, elaborateWork_result, elaborateWork_cost⟩
+
+/-- The code of `elaborate` (`elaborate_eq_run`). -/
+def elaborateRun (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
+    Except ElabRefusal (AdmissionInput (sliceLanguage slice0)) := elaborateBounded.run ast
+
+/-- The compiler runs the bounded charged decoder for the registered elaborator, wherever this module is
+imported. -/
+@[csimp] theorem elaborate_eq_run : @elaborate = @elaborateRun := elaborateBounded.run_eq.symm
 
 /-- What elaboration returns is a surface program no larger than the tree. -/
 theorem elaborate_size {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)}

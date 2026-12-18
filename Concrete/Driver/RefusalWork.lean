@@ -31,18 +31,27 @@ visited or constructor built. In the preparation and the Core checker, the units
 charges count (`AdmissionInput.prepareWithWork`, `CoreInput.checkStaticWithWork`,
 `Admission.checkInputWithWork`). The numerals are not tight.
 
-**The charged code is the code that runs.** The driver's lexer, parser entry and elaborator compile to
-the charged functions with the charge dropped (`Lex.lexStream_eq_run`, `ParserWork.parse_eq_run`,
-`ElaborationWork.elaborate_eq_run`, each an equality the compiler applies), and its preparation and Core
-checker are defined as theirs. There is no second traversal beside the counted one.
+**The charged code is the code that runs.** The driver's lexer, parser entry and elaborator compile to the
+roots `Lex.lexStreamRun`, `ParserWork.parseRun` and `ElaborationWork.elaborateRun` (`Lex.lexStream_eq_run`,
+`ParserWork.parse_eq_run`, `ElaborationWork.elaborate_eq_run`, each an equality the compiler applies). Each root
+is the result of a `BoundedWork` that holds the charged function and its bound (`Lex.lexStreamWork_cost`,
+`ParserWork.parserStageWork_cost`, `ElaborationWork.elaborateWork_cost`), so the function a root runs is the one
+whose bound this theorem adds up. The preparation and Core checker are defined as theirs. There is no second
+traversal beside the counted one.
 
 **What is audited and what is read** (`scripts/checks/compiler/ssa_metering.lean`). The preparation and both
 Core checkers are roots of its scan of the definitions. For the lexer, the parser entry and the elaborator it
-reads the compiled code: the driver reaches the three charged functions and none of the definitions they
-replace, every recursive function they reach is on a list of reviewed loops, and every toolchain function they
-call is constant-time or called from a reviewed site. A walk added without a charge fails that check, also
-where every theorem still holds. That each listed loop charges what it does in a step, and the numerals of
-its constant-size tests, are read from the definitions; neither is a theorem or a check.
+reads the code the compiler builds:
+* the driver reaches the three roots and none of the definitions they replace;
+* no function reached from a root, before the compiler optimizes it, reads a charge's result or cost, takes
+  a charge apart, holds one as data, leaves one unused, or ends one outside a root;
+* every recursive function reached is on a list of reviewed loops, and every toolchain function called is
+  constant-time or called from a reviewed site.
+
+So a walk added to a charged function is reported when it is a toolchain walk, an unreviewed loop, or a
+reviewed loop whose charge is dropped. A reviewed loop whose charge is kept is in the total, and then the
+bound proof has to cover it. That each listed loop charges what it does in a step, and the numerals of its
+constant-size tests, are read from the definitions; neither is a theorem or a check.
 
 **The sealed parser entry.** The sealed registry (`Interfaces.registry`) builds a record whose parser slot holds
 the uncharged entry, which checks the coordinates in its own code and walks the entry file once more for its end.

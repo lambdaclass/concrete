@@ -8,6 +8,10 @@ import Concrete.LexWork
 multiple of its own length (`nextTokenWork_cost`): that is what the string arm before ISS-0200 broke,
 and `rescanSpell_cost_ge` states its charge on one empty literal from below, by what is left of the
 file.
+
+The roots the compiler runs for `lexStream`, `lexLossless` and `lex` are built here, after the bounds:
+each runs a `BoundedWork` that holds the charged scan and its bound (`lexStreamBounded`,
+`lexLosslessBounded`), so the bound is a field of what runs and not a theorem beside it.
 -/
 
 namespace Concrete.Lex
@@ -727,5 +731,51 @@ theorem rescan_unbounded (fileId : ConcreteSpec.Core.FileId) (A B : Nat) :
     have rest : A + B + 1 ≤ (B + 1) * (A + B + 1) := Nat.le_mul_of_pos_left _ (Nat.succ_pos B)
     omega
   · rw [emptyStrings_length]; omega
+
+/-! ## What compiled code runs
+
+The compiler replaces each entry of the scanner by the result of a `BoundedWork` built from its charged
+form and that form's bound, wherever this module is imported: the scan that runs is the scan whose charge is
+bounded, and `lexStream`'s own definition is what theorems are about. -/
+
+/-- The charged lexer, the lexer it computes and its bound. -/
+def lexStreamBounded :
+    BoundedWork lexStream fun source => 658 * entryBytes source + 1 :=
+  ⟨lexStreamWork, lexStreamWork_result, lexStreamWork_cost⟩
+
+/-- The code of `lexStream` (`lexStream_eq_run`). -/
+def lexStreamRun (source : ConcreteSpec.StageInterface.Source) :
+    Except Concrete.Interfaces.LexRefusal ConcreteSpec.StageInterface.TokenStream :=
+  lexStreamBounded.run source
+
+@[csimp] theorem lexStream_eq_run : @lexStream = @lexStreamRun := lexStreamBounded.run_eq.symm
+
+theorem lexLosslessEntryWork_cost (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) :
+    (lexLosslessEntryWork src fileId).cost ≤ 639 * src.size := by
+  have scan := lexLosslessWork_cost src src.data.toList rfl fileId
+  simp only [lexLosslessEntryWork, work_bind_cost, WorkM.attach, WorkM.charge_cost, toListWork_cost,
+    toListWork_result, Array.length_toList] at scan ⊢
+  simp only [ByteArray.size] at *
+  omega
+
+/-- The charged lossless scanner of one file, the scanner it computes and its bound. -/
+def lexLosslessBounded (fileId : ConcreteSpec.Core.FileId) :
+    BoundedWork (lexLossless · fileId) fun src => 639 * src.size :=
+  ⟨(lexLosslessEntryWork · fileId), (lexLosslessEntryWork_result · fileId), (lexLosslessEntryWork_cost · fileId)⟩
+
+/-- The code of `lexLossless` (`lexLossless_eq_run`). -/
+def lexLosslessRun (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Except Refusal LosslessStream :=
+  (lexLosslessBounded fileId).run src
+
+@[csimp] theorem lexLossless_eq_run : @lexLossless = @lexLosslessRun :=
+  funext fun src => funext fun fileId => (congrFun (lexLosslessBounded fileId).run_eq src).symm
+
+/-- The code of `lex` (`lex_eq_run`): the tokens of the bounded lossless scan. -/
+def lexRun (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Except Refusal (List Token) :=
+  (lexLosslessRun src fileId).map LosslessStream.parserView
+
+@[csimp] theorem lex_eq_run : @lex = @lexRun :=
+  funext fun src => funext fun fileId =>
+    congrArg (Except.map LosslessStream.parserView) (congrFun (congrFun lexLossless_eq_run src) fileId)
 
 end Concrete.Lex

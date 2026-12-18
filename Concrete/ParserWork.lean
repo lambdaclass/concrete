@@ -22,7 +22,7 @@ One unit is the same as in `Concrete.LexWork`. The machine's unit is its own: on
 right-hand side position visited, or one constructor of an action built (`Derives`, `Action.eval`); the
 count is `ParseCursor.steps`, which the sealed machine keeps. `tokenLocation` and `machine` restate code
 that the sealed files keep private or inside `ParserEngine.run`; `validateCoordinatesWork_result` and
-`engineWork_result` are what ties them to it.
+`engineWork_eq` are what ties them to it.
 -/
 
 namespace Concrete.ParserWork
@@ -345,15 +345,6 @@ def parse (slice : Slice) (stream : TokenStream) :
   simp only [parserStageWork, work_bind_result, work_pure_result, WorkM.attach, Option.some_get,
     (engineWork_eq ..).1, parserViewWork_result]
 
-/-- The code of `parse` (`parse_eq_run`). -/
-def parseRun (slice : Slice) (stream : TokenStream) :
-    Except ParseRefusal (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :=
-  (parserStageWork slice stream).finish
-
-/-- The compiler runs the charged stage for the registered parser, wherever this module is imported. -/
-@[csimp] theorem parse_eq_run : @parse = @parseRun :=
-  funext fun slice => funext fun stream => (parserStageWork_result slice stream).symm
-
 /-! ## The bound -/
 
 /-- The bytes of every file of a project. -/
@@ -419,6 +410,23 @@ theorem parserStageWork_cost (slice : Slice) (stream : TokenStream) :
   simp only [parserStageWork, work_bind_cost, parserViewWork_cost, parserViewWork_result, WorkM.attach,
     work_pure_cost, (engineWork_eq ..).2]
   omega
+
+/-! ## What compiled code runs -/
+
+/-- The charged parser stage of one slice, the parser it computes and its bound. -/
+def parseBounded (slice : Slice) :
+    BoundedWork (parse slice) fun stream =>
+      2 * projectBytes stream.source + 3 * stream.source.project.files.length + 27600 * stream.tokens.size + 27591 :=
+  ⟨parserStageWork slice, parserStageWork_result slice, parserStageWork_cost slice⟩
+
+/-- The code of `parse` (`parse_eq_run`). -/
+def parseRun (slice : Slice) (stream : TokenStream) :
+    Except ParseRefusal (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :=
+  (parseBounded slice).run stream
+
+/-- The compiler runs the bounded charged stage for the registered parser, wherever this module is imported. -/
+@[csimp] theorem parse_eq_run : @parse = @parseRun :=
+  funext fun slice => (parseBounded slice).run_eq.symm
 
 end Concrete.ParserWork
 

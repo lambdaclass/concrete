@@ -1,4 +1,4 @@
-import Concrete.LexWork
+import Concrete.LexWorkBound
 import Concrete.Lex
 import Concrete.Refusal
 

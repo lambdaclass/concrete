@@ -1189,8 +1189,9 @@ Since the charged front end (2026-12-17), the compiler runs `Concrete/LexWork.le
 `Lex.lexStream` (`lexStream_eq_run`), so F1, F2 and R1 patch both the definition in `Concrete/Lex.lean`,
 which the theorems read, and the same site of the loop that runs (`lexWork` in the catalogue); a
 patch of the definition alone would change no compiled code. `--check` finds every site once. The rows
-above were measured before and are not re-measured. Two tool sites were added with the front end's
-metering control (`tests:front-end-metering`, `tests:front-end-lex-plant`): `--check` passes with 133.
+above were measured before and are not re-measured. One tool site was added with the front end's
+metering controls (`tests:front-end-metering`, which runs `scripts/checks/compiler/front_end_metering.lean`):
+`--check` passes with 132.
 
 ## Rerun of the refusing mutants (2026-12-16)
 

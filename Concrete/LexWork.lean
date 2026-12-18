@@ -8,19 +8,29 @@ work is done, in the charge type the later stages already use (`ConcreteSpec.Wor
 `lexStreamWork_result`: forgetting the charge gives exactly `lexStream`'s result, accepted stream or
 refusal, for every source. `Concrete.LexWorkBound` bounds the charge.
 
-**It is the code that runs.** `lexStream_eq_run` (`@[csimp]`) makes the compiler emit the charged
-scanner with its charge dropped for every use of `lexStream`, and likewise for `lexLossless` and
-`lex`, so there is one traversal and not a fast one beside a counted one. `lexStream`'s own definition
-in `Concrete.Lex` is what the correctness theorems are about, and no command runs it. That the
-compiled driver reaches these functions, not the definitions they replace, and calls nothing that
-walks a list outside a reviewed charge is checked on the compiler's intermediate code
-(`scripts/checks/compiler/ssa_metering.lean`, "The front end's compiled code").
+**It is the code that runs.** `lexStream_eq_run` (`@[csimp]`, in `Concrete.LexWorkBound`) makes the
+compiler emit `lexStreamRun` for every use of `lexStream`: the result of `lexStreamBounded`, a
+`BoundedWork` that holds `lexStreamWork` and the proof of its bound (`lexStreamWork_cost`). The scan the
+root runs is therefore the scan whose charge is bounded; another scan in its place needs a bound proof of
+its own. Likewise `lexLossless` (`lexLosslessBounded`) and `lex`. There is one traversal, not a fast one
+beside a counted one. `lexStream`'s own definition in `Concrete.Lex` is what the correctness theorems are
+about, and no command runs it.
+
+Lean does not stop a function of this module from reading a charge's result and dropping its cost.
+`scripts/checks/compiler/ssa_metering.lean` ("The front end's compiled code") checks the code the
+compiler builds:
+* the driver reaches these roots, not the definitions they replace;
+* no function reached from a root, before the compiler optimizes it, reads a charge's result or cost,
+  takes a charge apart, holds one as data, leaves one unused, or ends one outside a root;
+* every recursive function reached is a reviewed loop, and every toolchain function called is
+  constant-time or called from a reviewed site.
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
 of the runtime, or one test of a function that neither loops nor recurses. A function of the last
 kind carries a numeral: the number of cells it can look at (`decodeStepWork`, `decodeSuffixWork`,
 `byteLiteralWork`). A scanner that reads a cell twice pays twice: `rescanSpell` is the string arm
-before ISS-0200 and pays for both walks to the end of the file.
+before ISS-0200 and pays for both walks to the end of the file. No linear bound holds for it
+(`rescan_unbounded`), so it cannot be the lexer's bounded root.
 
 **Every pass is a loop** that carries its total and charges it where it ends (`WorkM.thread`), so its
 definition is its compiled form and the native stack stays constant. What the passes pay for:
@@ -40,6 +50,30 @@ lines and columns, the totals themselves, and the value of an integer token, whi
 `integerDigitLimit` digits. Reference counting and allocation are not counted. That each charge covers
 what its loop does in a step is a reading of the definitions, not a theorem.
 -/
+
+namespace Concrete
+open ConcreteSpec
+
+/-- A charged function, the function it computes and a bound on its charge. `run` takes the result and
+leaves the charge: it is where a charge of the compiled front end ends. The roots the compiler runs for the
+front end (`Lex.lexStreamRun`, `Lex.lexLosslessRun`, `ParserWork.parseRun`, `ElaborationWork.elaborateRun`)
+are each `run` of one `BoundedWork`, so the computation a root runs is the one whose charge is proved within
+`bound`, for every input. -/
+structure BoundedWork {α β : Type} (spec : α → β) (bound : α → Nat) where
+  work : α → WorkM β
+  result_eq : ∀ input, (work input).result = spec input
+  cost_le : ∀ input, (work input).cost ≤ bound input
+
+namespace BoundedWork
+variable {α β : Type} {spec : α → β} {bound : α → Nat}
+
+/-- The result of the bounded work, with its charge left. -/
+@[inline] def run (bounded : BoundedWork spec bound) (input : α) : β := (bounded.work input).result
+
+theorem run_eq (bounded : BoundedWork spec bound) : bounded.run = spec := funext bounded.result_eq
+
+end BoundedWork
+end Concrete
 
 namespace Concrete.Lex
 open ConcreteSpec ConcreteSpec.Surface0
@@ -1523,36 +1557,17 @@ def lexStreamWork : ConcreteSpec.StageInterface.Source →
 @[simp] theorem lexStreamWork_result (source : ConcreteSpec.StageInterface.Source) :
     (lexStreamWork source).result = lexStream source := lexStreamWith_result ..
 
-/-! ## What compiled code runs
+/-- The charged `lexLossless`, from the bytes as the runtime holds them. `ByteArray.data` copies every byte
+to an array, paid here, and `toListWork` pays for moving every cell to a list. -/
+def lexLosslessEntryWork (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) :
+    WorkM (Except Refusal LosslessStream) := do
+  WorkM.charge src.size
+  let ⟨bytes, listed⟩ ← (toListWork src.data).attach
+  lexLosslessWork consumedSpell consumedSpell_exact src bytes listed fileId
 
-The compiler replaces each entry of the scanner by the charged one with its charge dropped, wherever this
-module is imported: the scan that runs is the scan that is charged, and `lexStream`'s own definition is
-what theorems are about. -/
-
-/-- The code of `lexStream` (`lexStream_eq_run`). -/
-def lexStreamRun (source : ConcreteSpec.StageInterface.Source) :
-    Except Concrete.Interfaces.LexRefusal ConcreteSpec.StageInterface.TokenStream :=
-  (lexStreamWork source).finish
-
-@[csimp] theorem lexStream_eq_run : @lexStream = @lexStreamRun :=
-  funext fun source => (lexStreamWork_result source).symm
-
-/-- The code of `lexLossless` (`lexLossless_eq_run`). -/
-def lexLosslessRun (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Except Refusal LosslessStream :=
-  WorkM.finish do
-    let ⟨bytes, listed⟩ ← (toListWork src.data).attach
-    lexLosslessWork consumedSpell consumedSpell_exact src bytes listed fileId
-
-@[csimp] theorem lexLossless_eq_run : @lexLossless = @lexLosslessRun :=
-  funext fun src => funext fun fileId => (lexLosslessWork_result consumedSpell_exact src _ rfl fileId).symm
-
-/-- The code of `lex` (`lex_eq_run`). -/
-def lexRun (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) : Except Refusal (List Token) :=
-  (lexLosslessRun src fileId).map LosslessStream.parserView
-
-@[csimp] theorem lex_eq_run : @lex = @lexRun :=
-  funext fun src => funext fun fileId =>
-    congrArg (Except.map LosslessStream.parserView) (congrFun (congrFun lexLossless_eq_run src) fileId)
+@[simp] theorem lexLosslessEntryWork_result (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) :
+    (lexLosslessEntryWork src fileId).result = lexLossless src fileId :=
+  lexLosslessWork_result consumedSpell_exact src _ rfl fileId
 
 end Concrete.Lex
 
@@ -1562,5 +1577,6 @@ end Concrete.Lex
 #guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.pieceBytes._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.pieceBytes.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.consumedSpell.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.lexLosslessEntryWork.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.lexStreamWork.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.toListWork.eq_1

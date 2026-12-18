@@ -2344,6 +2344,12 @@ Concrete.Backend.lcbTerminal.eq_1	Quot.sound propext
 Concrete.Backend.lcbTerminalFor._sparseCasesOn_1.else_eq	propext
 Concrete.Backend.lcbTerminalFor._sparseCasesOn_2.else_eq	propext
 Concrete.Backend.lcbTerminalFor.eq_1	Quot.sound propext
+Concrete.BoundedWork.cost_le	
+Concrete.BoundedWork.mk.inj	
+Concrete.BoundedWork.mk.injEq	propext
+Concrete.BoundedWork.mk.sizeOf_spec	
+Concrete.BoundedWork.result_eq	
+Concrete.BoundedWork.run_eq	Quot.sound
 Concrete.CFG.check._sparseCasesOn_1.else_eq	propext
 Concrete.CFG.check.congr_simp	Quot.sound propext
 Concrete.CFG.check.eq_1	propext
@@ -6732,6 +6738,10 @@ Concrete.Lex.lex.eq_1	Classical.choice Quot.sound propext
 Concrete.Lex.lexFileWork._proof_1	Classical.choice Quot.sound propext
 Concrete.Lex.lexFileWork.congr_simp	Classical.choice Quot.sound propext
 Concrete.Lex.lexFileWork.eq_1	Classical.choice Quot.sound propext
+Concrete.Lex.lexLosslessEntryWork.eq_1	Classical.choice Quot.sound propext
+Concrete.Lex.lexLosslessEntryWork_cost	Classical.choice Quot.sound propext
+Concrete.Lex.lexLosslessEntryWork_cost._proof_1_1	Classical.choice Quot.sound propext
+Concrete.Lex.lexLosslessEntryWork_result	Classical.choice Quot.sound propext
 Concrete.Lex.lexLosslessWork._proof_1	Classical.choice Quot.sound propext
 Concrete.Lex.lexLosslessWork._proof_2	Classical.choice Quot.sound propext
 Concrete.Lex.lexLosslessWork.congr_simp	Classical.choice Quot.sound propext

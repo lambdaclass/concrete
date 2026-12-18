@@ -1063,7 +1063,7 @@ def toolSites : List ToolSite :=
     "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
     "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
-    "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:front-end-metering", "lake:front-end-lex-plant", "lake:ssa-work-budget",
+    "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:front-end-metering", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
     "lake:lexer-digit-limit", "lake:ssa-zero-budget", "lake:lexer-stream", "lake:frontend-fuzz-exe",
     "frontend-fuzz", "manifest-refusal", "stack-policy", "stack-policy-order",
