@@ -40,7 +40,11 @@ manifest's 64 KiB envelope) and uniform random bytes. Manifests are mutated from
 the same mutators; paths are mutated from production paths with path-specific bytes.
 
 **Size cases.** Always run, Lean legs and linked executable both: parenthesis nesting at depths 8,
-512, 65,536 and 200,000, and a one-MiB comment. Each has an outcome computed from its construction
+512, 65,536 and 200,000, a one-MiB comment, and one MiB of empty string literals before a character
+no token starts with (refused under `Lexed@2` at that last byte). Before ISS-0200 the scanner
+measured the rest of the file at every literal; by its measured times (10 s for one scan of
+160 KB, four times as long for twice the bytes) this case needed about seven minutes, past the default
+`--case-ms`. Each has an outcome computed from its construction
 alone (`Pinned`, `sizeCases`), which both Lean legs must give: the valid form exits 1 (nesting) or
 42 (comment). The refused form has a dropped closing parenthesis (refused under `Parsed@1` at the
 `;` after the last `)`, byte 25 + 2·depth) or a trailing `;` after the comment's program (refused
@@ -558,10 +562,14 @@ def validManifest : Bytes := utf8 "language-rules-version = \"0.1\"\n"
 /-- The parser's refusal rule. -/
 def parsedRule : ConcreteSpec.Core.RuleId := ⟨``ConcreteSpec.Core.Slice0Rules.Parsed, 1⟩
 
+/-- The scanner's refusal rule. -/
+def lexedRule : ConcreteSpec.Core.RuleId := ⟨``ConcreteSpec.Core.Slice0Rules.Lexed, 2⟩
+
 /-- The size cases (module docs), each with its outcome by construction: `nested d d` returns 1;
 `nested d (d - 1)` lacks its last `)`, so the parser refuses the `;` after the last `)` it has, at
 byte `|fn main() -> u8 { return | + d + 1 + (d - 1)`; the commented answer returns 42; with one
-more `;` after its last line the parser refuses that `;`, the last byte. -/
+more `;` after its last line the parser refuses that `;`, the last byte; after 524,288 empty strings
+the scanner refuses the `@`, the last byte. -/
 def sizeCases : Array Case :=
   let answer := utf8 "fn main() -> u8 { return 20 + 22; }\n"
   let comment := utf8 "// " ++ repeated 1048576 #[0x61] ++ utf8 "\n"
@@ -575,7 +583,9 @@ def sizeCases : Array Case :=
   #[{ source := comment ++ answer, label := "one-MiB comment", category := .size,
       pinned := some (.exits 42) },
     { source := comment ++ answer ++ utf8 ";", label := "one-MiB comment, trailing ;",
-      category := .size, pinned := some (.refused parsedRule (comment ++ answer).size) }]
+      category := .size, pinned := some (.refused parsedRule (comment ++ answer).size) },
+    { source := repeated 524288 (utf8 "\"\"") ++ utf8 "@", label := "one MiB of empty strings",
+      category := .size, pinned := some (.refused lexedRule 1048576) }]
 
 /-- A nesting depth whose parse the linked parser's stack does not reach (audit B6); the CLI refuses
 it at the nesting limit before the parser runs (`runDeepNesting`). -/

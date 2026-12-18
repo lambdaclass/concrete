@@ -31,12 +31,14 @@ measurements in `SourceLimits.lean` do.
 
 These recursed once per byte or bit of a single token or argument, below the reach of the token
 limit. Each keeps its definition and its proofs; the compiler runs a loop proved equal to it
-(`@[csimp]`), so none of them is a cycle any more:
+(`@[csimp]`, for the lexer on the whole `lexStream`), so none of them is a cycle any more:
 
 | Function | Depth before | Now |
 | --- | --- | --- |
-| `Concrete.Lex.scanIdentBody` (identifiers, labels, integer suffixes) | one frame per byte | `scanIdentBodyTR` |
-| `Concrete.Lex.stringBody` | one frame per scalar | `stringBodyTR` |
+| `Concrete.Lex.scanIdentBody` (identifiers, labels, integer suffixes) | one frame per byte | `LexWork.lean`, `scanIdentLoop` |
+| `Concrete.Lex.stringBody` | one frame per scalar | `LexWork.lean`, `stringLoop` |
+| `Concrete.Lex.boundedDigits` | one frame per digit, at most 1,025 | `LexWork.lean`, `digitsLoop` |
+| `Concrete.Lex.longestMatchAux` | one frame per entry of the punctuation table | `LexWork.lean`, `matchLoop` |
 | `ConcreteSpec.NameTrie.lookupWithWork`, `insertWithWork` | one frame per bit (eight per byte of a name) | `lookupWithWorkTR`, `insertWithWorkTR` |
 | `ConcreteSpec.Core.SourcePath.scan` | one frame per `/` of the source path argument | `scanTR` |
 
@@ -55,14 +57,12 @@ under a 2 MiB thread stack.
 The depth depends only on the registered grammar or a table built into the compiler:
 `GrammarVerification.SparseTree.fill`, `Test.code`, `Test.width`, `indexRows`,
 `List.foldr` in `RawGrammar.positions`, `GrammarData.Authority.firstSlice`,
-`StageGrammar.Action.cost`, `Action.eval`, `zeroTokenStepBound` and `Lex.longestMatchAux` (the
-punctuation table).
+`StageGrammar.Action.cost`, `Action.eval` and `zeroTokenStepBound`.
 
 ## Bounded by a width or a digit count
 
 `Mem.leBytes` and `Mem.leValue` (the bytes of one scalar, at most 8); `earlyLiteralBytes` (the same); `groupedDigits.group` and
-`EmitLCB.natDigitsRev` (the decimal digits of one number); `Lex.boundedDigits` (at most 1,025
-digits: the lexer's digit limit, `integerDigitLimit`, refuses longer literals); the SSA checker's
+`EmitLCB.natDigitsRev` (the decimal digits of one number); the SSA checker's
 key encoders `natKey`, `natKeyM`, `shortKey`, `shortTable` and `chunkBits` (the bits of one
 number).
 
@@ -89,8 +89,10 @@ chain `1 + 0 + … + 0` is a tree as deep as it is long). The token limit (8,192
 limit (256) bound all of them; that the stack this takes stays within 8 MiB is measured, not
 proved (`SourceLimits.lean`, "Measurements").
 
-* **Parser and decoders** (sealed): `StageGrammar.parseSymbol` and `parseArgs`; `decodeExpr0`,
-  `decodeAtom0`, `decodeProduct0`, `decodeSumTail0`, `decodeBody0`; the slice-1 decoders
+* **Parser and decoders**: `StageGrammar.parseSymbol` and `parseArgs` (sealed); `decodeExpr0`,
+  `decodeAtom0`, `decodeProduct0`, `decodeSumTail0`, `decodeBody0` (sealed) and the charged forms
+  the driver runs in their place (`ElaborationWork.decodeExprWork` and its siblings, of the same
+  shape except that the sum tail is a loop); the slice-1 decoders
   `decodeExpr1`, `decodeAtom1`, `decodeProduct1`, `decodeSumTail1`, `decodeBody1`,
   `decodeDecls1`.
 * **Surface preparation and admission**: `SurfacePreparation.body0Work`, `expr0Work`,

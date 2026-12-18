@@ -3,6 +3,7 @@ import ConcreteSpec.Proofs.SliceGrammar
 import Concrete.Interfaces.SurfaceElaboration
 import Concrete.Frontend.Validate
 import Concrete.Lex
+import Concrete.LexWorkBound
 import Concrete.Lex.SourceTokens
 import Concrete.Refusal
 import ConcreteSpec.Spec.SliceGrammar

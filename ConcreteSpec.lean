@@ -40,5 +40,8 @@ import ConcreteSpec.Admission
 import ConcreteSpec.Admission.Controls
 import ConcreteSpec.IntegratedCore
 import ConcreteSpec.CoreEquations
+import ConcreteSpec.SealedEquations.StageGrammarCore
+import ConcreteSpec.SealedEquations.StageInterface
+import ConcreteSpec.SealedEquations.Spec.SliceGrammar
 import ConcreteSpec.Conformance
 import ConcreteSpec.Conformance.Slice1

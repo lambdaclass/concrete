@@ -2084,6 +2084,68 @@ theorem AdmissionView.workSize_cardinalities (view : AdmissionView) :
   unfold workSize
   omega
 
+/-- The bits of the literals a list of located values holds. -/
+def literalWidths (rows : List (Nat × Surface0.Span)) : Nat := (rows.map fun row => row.1.log2 + 1).sum
+
+/-- The size of a prepared Slice 0 body, from its rows and literals: an identity below the number of rows
+`n` is at most `n.log2 + 1` bits wide. -/
+theorem AdmissionView.workSize_zero (body : EarlyProgram)
+    (covered : (AdmissionView.zero body).located.KeysCovered) :
+    (AdmissionView.zero body).workSize ≤
+      66 + (body.bindings.length + 1) * (3 * (body.bindings.length.log2 + 1) + 2) + literalWidths body.literals := by
+  obtain ⟨rows, ending⟩ := covered
+  simp only [AdmissionView.located, List.length_map] at rows ending
+  obtain ⟨n, count⟩ : ∃ n, n = body.bindings.length := ⟨_, rfl⟩
+  rw [← count] at rows ending ⊢
+  have var (x : Var) (below : x.id + 1 ≤ n) : variableWidth x ≤ n.log2 + 1 := by
+    have le : 2 ^ (x.id + 1).log2 ≤ n := Nat.le_trans (Nat.log2_self_le (Nat.succ_ne_zero _)) below
+    exact Nat.succ_le_succ ((Nat.le_log2 (by omega)).mpr le)
+  have atom (a : Slice0.Atom) (span : Surface0.Span) (below : atomBound a ≤ n) :
+      scalarAtomWidth a ≤ (n.log2 + 1) + literalWidths (atomLiterals a span) := by
+    cases a with
+    | lit value => simp only [scalarAtomWidth, literalWidths, atomLiterals, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]; omega
+    | var x => exact Nat.le_trans (var x below) (Nat.le_add_right _ _)
+  have widths (xs ys : List (Nat × Surface0.Span)) :
+      literalWidths (xs ++ ys) = literalWidths xs + literalWidths ys := by
+    simp only [literalWidths, List.map_append, List.sum_append]
+  have row (b : LocatedBinding) (below : (StraightBinding.slice0 b.statement).bound ≤ n) :
+      straightBindingSize (.slice0 b.statement) ≤ (3 * (n.log2 + 1) + 2) + literalWidths b.literals := by
+    obtain ⟨⟨x, e⟩, operation, declaration, reads, name⟩ := b
+    obtain ⟨own, operands⟩ := Nat.max_le.mp below
+    have binder := var x own
+    cases e with
+    | atom a =>
+      have read := atom a operation operands
+      simp only [straightBindingSize, scalarExpressionSize, LocatedBinding.literals]
+      omega
+    | add l r =>
+      obtain ⟨left, right⟩ := Nat.max_le.mp operands
+      have first := atom l reads.1 left
+      have second := atom r reads.2 right
+      simp only [straightBindingSize, scalarExpressionSize, LocatedBinding.literals, widths]
+      omega
+  have all (bs : List LocatedBinding)
+      (below : ∀ b ∈ bs, (StraightBinding.slice0 b.statement).bound ≤ n) :
+      (bs.map fun b => straightBindingSize (.slice0 b.statement)).sum ≤
+        bs.length * (3 * (n.log2 + 1) + 2) + literalWidths (bs.flatMap LocatedBinding.literals) := by
+    induction bs with
+    | nil => exact Nat.zero_le _
+    | cons b rest ih =>
+      have head := row b (below b List.mem_cons_self)
+      have tail := ih fun b member => below b (List.mem_cons_of_mem _ member)
+      generalize 3 * (n.log2 + 1) + 2 = wide at head tail ⊢
+      simp only [List.map_cons, List.sum_cons, List.length_cons, List.flatMap_cons, widths, Nat.succ_mul]
+      omega
+  have total := all body.bindings fun b member =>
+    rows ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name, none⟩
+      (List.mem_map_of_mem member)
+  have last := atom body.ret body.resultSpan ending
+  simp only [AdmissionView.workSize, AdmissionView.located, List.map_nil, List.sum_nil, List.map_map,
+    Function.comp_def, locatedBindingSize, straightEndSize, EarlyProgram.literals, widths]
+  rw [← count] at total
+  rw [Nat.add_mul, Nat.one_mul]
+  omega
+
 theorem AdmissionView.checkPositionsWithWork_count (view : AdmissionView) (policy : ArithmeticPolicy)
     (packed : PackedBody view.located)
     {discharges : List Nat} (ran : (view.checkPositionsWithWork policy packed).result = .ok discharges) :

@@ -1,3 +1,4 @@
+import Concrete.LexWorkBound
 import Concrete.Lex
 import Concrete.Refusal
 
@@ -33,7 +34,8 @@ Every function reachable from `main` in the generated C whose call graph has a c
 Lean did not compile into a loop) was classified in round 3 of the audit
 ([the list](../../docs/slice0/NATIVE_STACK.md)). The scanners whose depth grew with the bytes of one
 token or argument now run in constant stack, through loops proved equal to their definitions
-(`@[csimp]`): `Lex.scanIdentBody` (identifiers, labels, integer suffixes), `Lex.stringBody`,
+(`@[csimp]`): `Lex.scanIdentBody` (identifiers, labels, integer suffixes) and `Lex.stringBody`, as the
+loops of the charged scanner (`Concrete/LexWork.lean`),
 `NameTrie.lookupWithWork` and `insertWithWork` (eight frames per byte of a name) and
 `SourcePath.scan` (one frame per `/` of the argument path). The rest recurse to a depth that fixed
 data, a value's width, the manifest's own limits, or the token count and the nesting bound. For the

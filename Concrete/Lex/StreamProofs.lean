@@ -23,7 +23,7 @@ theorem lexStream_refuses (source : Source) (failure : LexRefusal) :
       cases err <;> try contradiction
       rename_i cause
       cases cause <;> try contradiction
-      cases failure <;> simp [scan, eq_comm]
+      cases failure <;> simp [scan, stageRefusal, eq_comm]
 
 private abbrev raw : RetainedPiece → RawPiece
   | .inl trivia => trivia
@@ -375,10 +375,6 @@ theorem lexStream_lexes {source : Source} {stream : TokenStream}
             rw [dite_eq_left plain]; rfl
           | name | integer => rfl
         | stringLiteral | byteLiteral | label => rfl
-    · rename_i err scanned
-      have allowed := lexLossless_failure scanned
-      cases err <;> try contradiction
-      rename_i cause
-      cases cause <;> contradiction
+    · contradiction
 
 end Concrete.Lex.Bridge

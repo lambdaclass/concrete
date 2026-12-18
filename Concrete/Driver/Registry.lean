@@ -4,6 +4,7 @@ import Concrete.Memory.ReferenceSSA
 import Concrete.BIR.Build
 import Concrete.Backend.ValidateEmit
 import Concrete.Backend.LCBRefusal
+import Concrete.ElaborationWork
 import Concrete.Parse
 import Concrete.Stages
 import Concrete.Driver.Registration
@@ -33,10 +34,13 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-! ## Production bundle and profile -/
 
-/-- The Slice 0 pass bundle that `concrete build` runs, with no intra-IR passes. -/
+/-- The Slice 0 pass bundle that `concrete build` runs, with no intra-IR passes. Its lexer and elaborator
+compile to their charged forms (`Lex.lexStream_eq_run`, `ElaborationWork.elaborate_eq_run`). The parser
+is not a pass of the bundle: the sealed registry fixes it, and the functions below run `ParserWork.parse`,
+the same entry by definition, which compiles to its charged form (`ParserWork.parse_eq_run`). -/
 def production (profile : Profile) : Passes slice0 profile where
   lex := Concrete.Lex.lexStream
-  elaborate := Concrete.IntegratedCore.elaborate slice0
+  elaborate := Concrete.ElaborationWork.elaborate
   checkCore := ConcreteSpec.Admission.checkInput
   lowerCore := Concrete.Core.LowerMIR.lowerCore
   lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
@@ -179,7 +183,7 @@ def afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profil
 def run {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
     (input : Source) : Except Failure (BackendOutput profile) := do
   let stream ← ((registry passes).lexer.run input).mapError .lex
-  let ast ← ((registry passes).parser.run stream).mapError .parse
+  let ast ← (ParserWork.parse slice stream).mapError .parse
   afterParse passes route ast
 
 private theorem next_run {A R B C : Type} (stage : Stage A R B) (rest : Pipeline B C) (x : A) :
@@ -512,7 +516,7 @@ that the two phases are exactly `build`. -/
 def front {slice : Slice} {profile : Profile} (passes : Passes slice profile) (input : Source) :
     Except Failure (Admitted (sliceLanguage slice)) := do
   let stream ← ((registry passes).lexer.run input).mapError .lex
-  let ast ← ((registry passes).parser.run stream).mapError .parse
+  let ast ← (ParserWork.parse slice stream).mapError .parse
   let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
   ((registry passes).admission.run pending).mapError .admission
 
@@ -586,7 +590,7 @@ def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) : Except Failure (Carriers slice profile) := do
   let r := registry passes
   let stream ← (r.lexer.run input).mapError .lex
-  let ast ← (r.parser.run stream).mapError .parse
+  let ast ← (ParserWork.parse slice stream).mapError .parse
   let pending ← (r.elaborator.run ast).mapError .elaborate
   let lowered ← match route with
     | .checked => do
@@ -809,7 +813,7 @@ input of the registered unchecked Core-to-MIR stage (`lowerUnchecked`). -/
 def uncheckedCore {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) : Except Failure (CoreInput (sliceLanguage slice)) := do
   let stream ← ((registry passes).lexer.run input).mapError .lex
-  let ast ← ((registry passes).parser.run stream).mapError .parse
+  let ast ← (ParserWork.parse slice stream).mapError .parse
   let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
   let prepared ← ((registry passes).eligibility.run pending).mapError .stage
   ((registry passes).typing.run prepared).mapError .stage
@@ -952,7 +956,7 @@ theorem front_fromFront {slice : Slice} {profile : Profile} {passes : Passes sli
   | error _ => intro h; cases h; trivial
   | ok stream =>
     dsimp only [Except.mapError, Except.bind]
-    cases (registry passes).parser.run stream with
+    cases ParserWork.parse slice stream with
     | error _ => intro h; cases h; trivial
     | ok ast =>
       dsimp only [Except.mapError, Except.bind]

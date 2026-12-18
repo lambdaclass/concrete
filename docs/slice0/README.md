@@ -1,7 +1,8 @@
 # Concrete Slice 0
 
-This draft describes the current checkout and the planned day-one release.
-Release claims are pending qualification on the integrated revision.
+**Draft.** This page describes the current checkout. No signed release of slice 0 exists yet. What is
+missing here depends on that release and is listed in one place: [Waits for the signed
+release](#waits-for-the-signed-release).
 
 ## Build and run
 
@@ -11,8 +12,6 @@ objects and libraries. The [package page](../../nix/README.md) has the commands 
 the current checkout. Linux executables are static. On AArch64 Linux they link no libc: they start
 at Concrete's own `_start` and make only `write` and `exit_group` system calls. On x86_64 Linux they
 link pinned musl. On macOS they link the system library, `libSystem`, dynamically.
-
-<!-- TODO-GENERATED: Release Nix install and signature/provenance verification commands from the signed release manifest. -->
 
 To try the current checkout from its root, build the CLI in the Nix development
 shell. Use a fresh output path for each example.
@@ -221,9 +220,10 @@ A directory that holds no receipt is refused first. After that, a source or
 `Concrete.toml` that `concrete build` refuses is refused before those checks, with the line and exit status `concrete build` gives it (a cited place is
 named `path:line:col`, below).
 
-A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
-bound, it cannot import the compiler's environment, or the kernel exceeds its
-budget.
+A run is incomplete, and exits 2, when it cannot read a file, a text file, object or
+executable exceeds its bound, it cannot import the compiler's environment, or the kernel
+exceeds its budget. An evidence receipt, an image-validated receipt or a pre-link certificate
+longer than the record limits is refused instead, and exits 1 (above).
 
 Measured on `tests/slice0/answer.con` on an x86_64 Linux server that was running other jobs
 (2026-12-17, compiler at commit `361b55c79`):
@@ -356,17 +356,66 @@ stack.
 See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget)
 and its [landing note](../decisions.md#landed-2026-12-16-stack-budget).
 
-<!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
-<!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
+### Refused programs
+
+`concrete build` compiles by the *checked route*: it refuses a program unless it can prove that every
+addition fits in a `u8`. The compiler has a second route, the *unchecked route*, which checks each
+addition when the program runs and stops the program with a trap on overflow. Only the project's tests
+use it; no option of `concrete build` selects it. The theorems below cover both routes.
+
+A build that does not succeed publishes nothing and prints the reason on stderr. The message starts
+with the kind of failure. It names the rule and the place when there is one. These are real outputs of
+`concrete build` on test programs of this repository:
+
+```text
+tests/slice0/overflow.con: fn main() -> u8 { return 200 + 100; }
+CORE-CHECK: checker refusal: addition at 1:30 (byte 29) is not proved to fit u8 [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, tests/slice0/overflow.con:1:30, bytes 29..30]
+
+tests/slice0/multiply.con: multiplication is not in slice 0
+SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, tests/slice0/multiply.con:1:29, bytes 28..29]
+
+tests/slice0/unannotated.con: a binding without its type
+SYNTAX: syntax error: unexpected token at byte 24 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, tests/slice0/unannotated.con:1:25, bytes 24..25]
+
+tests/slice0/lcb_value_limit.con: a valid program that is too large for the LCB backend
+BACKEND-LIMIT: incomplete (LCB backend: values: 1924 exceeds limit 488)
+```
+
+The last program builds with `--backend llvm`. Without `--backend`, a limit of one backend stops the
+whole build.
+
+| Exit status of `concrete build` | Meaning |
+| --- | --- |
+| 0 | The build is published. |
+| 1 | The source, the form of its path, or `Concrete.toml` is refused, including a `Concrete.toml` that is too large or cannot be read; or the stack limit is not met. |
+| 2 | The build did not finish: the source exceeds a size limit, an integer literal has more digits than the scanner reads (`RESOURCE: integer digit at byte … exceeds limit …`), a work or backend limit is reached, the backend does not support something, or a tool or another file operation fails. |
+| 3 | The command line is wrong, for example a source file whose name does not end in `.con`. |
+| 4 | An internal error of the compiler: a parser transition the tables do not allow (`INTERNAL: compiler failure: invalid parser transition`), a Core checker refusal that cites no location, or another internal failure. On a slice 0 source the production run reports none (`Driver.NoOverRefusal.no_internal_failure`, below). |
+
+The fixture list [tests/manifest.tsv](../../tests/manifest.tsv) has the expected result of every test file
+under `tests/` except the slice 0 review programs (`tests/slice0/review/*.con`), the goldens under
+`tests/golden/` and the slice 1 conformance suite (`tests/slice1/conformance.jsonl`, which holds its own
+expected results). The [specification's list](../grammar/slice0-fixtures.json) has the expected result of
+every program under `tests/slice0`, the review programs included, and CI runs each of them against the
+specification and both builders. [Refusal.lean](../../Concrete/Refusal.lean) defines the kinds and the exit statuses.
 
 ## Proof boundary
 
-<!-- TODO-GENERATED: Replace the draft proof status with the claim table from the integrated chain registry used by concrete facts and offline replay. List theorem roots, endpoints and open premises per backend, route and target. -->
+Each row is one theorem that the Lean kernel checks. Every row covers both routes, and every row is
+about a build that succeeds. Where the *Assumes* column names premises, the claim is conditional on
+them; see [Assumptions](#assumptions).
 
-| Backend | Current proof status | Day-one endpoint |
-| --- | --- | --- |
-| LCB | The registered refinement theorem `Concrete.Driver.bytes_refines` starts at the bytes `concrete build` reads and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
-| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. `Concrete.Slice0EndToEnd.registered_refines_llvm` composes it from source to the module pair, and `Concrete.Driver.bytes_refines_llvm` starts at the bytes `concrete build` reads. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+| Backend | Target | From | To | Theorem | Assumes |
+| --- | --- | --- | --- | --- | --- |
+| LCB | all three | the bytes `concrete build` reads | the compiler's LCB output (`LCBInput`), before it becomes machine code | `Concrete.Driver.bytes_refines` | the compiler run succeeds; nothing else |
+| LCB, with an image-validated receipt | AArch64 Linux | the bytes `concrete build` reads | the linked image | `Concrete.NativeImage.Receipt.issue_bytes_image` | the source loads and the build issues the receipt. The conclusion itself holds only under the launch conditions, and a real run also needs the premises the receipt lists |
+| LCB, any other image | all three | the LCB output | the linked image | `Concrete.Slice0EndToEnd.registered_lcb_image` | the compiler run succeeds, the native steps consume its output exactly, and the LCB premises |
+| LLVM | all three | the bytes `concrete build` reads | the two LLVM modules, `component.ll` and `launcher.ll`, as the trusted interpretation of LLVM reads them | `Concrete.Driver.bytes_refines_llvm` | the compiler run succeeds, and the LLVM printer premise |
+| LLVM, every image | all three | the source program's observations (exit status, trap and stderr) | the linked image, which is not independently checked | `Concrete.Slice0EndToEnd.registered_llvm_image` | the compiler run succeeds, the native steps consume its output exactly, the printer premise and the LLVM premises |
+
+To apply any row to a run of the `concrete` executable, you also trust the Lean kernel, compiler and
+runtime. The [trust report](TRUST_REPORT.txt) states on one page what is proved, assumed, tested only
+and not covered; its [appendix](TRUST_REPORT_APPENDIX.txt) gives every claim and premise in full.
 
 On aarch64 Linux, an LCB build with an image-validated receipt (`lcb.image-receipt`) has a
 proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from the bytes
@@ -378,16 +427,13 @@ alone relies on the Lean compiler. For a published image, `concrete verify` and 
 (`Concrete.Native.Verify.lcbImage_sound`); the kernel does not read the receipt file. That the
 trace records what the operating system ran is a premise of its own.
 
-Every other image claim is conditional. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
-linked image of every build whose handoff consumes the registered output exactly
-(`Concrete.Premises.RegistryLCBHandoffs`) refines that output (the `LCBInput`
-carrier, not the files `lcb_body.s` and `lcb_rt.ssa`) under the LCB premises
-below. On LLVM, `Concrete.Slice0EndToEnd.registered_refines_llvm` proves that, under the LLVM
-printer premise, every behavior the trusted interpretation of LLVM gives the exact two modules the
-build writes is a behavior of the source program, and
-`Concrete.Slice0EndToEnd.registered_llvm_image` relates the source program's observations, not its
-traces, to the modeled process of the image of every build whose handoff consumes those modules
-(`Concrete.Premises.RegistryLLVMHandoffs`), under that premise and the LLVM premises below. The verifier's reference registry
+Every other image claim is conditional. The two image theorems cover every build whose native steps
+consume the compiler's output exactly (`Concrete.Premises.RegistryLCBHandoffs` and
+`Concrete.Premises.RegistryLLVMHandoffs`). On LCB, that output is the `LCBInput` carrier, not the
+files `lcb_body.s` and `lcb_rt.ssa`. On LLVM, the printer premise gives that every behavior the
+trusted interpretation of LLVM gives the exact two modules is a behavior of the source program, and
+the image theorem relates the source program's observations, not its traces, to the modeled process
+of the image. The verifier's reference registry
 registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
 build instantiates the premises of either theorem with it.
 The conditional claim applies to the exact linked `lcb.exe` or
@@ -400,9 +446,6 @@ closure also requires the final-image checker ([R-0754](../../ROADMAP.md#r-0754)
 Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
-The generated [trust report](TRUST_REPORT.txt) states on one page what is proved, assumed,
-tested only and not covered; its [appendix](TRUST_REPORT_APPENDIX.txt) gives every claim and
-premise in full.
 
 Refusals are covered at the same driver entry. The specification's verdict
 (`Driver.Refusals.Forbids`) is stated over specification relations, not over the registered
@@ -544,21 +587,41 @@ declarations match Lean's environment. Eight checkers have also run on slice 0's
 and AArch64. Seven accept them; the eighth, kefir, gives no verdict, because an allocation fails under
 the run's 12 GiB address-space limit ([record and commits](../../scripts/proofs/README.md)).
 
-<!-- TODO-GENERATED: Report proof replay, native conformance and stack-policy results separately from the integrated claim registry, replay checks and release qualification. -->
+These are tests, not proofs. CI runs the first four before every merge:
+
+* **Fixtures.** Each row of [tests/manifest.tsv](../../tests/manifest.tsv) runs on x86_64 Linux and on
+  Apple Silicon macOS, not on AArch64 Linux. A row that expects an exit or a trap builds and runs the
+  program. Most rows that expect a refusal check only its exit status and kind.
+* **A second semantics.** The rules of slice 0 were written a second time, independently, and the two
+  versions are compared on a fixed set of files. They accept the same files there, with the same
+  results. They do not agree on every refusal: six differences are known, F1 to F6. In each, both
+  refuse the file, but they differ in the rule, the place, or the slice they say the program needs.
+  Slice 0 closes with the current messages ([owner, 2026-12-17](../decisions.md#decided-2026-12-17-current-messages),
+  [the six differences](../../ConcreteChecks/IndependentSpec/Compare.lean)).
+* **The processor model.** The image checker uses a model of AArch64 instructions. It is compared with
+  an AArch64 Linux processor on a fixed subset of instructions ([report](isa-conformance.md)).
+* **The stack bound.** On AArch64 Linux, the stack that two programs use is measured on the processor,
+  for both backends, and must be within the published bound.
+* **Wrong compilers.** Small errors were put into the compiler on purpose, to see whether a theorem or
+  a test stops each one. This runs on demand ([catalogue](WRONG_COMPILER.md)).
 
 ## Assumptions
 
-<!-- TODO-GENERATED: Replace this draft summary with exact premise IDs, scope and owners from the integrated claim registry and Concrete/PremiseCatalog.lean, including publication, real OS fidelity and macOS premises. -->
+A premise is a statement the proofs use and do not prove. This summary describes the premises in
+words. For their ids and exact statements:
 
-The premises this summary describes are listed with their ids, trust classes,
-statements and statuses in the generated
-[trusted-base table](../compiler/STAGE_INTERFACES.md#slice-0-trusted-base) and by
-`concrete facts`; this summary names none of them.
+- the generated [trusted-base table](../compiler/STAGE_INTERFACES.md#slice-0-trusted-base) lists every
+  premise, with its kind (implementation, toolchain or environment) and its status. Its last column
+  says which premises about the image stay open for an image with an image-validated receipt;
+- `concrete facts` prints the same list. Its two `composed` lines, one for each backend, end with the
+  premises that are open between the theorem and a running image.
+
+In short:
 
 - For native LLVM, the registered printer premise applies the printer proposition to
   the exact output. Further premises cover module well-formedness, interpretation
   and object compilation.
-- For native LCB, one premise covers the Linux route and another the macOS route.
+- For native LCB, one premise covers the Linux path and another the macOS path.
   Runtime lowering and assembly have separate premises.
 - Both backends assume premises for link inputs, linking, exact image decoding and
   execution in the decoded model, loading and machine-model fidelity, runtime entry,
@@ -568,13 +631,20 @@ statements and statuses in the generated
   aarch64-linux image's first instruction, which depends on the stack rlimit and the
   argument sizes; `ImageClaim.checkedStackAdequate` concludes only the image-stack
   proposition `ImageStackAdequate` from a checked proved-stack claim.
-  That the process model describes the real operating system is a premise of its own. On macOS, the release must name
-  `dyld` and `libSystem` fidelity explicitly.
+  That the process model describes the real operating system is a premise of its own. A
+  further one says that AArch64 hardware executes a fixed subset of instructions as the model does.
+- On macOS, you also trust Apple's `dyld` and `libSystem`. The catalog has no separate premise for
+  them; the [package page](../../nix/README.md#native-policy-contract) states the assumption for the
+  startup of `concrete` and its tools.
+- An LCB image with an image-validated receipt does not rest on the premises about LCB lowering,
+  assembly, linking, image decoding, runtime entry and trap rendering. The other
+  premises that apply to LCB stay open.
 - A build orchestration premise binds the driver's actual invocations and retained
   inputs to the build handoffs: the Lean runner records the native invocations
   and bytes, and accepted traces establish the exact handoffs. A digest-binding
   premise covers collision resistance for replay digests and published artifact
-  inventories.
+  inventories. `concrete verify` adds one: the digests it gives the kernel identify
+  the library the kernel runs in.
 - The distributed tool relies on premises for the Lean kernel, compiler and
   runtime. The [premise catalog](../../Concrete/PremiseCatalog.lean)
   records the current identities and their scope.
@@ -597,3 +667,14 @@ function calls, modules, borrowing and I/O. On aarch64-linux, an image whose
 stack-fact file reports an established bound needs at most that much stack, and a build whose manifest
 sets the limit publishes no other image; that the system provides that much stack is a premise. No other
 guarantee covers runtime resource exhaustion.
+
+## Waits for the signed release
+
+No signed release, build attestation or countersignature exists yet
+([what the release must have](../decisions.md#closure-2026-12-07-release)). When it exists, this section
+will give:
+
+- the version, commit and date of the release;
+- the Nix command that installs that release, instead of the current checkout;
+- the commands that check its signature and its build provenance;
+- the result of the [exhaustive run](#proof-boundary) repeated on the release candidate.

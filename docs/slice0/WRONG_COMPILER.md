@@ -1078,7 +1078,7 @@ whose own source range holds a Lean error:
 | V6-llvm-trap-word-saturates | killed: rows (witness: miscompiles) | rows: `source_twelve_site_last_trap` differ |
 | P5-replay-dropped-and-differs | killed: rows (no witness change) | rows: check failed: replay control |
 | P6-retained-check-dropped | killed: rows (no witness change) | rows: check failed: replay control |
-| R1-ident-digit-refused | killed: build | build: `scanIdentBodyLoop_eq`, `scanIdentBody_sound`, `scanIdentBody_complete`, `decimal_prefixed_refused` |
+| R1-ident-digit-refused | killed: build | build: `scanIdentBodyLoop_eq` (since removed), `scanIdentBody_sound`, `scanIdentBody_complete`, `decimal_prefixed_refused` |
 | R2-ssa-self-add-refused | REFUSES A VALID PROGRAM; also failing: fixtures | refused by `Memory.HandoffWF`; fixtures: 1 module |
 | R3-ssa-budget-cut | REFUSES A VALID PROGRAM (CORE-CHECK, BACKEND-LIMIT); also failing: fixtures, rows | refused by the SSA work budget; fixtures: 1 module; rows: check failed: manifest controls; stopped at the refusal of `source_lcb_value_limit` |
 
@@ -1184,6 +1184,14 @@ changes the scanner the lexer runs (`scanIdentBody`). Round 2 changed `identCont
 the lemma `identContinue?_iff` and an example read. R1 still dies in the theorem build, at
 `scanIdentBody_sound`/`_complete`, the per-token soundness and completeness theorems.
 `Lex.lex_correct` states only soundness of a successful lexing.
+
+Since the charged front end (2026-12-17), the compiler runs `Concrete/LexWork.lean`'s scanner for
+`Lex.lexStream` (`lexStream_eq_run`), so F1, F2 and R1 patch both the definition in `Concrete/Lex.lean`,
+which the theorems read, and the same site of the loop that runs (`lexWork` in the catalogue); a
+patch of the definition alone would change no compiled code. `--check` finds every site once. The rows
+above were measured before and are not re-measured. One tool site was added with the front end's
+metering controls (`tests:front-end-metering`, which runs `scripts/checks/compiler/front_end_metering.lean`):
+`--check` passes with 132.
 
 ## Rerun of the refusing mutants (2026-12-16)
 

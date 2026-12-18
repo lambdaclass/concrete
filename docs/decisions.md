@@ -14,6 +14,34 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-17-current-messages"></a>
+## Decided 2026-12-17 — Slice 0 closes with its current error messages
+
+Status: decided; amends what [R-0743](../ROADMAP.md#r-0743) (a) and [R-0758](../ROADMAP.md#r-0758) wait for
+Source: owner, 2026-12-17, verbatim: "yes, close slice 0 with today's error messages"
+
+Question (coordinator, 2026-12-17): "can slice 0 close with today's error messages? Bad programs are
+refused either way. What's open is mostly wording, the exact location shown, and which rule is named. I
+recommend yes, and fixing the imprecise ones just before slice 2. Waiting would add more compiler changes
+and reviews before we can close."
+
+What changes: the messages slice 0 prints today for a refused program, their wording, place and cited
+rule, do not hold up its closure.
+
+What does not change: the answer chooses no option of any open question, and accepts no difference in
+which programs are accepted or in the result of an accepted one.
+
+How the coordinator applies it (not rulings):
+
+1. The questions of the [specification review](grammar/slice0-spec-review.md#questions-for-the-owner)
+   about refused programs, and the differences F1 to F6 between the two semantics
+   ([list](../ConcreteChecks/IndependentSpec/Compare.lean)), stay open and do not block slice 0.
+2. The question `site-number` is about the trap line of an accepted program, which the question to the
+   owner did not describe. Slice 0 keeps today's number, and the question stays open.
+3. Slice 0's texts say that F1 to F6 are known differences, and do not claim that the two semantics agree
+   on every refusal. Whether R-0758's comparison over [R-0756](../ROADMAP.md#r-0756)'s enumeration, which
+   would have to allow for F1 to F6, must run before slice 0 closes is a separate question.
+
 <a id="decided-2026-12-16-llvm-images-slice1"></a>
 ## Decided 2026-12-16 — Checking LLVM images moves to slice 1
 

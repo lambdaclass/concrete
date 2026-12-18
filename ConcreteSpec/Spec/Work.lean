@@ -11,9 +11,9 @@ namespace WorkM
 
 variable {α β : Type}
 
-protected def pure (a : α) : WorkM α := ⟨a, 0⟩
+@[inline] protected def pure (a : α) : WorkM α := ⟨a, 0⟩
 
-protected def bind (first : WorkM α) (next : α → WorkM β) : WorkM β :=
+@[inline] protected def bind (first : WorkM α) (next : α → WorkM β) : WorkM β :=
   let tail := next first.result
   ⟨tail.result, first.cost + tail.cost⟩
 
@@ -21,16 +21,22 @@ instance : Monad WorkM where
   pure := WorkM.pure
   bind := WorkM.bind
 
-def charge (work : Nat) : WorkM Unit := ⟨(), work⟩
+@[inline] def charge (work : Nat) : WorkM Unit := ⟨(), work⟩
 
 /-- Project the result at a registered execution boundary. -/
 def finish (measured : WorkM α) : α := measured.result
 
 /-- Carry a producer's result equation through a dependent bind. -/
-def attach (measured : WorkM α) : WorkM {a : α // measured.result = a} :=
+@[inline] def attach (measured : WorkM α) : WorkM {a : α // measured.result = a} :=
   ⟨⟨measured.result, rfl⟩, measured.cost⟩
 
 def account (measured : α × Nat) : WorkM α := ⟨measured.1, measured.2⟩
+
+/-- Run `first`, then call `next` with its result and the total so far. The call of `next` is the last
+thing done, so a loop that hands its total on runs in constant stack; with `bind`, the total is added
+after the rest of the loop returns. The loop charges the total where it ends. -/
+@[inline] def thread (spent : Nat) (first : WorkM α) (next : α → Nat → WorkM β) : WorkM β :=
+  next first.result (spent + first.cost)
 
 private def reverseInto : List α → List α → Nat → WorkM (List α)
   | [], acc, spent => ⟨acc, spent⟩
@@ -75,6 +81,9 @@ theorem except_throw {ε : Type} (e : ε) :
 theorem account_result (value : α × Nat) : (account value).result = value.1 := rfl
 
 @[simp] theorem charge_cost (n : Nat) : (charge n).cost = n := rfl
+
+theorem thread_eq (spent : Nat) (first : WorkM α) (next : α → Nat → WorkM β) :
+    thread spent first next = next first.result (spent + first.cost) := rfl
 
 @[simp] theorem account_cost (value : α × Nat) : (account value).cost = value.2 := rfl
 

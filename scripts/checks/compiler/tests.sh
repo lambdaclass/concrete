@@ -490,6 +490,7 @@ LEAN
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work_plant")
   metering_plant workWrapper 'Concrete\.Memory\.SSARenamingCheck\.underchargedHelper → List\.map'
   echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
+  build tests:front-end-metering -c bounded_helper_class front-end-metering "$work/front-end-metering.log" bounded 900 lake lean scripts/checks/compiler/front_end_metering.lean -- --run scripts/checks/compiler/front_end_metering.lean "$work/front-end-metering"
   bounded_tool -c bounded_gate_class tests:ssa-work-budget bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI jobs "Mutation controls (Lean, shard K of 2)").

@@ -1,6 +1,9 @@
 import Lean.Compiler.CSimpAttr
+import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.LCNF.DependsOn
 import Lean.Compiler.LCNF.PhaseExt
+import Lean.Compiler.LCNF.ToDecl
 import Lean.Elab.Command
 import Lean.Meta
 
@@ -2410,3 +2413,752 @@ elab "#ssa_metering_plant" name:ident : command =>
   liftTermElabM (runAudit (some name.getId))
 
 end SSAMetering
+
+/-!
+## The front end's compiled code
+
+The refusal work theorem (`Concrete.Driver.RefusalWork.refusal_work`) bounds the charges of
+`Lex.lexStreamWork`, `ParserWork.parserStageWork` and `ElaborationWork.elaborateWork`. The compiler runs
+them through four roots (`exits`), each the `Concrete.BoundedWork.run` of a bundle that holds the charged
+function and the proof of its bound, so a root runs the computation whose charge is bounded. This part
+checks the code the compiler builds from these functions:
+
+1. `auditReplaced`: the Slice 0 driver reaches the three metered roots and none of the definitions they
+   replace (`unmetered`); the command line reaches no unmetered scanner. `auditSealedParser`: the sealed
+   registry builds a record that holds the sealed parser entry, so that entry's code is in the program;
+   the driver reaches it only through `registry`, and no code the driver reaches outside the registry
+   reads the record's parser.
+2. `auditCharges`: an allow-list on the flow of charge carriers. A charge is a value of type `WorkM α`, or
+   of a type other than a class built over the monad `WorkM` (`ExceptT ε WorkM α`). A carrier is a value whose
+   type mentions a charge anywhere (`isCarrier`): a charge; a function that takes or gives one, after any
+   number of arrows (`Unit → WorkM α`); a type applied to one (`List (WorkM α)`); a type of the project whose
+   definition or whose constructors' fields mention one (`Lex.StringSpelling`, `BoundedWork`). A class
+   (`Monad WorkM`) is not a carrier. In the code of every function reached from a root, as the compiler
+   builds it before it optimizes (`Lean.Compiler.LCNF.toDecl`, which applies `@[csimp]` replacements and
+   erases types and proofs), a carrier bound by a `let`, a parameter, a closure or a case may only be
+   * returned, or passed to a join point;
+   * passed to a listed operation at an argument it runs (`operations`: `bind`'s action and next function, as
+     `WorkM.bind` or as the field of `WorkM.instMonad` that `do` notation reaches; `WorkM.attach`'s action;
+     the cast `Eq.ndrec_symm`'s `m`; `WorkLoop.run`'s step);
+   * passed, in an application that supplies every parameter, to a project function at a parameter whose
+     declared type is itself a carrier; that function is audited too (and so is its `@[implemented_by]`
+     code);
+   * captured by a closure. A charge so captured must be run by the closure on every path of its body, and
+     the closure must itself be run (applied, or passed as `bind`'s next function); what the closure's body
+     does with any carrier it captures is audited like any other code;
+   * the exit's: the charged function given to `BoundedWork.mk` as its `work` (`bundle`), and that bundle
+     given to `BoundedWork.run` (`exit`) in a root. The bundle is itself a carrier, so it cannot be taken
+     apart or passed anywhere else.
+   A charge must be run in one of these ways on every path of its scope. Everything else is refused, each
+   with its own diagnostic: a carrier given to a local function (a join point is jumped to, not applied); a
+   carrier in a partial application, an application that leaves a function, given as an argument or
+   captured by the local function applied; a carrier given to a generic or other non-carrier parameter
+   (`α`, `Unit → α`); to a toolchain function (`Function.const`, `id`); to an operation of `WorkM`, of its
+   instance or of `Concrete.WorkLoop` that is not listed, or to an argument a listed one does not run (`<$>`;
+   `pure`'s argument is data); to a function value; to a constructor, or in a type that holds a carrier
+   (`List (WorkM α)`, `Option (Unit → WorkM α)`); a carrier projected or taken apart by a case; a carrier
+   parameter of code the audit cannot read (`@[extern]`); a capture by a closure that does not run the
+   charge on every path; and a charge not run on some path. A variable whose type the audit does not know is
+   taken as a carrier. Reads keep their own reports: a projection of `ConcreteSpec.WorkM`, `WorkM.result`,
+   `WorkM.cost`, `WorkM.finish`, a case analysis of a charge, a charge whose total is handed to code as a
+   number (`WorkM.thread`), and a `BoundedWork.run` outside the roots. The functions that compose charges
+   (`compositionModules`: `ConcreteSpec.Spec.Work` and `Concrete.WorkLoop`) are where the charges are added,
+   and are not walked. Lean itself does not refuse these flows: `WorkM`'s fields are public, because the
+   sealed `ConcreteSpec/StageInterface.lean` and the specification read them, so hiding them waits for the
+   reseal.
+3. `auditSteps`: in the same code, every `Concrete.WorkLoop.run` is given a step that is a named function on
+   `steps`, or a closure of one parameter that applies such a function to all its arguments, that parameter
+   last (`closureStep`), so a new loop must be listed. `auditLoops`: in the optimized code reached from a
+   root, every recursive function other than a specialization of `WorkLoop.go` (the code of a
+   `WorkLoop.run`) is on `loops`, and every toolchain function is on `constantTime` or called from a reviewed
+   `site`; a call made in a specialization of `WorkLoop.go` is the call of the function whose step it runs
+   (`loopOwner`).
+
+This is a check of the shape of the code the compiler builds, not a proof that a charge matches the work it
+stands for: a step on `steps` or a loop on `loops` that charges less than its code does stays out of its
+scope (ISS-0205).
+
+What it does not decide: the other commands' elaboration (the certificate checker's frontend and the Slice
+1 passes run `decodeSurface0` and `IntegratedCore.elaborate`); that a step on `steps`, a loop on `loops`, or
+a charge counts what its code does, which is read from its definition; that the listed operations run the
+charge they are given, which is read from theirs; the cost of a program constant (a declaration without
+parameters), which is computed once whatever the source; and calls of a function a root receives as an
+argument, of which the roots have none.
+-/
+
+namespace FrontEndMetering
+
+open Lean.IR (FnBody)
+
+/-- The source name of a compiled declaration: without the private prefix and the suffixes the
+compiler adds (`_redArg`, `_lam_0`, `_boxed`, `_at_….spec_0`, `_closed_0`). -/
+def sourceName (name : Name) : Name :=
+  (privateToUserName name).components.takeWhile (fun part => !part.toString.startsWith "_")
+    |>.foldl (· ++ ·) .anonymous
+
+partial def callees : FnBody → List Name
+  | .vdecl _ _ e rest =>
+    (match e with | .fap f _ | .pap f _ => [f] | _ => []) ++ callees rest
+  | .jdecl _ _ value rest => callees value ++ callees rest
+  | .case _ _ _ alternatives => alternatives.toList.flatMap (callees ·.body)
+  | body => if body.isTerminal then [] else callees body.body
+
+def calls (env : Environment) (name : Name) : List Name :=
+  match Lean.IR.findEnvDecl env name with
+  | some (.fdecl (body := body) ..) => callees body
+  | _ => []
+
+/-- Declared by the toolchain. A name the compiler added belongs to the declaration it extends. -/
+partial def ofToolchain (env : Environment) (name : Name) : Bool :=
+  match env.getModuleIdxFor? name with
+  | some index => [`Init, `Std, `Lean].contains env.header.moduleNames[index]!.getRoot
+  | none => (Lean.IR.findEnvDecl env name).isNone && !name.isAnonymous && ofToolchain env name.getPrefix
+
+def isConstant (env : Environment) (name : Name) : Bool :=
+  match Lean.IR.findEnvDecl env name with
+  | some decl => decl.params.isEmpty
+  | none => false
+
+/-- The compiled names reached from `pending`; the calls of a name that `stop` accepts are not followed. -/
+partial def reach (env : Environment) (stop : Name → Bool) (pending : List Name) (seen : NameSet := {}) : NameSet :=
+  match pending with
+  | [] => seen
+  | name :: rest =>
+    if seen.contains name then reach env stop rest seen
+    else reach env stop ((if stop name then [] else calls env name) ++ rest) (seen.insert name)
+
+/-- What the driver must run. -/
+def metered : List Name :=
+  [`Concrete.Lex.lexStreamRun, `Concrete.ParserWork.parseRun, `Concrete.ElaborationWork.elaborateRun]
+
+/-- The roots the compiler runs for the front end, the only functions that may leave a charge, at `exit`. -/
+def exits : List Name := metered ++ [`Concrete.Lex.lexLosslessRun]
+
+/-- The scanner the proofs read, which no command may run. -/
+def unmeteredScanner : List Name :=
+  [`lexStream, `lexLossless, `lex, `tokens, `nextToken, `stringBody, `identifier, `scanIdentBody,
+    `checkSource].map (`Concrete.Lex ++ ·)
+
+/-- The definitions the proofs read, none of which the Slice 0 driver may run. -/
+def unmetered : List Name :=
+  unmeteredScanner ++ [`Concrete.ParserWork.parse, `Concrete.ElaborationWork.elaborate,
+    `Concrete.IntegratedCore.elaborate, `ConcreteSpec.StageGrammar.decodeSurface0]
+
+def registry : Name := `Concrete.Interfaces.registry
+def registryType : Name := `Concrete.Interfaces.Registry
+
+/-- The sealed parser entry and the two walks it makes outside the machine. -/
+def sealedParser : List Name :=
+  [`Concrete.Interfaces.parserEntry, `ConcreteSpec.StageGrammar.ParserEngine.run,
+    `ConcreteSpec.StageInterface.eofFileSpan, `ConcreteSpec.StageInterface.ParserView.validateCoordinates]
+
+/-- The loop of the metered front end (`Concrete.WorkLoop.run`), whose compiled code is a specialization of
+`WorkLoop.go` to each step. It adds the charge every step returns and holds the total itself; which loops
+run on it is decided by their steps (`steps`, `auditSteps`). -/
+def driverLoop : Name := `Concrete.WorkLoop.go
+
+/-- The reviewed steps of the front end's loops of `WorkLoop.run`, each of which charges what it visits. A
+`WorkLoop.run` whose step is not on this list, or is not a named function, is reported (`auditSteps`), so
+a new loop must be listed here. -/
+def steps : List Name :=
+  [`lengthStep, `mapStep, `foldlStep, `foldTakeStep, `pushStep, `bytesStep, `decodeChunkStep, `scanIdentStep,
+    `textStep, `lookupStep, `digitsStep, `prefixRestStep, `matchStep, `stringStep, `tokensStep,
+    `Bridge.entriesStep, `Bridge.retainStep].map (`Concrete.Lex ++ ·) ++
+  [`tokensCheckStep, `tablesStep, `positionsStep, `viewStep].map (`Concrete.ParserWork ++ ·) ++
+  [`Concrete.ElaborationWork.sumTailStep]
+
+/-- Loops other than `WorkLoop.run` whose own definition counts what they visit: the decoder's functions of
+the elaborator, which recurse on the tree through `bind` (the sum tail's through the product its step
+decodes), and the sealed parser machine, whose result carries its steps. -/
+def loops : List Name :=
+  [`decodeExprWork, `decodeAtomWork, `decodeProductWork, `decodeSumTailWork,
+    `decodeBodyWork].map (`Concrete.ElaborationWork ++ ·) ++
+  [`ConcreteSpec.WorkM.reverseInto, `ConcreteSpec.StageGrammar.parseSymbol, `ConcreteSpec.StageGrammar.parseArgs,
+    `ConcreteSpec.StageGrammar.Action.eval]
+
+/-- The function whose code a compiled name runs: its source name, or for the front end's loop specialized
+to a step (`WorkLoop.go._at_.F.spec_0`), the function `F` whose step it runs. -/
+partial def loopOwner (name : Name) : Name :=
+  if sourceName name != driverLoop then sourceName name else
+  match (privateToUserName name).components.dropWhile (·.toString != "_at_") with
+  | _ :: rest =>
+    let inner := privateToUserName (rest.foldl (· ++ ·) .anonymous)
+    if sourceName inner == driverLoop then loopOwner inner
+    else (inner.components.takeWhile fun part =>
+      !part.toString.startsWith "_" && !part.toString.startsWith "spec_").foldl (· ++ ·) .anonymous
+  | [] => sourceName name
+
+/-- Toolchain functions that visit no cell of their operands beyond the first. `Array.push` and
+`ByteArray.push` write into capacity reserved for every cell. The width of a `Nat` is not counted. -/
+def constantTime : List Name :=
+  [``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``instDecidableEqNat, ``UInt8.ofNat,
+    ``UInt8.toNat, ``Char.ofNat, ``Char.utf8Size, ``List.head?, ``List.instDecidableEqNil, ``Array.size,
+    ``Array.getInternal, ``Array.getInternalBorrowed, ``Array.emptyWithCapacity, ``Array.push,
+    ``ByteArray.emptyWithCapacity, ``ByteArray.push, ``ByteArray.size, ``String.utf8ByteSize]
+
+/-- Toolchain functions that visit their operand, each with the only functions that may call it and
+why the visit is paid there. -/
+def sites : List (Name × List Name) :=
+  [ -- A chunk of at most four bytes (`decodeStepWork`); the prefix of a radix, at most two scalars.
+    (``List.lengthTR, [`Concrete.Lex.decodeLoopWork, `Concrete.Lex.integerFailureWork,
+      `Concrete.Lex.digitRunFailureWork]),
+    -- The first two scalars of a digit run.
+    (`List.takeTR.go, [`Concrete.Lex.digitRunFailureWork]),
+    -- The closed suffix spellings, of at most five scalars (`decodeSuffixWork`).
+    (``instDecidableEqList, [`Concrete.Lex.decodeSuffix]),
+    -- No more than the bytes of the catalog's spelling (`catalogWidth`).
+    (``String.decEq, [`Concrete.Lex.lookupLoop]),
+    -- The bytes of the piece, paid four times each (`Bridge.pieceBytes`).
+    (``String.toUTF8, [`Concrete.Lex.Bridge.retainPiece]),
+    -- In `lexLosslessEntryWork`, every byte of the scanned file, paid by its first charge.
+    (``ByteArray.data, [`Concrete.Lex.Bridge.retainPiece, `Concrete.Lex.lexLosslessEntryWork]),
+    (``ByteArray.extract, [`Concrete.Lex.Bridge.retainPiece]),
+    -- Every cell, paid by `toListWork`; the piece's bytes, as above.
+    (``Array.toList, [`Concrete.Lex.toListWork, `Concrete.Lex.Bridge.retainPiece]),
+    -- The character's bytes and the text's growth, paid by the loop.
+    (``String.push, [`Concrete.Lex.textLoop])]
+
+/-- Reports the calls of `forbidden` that `reached` makes. A compiler-made name belongs to its source
+name, so a call inside one source function (a lambda, a specialization) is not a call of it. -/
+def auditCalls (env : Environment) (reached forbidden : List Name) : CoreM Unit := do
+  for caller in reached do
+    for callee in calls env caller do
+      let callee := sourceName callee
+      if forbidden.contains callee && callee != sourceName caller then
+        throwError "unmetered front end: {caller} runs {callee}"
+
+/-- Reports code reached from `roots` that runs a definition the metered front end replaces. -/
+def auditReplaced (roots replaced : List Name) : CoreM Unit := do
+  let env ← getEnv
+  let reached := (reach env (ofToolchain env) roots).toList
+  for name in metered do
+    unless reached.any (sourceName · == name) do
+      throwError "unmetered front end: {roots} do not run {name}"
+  auditCalls env reached replaced
+
+/-- Field 1 of the registry is its parser: a projection reads it, or a case analysis that uses it. -/
+partial def readsParser : Compiler.LCNF.Code .pure → Bool
+  | .let decl rest =>
+    (match decl.value with
+      | .proj typeName index _ _ => typeName == registryType && index == 1
+      | .const name .. => name == registryType ++ `parser
+      | _ => false) || readsParser rest
+  | .fun decl rest _ | .jp decl rest => readsParser decl.value || readsParser rest
+  | .cases cases => cases.alts.any fun
+    | .alt _ fields code _ =>
+      (cases.typeName == registryType && fields[1]?.any (code.dependsOn <| ({} : FVarIdSet).insert ·.fvarId)) ||
+        readsParser code
+    | .default code => readsParser code
+  | _ => false
+
+/-- Reports code reached from `roots` that runs the sealed parser entry. -/
+def auditSealedParser (roots : List Name) : CoreM Unit := do
+  let env ← getEnv
+  let stop name := ofToolchain env name || sourceName name == registry
+  let reached := (reach env stop roots).toList.filter (sourceName · != registry)
+  auditCalls env reached sealedParser
+  for name in reached do
+    if let some { value := .code code, .. } := Compiler.LCNF.getDeclCore? env Compiler.LCNF.monoExt name then
+      if readsParser code then
+        throwError "unmetered front end: {name} reads the registry's parser"
+
+def auditLoops (root : Name) : CoreM Unit := do
+  let env ← getEnv
+  let stop name := ofToolchain env name || isConstant env name
+  for name in (reach env stop [root]).toList do
+    if stop name then continue
+    -- A specialization of `WorkLoop.go` is the loop of a `WorkLoop.run`, whose step `auditSteps` checks.
+    if (reach env stop (calls env name)).contains name && sourceName name != driverLoop &&
+        !loops.contains (sourceName name) then
+      throwError "unmetered front end: {root} runs the unreviewed loop {sourceName name}"
+    let caller := loopOwner name
+    for callee in calls env name do
+      let callee' := sourceName callee
+      if ofToolchain env callee && !constantTime.contains callee' &&
+          !sites.any (fun (operation, callers) => operation == callee' && callers.contains caller) then
+        throwError "unmetered front end: {caller} calls {callee'}"
+
+
+/-! ### Charges -/
+
+open Lean.Compiler.LCNF
+
+/-- The charged computation. -/
+def workType : Name := `ConcreteSpec.WorkM
+
+/-- The modules of the functions that compose charges: `WorkM`'s, and the loop that keeps a loop's running
+total out of its own code. -/
+def compositionModules : List Name := [`ConcreteSpec.Spec.Work, `Concrete.WorkLoop]
+
+/-- Where a charge ends: `BoundedWork.run`, which a root gives the bundle (argument 4, `bounded`) that holds
+the charged function and its bound. -/
+def exit : Name := `Concrete.BoundedWork.run
+def exitBundle : Nat := 4
+
+/-- The bundle's constructor, and its charged function (argument 4, `work`, after `α`, `β`, the
+specification and the bound). -/
+def bundle : Name := `Concrete.BoundedWork.mk
+def bundleWork : Nat := 4
+
+/-- The front end's loop, and the argument of it that is the step (`step`, after the types `σ` and `β` and
+the measure). -/
+def driverRun : Name := `Concrete.WorkLoop.run
+def driverStep : Nat := 3
+
+/-- Constants of `WorkM` that take a charge apart or leave it, with the report. -/
+def chargeReads : List (Name × String) :=
+  [(workType ++ `result, "reads the result of a charge (WorkM.result)"),
+   (workType ++ `cost, "reads the cost of a charge (WorkM.cost)"),
+   (workType ++ `finish, "leaves a charge (WorkM.finish)"),
+   (workType ++ `casesOn, "takes a charge apart (WorkM.casesOn)"),
+   (workType ++ `rec, "takes a charge apart (WorkM.rec)"),
+   (workType ++ `recOn, "takes a charge apart (WorkM.recOn)"),
+   (workType ++ `thread, "hands a charge's total to its code as a number (WorkM.thread)")]
+
+/-- Declared in a module of `roots`. -/
+def inModules (env : Environment) (roots : List Name) (name : Name) : Bool :=
+  match env.getModuleIdxFor? name with
+  | some index => roots.any (·.isPrefixOf env.header.moduleNames[index]!)
+  | none => false
+
+/-- A charge: a type `WorkM α`, or a type, other than a class, built over the monad `WorkM` itself (a
+transformer such as `ExceptT ε WorkM α`). -/
+def isCharge (env : Environment) (type : Expr) : Bool :=
+  type.isAppOfArity workType 1 ||
+    match type.getAppFn with
+    | .const name _ => !isClass env name && type.getAppArgs.any (·.isConstOf workType)
+    | _ => false
+
+/-- A charge carrier: a type that mentions a charge anywhere. That is a charge itself; a function that takes
+or gives one, after any number of arrows (`Unit → WorkM α`); a type applied to one (`List (WorkM α)`,
+`Option (Unit → WorkM α)`); and a type of the project whose definition (an `abbrev` such as
+`Lex.StringSpelling`) or whose constructors' fields (`BoundedWork`'s `work`) mention one, followed through
+the project's types. A class (`Monad WorkM`) is a dictionary of operations, not a carrier. A type of the
+toolchain mentions a charge only through its arguments, since `WorkM` is the project's.
+
+The state remembers the answer for each type asked (`answers`) and for the project's types (`known`). A
+search visits each type and each subterm once (`visited`, `subterms`): a type of the project it finds to be
+a carrier is remembered at once, and when the search finds none, every type it visited is remembered as not
+one. -/
+structure CarrierTypes where
+  answers : Std.HashMap Expr Bool := {}
+  known : Std.HashMap Name Bool := {}
+  visited : NameSet := {}
+  subterms : Std.HashSet Expr := {}
+
+partial def isCarrierIn (env : Environment) (type : Expr) : StateM CarrierTypes Bool := do
+  if let some found := (← get).answers[type]? then return found
+  modify ({ · with visited := {}, subterms := {} })
+  let found ← go type
+  modify fun s => { s with answers := s.answers.insert type found, subterms := {} }
+  unless found do
+    let visited := (← get).visited
+    modify fun s => { s with known := visited.foldl (·.insert · false) s.known }
+  return found
+where
+  go (type : Expr) : StateM CarrierTypes Bool := do
+    if isCharge env type then return true
+    if (← get).subterms.contains type then return false
+    modify fun s => { s with subterms := s.subterms.insert type }
+    match type with
+    | .forallE _ domain body _ | .lam _ domain body _ => return (← go domain) || (← go body)
+    | .letE _ domain value body _ => return (← go domain) || (← go value) || (← go body)
+    | .mdata _ inner => go inner
+    | .const name _ => unfolds name
+    | .app .. => match type.getAppFn with
+      | .const name _ =>
+        if isClass env name then return false
+        if ← type.getAppArgs.anyM go then return true
+        unfolds name
+      | head => return (← go head) || (← type.getAppArgs.anyM go)
+    | _ => return false
+  /-- Whether the project's type `name` mentions a charge in its definition or its constructors. -/
+  unfolds (name : Name) : StateM CarrierTypes Bool := do
+    if isClass env name || inModules env [`Init, `Std, `Lean] name then return false
+    let state ← get
+    if let some known := state.known[name]? then return known
+    if state.visited.contains name then return false
+    set { state with visited := state.visited.insert name }
+    -- A type, not a proposition: a definition or inductive type whose own type ends in `Type u`.
+    let former (type : Expr) := type.getForallBody.isSort && !type.getForallBody.isProp
+    let found ← match env.find? name with
+      | some (.defnInfo info) => pure (former info.type) <&&> go info.value
+      | some (.inductInfo info) => pure (former info.type) <&&> info.ctors.anyM fun ctor => match env.find? ctor with
+        | some ctor => go ctor.type
+        | none => pure false
+      | _ => pure false
+    if found then modify fun s => { s with known := s.known.insert name true }
+    return found
+
+/-- Whether `type` is a carrier, with no remembered answers. -/
+def isCarrier (env : Environment) (type : Expr) : Bool := (isCarrierIn env type |>.run' {}).run
+
+/-- A carrier inside a type other than as the type itself or a function's domain or result (`List (WorkM α)`,
+`WorkM (WorkM α)`, `Option (Unit → WorkM α)`, `List StringSpelling`). The monad as an argument
+(`ExceptT ε WorkM α`, `Monad WorkM`) is not held. -/
+partial def holdsCharge (env : Environment) : Expr → StateM CarrierTypes Bool
+  | .forallE _ domain body _ => return (← holdsCharge env domain) || (← holdsCharge env body)
+  | type => type.getAppArgs.anyM fun arg => pure !arg.isConstOf workType <&&> isCarrierIn env arg
+
+/-- An operation that a carrier may be passed to, at the arguments it runs (`runs`): its result's charge is
+made of the charges of those arguments. `next`, if it has one, is the function among them that it runs on
+the result of another, on every path. -/
+structure Operation where
+  head : Name
+  fields : List Name
+  runs : List Nat
+  next : Option Nat := none
+
+/-- The only operations a carrier may be passed to, each at the arguments it runs: `bind`'s action and next
+function, as `WorkM.bind` or as the field of `WorkM`'s monad instance that `do` notation reaches
+(`WorkM.instMonad`, then `Monad.toBind`, then `Bind.bind`); `WorkM.attach`'s action, which it keeps and to
+whose result it adds its equation; `Eq.ndrec_symm`'s `m` (argument 3), the cast a `match` with an equation
+inserts, which returns it unchanged; and `WorkLoop.run`'s step, whose charges it adds (and whose step
+`auditSteps` reviews). `pure` holds its argument as data, `WorkM.charge` takes no carrier, and a carrier
+passed to any other operation of `WorkM`, of its instance, of `WorkLoop` or of the toolchain, or to another
+argument of a listed one, is refused. -/
+def operations : List Operation :=
+  [{ head := workType ++ `bind, fields := [], runs := [2, 3], next := some 3 },
+   { head := workType ++ `instMonad, fields := [`toBind, `bind], runs := [2, 3], next := some 3 },
+   { head := workType ++ `attach, fields := [], runs := [1] },
+   { head := ``Eq.ndrec_symm, fields := [], runs := [3] },
+   { head := driverRun, fields := [], runs := [driverStep] }]
+
+def argUses (x : FVarId) : Arg .pure → Bool
+  | .fvar y => y == x
+  | _ => false
+
+def valueUses (x : FVarId) : LetValue .pure → Bool
+  | .proj _ _ y => y == x
+  | .const _ _ args => args.any (argUses x)
+  | .fvar f args => f == x || args.any (argUses x)
+  | _ => false
+
+def altCode : Alt .pure → Code .pure
+  | .alt _ _ code _ => code
+  | .default code => code
+  | .ctorAlt _ code _ => code
+
+/-- What the local values of a declaration's code are, for the head of an application: a constant applied
+to some arguments, followed through projections (an instance's field), or a function the code defines. -/
+inductive Head where
+  | const (name : Name) (fields : List Name) (args : Array (Arg .pure))
+  | local
+  | unknown
+
+/-- What a declaration's code does with charges: the first report, and the constants it uses. -/
+structure ChargeScan where
+  problems : Array String := #[]
+  callees : Array Name := #[]
+  types : Std.HashMap FVarId Expr := {}
+  heads : Std.HashMap FVarId Head := {}
+  names : Std.HashMap FVarId Name := {}
+  /-- The variables whose type is a carrier (`isCarrier`), and the local functions that capture one. -/
+  carriers : FVarIdSet := {}
+  capturing : FVarIdSet := {}
+  /-- The project's types known to be carriers or not (`isCarrierIn`), kept from one scan to the next. -/
+  known : CarrierTypes := {}
+  /-- The step given to each `WorkLoop.run`: its function, or none if it is not a named function. -/
+  steps : Array (Option Name) := #[]
+  /-- The closures that run a named function as a step (`closureStep`), with that function. -/
+  closureSteps : Std.HashMap FVarId Name := {}
+
+def ChargeScan.report (scan : ChargeScan) (problem : String) : ChargeScan :=
+  { scan with problems := scan.problems.push problem }
+
+/-- The operation of `operations` with this head and these fields. -/
+def operationOf (head : Name) (fields : List Name) : Option Operation :=
+  operations.find? fun op => op.head == head && op.fields == fields
+
+/-- Whether the argument at `index` of an application whose head is `head` is where a listed operation runs
+a function on every path (`bind`'s next action). -/
+def runsNext (head : Head) (index : Nat) : Bool :=
+  match head with
+  | .const name fields before => (operationOf name fields).any (·.next == some (before.size + index))
+  | _ => false
+
+/-- The head of a value the code binds, from the heads of the variables before it. -/
+def headOf (env : Environment) (heads : Std.HashMap FVarId Head) : LetValue .pure → Head
+  | .const name _ args => .const name [] args
+  | .proj typeName index y => match heads.getD y .unknown with
+    | .const name fields #[] => match (getStructureFields env typeName)[index]? with
+      | some field => .const name (fields ++ [field]) #[]
+      | none => .unknown
+    | _ => .unknown
+  | .fvar f args => match heads.getD f .unknown with
+    | .const name fields before => .const name fields (before ++ args)
+    | head => if args.isEmpty then head else .unknown
+  | _ => .unknown
+
+/-- Whether every path of `code` runs the charge `x`: passes it to an operation (which `ChargeScan.code`
+allows or reports), returns it, jumps with it, or runs a function that captured it (`carriers`), by
+applying it or by passing it as a listed operation's next function (`bind`'s). A closure captures `x` when
+its body runs `x`, or runs a function that captured it, on every path of its own; an application that
+leaves a function (a partial application) captures its arguments. Defining or passing such a function
+elsewhere does not run it. -/
+partial def runs (env : Environment) (x : FVarId) (carriers : FVarIdSet) (heads : Std.HashMap FVarId Head)
+    (jps : Std.HashMap FVarId (Code .pure)) : Code .pure → Bool
+  | .let decl rest =>
+    let direct := valueUses x decl.value
+    let viaCarrier := match decl.value with
+      | .fvar f args =>
+        carriers.contains f ||
+          (args.toList.zipIdx.any fun (arg, i) => match arg with
+            | .fvar c => carriers.contains c && runsNext (heads.getD f .unknown) i
+            | _ => false)
+      | .const name _ args =>
+        args.toList.zipIdx.any fun (arg, i) => match arg with
+          | .fvar c => carriers.contains c && runsNext (.const name [] #[]) i
+          | _ => false
+      | _ => false
+    let leavesFunction := decl.type.isForall
+    if (direct || viaCarrier) && !leavesFunction then true
+    else
+      let captures := leavesFunction && (direct || decl.value.dependsOn (carriers.insert x))
+      runs env x (if captures then carriers.insert decl.fvarId else carriers)
+        (heads.insert decl.fvarId (headOf env heads decl.value)) jps rest
+  | .fun decl rest _ =>
+    let captures := decl.value.dependsOn (carriers.insert x) && runs env x carriers heads jps decl.value
+    runs env x (if captures then carriers.insert decl.fvarId else carriers) (heads.insert decl.fvarId .local)
+      jps rest
+  | .jp decl rest => runs env x carriers heads (jps.insert decl.fvarId decl.value) rest
+  | .jmp jp args => args.any (argUses x) || (jps.get? jp).any (runs env x carriers heads jps)
+  | .cases cases => cases.discr == x || cases.alts.all (runs env x carriers heads jps <| altCode ·)
+  | .return y => y == x
+  | .unreach _ => true
+
+/-- Whether a closure in `code` mentions `x`. -/
+partial def captured (x : FVarId) : Code .pure → Bool
+  | .let _ rest => captured x rest
+  | .fun decl rest _ => decl.value.dependsOn (({} : FVarIdSet).insert x) || captured x rest
+  | .jp decl rest => captured x decl.value || captured x rest
+  | .cases cases => cases.alts.any (captured x <| altCode ·)
+  | _ => false
+
+/-- A variable of the code: its type may hold a charge, and a charge must run on every path. -/
+def ChargeScan.bind (env : Environment) (scan : ChargeScan) (x : FVarId) (binder : Name) (type : Expr)
+    (scope : Code .pure) : ChargeScan :=
+  let ((carrier, held), known) := (do return (← isCarrierIn env type, ← holdsCharge env type)).run scan.known |>.run
+  let carriers := if carrier then scan.carriers.insert x else scan.carriers
+  let scan := { scan with types := scan.types.insert x type, names := scan.names.insert x binder, carriers, known }
+  let scan := if held then scan.report s!"holds a charge as data ({binder} : {type})" else scan
+  if !isCharge env type || runs env x {} scan.heads {} scope then scan
+  else if captured x scope then
+    scan.report s!"captures a charge in a closure that does not run on every path ({binder})"
+  else scan.report s!"drops a charge ({binder})"
+
+def ChargeScan.params (env : Environment) (scan : ChargeScan) (params : Array (Param .pure))
+    (body : Code .pure) : ChargeScan :=
+  params.foldl (init := scan) fun scan param => scan.bind env param.fvarId param.binderName param.type body
+
+/-- The named function a closure of one parameter runs as a step: the constant its body applies to all its
+arguments, the closure's parameter last, after the closures it defines for that call's arguments
+(`fun s => tokensStep spell fileId s`). -/
+partial def closureStep (param : FVarId) : Code .pure → Option Name
+  | .fun _ rest _ => closureStep param rest
+  | .let decl (.return result) => match decl.value with
+    | .const name _ args =>
+      if result == decl.fvarId && args.back?.any (argUses param) then some name else none
+    | _ => none
+  | _ => none
+
+/-- The parameter at `index` of the constant `callee`, as its own type declares it. -/
+def declaredParameter (callee : Name) (index : Nat) : MetaM (Option (Name × Expr)) := do
+  let some info := (← getEnv).find? callee | return none
+  forallTelescopeReducing info.type fun params _ => do
+    let some param := params[index]? | return none
+    let decl ← param.fvarId!.getDecl
+    return some (decl.userName, decl.type)
+
+/-- The report for a carrier passed at argument `index` of a full application of `callee` reached through
+`fields` (an instance's field), or none if the flow is allowed: an argument that a listed operation runs;
+a parameter that the project function's own type declares a carrier, the function being audited too (if
+the carrier is a charge, its scan requires it to run on every path); the exit's bundle, which only the
+exit takes (`exitBundle`); and the bundle's charged function (`bundleWork`). -/
+def chargePassed (callee : Name) (fields : List Name) (index : Nat) : MetaM (Option String) := do
+  let env ← getEnv
+  if let some op := operationOf callee fields then
+    return if op.runs.contains index then none
+      else some s!"hands a charge to an argument {callee} does not run ({index})"
+  if !fields.isEmpty then
+    return some s!"hands a charge to an operation that is not listed ({callee} {fields})"
+  if (callee == exit && index == exitBundle) || (callee == bundle && index == bundleWork) then return none
+  if (env.find? callee).any ConstantInfo.isCtor then return some s!"holds a charge as data ({callee})"
+  if inModules env [`Init, `Std, `Lean] callee then
+    return some s!"hands a charge to a toolchain function ({callee})"
+  if inModules env compositionModules callee then
+    return some s!"hands a charge to an operation that is not listed ({callee})"
+  let declared ← declaredParameter callee index
+  if declared.any (isCarrier env ·.2) then return none
+  return some s!"hands a charge to a generic parameter ({callee})"
+
+partial def ChargeScan.code (root : Bool) (scan : ChargeScan) : Code .pure → MetaM ChargeScan
+  | .let decl rest => do
+    let env ← getEnv
+    let mut scan := scan.bind env decl.fvarId decl.binderName decl.type rest
+    -- A variable of an unknown type is taken as a carrier.
+    let charged (args : Array (Arg .pure)) : List Nat :=
+      args.toList.zipIdx.filterMap fun (arg, i) => match arg with
+        | .fvar y => if scan.carriers.contains y || !scan.types.contains y then some i else none
+        | _ => none
+    let head := headOf env scan.heads decl.value
+    scan := { scan with heads := scan.heads.insert decl.fvarId head }
+    -- An application that leaves a function supplies fewer arguments than its head takes.
+    let leavesFunction := decl.type.isForall
+    match decl.value with
+    | .proj typeName index y =>
+      if typeName == workType then
+        scan := scan.report (if index == 0 then "reads the result of a charge (WorkM.result)"
+          else "reads the cost of a charge (WorkM.cost)")
+      else if scan.carriers.contains y then
+        scan := scan.report s!"takes a charge apart (projection of {scan.names.getD y y.name})"
+    | .const callee _ args =>
+      scan := { scan with callees := scan.callees.push callee }
+      if let some problem := chargeReads.lookup callee then scan := scan.report problem
+      if callee == exit && !root then scan := scan.report s!"leaves a charge outside a root ({exit})"
+      if callee == driverRun then
+        let step := match args[driverStep]? with
+          | some (.fvar step) => match scan.heads.getD step .unknown with
+            | .const name [] _ => some name
+            | .local => scan.closureSteps.get? step
+            | _ => none
+          | _ => none
+        scan := { scan with steps := scan.steps.push step }
+      let charged := charged args
+      if !charged.isEmpty && leavesFunction then
+        scan := scan.report s!"hands a charge to a partial application ({callee})"
+      else
+        for index in charged do
+          if let some problem ← chargePassed callee [] index then scan := scan.report problem
+    | .fvar f args =>
+      let name := scan.names.getD f f.name
+      let charged := charged args
+      -- A local function that captures a carrier: another name for it captures it too, and applying it to
+      -- part of its arguments is a partial application.
+      if scan.capturing.contains f then
+        if args.isEmpty then scan := { scan with capturing := scan.capturing.insert decl.fvarId }
+        else if charged.isEmpty && leavesFunction then
+          scan := scan.report s!"hands a charge to a partial application ({name})"
+      match scan.heads.getD f .unknown with
+      | .local =>
+        -- A local function's parameters are not declared carriers of a constant that is audited.
+        if !charged.isEmpty then scan := scan.report s!"hands a charge to a local function ({name})"
+      | head =>
+        if !charged.isEmpty && leavesFunction then
+          scan := scan.report s!"hands a charge to a partial application ({name})"
+        else
+          for index in charged do
+            match head with
+            | .const callee fields before =>
+              if let some problem ← chargePassed callee fields (before.size + index) then
+                scan := scan.report problem
+            | _ => scan := scan.report s!"hands a charge to a function value ({name})"
+    | _ => pure ()
+    scan.code root rest
+  | .fun decl rest _ => do
+    let env ← getEnv
+    let (carrier, known) := (isCarrierIn env decl.type).run scan.known |>.run
+    let carriers := if carrier then scan.carriers.insert decl.fvarId else scan.carriers
+    let capturing :=
+      if decl.value.dependsOn scan.carriers then scan.capturing.insert decl.fvarId else scan.capturing
+    let closureSteps := match decl.params with
+      | #[param] => match closureStep param.fvarId decl.value with
+        | some step => scan.closureSteps.insert decl.fvarId step
+        | none => scan.closureSteps
+      | _ => scan.closureSteps
+    let scan := { scan with
+      heads := scan.heads.insert decl.fvarId .local, names := scan.names.insert decl.fvarId decl.binderName,
+      types := scan.types.insert decl.fvarId decl.type, carriers, capturing, known, closureSteps }
+    let scan ← (scan.params (← getEnv) decl.params decl.value).code root decl.value
+    scan.code root rest
+  | .jp decl rest => do
+    let scan ← (scan.params (← getEnv) decl.params decl.value).code root decl.value
+    scan.code root rest
+  | .cases cases => do
+    let scan := if cases.typeName == workType then scan.report "takes a charge apart (cases on WorkM)"
+      else if scan.carriers.contains cases.discr then
+        scan.report s!"takes a charge apart (cases on {scan.names.getD cases.discr cases.discr.name})"
+      else scan
+    let env ← getEnv
+    cases.alts.foldlM (init := scan) fun scan alt => match alt with
+      | .alt _ params code _ => (scan.params env params code).code root code
+      | .default code | .ctorAlt _ code _ => scan.code root code
+  | _ => pure scan
+
+/-- The scan of every function reached from `roots`, before the compiler optimizes it, once each: its name and
+what its code does with charges. -/
+partial def scanReached (roots : List Name) : MetaM (Array (Name × ChargeScan)) := do
+  let env ← getEnv
+  let mut pending := roots
+  let mut seen : NameSet := {}
+  let mut scans := #[]
+  let mut known := {}
+  while true do
+    let name :: rest := pending | break
+    pending := rest
+    if seen.contains name then continue
+    seen := seen.insert name
+    let decl ← Compiler.LCNF.CompilerM.run (toDecl name)
+    let .code code := decl.value | do
+      if decl.params.any (isCarrier env ·.type) then
+        throwError "unmetered front end: {privateToUserName name} takes a charge into code it has no definition of"
+      continue
+    let scan ← ({ known } : ChargeScan).params env decl.params code |>.code (exits.contains name) <| code
+    known := scan.known
+    scans := scans.push (name, { scan with known := {} })
+    for callee in scan.callees do
+      let callee := (Compiler.isUnsafeRecName? callee).getD callee
+      if callee == exit || seen.contains callee || inModules env [`Init, `Std, `Lean] callee ||
+          inModules env compositionModules callee then continue
+      match Lean.Environment.find? env callee with
+      | some (.defnInfo _) | some (.opaqueInfo _) => pending := callee :: pending
+      | _ => pure ()
+      -- The code that runs in its place is audited too.
+      if let some implementation := Compiler.getImplementedBy? env callee then
+        pending := implementation :: pending
+  return scans
+
+/-- Reports a carrier that the scanned code passes anywhere but a listed flow. -/
+def auditCharges (scans : Array (Name × ChargeScan)) : CoreM Unit := do
+  for (name, scan) in scans do
+    if let some problem := scan.problems[0]? then
+      throwError "unmetered front end: {privateToUserName name} {problem}"
+
+/-- Reports a `WorkLoop.run` in the scanned code whose step is not a function on `steps`. -/
+def auditSteps (scans : Array (Name × ChargeScan)) : CoreM Unit := do
+  for (name, scan) in scans do
+    for step in scan.steps do
+      match step with
+      | some step =>
+        unless steps.contains (privateToUserName step) do
+          throwError
+            "unmetered front end: {privateToUserName name} runs the unreviewed loop {privateToUserName step} (WorkLoop.run)"
+      | none =>
+        throwError "unmetered front end: {privateToUserName name} runs a loop whose step is not a named function"
+
+/-- The Slice 0 driver: its passes and the functions that run them. -/
+def driver : List Name :=
+  [`production, `run, `front, `carriers, `uncheckedCore].map (`Concrete.Driver ++ ·)
+
+elab "#front_end_metering" : command => liftCoreM do
+  auditReplaced driver unmetered
+  auditSealedParser driver
+  auditReplaced [`Concrete.Native.DevCli.run] unmeteredScanner
+  let scans ← MetaM.run' (scanReached exits)
+  auditCharges scans
+  auditSteps scans
+  exits.forM auditLoops
+
+/-- The driver with one more function. -/
+elab "#front_end_driver" name:ident : command => liftCoreM do
+  auditReplaced (name.getId :: driver) unmetered
+  auditSealedParser (name.getId :: driver)
+
+elab "#front_end_loops" name:ident : command => liftCoreM do
+  auditSteps (← MetaM.run' (scanReached [name.getId]))
+  auditLoops name.getId
+
+elab "#front_end_charges" name:ident : command => liftCoreM do
+  auditCharges (← MetaM.run' (scanReached [name.getId]))
+
+end FrontEndMetering

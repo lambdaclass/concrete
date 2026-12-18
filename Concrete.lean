@@ -37,10 +37,13 @@ import Concrete.Native.VerifyCommand
 import Concrete.Native.DevCli
 import Concrete.Native.PublicationControl
 import Concrete.Lex
+import Concrete.LexWork
+import Concrete.LexWorkBound
 import Concrete.Refusal
 import Concrete.CheckAnswer
 import Concrete.Profile
 import Concrete.Parse
+import Concrete.ParserWork
 import Concrete.Core
 import Concrete.Elab
 import Concrete.ExceptLemmas
@@ -181,9 +184,12 @@ import Concrete.Driver.BytesFront
 import Concrete.Driver.Refusals
 import Concrete.Driver.ManifestRefusals
 import Concrete.Driver.NoOverRefusal
+import Concrete.Driver.RefusalWork
 import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
+import Concrete.ElaborationWork
+import Concrete.FrontEndSize
 
 import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.ReferenceSSAStage
