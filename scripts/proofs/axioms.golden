@@ -6417,6 +6417,7 @@ ConcreteSpec.StageGrammar.Parser.verified	propext
 ConcreteSpec.StageGrammar.ParserEngine.mk.inj	propext
 ConcreteSpec.StageGrammar.ParserEngine.mk.injEq	propext
 ConcreteSpec.StageGrammar.ParserEngine.mk.sizeOf_spec	propext
+ConcreteSpec.StageGrammar.ParserEngine.run.eq_1	Quot.sound propext
 ConcreteSpec.StageGrammar.Predictive.brecOn	propext
 ConcreteSpec.StageGrammar.PredictiveArgs.brecOn	propext
 ConcreteSpec.StageGrammar.Production.mk.inj	propext
@@ -8871,6 +8872,7 @@ ConcreteSpec.WorkM.pure.eq_1
 ConcreteSpec.WorkM.reverse.eq_1	
 ConcreteSpec.WorkM.reverse_cost	Quot.sound propext
 ConcreteSpec.WorkM.reverse_result	propext
+ConcreteSpec.WorkM.thread_eq	
 ConcreteSpec.admitsPrefix_iff	Quot.sound propext
 ConcreteSpec.admitted._sparseCasesOn_3.else_eq	propext
 ConcreteSpec.admitted.eq_1	propext
