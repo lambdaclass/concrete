@@ -2435,7 +2435,9 @@ checks the code the compiler builds from these functions:
    `BoundedWork.run` outside the roots, a charge held as data (in a constructor, or in a type such as
    `List (WorkM α)`), and a charge, bound by a `let` or a parameter, that some path of its scope does not
    use. The functions that compose charges (`ConcreteSpec.Spec.Work`: `bind`, `thread`, `attach`, ...)
-   are where the charges are added, and are not walked.
+   are where the charges are added, and are not walked. Lean itself does not refuse these reads:
+   `WorkM`'s fields are public, because the sealed `ConcreteSpec/StageInterface.lean` and the
+   specification read them, so hiding them waits for the reseal.
 3. `auditLoops`: in the optimized code reached from a root, every recursive function is on `loops`, and
    every toolchain function is on `constantTime` or called from a reviewed `site`.
 

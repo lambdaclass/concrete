@@ -17,6 +17,9 @@ beside a counted one. `lexStream`'s own definition in `Concrete.Lex` is what the
 about, and no command runs it.
 
 Lean does not stop a function of this module from reading a charge's result and dropping its cost.
+`WorkM`'s fields are public: the sealed `ConcreteSpec/StageInterface.lean` and the specification's own
+exits read them, and hiding them is a change for the reseal (Lean's `private` is per file, so no
+declaration can let the roots end a charge and forbid this module's other functions to).
 `scripts/checks/compiler/ssa_metering.lean` ("The front end's compiled code") checks the code the
 compiler builds:
 * the driver reaches these roots, not the definitions they replace;
