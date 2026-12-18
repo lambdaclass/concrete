@@ -73,8 +73,6 @@ images, which are not independently checked until
 remain outside the proved endpoints. The language specification remains provisional until the
 Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#proof-boundary).
 
-<!-- TODO-GENERATED: Update the proof status from the integrated Slice 0 claim registry used by concrete facts and replay. -->
-
 ## Where to read
 
 - **Why Concrete exists and the rules it follows:** [docs/PHILOSOPHY.md](docs/PHILOSOPHY.md).
