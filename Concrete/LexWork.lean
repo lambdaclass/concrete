@@ -24,15 +24,16 @@ declaration can let the roots end a charge and forbid this module's other functi
 `scripts/checks/compiler/ssa_metering.lean` ("The front end's compiled code") checks the code the
 compiler builds:
 * the driver reaches these roots, not the definitions they replace;
-* no function reached from a root, before the compiler optimizes it, reads a charge's result or cost,
-  takes a charge apart, holds one as data, leaves one unused on some path, hands one to a toolchain
-  function whose result is not a charge, hands a charge's total to its code as a number (`WorkM.thread`),
-  or ends one outside a root;
-* every recursive function reached is a reviewed loop, and every toolchain function called is
-  constant-time or called from a reviewed site.
+* in every function reached from a root, before the compiler optimizes it, a charge flows only where it
+  is run on every path: returned, given to `bind` (or `WorkM.attach`, or a cast), given to a function whose
+  own type declares that parameter a charge, or captured by a closure that runs it and is itself run;
+  every other flow is reported (a closure that does not run, a generic parameter, a toolchain function, a
+  function value, a data structure, a read of its result or cost);
+* every `WorkLoop.run` reached is given a reviewed step, every other recursive function reached is a
+  reviewed loop, and every toolchain function called is constant-time or called from a reviewed site.
 
-It does not catch a charge applied to a toolchain function received as a function value, or a step that
-charges less than it does (`Concrete.Driver.RefusalWork`, "What is not caught").
+It does not catch a step that charges less than the work it does (`Concrete.Driver.RefusalWork`, "What is
+not caught").
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
 of the runtime, or one test of a function that neither loops nor recurses. A function of the last
@@ -41,11 +42,11 @@ kind carries a numeral: the number of cells it can look at (`decodeStepWork`, `d
 before ISS-0200 and pays for both walks to the end of the file. No linear bound holds for it
 (`rescan_unbounded`), so it cannot be the lexer's bounded root (`rescan_not_bounded`).
 
-**Every pass is a loop of `WorkLoop.run`**: a step from a state, which does its work in `WorkM` and gives the
-result or the next state. `run` holds the running total, adds each step's charge to it and makes the next
-call itself, so no code here receives a total: a step cannot drop or shrink one, and a walk a step makes
-through a charged function is in the loop's charge. The specialized loop is the compiled form, and the native
-stack stays constant. What the passes pay for:
+**Every pass is a loop of `WorkLoop.run`**, the trial of a spelling (`prefixRestWork`) included: a step
+from a state, which does its work in `WorkM` and gives the result or the next state. `run` holds the running
+total, adds the charge each step returns to it and makes the next call itself, so no code here receives a
+total. A charge a step computes reaches the charge it returns, or the audit reports it. The specialized loop
+is the compiled form, and the native stack stays constant. What the passes pay for:
 
 * a list built by a loop is built reversed, and reversing it is a second pass, charged
   (`WorkM.reverse`). There is no `List.foldr` in the scanner: the toolchain runs it on an array it
