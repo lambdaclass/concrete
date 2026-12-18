@@ -16,9 +16,9 @@ each planted fault, where it must fail with exactly one error, the planted one.
   read through a charge's result, also as `result - result`; a walk to the end of the file at each token,
   whose charge the step cannot drop, so the lexer's bound proof refuses it; that walk's total handed on
   as a number and dropped (`fun stop _`), and the elaborator's own total dropped the same way, which the
-  audit refuses; the string arm before ISS-0200 (`rescanSpell`) put in the lexer's bounded root with the
-  production arm's bound proof, which does not typecheck (no proof can, `rescan_not_bounded`); and that arm
-  run by the root without the bound, which the audit refuses.
+  audit refuses; the string arm before ISS-0200 (`rescanSpell`) put in the lexer's bounded root with its
+  bound derived from the production arm's, which does not prove it (no proof can, `rescan_not_bounded`);
+  and that arm run by the root without the bound, which the audit refuses.
 
 Usage: `lake lean scripts/checks/compiler/front_end_metering.lean -- --run
 scripts/checks/compiler/front_end_metering.lean WORK`, from the workspace, with `WORK` a new directory for the
@@ -132,6 +132,7 @@ def mutations : List Mutation := [
     original := tokenArm ++ "          return .inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩\n",
     planted := "          WorkM.thread 0 (foldlWork Position.advance pos lexeme) fun stop _ =>\n" ++
       "          pure (.inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩)\n",
+    -- The result proof reads the step through `WorkM.thread` instead of `bind`.
     proofs := [("              simp only [work_bind_result, work_pure_result, foldlWork_result, Sum.elim_inr]\n",
       "              simp only [WorkM.thread_eq, work_pure_result, foldlWork_result, Sum.elim_inr]\n")],
     command := "#front_end_charges Concrete.Lex.lexStreamWork",
@@ -141,17 +142,24 @@ def mutations : List Mutation := [
   { name := "sum-total", module := "Concrete/ElaborationWork",
     original := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs spent =>\n",
     planted := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs _ =>\n",
+    -- The charge is smaller, so the bound still holds; the proof only stops adding the dropped units.
+    proofs := [("    simp only [work_bind_cost, WorkLoop.Total.charge_cost, WorkLoop.Total.add_units, work_pure_cost]\n" ++
+        "    omega\n  case case10 =>",
+      "    simp only [work_bind_cost, WorkLoop.Total.charge_cost, work_pure_cost]\n    omega\n  case case10 =>"),
+      ("Nat.le_trans (work _).2 (by simp only [WorkLoop.Total.add_units]; omega)⟩",
+        "Nat.le_trans (work _).2 (by omega)⟩")],
     command := "#front_end_charges Concrete.ElaborationWork.elaborateRun",
     diagnostic := "Concrete.ElaborationWork.decodeSumTailWork drops a charge" },
-  -- The arm before ISS-0200 in the lexer's bounded root, with the production arm's bound proof: it does not
-  -- typecheck. No other proof can take its place: some file costs that arm more than the bound allows
-  -- (`rescan_not_bounded`, from `rescan_unbounded`).
+  -- The arm before ISS-0200 in the lexer's bounded root, its bound proved from the production arm's: the
+  -- production arm's charge says nothing of this arm's. No proof can take its place: some file costs this
+  -- arm more than the bound allows (`rescan_not_bounded`, from `rescan_unbounded`).
   { name := "rescan-bounded", module := "Concrete/LexWorkBound",
     original := "  ⟨lexStreamWork, lexStreamWork_result, lexStreamWork_cost⟩\n",
-    planted := "  ⟨lexStreamWith rescanSpell rescanSpell_exact, lexStreamWith_result rescanSpell_exact, lexStreamWork_cost⟩\n",
+    planted := "  ⟨lexStreamWith rescanSpell rescanSpell_exact, lexStreamWith_result rescanSpell_exact,\n" ++
+      "    fun source => by have := lexStreamWork_cost source; omega⟩\n",
     command := none,
-    diagnostic := "error: Application type mismatch",
-    detail := "(lexStreamWith rescanSpell rescanSpell_exact input).cost ≤ 658 * entryBytes input + 1" },
+    diagnostic := "omega could not prove the goal",
+    detail := "c := ↑(lexStreamWith rescanSpell rescanSpell_exact source).cost" },
   -- That arm run by the root without the bound, proved equal to `lexStream`: the audit refuses it.
   { name := "rescan-root", module := "Concrete/LexWorkBound",
     original := "  lexStreamBounded.run source\n\n@[csimp] theorem lexStream_eq_run : @lexStream = @lexStreamRun := lexStreamBounded.run_eq.symm\n",

@@ -27,8 +27,9 @@
   than it does. Its controls (`scripts/checks/compiler/front_end_metering.lean`) include an uncharged walk read
   through a charge's result in the string loop, a walk to the end of the file at each token, which the bound
   proof refuses, that walk's total and the elaborator's dropped (`fun stop _`, `fun rhs _`), which the audit
-  refuses, and the string arm before ISS-0200 put in the lexer's root, which the bound proof refuses (no proof
-  can, `Concrete.Lex.rescan_not_bounded`), or run there without the bound, which the audit refuses.
+  refuses, and the string arm before ISS-0200 put in the lexer's root, where the production arm's bound does
+  not prove its own (no proof can: it exceeds that bound on some file, `Concrete.Lex.rescan_not_bounded`), or
+  run there without the bound, which the audit refuses.
   Cost of `concrete build`, measured on the development host (2026-12-17) against the build before this work:
   - user plus system time, best of 15 interleaved runs, on the one-MiB fuzz sources: empty strings 0.30–0.31 s
     before and 0.30–0.33 s after, a comment 0.20–0.21 s and 0.18–0.19 s, identifiers 0.17–0.19 s and
