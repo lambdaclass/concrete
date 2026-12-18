@@ -562,7 +562,7 @@ def mutants : List Mutant := [
   { id := "R1-ident-digit-refused", stage := "front end", intent := "the identifier scanner stops an identifier body at a digit"
     patches := [⟨lex, "    if IdentContinue c then let (body, rest) := scanIdentBody cs; (c :: body, rest)",
       "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then let (body, rest) := scanIdentBody cs; (c :: body, rest)"⟩,
-      ⟨lexWork, "    if IdentContinue c then scanIdentLoop", "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then scanIdentLoop"⟩]
+      ⟨lexWork, "    if IdentContinue c then return .inr", "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then return .inr"⟩]
     witnesses := [digitBinder]
     expected := "Lex.scanIdentBody_sound / scanIdentBody_complete / identifier_complete (per-token soundness and completeness; lex_correct is soundness only)" },
   { id := "R2-ssa-self-add-refused", stage := "SSA", intent := "the SSA producer refuses a residual add of a value to itself"

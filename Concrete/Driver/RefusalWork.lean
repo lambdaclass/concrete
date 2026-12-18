@@ -225,8 +225,11 @@ private theorem frontEndWork_failure (profile : Profile) (route : Route) (source
           change failureOf ((IntegratedCore.elaborate slice0 ast).mapError Failure.elaborate >>= _) = _
           cases IntegratedCore.elaborate slice0 ast <;> rfl
   rw [sides]
-  simp only [frontEndWork, Lex.lexStreamBounded.result_eq, (parseBounded slice0).result_eq,
-    elaborateBounded.result_eq, ElaborationWork.elaborate]
+  -- The bundle computes `ElaborationWork.elaborate`, which is the registered elaborator by definition.
+  have elaborates (ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
+      (elaborateBounded.work ast).result = IntegratedCore.elaborate slice0 ast :=
+    elaborateBounded.result_eq ast
+  simp only [frontEndWork, Lex.lexStreamBounded.result_eq, (parseBounded slice0).result_eq, elaborates]
   split
   · rfl
   · split
