@@ -2434,12 +2434,17 @@ checks the code the compiler builds from these functions:
    `ConcreteSpec.WorkM`, `WorkM.result`, `WorkM.cost`, `WorkM.finish`), a case analysis of a charge, a
    `BoundedWork.run` outside the roots, a charge held as data (in a constructor, or in a type such as
    `List (WorkM α)`), and a charge, bound by a `let` or a parameter, that some path of its scope does not
-   use. The functions that compose charges (`ConcreteSpec.Spec.Work`: `bind`, `thread`, `attach`, ...)
-   are where the charges are added, and are not walked. Lean itself does not refuse these reads:
-   `WorkM`'s fields are public, because the sealed `ConcreteSpec/StageInterface.lean` and the
-   specification read them, so hiding them waits for the reseal.
+   use. The running total of a loop that makes its own call (`Concrete.WorkLoop.Total`) is a charge in
+   all of these rules. It also reports a charge whose total is handed to code as a number
+   (`WorkM.thread`), a read of a `Total`'s units, and a charge passed to a toolchain function that does
+   not return a charge. The functions that compose charges (`compositionModules`: `ConcreteSpec.Spec.Work`
+   and `Concrete.WorkLoop`) are where the charges are added, and are not walked. Lean itself does not
+   refuse these reads: `WorkM`'s fields are public, because the sealed `ConcreteSpec/StageInterface.lean`
+   and the specification read them, so hiding them waits for the reseal.
 3. `auditLoops`: in the optimized code reached from a root, every recursive function is on `loops`, and
-   every toolchain function is on `constantTime` or called from a reviewed `site`.
+   every toolchain function is on `constantTime` or called from a reviewed `site`. The front end's loops
+   run `Concrete.WorkLoop.run`, whose compiled code is a specialization of `WorkLoop.go` to each step; a
+   call made there is the call of the function whose step it runs (`loopOwner`).
 
 What it does not decide: the other commands' elaboration (the certificate checker's frontend and the Slice
 1 passes run `decodeSurface0` and `IntegratedCore.elaborate`); that a loop on the list, or a charge, counts
@@ -2514,17 +2519,32 @@ def sealedParser : List Name :=
   [`Concrete.Interfaces.parserEntry, `ConcreteSpec.StageGrammar.ParserEngine.run,
     `ConcreteSpec.StageInterface.eofFileSpan, `ConcreteSpec.StageInterface.ParserView.validateCoordinates]
 
-/-- Loops whose own definition counts what they visit: those of the metered front end, whose result
-carries the charge, and the sealed parser machine, whose result carries its steps. -/
+/-- The loop of the metered front end (`Concrete.WorkLoop.run`): it charges every step, whose code is the
+specialization's, and holds the total itself. -/
+def driverLoop : Name := `Concrete.WorkLoop.go
+
+/-- Loops whose own definition counts what they visit: the front end's loop, the decoder's functions
+of the elaborator, which recurse on the tree through `bind`, and the trial of a spelling, which recurses
+through `bind` on a spelling of at most `catalogWidth` bytes; and the sealed parser machine, whose result
+carries its steps. -/
 def loops : List Name :=
-  [`lengthLoop, `mapLoop, `foldlLoop, `foldTakeLoop, `pushLoop, `bytesLoop, `decodeLoopWork, `scanIdentLoop,
-    `textLoop, `lookupLoop, `digitsLoop, `matchLoop, `prefixRestWork, `stringLoop, `tokensLoop,
-    `Bridge.retainLoop, `Bridge.entriesLoop].map (`Concrete.Lex ++ ·) ++
-  [`positionsLoop, `viewLoop, `tablesLoop, `tokensCheck].map (`Concrete.ParserWork ++ ·) ++
+  [driverLoop, `Concrete.Lex.prefixRestWork] ++
   [`decodeExprWork, `decodeAtomWork, `decodeProductWork, `decodeSumTailWork,
     `decodeBodyWork].map (`Concrete.ElaborationWork ++ ·) ++
   [`ConcreteSpec.WorkM.reverseInto, `ConcreteSpec.StageGrammar.parseSymbol, `ConcreteSpec.StageGrammar.parseArgs,
     `ConcreteSpec.StageGrammar.Action.eval]
+
+/-- The function whose code a compiled name runs: its source name, or for the front end's loop specialized
+to a step (`WorkLoop.go._at_.F.spec_0`), the function `F` whose step it runs. -/
+partial def loopOwner (name : Name) : Name :=
+  if sourceName name != driverLoop then sourceName name else
+  match (privateToUserName name).components.dropWhile (·.toString != "_at_") with
+  | _ :: rest =>
+    let inner := privateToUserName (rest.foldl (· ++ ·) .anonymous)
+    if sourceName inner == driverLoop then loopOwner inner
+    else (inner.components.takeWhile fun part =>
+      !part.toString.startsWith "_" && !part.toString.startsWith "spec_").foldl (· ++ ·) .anonymous
+  | [] => sourceName name
 
 /-- Toolchain functions that visit no cell of their operands beyond the first. `Array.push` and
 `ByteArray.push` write into capacity reserved for every cell. The width of a `Nat` is not counted. -/
@@ -2605,9 +2625,9 @@ def auditLoops (root : Name) : CoreM Unit := do
   let stop name := ofToolchain env name || isConstant env name
   for name in (reach env stop [root]).toList do
     if stop name then continue
-    let caller := sourceName name
-    if (reach env stop (calls env name)).contains name && !loops.contains caller then
-      throwError "unmetered front end: {root} runs the unreviewed loop {caller}"
+    if (reach env stop (calls env name)).contains name && !loops.contains (sourceName name) then
+      throwError "unmetered front end: {root} runs the unreviewed loop {sourceName name}"
+    let caller := loopOwner name
     for callee in calls env name do
       let callee' := sourceName callee
       if ofToolchain env callee && !constantTime.contains callee' &&
@@ -2622,8 +2642,12 @@ open Lean.Compiler.LCNF
 /-- The charged computation. -/
 def workType : Name := `ConcreteSpec.WorkM
 
-/-- The module of the functions that compose charges. -/
-def compositionModule : Name := `ConcreteSpec.Spec.Work
+/-- The total of a loop that makes its own call (`Concrete.WorkLoop.Total`), a charge not yet charged. -/
+def totalType : Name := `Concrete.WorkLoop.Total
+
+/-- The modules of the functions that compose charges: `WorkM`'s, and the loop and the total that keep a
+loop's running total out of its own code. -/
+def compositionModules : List Name := [`ConcreteSpec.Spec.Work, `Concrete.WorkLoop]
 
 /-- Where a charge ends. -/
 def exit : Name := `Concrete.BoundedWork.run
@@ -2635,10 +2659,15 @@ def chargeReads : List (Name × String) :=
    (workType ++ `finish, "leaves a charge (WorkM.finish)"),
    (workType ++ `casesOn, "takes a charge apart (WorkM.casesOn)"),
    (workType ++ `rec, "takes a charge apart (WorkM.rec)"),
-   (workType ++ `recOn, "takes a charge apart (WorkM.recOn)")]
+   (workType ++ `recOn, "takes a charge apart (WorkM.recOn)"),
+   (workType ++ `thread, "hands a charge's total to its code as a number (WorkM.thread)"),
+   (totalType ++ `units, "reads a loop's total (WorkLoop.Total.units)"),
+   (totalType ++ `casesOn, "takes a loop's total apart (WorkLoop.Total.casesOn)"),
+   (totalType ++ `rec, "takes a loop's total apart (WorkLoop.Total.rec)"),
+   (totalType ++ `recOn, "takes a loop's total apart (WorkLoop.Total.recOn)")]
 
-/-- A charge: a type `WorkM α`. -/
-def isCharge (type : Expr) : Bool := type.isAppOfArity workType 1
+/-- A charge: a type `WorkM α`, or a loop's total. -/
+def isCharge (type : Expr) : Bool := type.isAppOfArity workType 1 || type.isConstOf totalType
 
 /-- A charge inside a type other than as the type itself or a function's result (`List (WorkM α)`,
 `WorkM (WorkM α)`, `Option (WorkM α)`). The monad as an argument (`Monad WorkM`) is not a charge. -/
@@ -2672,6 +2701,12 @@ partial def usedOnEveryPath (x : FVarId) (jps : Std.HashMap FVarId (Code .pure))
   | .unreach _ => true
   | _ => false
 
+/-- Declared in a module of `roots`. -/
+def inModules (env : Environment) (roots : List Name) (name : Name) : Bool :=
+  match env.getModuleIdxFor? name with
+  | some index => roots.any (·.isPrefixOf env.header.moduleNames[index]!)
+  | none => false
+
 /-- What a declaration's code does with charges: the first report, and the constants it uses. -/
 structure ChargeScan where
   problems : Array String := #[]
@@ -2696,7 +2731,8 @@ partial def ChargeScan.code (env : Environment) (root : Bool) : ChargeScan → C
     let scan := scan.bind decl.fvarId decl.binderName decl.type rest
     let scan := match decl.value with
       | .proj typeName index _ =>
-        if typeName != workType then scan
+        if typeName == totalType then scan.report "reads a loop's total (WorkLoop.Total.units)"
+        else if typeName != workType then scan
         else if index == 0 then scan.report "reads the result of a charge (WorkM.result)"
         else scan.report "reads the cost of a charge (WorkM.cost)"
       | .const callee _ args =>
@@ -2705,26 +2741,24 @@ partial def ChargeScan.code (env : Environment) (root : Bool) : ChargeScan → C
           | some problem => scan.report problem
           | none => scan
         let scan := if callee == exit && !root then scan.report s!"leaves a charge outside a root ({exit})" else scan
-        if (Lean.Environment.find? env callee).any ConstantInfo.isCtor &&
-            args.any (fun | .fvar y => (scan.types.get? y).any isCharge | _ => false) then
+        let charged := args.any fun | .fvar y => (scan.types.get? y).any isCharge | _ => false
+        if (Lean.Environment.find? env callee).any ConstantInfo.isCtor && charged then
           scan.report s!"holds a charge as data ({callee})"
+        else if inModules env [`Init, `Std, `Lean] callee && charged && !isCharge decl.type then
+          scan.report s!"hands a charge to a toolchain function ({callee})"
         else scan
       | _ => scan
     scan.code env root rest
   | scan, .fun decl rest _ | scan, .jp decl rest =>
     ((scan.params decl.params decl.value).code env root decl.value).code env root rest
   | scan, .cases cases =>
-    let scan := if cases.typeName == workType then scan.report "takes a charge apart (cases on WorkM)" else scan
+    let scan := if cases.typeName == workType then scan.report "takes a charge apart (cases on WorkM)"
+      else if cases.typeName == totalType then scan.report "takes a loop's total apart (cases on WorkLoop.Total)"
+      else scan
     cases.alts.foldl (init := scan) fun scan alt => match alt with
       | .alt _ params code _ => (scan.params params code).code env root code
       | .default code | .ctorAlt _ code _ => scan.code env root code
   | scan, _ => scan
-
-/-- Declared in a module of `roots`. -/
-def inModules (env : Environment) (roots : List Name) (name : Name) : Bool :=
-  match env.getModuleIdxFor? name with
-  | some index => roots.any (·.isPrefixOf env.header.moduleNames[index]!)
-  | none => false
 
 /-- Reports a charge that the code reached from `root` drops, before the compiler optimizes it. -/
 partial def auditCharges (root : Name) : CoreM Unit := do
@@ -2744,7 +2778,7 @@ partial def auditCharges (root : Name) : CoreM Unit := do
     for callee in scan.callees do
       let callee := (Compiler.isUnsafeRecName? callee).getD callee
       if callee == exit || seen.contains callee || inModules env [`Init, `Std, `Lean] callee ||
-          inModules env [compositionModule] callee then continue
+          inModules env compositionModules callee then continue
       match Lean.Environment.find? env callee with
       | some (.defnInfo _) | some (.opaqueInfo _) => pending := callee :: pending
       | _ => pure ()

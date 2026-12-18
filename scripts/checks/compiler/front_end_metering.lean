@@ -9,12 +9,16 @@ each planted fault, where it must fail with exactly one error, the planted one.
 
 * Planted functions, appended after the audit's text: a driver that runs an unmetered definition, an
   unreviewed loop, a toolchain walk, and one fault of each kind the charge audit reports (`plants`).
-* Planted modules: a copy of `Concrete/LexWork.lean` or `Concrete/LexWorkBound.lean` changed in one
-  place, compiled into a directory of its own that comes first on `LEAN_PATH` (`mutations`). Every other
-  module is the tree's. Among them are the reviewers' faults: an uncharged walk in the string arm read
-  through a charge's result, alone and as `result - result`; the string arm before ISS-0200
-  (`rescanSpell`) put in the lexer's bounded root, which its bound proof refuses; and that arm run by the
-  root without the bound, which the audit refuses.
+* Planted modules: a copy of `Concrete/LexWork.lean`, `Concrete/LexWorkBound.lean` or
+  `Concrete/ElaborationWork.lean` changed in one place, compiled into a directory of its own that comes
+  first on `LEAN_PATH` (`mutations`), with the modules after it that a control names. Every other module is
+  the tree's. Among them are the reviewers' faults: an uncharged walk in the string loop's step, alone and
+  read through a charge's result, also as `result - result`; a walk to the end of the file at each token,
+  whose charge the step cannot drop, so the lexer's bound proof refuses it; that walk's total handed on
+  as a number and dropped (`fun stop _`), and the elaborator's own total dropped the same way, which the
+  audit refuses; the string arm before ISS-0200 (`rescanSpell`) put in the lexer's bounded root with the
+  production arm's bound proof, which does not typecheck (no proof can, `rescan_not_bounded`); and that arm
+  run by the root without the bound, which the audit refuses.
 
 Usage: `lake lean scripts/checks/compiler/front_end_metering.lean -- --run
 scripts/checks/compiler/front_end_metering.lean WORK`, from the workspace, with `WORK` a new directory for the
@@ -31,7 +35,7 @@ def audit : String := "scripts/checks/compiler/ssa_metering.lean"
 /-- The modules the fixtures import, built before they run. -/
 def modules : List String :=
   ["Concrete.Native.DevCli", "Concrete.Memory.SSARenamingCheck.Program", "Concrete.SSA.ZSTErasure.Discovery",
-    "Concrete.LexWork", "Concrete.LexWorkBound"]
+    "Concrete.LexWork", "Concrete.LexWorkBound", "Concrete.ElaborationWork"]
 
 /-- The definitions the planted controls name, after the audit's text. -/
 def plantedDefinitions : String := "
@@ -78,34 +82,70 @@ def plants : List (String × String × String) := [
   ("drop-parameter", "#front_end_charges plantedDropParameter", "plantedDropParameter drops a charge (_counted)")]
 
 /-- A module changed in one place. `command` runs after the audit's text on the changed module; with no
-command, compiling the module must fail with `diagnostic`. -/
+command, compiling the module, or else the last of its `dependents`, must fail with `diagnostic`. -/
 structure Mutation where
   name : String
   module : String
   original : String
   planted : String
   command : Option String
+  /-- Proof lines in the same module that the planted shape needs changed with it, each one present
+  exactly once, so that the planted module compiles and only the audit can refuse it. -/
+  proofs : List (String × String) := []
+  /-- Modules compiled after the changed one, against it; with no command, the last must fail. -/
+  dependents : List String := []
   diagnostic : String
   detail : String := ""
 
-def stringArm : String := "    else stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1)\n"
+/-- Where the string loop's step pays for a scalar it keeps. -/
+def stringArm : String := "    WorkM.charge 1\n    if ForbiddenRaw c then return .inl (.error (.rawForbidden c, consumed))\n"
+
+/-- Where the token loop's step pays for the walk over a token's lexeme. -/
+def tokenArm : String := "          let stop ← foldlWork Position.advance pos lexeme\n"
 
 def mutations : List Mutation := [
   -- An uncharged walk to the end of the file at each scalar of a string, which every theorem accepts.
   { name := "string-walk", module := "Concrete/LexWork", original := stringArm,
-    planted := "    else stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1 + input.length - input.length)\n",
+    planted := stringArm.replace "WorkM.charge 1" "WorkM.charge (1 + input.length - input.length)",
     command := "#front_end_loops Concrete.Lex.lexStreamWork",
     diagnostic := "Concrete.Lex.stringLoop calls List.lengthTR" },
   -- The same walk through the charged loop, its charge dropped by reading the result.
   { name := "string-result", module := "Concrete/LexWork", original := stringArm,
-    planted := "    else stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1 + 0 * (lengthWork input).result)\n",
+    planted := stringArm.replace "WorkM.charge 1" "WorkM.charge (1 + 0 * (lengthWork input).result)",
     command := "#front_end_charges Concrete.Lex.lexStreamWork",
-    diagnostic := "Concrete.Lex.stringLoop reads the result of a charge (WorkM.result)" },
+    diagnostic := "Concrete.Lex.stringStep reads the result of a charge (WorkM.result)" },
   { name := "string-result-difference", module := "Concrete/LexWork", original := stringArm,
-    planted := "    else stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1 + (lengthWork input).result - (lengthWork input).result)\n",
+    planted := stringArm.replace "WorkM.charge 1"
+      "WorkM.charge (1 + (lengthWork input).result - (lengthWork input).result)",
     command := "#front_end_charges Concrete.Lex.lexStreamWork",
-    diagnostic := "Concrete.Lex.stringLoop reads the result of a charge (WorkM.result)" },
-  -- The arm before ISS-0200 in the lexer's bounded root: the bound proof refuses it.
+    diagnostic := "Concrete.Lex.stringStep reads the result of a charge (WorkM.result)" },
+  -- The reviewers' walk to the end of the file at each token. In a step, the walk's charge is in the loop's
+  -- total whatever the step does with its count, so the lexer's linear bound no longer holds.
+  { name := "token-walk", module := "Concrete/LexWork", original := tokenArm,
+    planted := "          let _extra ← lengthWork rest\n" ++ tokenArm,
+    command := none, dependents := ["Concrete/LexWorkBound"],
+    diagnostic := "Concrete/LexWorkBound.lean",
+    detail := "omega could not prove the goal" },
+  -- The token's walk handed on as a number, its total dropped (`fun stop _`): the audit refuses the total
+  -- given to code as a number.
+  { name := "token-thread", module := "Concrete/LexWork",
+    original := tokenArm ++ "          return .inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩\n",
+    planted := "          WorkM.thread 0 (foldlWork Position.advance pos lexeme) fun stop _ =>\n" ++
+      "          pure (.inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩)\n",
+    proofs := [("              simp only [work_bind_result, work_pure_result, foldlWork_result, Sum.elim_inr]\n",
+      "              simp only [WorkM.thread_eq, work_pure_result, foldlWork_result, Sum.elim_inr]\n")],
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    diagnostic := "Concrete.Lex.tokensStep hands a charge's total to its code as a number (WorkM.thread)" },
+  -- The loop that makes its own call drops the total the product's charge was added to (`fun rhs _`), and
+  -- goes on with the one before it.
+  { name := "sum-total", module := "Concrete/ElaborationWork",
+    original := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs spent =>\n",
+    planted := "      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs _ =>\n",
+    command := "#front_end_charges Concrete.ElaborationWork.elaborateRun",
+    diagnostic := "Concrete.ElaborationWork.decodeSumTailWork drops a charge" },
+  -- The arm before ISS-0200 in the lexer's bounded root, with the production arm's bound proof: it does not
+  -- typecheck. No other proof can take its place: some file costs that arm more than the bound allows
+  -- (`rescan_not_bounded`, from `rescan_unbounded`).
   { name := "rescan-bounded", module := "Concrete/LexWorkBound",
     original := "  ⟨lexStreamWork, lexStreamWork_result, lexStreamWork_cost⟩\n",
     planted := "  ⟨lexStreamWith rescanSpell rescanSpell_exact, lexStreamWith_result rescanSpell_exact, lexStreamWork_cost⟩\n",
@@ -148,13 +188,15 @@ def expectOne (name : String) (ran : IO.Process.Output) (diagnostic : String) (d
 /-- A directory whose `Concrete` holds the tree's built files, linked, except those of `module`
 (`Concrete/Name`), which a control compiles there: Lean takes every module of a package from the first
 `LEAN_PATH` entry that has the package's directory. -/
-def shadow (root module : String) : IO Unit := do
-  let stem := (module.drop "Concrete/".length).toString
-  unless module.startsWith "Concrete/" && !stem.contains '/' do
-    throw (IO.userError s!"{module} is not a module directly under Concrete")
+def shadow (root : String) (modules : List String) : IO Unit := do
+  let stems ← modules.mapM fun module => do
+    let stem := (module.drop "Concrete/".length).toString
+    unless module.startsWith "Concrete/" && !stem.contains '/' do
+      throw (IO.userError s!"{module} is not a module directly under Concrete")
+    pure stem
   let built := (← IO.currentDir) / ".lake" / "build" / "lib" / "lean" / "Concrete"
   let entries ← built.readDir
-  let linked := entries.filter (!·.fileName.startsWith (stem ++ ".")) |>.map (·.path.toString)
+  let linked := entries.filter (fun entry => !stems.any (entry.fileName.startsWith <| · ++ ".")) |>.map (·.path.toString)
   IO.FS.createDirAll s!"{root}/Concrete"
   let ran ← tool "ln" (#["-s"] ++ linked ++ #[s!"{root}/Concrete/"])
   unless ran.exitCode == 0 do throw (IO.userError s!"linking the built tree failed:\n{ran.stderr}")
@@ -185,14 +227,22 @@ def main (args : List String) : IO UInt32 := check do
     expectOne name (← lean leanPath "" file) diagnostic
   for mutation in mutations do
     let source ← IO.FS.readFile s!"{mutation.module}.lean"
-    let planted := source.replace mutation.original mutation.planted
-    unless (source.splitOn mutation.original).length == 2 && planted != source do
-      fail s!"control {mutation.name}: the text it changes is not in {mutation.module}.lean exactly once"
+    let mut planted := source
+    for (original, replacement) in (mutation.original, mutation.planted) :: mutation.proofs do
+      unless (source.splitOn original).length == 2 && original != replacement do
+        fail s!"control {mutation.name}: the text it changes is not in {mutation.module}.lean exactly once"
+      planted := planted.replace original replacement
     let root := s!"{work}/mutation-{mutation.name}"
-    shadow root mutation.module
-    let file := s!"{root}/{mutation.module}.lean"
-    IO.FS.writeFile file planted
-    let compiled ← lean leanPath root file #[s!"--root={root}", "-o", s!"{root}/{mutation.module}.olean"]
+    shadow root (mutation.module :: mutation.dependents)
+    let compile (module : String) : IO IO.Process.Output :=
+      lean leanPath root s!"{root}/{module}.lean" #[s!"--root={root}", "-o", s!"{root}/{module}.olean"]
+    IO.FS.writeFile s!"{root}/{mutation.module}.lean" planted
+    let mut compiled ← compile mutation.module
+    for dependent in mutation.dependents do
+      unless compiled.exitCode == 0 do
+        fail s!"control {mutation.name}: a module before {dependent} does not compile:\n{compiled.stdout}{compiled.stderr}"
+      IO.FS.writeFile s!"{root}/{dependent}.lean" (← IO.FS.readFile s!"{dependent}.lean")
+      compiled ← compile dependent
     match mutation.command with
     | none => expectOne mutation.name compiled mutation.diagnostic mutation.detail
     | some command =>

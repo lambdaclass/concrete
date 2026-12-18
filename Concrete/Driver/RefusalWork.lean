@@ -34,24 +34,35 @@ charges count (`AdmissionInput.prepareWithWork`, `CoreInput.checkStaticWithWork`
 **The charged code is the code that runs.** The driver's lexer, parser entry and elaborator compile to the
 roots `Lex.lexStreamRun`, `ParserWork.parseRun` and `ElaborationWork.elaborateRun` (`Lex.lexStream_eq_run`,
 `ParserWork.parse_eq_run`, `ElaborationWork.elaborate_eq_run`, each an equality the compiler applies). Each root
-is the result of a `BoundedWork` that holds the charged function and its bound (`Lex.lexStreamWork_cost`,
-`ParserWork.parserStageWork_cost`, `ElaborationWork.elaborateWork_cost`), so the function a root runs is the one
-whose bound this theorem adds up. The preparation and Core checker are defined as theirs. There is no second
-traversal beside the counted one.
+is the `run` of a `BoundedWork` (`Lex.lexStreamBounded`, `ParserWork.parseBounded`,
+`ElaborationWork.elaborateBounded`), and `frontEndWork` charges these stages with the same bundles' `work`, whose
+`cost_le` fields are what this theorem adds up: the function a root runs is the one whose bound is summed, by
+construction. The preparation and Core checker are defined as theirs. There is no second traversal beside the
+counted one.
 
 **What is audited and what is read** (`scripts/checks/compiler/ssa_metering.lean`). The preparation and both
 Core checkers are roots of its scan of the definitions. For the lexer, the parser entry and the elaborator it
 reads the code the compiler builds:
 * the driver reaches the three roots and none of the definitions they replace;
 * no function reached from a root, before the compiler optimizes it, reads a charge's result or cost, takes
-  a charge apart, holds one as data, leaves one unused, or ends one outside a root;
+  a charge apart, holds one as data, leaves one unused on some path, hands one to a toolchain function whose
+  result is not a charge, hands a charge's total to its code as a number (`WorkM.thread`), or ends one outside
+  a root; a loop's total (`WorkLoop.Total`) is a charge for these rules, and reading it is reported too;
 * every recursive function reached is on a list of reviewed loops, and every toolchain function called is
   constant-time or called from a reviewed site.
 
-So a walk added to a charged function is reported when it is a toolchain walk, an unreviewed loop, or a
-reviewed loop whose charge is dropped. A reviewed loop whose charge is kept is in the total, and then the
-bound proof has to cover it. That each listed loop charges what it does in a step, and the numerals of its
-constant-size tests, are read from the definitions; neither is a theorem or a check.
+Every loop of the lexer and the coordinate check is a step of `WorkLoop.run`, which holds the running total
+itself and adds each step's charge to it: no code of a loop receives its total, so none can drop or shrink it,
+and a walk a step makes through a charged function is in the total, which the bound proof then has to cover.
+The one loop that makes its own call, `ElaborationWork.decodeSumTailWork`, hands on a `WorkLoop.Total`, which
+the audit treats as a charge. So a walk added to a charged function is either charged, or reported as a
+toolchain walk, an unreviewed loop, or a dropped charge.
+
+What is not caught: a charge applied to a function value that the code receives as an argument counts as used
+there, and the function is checked only when it is code of the front end (a lambda or a definition the scan
+reaches), not when it is a toolchain function passed as a value; and a step or a reviewed loop that charges
+less than it does. That each step charges what it does in a step, and the numerals of its constant-size tests,
+are read from the definitions; neither is a theorem or a check.
 
 **The sealed parser entry.** The sealed registry (`Interfaces.registry`) builds a record whose parser slot holds
 the uncharged entry, which checks the coordinates in its own code and walks the entry file once more for its end.
@@ -69,8 +80,7 @@ open ConcreteSpec ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open ConcreteSpec.Core.SourcePathSpan (File Project.files)
 open Concrete.Interfaces Concrete.Driver.Refusals
 open Concrete.ParserWork Concrete.ElaborationWork Concrete.FrontEndSize
-open Concrete.Lex (entryBytes lexStreamWork lexStreamWork_result lexStreamWork_cost work_bind_result work_bind_cost
-  work_pure_result work_pure_cost)
+open Concrete.Lex (entryBytes work_bind_result work_bind_cost work_pure_result work_pure_cost)
 
 /-- The stages of the front end, in the order they run. -/
 inductive FrontStage where
@@ -118,17 +128,19 @@ def routeFailure : Route → AdmissionFailure → Failure
   | .unchecked, failure => .stage (.admission failure)
 
 /-- The front end of the production run with the charge of each stage: its refusal, or nothing when
-it accepts. It takes no profile: no stage before lowering reads one. -/
+it accepts. It takes no profile: no stage before lowering reads one. The lexer, the parser and the
+elaborator are the charged functions of the bundles whose `run` the compiled roots are
+(`Lex.lexStreamBounded`, `ParserWork.parseBounded`, `ElaborationWork.elaborateBounded`). -/
 def frontEndWork (route : Route) (source : Source) : Option FrontRefusal :=
-  let lexed := lexStreamWork source
+  let lexed := Lex.lexStreamBounded.work source
   match lexed.result with
   | .error refusal => some ⟨[], .lexer, lexed.cost, .lex refusal⟩
   | .ok stream =>
-    let parsed := parserStageWork slice0 stream
+    let parsed := (parseBounded slice0).work stream
     match parsed.result with
     | .error refusal => some ⟨[(.lexer, lexed.cost)], .parser, parsed.cost, .parse refusal⟩
     | .ok ast =>
-      let elaborated := elaborateWork ast
+      let elaborated := elaborateBounded.work ast
       match elaborated.result with
       | .error refusal => some ⟨[(.lexer, lexed.cost), (.parser, parsed.cost)], .elaborator, elaborated.cost,
           .elaborate refusal⟩
@@ -213,7 +225,8 @@ private theorem frontEndWork_failure (profile : Profile) (route : Route) (source
           change failureOf ((IntegratedCore.elaborate slice0 ast).mapError Failure.elaborate >>= _) = _
           cases IntegratedCore.elaborate slice0 ast <;> rfl
   rw [sides]
-  simp only [frontEndWork, lexStreamWork_result, parserStageWork_result, elaborateWork_result]
+  simp only [frontEndWork, Lex.lexStreamBounded.result_eq, (parseBounded slice0).result_eq,
+    elaborateBounded.result_eq, ElaborationWork.elaborate]
   split
   · rfl
   · split
@@ -315,11 +328,11 @@ private theorem lexed_files {source : Source} {stream : TokenStream} (lexed : Le
 theorem frontEndWork_total {route : Route} {source : Source} {refusal : FrontRefusal}
     (ran : frontEndWork route source = some refusal) :
     refusal.total ≤ refusalBound refusal.stage (projectSize source) := by
-  have lexCost := lexStreamWork_cost source
+  have lexCost : _ ≤ 658 * entryBytes source + 1 := Lex.lexStreamBounded.cost_le source
   have entry := entryBytes_le source
   unfold frontEndWork at ran
   dsimp only at ran
-  simp only [lexStreamWork_result, parserStageWork_result, elaborateWork_result] at ran
+  simp only [Lex.lexStreamBounded.result_eq, (parseBounded slice0).result_eq, elaborateBounded.result_eq] at ran
   split at ran
   · cases ran
     simp only [FrontRefusal.total, refusalBound, projectSize, List.map_nil, List.sum_nil]
@@ -328,7 +341,8 @@ theorem frontEndWork_total {route : Route} {source : Source} {refusal : FrontRef
     have origin := Parse.lexStream_source_eq lexed
     have tokens := lexed_size lexed
     have view := parserView_size stream
-    have parseCost := parserStageWork_cost slice0 stream
+    have parseCost : _ ≤ 2 * projectBytes stream.source + 3 * stream.source.project.files.length +
+        27600 * stream.tokens.size + 27591 := (parseBounded slice0).cost_le stream
     rw [origin] at parseCost
     split at ran
     · cases ran
@@ -339,7 +353,7 @@ theorem frontEndWork_total {route : Route} {source : Source} {refusal : FrontRef
       have steps := sliceParser_steps_le slice0 stream.parserView
       have count : stream.parserView.tokens.size = stream.tokens.size := by simp [TokenStream.parserView]
       rw [stepsPerToken_eq, count] at steps
-      have elabCost := elaborateWork_cost ast
+      have elabCost : _ ≤ 16 * astWeight ast + 3 := elaborateBounded.cost_le ast
       split at ran
       · cases ran
         simp only [FrontRefusal.total, refusalBound, projectSize, List.map_cons, List.map_nil, List.sum_cons,

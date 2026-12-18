@@ -14,13 +14,21 @@
 - The compiled compiler runs the charged lexer, parser entry and elaborator
   (`Concrete.Lex.lexStream_eq_run`, `Concrete.ParserWork.parse_eq_run`, `Concrete.ElaborationWork.elaborate_eq_run`).
   Each root is the result of a `Concrete.BoundedWork`, which holds the charged function and the proof of its bound,
-  so the scan that runs is the scan whose charge is bounded. The front end's part of the SSA metering audit
-  checks the code the compiler builds: the driver runs these roots; no function they reach drops a charge
-  (reads its result or cost alone, takes it apart, holds it as data, leaves it unused, or ends it outside a
-  root); and every loop they reach is reviewed. Its controls (`scripts/checks/compiler/front_end_metering.lean`)
-  include an uncharged walk read through a charge's result in the real string arm, and the string arm before
-  ISS-0200 put in the lexer's root, which the bound proof refuses, or run there without the bound, which the
-  audit refuses.
+  and `refusal_work` charges the stages with the same bundles' functions and adds up their bounds, so the scan
+  that runs is the scan whose charge is bounded. Every loop of the lexer and of the parser stage's own passes is
+  a step of `Concrete.WorkLoop.run`, which holds the running total itself: no code of a loop receives its total,
+  so a walk a step makes through a charged function is charged. The one loop that makes its own call, the
+  elaborator's sum of terms, hands on a `WorkLoop.Total`, which the audit treats as a charge. The front end's
+  part of the SSA metering audit checks the code the compiler builds: the driver runs these roots; no function
+  they reach reads a charge's result or cost, takes it apart, holds it as data, leaves it unused on some path,
+  hands it to a toolchain function whose result is not a charge, hands its total to code as a number, or ends
+  it outside a root; and every loop they reach is reviewed. Not caught: a charge applied to a function value
+  the code receives as an argument, when that function is a toolchain function, and a step that charges less
+  than it does. Its controls (`scripts/checks/compiler/front_end_metering.lean`) include an uncharged walk read
+  through a charge's result in the string loop, a walk to the end of the file at each token, which the bound
+  proof refuses, that walk's total and the elaborator's dropped (`fun stop _`, `fun rhs _`), which the audit
+  refuses, and the string arm before ISS-0200 put in the lexer's root, which the bound proof refuses (no proof
+  can, `Concrete.Lex.rescan_not_bounded`), or run there without the bound, which the audit refuses.
   Cost of `concrete build`, measured on the development host (2026-12-17) against the build before this work:
   - user plus system time, best of 15 interleaved runs, on the one-MiB fuzz sources: empty strings 0.30–0.31 s
     before and 0.30–0.33 s after, a comment 0.20–0.21 s and 0.18–0.19 s, identifiers 0.17–0.19 s and

@@ -78,20 +78,21 @@ mutual
       WorkM.charge 8
       return none
 
-  /-- The terms after the first, left to right: the last call is the loop's, so `spent` is handed on. -/
-  def decodeSumTailWork (lhs : Surface0.Expr) : SyntaxTree → Nat → WorkM (Option Surface0.Expr)
+  /-- The terms after the first, left to right. The last call is the loop's, so the total is handed on: a
+  `WorkLoop.Total`, which the audit treats as a charge, since this loop makes its own call. -/
+  def decodeSumTailWork (lhs : Surface0.Expr) : SyntaxTree → WorkLoop.Total → WorkM (Option Surface0.Expr)
     | .node .sumTail [], spent => do
-      WorkM.charge (spent + 8)
+      (spent.add 8).charge
       return some lhs
     | .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest], spent =>
-      WorkM.thread (spent + 8) (decodeProductWork rhsProd) fun rhs spent =>
+      (spent.add 8).thread (decodeProductWork rhsProd) fun rhs spent =>
         match rhs with
         | none => do
-          WorkM.charge spent
+          spent.charge
           return none
         | some rhs => decodeSumTailWork (.add lhs rhs (toSurfaceSpan opSpan)) rest spent
     | _, spent => do
-      WorkM.charge (spent + 8)
+      (spent.add 8).charge
       return none
 
   def decodeExprWork : SyntaxTree → WorkM (Option Surface0.Expr)
@@ -99,7 +100,7 @@ mutual
       WorkM.charge 8
       match ← decodeProductWork headProd with
       | none => return none
-      | some head => decodeSumTailWork head tail 0
+      | some head => decodeSumTailWork head tail .zero
     | _ => do
       WorkM.charge 8
       return none
@@ -163,8 +164,8 @@ private theorem Decodes.one {α : Type} {work : WorkM (Option α)} {result : Opt
 private theorem decodeExpr_spec :
     (∀ tree, Decodes (decodeAtomWork tree) (decodeAtom0 tree) exprSize 0 (treeWeight tree)) ∧
     (∀ tree, Decodes (decodeExprWork tree) (decodeExpr0 tree) exprSize 0 (treeWeight tree)) ∧
-    (∀ lhs tree, (∀ spent, (decodeSumTailWork lhs tree spent).result = decodeSumTail0 lhs tree ∧
-        (decodeSumTailWork lhs tree spent).cost ≤ spent + 16 * treeWeight tree) ∧
+    (∀ lhs tree, (∀ spent : WorkLoop.Total, (decodeSumTailWork lhs tree spent).result = decodeSumTail0 lhs tree ∧
+        (decodeSumTailWork lhs tree spent).cost ≤ spent.units + 16 * treeWeight tree) ∧
       ∀ value, decodeSumTail0 lhs tree = some value → exprSize value ≤ exprSize lhs + treeWeight tree) ∧
     (∀ tree, Decodes (decodeProductWork tree) (decodeProduct0 tree) exprSize 0 (treeWeight tree)) := by
   apply decodeAtom0.mutual_induct
@@ -203,7 +204,8 @@ private theorem decodeExpr_spec :
     intro head tail value found ihHead ihTail
     obtain ⟨same, cost, small⟩ := ihHead
     obtain ⟨work, small'⟩ := ihTail
-    obtain ⟨same', cost'⟩ := work 0
+    obtain ⟨same', cost'⟩ := work .zero
+    rw [WorkLoop.Total.zero_units] at cost'
     have first := small value found
     simp only [decodeExprWork, decodeExpr0, Decodes, work_bind_result, work_bind_cost, WorkM.charge_cost,
       treeWeight, fieldsWeight, same, found]
@@ -216,7 +218,8 @@ private theorem decodeExpr_spec :
   case case8 =>
     intro lhs
     refine ⟨fun spent => ⟨rfl, ?_⟩, ?_⟩
-    · simp only [decodeSumTailWork, work_bind_cost, WorkM.charge_cost, work_pure_cost, treeWeight]
+    · simp only [decodeSumTailWork, work_bind_cost, WorkLoop.Total.charge_cost, WorkLoop.Total.add_units,
+        work_pure_cost, treeWeight]
       omega
     · intro _ same
       cases same
@@ -224,19 +227,20 @@ private theorem decodeExpr_spec :
   case case9 =>
     intro lhs _ _ rhs rest refused ih
     obtain ⟨same, cost, _⟩ := ih
-    simp only [decodeSumTailWork, decodeSumTail0, WorkM.thread_eq, same, refused, treeWeight, fieldsWeight,
-      tokenPayload]
+    simp only [decodeSumTailWork, decodeSumTail0, WorkLoop.Total.thread_eq, same, refused, treeWeight,
+      fieldsWeight, tokenPayload]
     refine ⟨fun spent => ⟨rfl, ?_⟩, fun _ found => nomatch found⟩
-    simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]
+    simp only [work_bind_cost, WorkLoop.Total.charge_cost, WorkLoop.Total.add_units, work_pure_cost]
     omega
   case case10 =>
     intro lhs _ _ rhs rest value found ihHead ihTail
     obtain ⟨same, cost, small⟩ := ihHead
     obtain ⟨work, small'⟩ := ihTail
     have first := small value found
-    simp only [decodeSumTailWork, decodeSumTail0, WorkM.thread_eq, same, found, treeWeight, fieldsWeight,
-      tokenPayload]
-    refine ⟨fun spent => ⟨(work _).1, Nat.le_trans (work _).2 (by omega)⟩, fun result last => ?_⟩
+    simp only [decodeSumTailWork, decodeSumTail0, WorkLoop.Total.thread_eq, same, found, treeWeight,
+      fieldsWeight, tokenPayload]
+    refine ⟨fun spent => ⟨(work _).1, Nat.le_trans (work _).2 (by simp only [WorkLoop.Total.add_units]; omega)⟩,
+      fun result last => ?_⟩
     have := small' result last
     simp only [exprSize] at this
     omega
@@ -244,13 +248,15 @@ private theorem decodeExpr_spec :
     intro tree lhs a b
     have refused : decodeSumTail0 lhs tree = none := by
       rw [decodeSumTail0] <;> assumption
-    have stopped (spent : Nat) : decodeSumTailWork lhs tree spent = (do WorkM.charge (spent + 8); return none) := by
+    have stopped (spent : WorkLoop.Total) :
+        decodeSumTailWork lhs tree spent = (do (spent.add 8).charge; return none) := by
       rw [decodeSumTailWork] <;> assumption
     have some' : 1 ≤ treeWeight tree := by cases tree <;> simp only [treeWeight] <;> omega
     rw [refused]
     refine ⟨fun spent => ?_, fun _ same => nomatch same⟩
     rw [stopped]
-    exact ⟨rfl, by simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega⟩
+    exact ⟨rfl, by
+      simp only [work_bind_cost, WorkLoop.Total.charge_cost, WorkLoop.Total.add_units, work_pure_cost]; omega⟩
   case case12 =>
     intro inner ih
     obtain ⟨same, cost, small⟩ := ih

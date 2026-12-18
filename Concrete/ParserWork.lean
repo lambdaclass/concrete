@@ -33,25 +33,35 @@ open Concrete.Lex (toListWork lengthWork work_bind_result work_bind_cost work_pu
 
 /-! ## The coordinate check -/
 
-private def positionsLoop : List Nat → Position → Array (Nat × Nat) → Nat → WorkM (Array (Nat × Nat))
-  | [], pos, table, spent => do
-    WorkM.charge (spent + 1)
-    return table.push (pos.line, pos.column)
-  | byte :: rest, pos, table, spent =>
-    positionsLoop rest (pos.advanceByte byte) (table.push (pos.line, pos.column)) (spent + 1)
+@[inline] private def positionsStep :
+    (s : List Nat × Position × Array (Nat × Nat)) → WorkM (WorkLoop.Next (·.1.length) s (Array (Nat × Nat)))
+  | ([], pos, table) => do
+    WorkM.charge 1
+    return .inl (table.push (pos.line, pos.column))
+  | (byte :: rest, pos, table) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, pos.advanceByte byte, table.push (pos.line, pos.column)), Nat.lt_succ_self _⟩
+
+private def positionsLoop (bytes : List Nat) (pos : Position) (table : Array (Nat × Nat)) :
+    WorkM (Array (Nat × Nat)) :=
+  WorkLoop.run _ positionsStep (bytes, pos, table)
 
 /-- The line and column at each byte offset of a file, its end included. -/
 def positionsWork (source : SourceText) : WorkM (Array (Nat × Nat)) := do
   let count ← lengthWork source.bytes
-  positionsLoop source.bytes {} (Array.emptyWithCapacity (count + 1)) 0
+  positionsLoop source.bytes {} (Array.emptyWithCapacity (count + 1))
 
-private def tablesLoop : List File → Array (Array (Nat × Nat)) → Nat → WorkM (Array (Array (Nat × Nat)))
-  | [], tables, spent => do
-    WorkM.charge spent
-    return tables
-  | file :: rest, tables, spent =>
-    WorkM.thread (spent + 1) (positionsWork file.source) fun table spent =>
-      tablesLoop rest (tables.push table) spent
+@[inline] private def tablesStep :
+    (s : List File × Array (Array (Nat × Nat))) → WorkM (WorkLoop.Next (·.1.length) s (Array (Array (Nat × Nat))))
+  | ([], tables) => pure (.inl tables)
+  | (file :: rest, tables) => do
+    WorkM.charge 1
+    let table ← positionsWork file.source
+    return .inr ⟨(rest, tables.push table), Nat.lt_succ_self _⟩
+
+private def tablesLoop (files : List File) (tables : Array (Array (Nat × Nat))) :
+    WorkM (Array (Array (Nat × Nat))) :=
+  WorkLoop.run _ tablesStep (files, tables)
 
 /-- One token's check: at most three table lookups and five comparisons. -/
 def tokenLocation (files : Array (Array (Nat × Nat))) (span : FileSpan) : Option LocationRefusal :=
@@ -68,25 +78,27 @@ def tokenLocation (files : Array (Array (Nat × Nat))) (span : FileSpan) : Optio
         else if span.col != col then some (.wrongColumn col)
         else none
 
-/-- The first token whose coordinates are wrong; eight units for each token checked. -/
-private def tokensCheck (files : Array (Array (Nat × Nat))) :
-    List (Located TokenValue) → Nat → WorkM (Option (FileSpan × LocationRefusal))
-  | [], spent => do
-    WorkM.charge spent
-    return none
-  | token :: rest, spent =>
+/-- One token's check, eight units. -/
+@[inline] private def tokensCheckStep (files : Array (Array (Nat × Nat))) :
+    (s : List (Located TokenValue)) → WorkM (WorkLoop.Next (·.length) s (Option (FileSpan × LocationRefusal)))
+  | [] => pure (.inl none)
+  | token :: rest => do
+    WorkM.charge 8
     match tokenLocation files token.span with
-    | some reason => do
-      WorkM.charge (spent + 8)
-      return some (token.span, reason)
-    | none => tokensCheck files rest (spent + 8)
+    | some reason => return .inl (some (token.span, reason))
+    | none => return .inr ⟨rest, Nat.lt_succ_self _⟩
+
+/-- The first token whose coordinates are wrong. -/
+private def tokensCheck (files : Array (Array (Nat × Nat))) (tokens : List (Located TokenValue)) :
+    WorkM (Option (FileSpan × LocationRefusal)) :=
+  WorkLoop.run _ (tokensCheckStep files) tokens
 
 /-- `ParserView.validateCoordinates` with its charge: one table for each file of the project, then one
 check for each token up to the first that fails. -/
 def validateCoordinatesWork (input : ParserView) :
     WorkM (Except (FileSpan × LocationRefusal) FileSpan) := do
   let entries ← toListWork input.source.project.entries
-  let files ← tablesLoop entries (Array.emptyWithCapacity input.source.project.entries.size) 0
+  let files ← tablesLoop entries (Array.emptyWithCapacity input.source.project.entries.size)
   WorkM.charge 2
   let entry := input.source.entryFile
   let missing : FileSpan := ⟨entry, 0, 0, 1, 1⟩
@@ -97,7 +109,7 @@ def validateCoordinatesWork (input : ParserView) :
     | none => return .error (missing, .unknownFile)
     | some (line, col) =>
       let tokens ← toListWork input.tokens
-      match ← tokensCheck files tokens 0 with
+      match ← tokensCheck files tokens with
       | some bad => return .error bad
       | none => return .ok ⟨entry, positions.size - 1, positions.size - 1, line, col⟩
 
@@ -105,17 +117,21 @@ def validateCoordinatesWork (input : ParserView) :
 private def positionTable (file : File) : Array (Nat × Nat) :=
   ((file.source.bytes.scanl Position.advanceByte {}).map fun pos => (pos.line, pos.column)).toArray
 
-private theorem positionsLoop_eq (bytes : List Nat) (pos : Position) (table : Array (Nat × Nat)) (spent : Nat) :
-    (positionsLoop bytes pos table spent).result =
+private theorem positionsLoop_eq (bytes : List Nat) (pos : Position) (table : Array (Nat × Nat)) :
+    (positionsLoop bytes pos table).result =
         table ++ ((bytes.scanl Position.advanceByte pos).map fun pos => (pos.line, pos.column)).toArray ∧
-      (positionsLoop bytes pos table spent).cost = spent + bytes.length + 1 := by
-  induction bytes generalizing pos table spent with
-  | nil => simp [positionsLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+      (positionsLoop bytes pos table).cost = bytes.length + 1 := by
+  induction bytes generalizing pos table with
+  | nil =>
+    rw [positionsLoop, WorkLoop.run_eq]
+    simp [positionsStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
   | cons byte rest ih =>
-    obtain ⟨same, cost⟩ := ih (pos.advanceByte byte) (table.push (pos.line, pos.column)) (spent + 1)
-    refine ⟨by simp [positionsLoop, same], ?_⟩
-    simp only [positionsLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := ih (pos.advanceByte byte) (table.push (pos.line, pos.column))
+    unfold positionsLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [positionsStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost,
+      WorkM.charge_cost, Sum.elim_inr, List.length_cons]
+    exact ⟨by simp [same], by omega⟩
 
 private theorem positionsWork_result (file : File) :
     (positionsWork file.source).result = positionTable file := by
@@ -126,32 +142,40 @@ private theorem positionsWork_cost (file : File) :
   simp only [positionsWork, work_bind_cost, lengthWork_cost, (positionsLoop_eq ..).2]
   omega
 
-private theorem tablesLoop_eq (files : List File) (tables : Array (Array (Nat × Nat))) (spent : Nat) :
-    (tablesLoop files tables spent).result = tables ++ (files.map positionTable).toArray ∧
-      (tablesLoop files tables spent).cost =
-        spent + 2 * files.length + 2 * (files.map fun file => file.source.bytes.length).sum := by
-  induction files generalizing tables spent with
-  | nil => simp [tablesLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+private theorem tablesLoop_eq (files : List File) (tables : Array (Array (Nat × Nat))) :
+    (tablesLoop files tables).result = tables ++ (files.map positionTable).toArray ∧
+      (tablesLoop files tables).cost = 2 * files.length + 2 * (files.map fun file => file.source.bytes.length).sum := by
+  induction files generalizing tables with
+  | nil =>
+    rw [tablesLoop, WorkLoop.run_eq]
+    simp [tablesStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
   | cons file rest ih =>
-    obtain ⟨same, cost⟩ := ih (tables.push (positionTable file)) (spent + 1 + (2 * file.source.bytes.length + 1))
-    refine ⟨by simp [tablesLoop, WorkM.thread_eq, positionsWork_result, positionsWork_cost, same], ?_⟩
-    simp only [tablesLoop, WorkM.thread_eq, positionsWork_result, cost, positionsWork_cost, List.length_cons,
-      List.map_cons, List.sum_cons]
-    omega
+    obtain ⟨same, cost⟩ := ih (tables.push (positionTable file))
+    unfold tablesLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [tablesStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost,
+      positionsWork_result, positionsWork_cost, Sum.elim_inr, List.length_cons, List.map_cons, List.sum_cons]
+    exact ⟨by simp [same], by omega⟩
 
-private theorem tokensCheck_eq (files : Array (Array (Nat × Nat))) (tokens : List (Located TokenValue))
-    (spent : Nat) :
-    (tokensCheck files tokens spent).result =
+private theorem tokensCheck_eq (files : Array (Array (Nat × Nat))) (tokens : List (Located TokenValue)) :
+    (tokensCheck files tokens).result =
         tokens.findSome? (fun token => (tokenLocation files token.span).map fun reason => (token.span, reason)) ∧
-      (tokensCheck files tokens spent).cost ≤ spent + 8 * tokens.length := by
-  induction tokens generalizing spent with
-  | nil => exact ⟨rfl, Nat.le_refl _⟩
+      (tokensCheck files tokens).cost ≤ 8 * tokens.length := by
+  induction tokens with
+  | nil => exact ⟨(WorkLoop.run_stop rfl).1, Nat.le_of_eq (WorkLoop.run_stop rfl).2⟩
   | cons token rest ih =>
-    obtain ⟨same, cost⟩ := ih (spent + 8)
-    simp only [tokensCheck, List.findSome?_cons, List.length_cons]
+    obtain ⟨same, cost⟩ := ih
+    unfold tokensCheck at *
+    rw [WorkLoop.run_eq]
+    simp only [tokensCheckStep, List.findSome?_cons, List.length_cons, work_bind_result, work_bind_cost,
+      WorkM.charge_cost]
     cases tokenLocation files token.span with
-    | none => exact ⟨same, by simp only; omega⟩
-    | some => exact ⟨rfl, by simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega⟩
+    | none =>
+      simp only [work_pure_result, work_pure_cost, Sum.elim_inr, Option.map_none]
+      exact ⟨same, by omega⟩
+    | some =>
+      simp only [work_pure_result, work_pure_cost, Sum.elim_inl, Option.map_some]
+      exact ⟨trivial, by omega⟩
 
 /-- Forgetting the charge gives the sealed check's result on every view. -/
 @[simp] theorem validateCoordinatesWork_result (input : ParserView) :
@@ -231,28 +255,38 @@ theorem validateCoordinates_eof {input : ParserView} {eof : FileSpan}
 
 /-! ## The stage -/
 
-private def viewLoop : List RetainedToken → Array (Located TokenValue) → Nat → WorkM (Array (Located TokenValue))
-  | [], tokens, spent => do
-    WorkM.charge spent
-    return tokens
-  | token :: rest, tokens, spent => viewLoop rest (tokens.push token.decoded) (spent + 1)
+@[inline] private def viewStep :
+    (s : List RetainedToken × Array (Located TokenValue)) →
+      WorkM (WorkLoop.Next (·.1.length) s (Array (Located TokenValue)))
+  | ([], tokens) => pure (.inl tokens)
+  | (token :: rest, tokens) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, tokens.push token.decoded), Nat.lt_succ_self _⟩
 
-private theorem viewLoop_eq (retained : List RetainedToken) (tokens : Array (Located TokenValue)) (spent : Nat) :
-    (viewLoop retained tokens spent).result = tokens ++ (retained.map RetainedToken.decoded).toArray ∧
-      (viewLoop retained tokens spent).cost = spent + retained.length := by
-  induction retained generalizing tokens spent with
-  | nil => simp [viewLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+private def viewLoop (retained : List RetainedToken) (tokens : Array (Located TokenValue)) :
+    WorkM (Array (Located TokenValue)) :=
+  WorkLoop.run _ viewStep (retained, tokens)
+
+private theorem viewLoop_eq (retained : List RetainedToken) (tokens : Array (Located TokenValue)) :
+    (viewLoop retained tokens).result = tokens ++ (retained.map RetainedToken.decoded).toArray ∧
+      (viewLoop retained tokens).cost = retained.length := by
+  induction retained generalizing tokens with
+  | nil =>
+    rw [viewLoop, WorkLoop.run_eq]
+    simp [viewStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
   | cons token rest ih =>
-    obtain ⟨same, cost⟩ := ih (tokens.push token.decoded) (spent + 1)
-    refine ⟨by simp [viewLoop, same], ?_⟩
-    simp only [viewLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := ih (tokens.push token.decoded)
+    unfold viewLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [viewStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost,
+      Sum.elim_inr, List.length_cons]
+    exact ⟨by simp [same], by omega⟩
 
 /-- `TokenStream.parserView` with its charge: the tokens are read into a list and their decoded values
 pushed into an array. -/
 def parserViewWork (stream : TokenStream) : WorkM ParserView := do
   let retained ← toListWork stream.tokens
-  let tokens ← viewLoop retained (Array.emptyWithCapacity stream.tokens.size) 0
+  let tokens ← viewLoop retained (Array.emptyWithCapacity stream.tokens.size)
   return ⟨stream.source, tokens⟩
 
 @[simp] theorem parserViewWork_result (stream : TokenStream) :
@@ -373,7 +407,7 @@ theorem validateCoordinatesWork_cost (input : ParserView) :
   · split
     · simp only [work_pure_cost]; omega
     · have scan := (tokensCheck_eq (tablesLoop input.source.project.entries.toList
-        (Array.emptyWithCapacity input.source.project.entries.size) 0).result input.tokens.toList 0).2
+        (Array.emptyWithCapacity input.source.project.entries.size)).result input.tokens.toList).2
       rw [Array.length_toList] at scan
       simp only [work_bind_cost, toListWork_cost, toListWork_result]
       split <;> simp only [work_pure_cost] <;> omega

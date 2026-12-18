@@ -1,4 +1,5 @@
 import Concrete.Lex
+import Concrete.WorkLoop
 
 /-!
 # The lexer that runs, with a charge for the work it does
@@ -24,19 +25,27 @@ declaration can let the roots end a charge and forbid this module's other functi
 compiler builds:
 * the driver reaches these roots, not the definitions they replace;
 * no function reached from a root, before the compiler optimizes it, reads a charge's result or cost,
-  takes a charge apart, holds one as data, leaves one unused, or ends one outside a root;
+  takes a charge apart, holds one as data, leaves one unused on some path, hands one to a toolchain
+  function whose result is not a charge, hands a charge's total to its code as a number (`WorkM.thread`),
+  or ends one outside a root;
 * every recursive function reached is a reviewed loop, and every toolchain function called is
   constant-time or called from a reviewed site.
+
+It does not catch a charge applied to a toolchain function received as a function value, or a step that
+charges less than it does (`Concrete.Driver.RefusalWork`, "What is not caught").
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
 of the runtime, or one test of a function that neither loops nor recurses. A function of the last
 kind carries a numeral: the number of cells it can look at (`decodeStepWork`, `decodeSuffixWork`,
 `byteLiteralWork`). A scanner that reads a cell twice pays twice: `rescanSpell` is the string arm
 before ISS-0200 and pays for both walks to the end of the file. No linear bound holds for it
-(`rescan_unbounded`), so it cannot be the lexer's bounded root.
+(`rescan_unbounded`), so it cannot be the lexer's bounded root (`rescan_not_bounded`).
 
-**Every pass is a loop** that carries its total and charges it where it ends (`WorkM.thread`), so its
-definition is its compiled form and the native stack stays constant. What the passes pay for:
+**Every pass is a loop of `WorkLoop.run`**: a step from a state, which does its work in `WorkM` and gives the
+result or the next state. `run` holds the running total, adds each step's charge to it and makes the next
+call itself, so no code here receives a total: a step cannot drop or shrink one, and a walk a step makes
+through a charged function is in the loop's charge. The specialized loop is the compiled form, and the native
+stack stays constant. What the passes pay for:
 
 * a list built by a loop is built reversed, and reversing it is a second pass, charged
   (`WorkM.reverse`). There is no `List.foldr` in the scanner: the toolchain runs it on an array it
@@ -96,58 +105,71 @@ end WorkLemmas
 
 /-! ## List passes
 
-Every pass is a loop that carries its total and charges it where it ends, so the definition is also the
-code that runs: constant native stack, and no second version of it (`WorkM.thread`). A pass that builds a list
-builds it reversed and pays again to reverse it. -/
+Every pass is a step of `WorkLoop.run`, so the definition is also the code that runs: constant native stack,
+and no second version of it. A pass that builds a list builds it reversed and pays again to reverse it. -/
 
 section ListPasses
 variable {α β : Type}
 
 /-- The cells counted are the units charged. -/
-private def lengthLoop : List α → Nat → WorkM Nat
-  | [], count => do
-    WorkM.charge count
-    return count
-  | _ :: rest, count => lengthLoop rest (count + 1)
+@[inline] private def lengthStep : (s : List α × Nat) → WorkM (WorkLoop.Next (·.1.length) s Nat)
+  | ([], count) => pure (.inl count)
+  | (_ :: rest, count) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, count + 1), Nat.lt_succ_self _⟩
 
-@[inline] def lengthWork (cells : List α) : WorkM Nat := lengthLoop cells 0
+private def lengthLoop (cells : List α) (count : Nat) : WorkM Nat := WorkLoop.run _ lengthStep (cells, count)
 
-@[specialize] private def mapLoop (f : α → β) : List α → List β → Nat → WorkM (List β)
-  | [], acc, spent => do
-    WorkM.charge spent
-    WorkM.reverse acc
-  | a :: rest, acc, spent => mapLoop f rest (f a :: acc) (spent + 1)
+def lengthWork (cells : List α) : WorkM Nat := lengthLoop cells 0
 
-@[inline] def mapWork (f : α → β) (cells : List α) : WorkM (List β) := mapLoop f cells [] 0
+@[inline] private def mapStep (f : α → β) :
+    (s : List α × List β) → WorkM (WorkLoop.Next (·.1.length) s (List β))
+  | ([], acc) => do
+    let mapped ← WorkM.reverse acc
+    return .inl mapped
+  | (a :: rest, acc) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, f a :: acc), Nat.lt_succ_self _⟩
 
-@[specialize] private def foldlLoop (f : β → α → β) : β → List α → Nat → WorkM β
-  | acc, [], spent => do
-    WorkM.charge spent
-    return acc
-  | acc, a :: rest, spent => foldlLoop f (f acc a) rest (spent + 1)
+@[inline] private def mapLoop (f : α → β) (cells : List α) (acc : List β) : WorkM (List β) :=
+  WorkLoop.run _ (mapStep f) (cells, acc)
 
-@[inline] def foldlWork (f : β → α → β) (acc : β) (cells : List α) : WorkM β := foldlLoop f acc cells 0
+@[inline] def mapWork (f : α → β) (cells : List α) : WorkM (List β) := mapLoop f cells []
 
-@[specialize] private def foldTakeLoop (f : β → α → β) : Nat → β → List α → Nat → WorkM (β × List α)
-  | n + 1, acc, a :: rest, spent => foldTakeLoop f n (f acc a) rest (spent + 1)
-  | _, acc, rest, spent => do
-    WorkM.charge spent
-    return (acc, rest)
+@[inline] private def foldlStep (f : β → α → β) : (s : β × List α) → WorkM (WorkLoop.Next (·.2.length) s β)
+  | (acc, []) => pure (.inl acc)
+  | (acc, a :: rest) => do
+    WorkM.charge 1
+    return .inr ⟨(f acc a, rest), Nat.lt_succ_self _⟩
+
+@[inline] private def foldlLoop (f : β → α → β) (acc : β) (cells : List α) : WorkM β :=
+  WorkLoop.run _ (foldlStep f) (acc, cells)
+
+@[inline] def foldlWork (f : β → α → β) (acc : β) (cells : List α) : WorkM β := foldlLoop f acc cells
+
+@[inline] private def foldTakeStep (f : β → α → β) :
+    (s : Nat × β × List α) → WorkM (WorkLoop.Next (·.2.2.length) s (β × List α))
+  | (n + 1, acc, a :: rest) => do
+    WorkM.charge 1
+    return .inr ⟨(n, f acc a, rest), Nat.lt_succ_self _⟩
+  | (_, acc, rest) => pure (.inl (acc, rest))
 
 /-- Fold over the first `n` cells and return the cells after them: one walk for `take` and `drop`. -/
 @[inline] def foldTakeWork (f : β → α → β) (n : Nat) (acc : β) (cells : List α) : WorkM (β × List α) :=
-  foldTakeLoop f n acc cells 0
+  WorkLoop.run _ (foldTakeStep f) (n, acc, cells)
 
-private def pushLoop : List α → Array α → Nat → WorkM (Array α)
-  | [], acc, spent => do
-    WorkM.charge spent
-    return acc
-  | a :: rest, acc, spent => pushLoop rest (acc.push a) (spent + 1)
+@[inline] private def pushStep : (s : List α × Array α) → WorkM (WorkLoop.Next (·.1.length) s (Array α))
+  | ([], acc) => pure (.inl acc)
+  | (a :: rest, acc) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, acc.push a), Nat.lt_succ_self _⟩
+
+private def pushLoop (cells : List α) (acc : Array α) : WorkM (Array α) := WorkLoop.run _ pushStep (cells, acc)
 
 /-- Measure the list to reserve the array's capacity, then push every cell: no push moves the array. -/
 def toArrayWork (cells : List α) : WorkM (Array α) := do
   let count ← lengthWork cells
-  pushLoop cells (Array.emptyWithCapacity count) 0
+  pushLoop cells (Array.emptyWithCapacity count)
 
 /-- The primitive that turns an array into a list moves every cell once. -/
 def toListWork (cells : Array α) : WorkM (List α) := do
@@ -155,95 +177,110 @@ def toListWork (cells : Array α) : WorkM (List α) := do
   return cells.toList
 
 private theorem lengthLoop_eq (cells : List α) (count : Nat) :
-    (lengthLoop cells count).result = count + cells.length ∧
-      (lengthLoop cells count).cost = count + cells.length := by
+    (lengthLoop cells count).result = count + cells.length ∧ (lengthLoop cells count).cost = cells.length := by
   induction cells generalizing count with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons _ _ ih =>
-    obtain ⟨same, cost⟩ := ih (count + 1)
-    simp only [lengthLoop, List.length_cons]
+  | nil => exact WorkLoop.run_stop rfl
+  | cons a rest ih =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_next (step := lengthStep) (s := (a :: rest, count)) rfl
+    obtain ⟨same', cost'⟩ := ih (count + 1)
+    unfold lengthLoop at *
+    rw [same, cost, same', cost']
+    simp only [lengthStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons]
     omega
 
 @[simp] theorem lengthWork_result (cells : List α) : (lengthWork cells).result = cells.length := by
   simp [lengthWork, (lengthLoop_eq cells 0).1]
 
-@[simp] theorem lengthWork_cost (cells : List α) : (lengthWork cells).cost = cells.length := by
-  simp [lengthWork, (lengthLoop_eq cells 0).2]
+@[simp] theorem lengthWork_cost (cells : List α) : (lengthWork cells).cost = cells.length :=
+  (lengthLoop_eq cells 0).2
 
-private theorem mapLoop_eq (f : α → β) (cells : List α) (acc : List β) (spent : Nat) :
-    (mapLoop f cells acc spent).result = acc.reverse ++ cells.map f ∧
-      (mapLoop f cells acc spent).cost = spent + acc.length + 2 * cells.length := by
-  induction cells generalizing acc spent with
-  | nil => simp [mapLoop, work_bind_result, work_bind_cost]
+private theorem mapLoop_eq (f : α → β) (cells : List α) (acc : List β) :
+    (mapLoop f cells acc).result = acc.reverse ++ cells.map f ∧
+      (mapLoop f cells acc).cost = acc.length + 2 * cells.length := by
+  induction cells generalizing acc with
+  | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_stop (step := mapStep f) (s := ([], acc)) rfl
+    unfold mapLoop
+    rw [same, cost]
+    simp [mapStep, work_bind_cost, work_pure_cost]
   | cons a rest ih =>
-    obtain ⟨same, cost⟩ := ih (f a :: acc) (spent + 1)
-    refine ⟨by simp [mapLoop, same], ?_⟩
-    simp only [mapLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := WorkLoop.run_next (step := mapStep f) (s := (a :: rest, acc)) rfl
+    obtain ⟨same', cost'⟩ := ih (f a :: acc)
+    unfold mapLoop at *
+    rw [same, cost, same', cost']
+    simp only [mapStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons]
+    exact ⟨by simp, by omega⟩
 
 @[simp] theorem mapWork_result (f : α → β) (cells : List α) :
     (mapWork f cells).result = cells.map f := by
-  simp [mapWork, (mapLoop_eq f cells [] 0).1]
+  simp [mapWork, (mapLoop_eq f cells []).1]
 
 @[simp] theorem mapWork_cost (f : α → β) (cells : List α) : (mapWork f cells).cost = 2 * cells.length := by
-  simp [mapWork, (mapLoop_eq f cells [] 0).2]
+  simp [mapWork, (mapLoop_eq f cells []).2]
 
-private theorem foldlLoop_eq (f : β → α → β) (acc : β) (cells : List α) (spent : Nat) :
-    (foldlLoop f acc cells spent).result = cells.foldl f acc ∧
-      (foldlLoop f acc cells spent).cost = spent + cells.length := by
-  induction cells generalizing acc spent with
-  | nil => exact ⟨rfl, rfl⟩
+private theorem foldlLoop_eq (f : β → α → β) (acc : β) (cells : List α) :
+    (foldlLoop f acc cells).result = cells.foldl f acc ∧ (foldlLoop f acc cells).cost = cells.length := by
+  induction cells generalizing acc with
+  | nil => exact WorkLoop.run_stop rfl
   | cons a rest ih =>
-    obtain ⟨same, cost⟩ := ih (f acc a) (spent + 1)
-    refine ⟨same, ?_⟩
-    simp only [foldlLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := WorkLoop.run_next (step := foldlStep f) (s := (acc, a :: rest)) rfl
+    obtain ⟨same', cost'⟩ := ih (f acc a)
+    unfold foldlLoop at *
+    rw [same, cost, same', cost']
+    simp only [foldlStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons, List.foldl_cons]
+    exact ⟨trivial, by omega⟩
 
 @[simp] theorem foldlWork_result (f : β → α → β) (acc : β) (cells : List α) :
-    (foldlWork f acc cells).result = cells.foldl f acc := (foldlLoop_eq f acc cells 0).1
+    (foldlWork f acc cells).result = cells.foldl f acc := (foldlLoop_eq f acc cells).1
 
 @[simp] theorem foldlWork_cost (f : β → α → β) (acc : β) (cells : List α) :
-    (foldlWork f acc cells).cost = cells.length := by
-  simp [foldlWork, (foldlLoop_eq f acc cells 0).2]
+    (foldlWork f acc cells).cost = cells.length := (foldlLoop_eq f acc cells).2
 
-private theorem foldTakeLoop_eq (f : β → α → β) (n : Nat) (acc : β) (cells : List α) (spent : Nat) :
-    (foldTakeLoop f n acc cells spent).result = ((cells.take n).foldl f acc, cells.drop n) ∧
-      (foldTakeLoop f n acc cells spent).cost = spent + min n cells.length := by
-  induction cells generalizing n acc spent with
-  | nil => cases n <;> simp [foldTakeLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+private theorem foldTakeWork_eq (f : β → α → β) (n : Nat) (acc : β) (cells : List α) :
+    (foldTakeWork f n acc cells).result = ((cells.take n).foldl f acc, cells.drop n) ∧
+      (foldTakeWork f n acc cells).cost = min n cells.length := by
+  induction cells generalizing n acc with
+  | nil => cases n <;> exact WorkLoop.run_stop rfl
   | cons a rest ih =>
     cases n with
-    | zero => simp [foldTakeLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+    | zero => exact WorkLoop.run_stop rfl
     | succ n =>
-      obtain ⟨same, cost⟩ := ih n (f acc a) (spent + 1)
-      refine ⟨same, ?_⟩
-      simp only [foldTakeLoop, cost, List.length_cons]
-      omega
+      obtain ⟨same, cost⟩ := WorkLoop.run_next (step := foldTakeStep f) (s := (n + 1, acc, a :: rest)) rfl
+      obtain ⟨same', cost'⟩ := ih n (f acc a)
+      unfold foldTakeWork at *
+      rw [same, cost, same', cost']
+      simp only [foldTakeStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons,
+        List.take_succ_cons, List.foldl_cons, List.drop_succ_cons]
+      exact ⟨trivial, by omega⟩
 
 @[simp] theorem foldTakeWork_result (f : β → α → β) (n : Nat) (acc : β) (cells : List α) :
     (foldTakeWork f n acc cells).result = ((cells.take n).foldl f acc, cells.drop n) :=
-  (foldTakeLoop_eq f n acc cells 0).1
+  (foldTakeWork_eq f n acc cells).1
 
 @[simp] theorem foldTakeWork_cost (f : β → α → β) (n : Nat) (acc : β) (cells : List α) :
-    (foldTakeWork f n acc cells).cost = min n cells.length := by
-  simp [foldTakeWork, (foldTakeLoop_eq f n acc cells 0).2]
+    (foldTakeWork f n acc cells).cost = min n cells.length := (foldTakeWork_eq f n acc cells).2
 
-private theorem pushLoop_eq (cells : List α) (acc : Array α) (spent : Nat) :
-    (pushLoop cells acc spent).result = acc ++ cells.toArray ∧
-      (pushLoop cells acc spent).cost = spent + cells.length := by
-  induction cells generalizing acc spent with
-  | nil => simp [pushLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+private theorem pushLoop_eq (cells : List α) (acc : Array α) :
+    (pushLoop cells acc).result = acc ++ cells.toArray ∧ (pushLoop cells acc).cost = cells.length := by
+  induction cells generalizing acc with
+  | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_stop (step := pushStep) (s := ([], acc)) rfl
+    unfold pushLoop
+    rw [same, cost]
+    simp [pushStep, work_pure_cost]
   | cons a rest ih =>
-    obtain ⟨same, cost⟩ := ih (acc.push a) (spent + 1)
-    refine ⟨by simp [pushLoop, same], ?_⟩
-    simp only [pushLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := WorkLoop.run_next (step := pushStep) (s := (a :: rest, acc)) rfl
+    obtain ⟨same', cost'⟩ := ih (acc.push a)
+    unfold pushLoop at *
+    rw [same, cost, same', cost']
+    simp only [pushStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons]
+    exact ⟨by simp, by omega⟩
 
 @[simp] theorem toArrayWork_result (cells : List α) : (toArrayWork cells).result = cells.toArray := by
-  simp [toArrayWork, work_bind_result, (pushLoop_eq cells _ 0).1]
+  simp [toArrayWork, work_bind_result, (pushLoop_eq cells _).1]
 
 @[simp] theorem toArrayWork_cost (cells : List α) : (toArrayWork cells).cost = 2 * cells.length := by
-  simp only [toArrayWork, work_bind_cost, lengthWork_cost, (pushLoop_eq cells _ 0).2]
+  simp only [toArrayWork, work_bind_cost, lengthWork_cost, (pushLoop_eq cells _).2]
   omega
 
 @[simp] theorem toListWork_result (cells : Array α) : (toListWork cells).result = cells.toList := rfl
@@ -252,34 +289,42 @@ private theorem pushLoop_eq (cells : List α) (acc : Array α) (spent : Nat) :
 
 end ListPasses
 
-private def bytesLoop : List UInt8 → ByteArray → Nat → WorkM ByteArray
-  | [], acc, spent => do
-    WorkM.charge spent
-    return acc
-  | byte :: rest, acc, spent => bytesLoop rest (acc.push byte) (spent + 1)
+@[inline] private def bytesStep : (s : List UInt8 × ByteArray) → WorkM (WorkLoop.Next (·.1.length) s ByteArray)
+  | ([], acc) => pure (.inl acc)
+  | (byte :: rest, acc) => do
+    WorkM.charge 1
+    return .inr ⟨(rest, acc.push byte), Nat.lt_succ_self _⟩
+
+private def bytesLoop (bytes : List UInt8) (acc : ByteArray) : WorkM ByteArray :=
+  WorkLoop.run _ bytesStep (bytes, acc)
 
 /-- The byte array of a list: measured, then each byte written once. -/
 def byteArrayWork (bytes : List UInt8) : WorkM ByteArray := do
   let count ← lengthWork bytes
-  bytesLoop bytes (ByteArray.emptyWithCapacity count) 0
+  bytesLoop bytes (ByteArray.emptyWithCapacity count)
 
-private theorem bytesLoop_eq (bytes : List UInt8) (acc : ByteArray) (spent : Nat) :
-    (bytesLoop bytes acc spent).result = ⟨acc.data ++ bytes.toArray⟩ ∧
-      (bytesLoop bytes acc spent).cost = spent + bytes.length := by
-  induction bytes generalizing acc spent with
-  | nil => simp [bytesLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+private theorem bytesLoop_eq (bytes : List UInt8) (acc : ByteArray) :
+    (bytesLoop bytes acc).result = ⟨acc.data ++ bytes.toArray⟩ ∧ (bytesLoop bytes acc).cost = bytes.length := by
+  induction bytes generalizing acc with
+  | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_stop (step := bytesStep) (s := ([], acc)) rfl
+    unfold bytesLoop
+    rw [same, cost]
+    simp [bytesStep, work_pure_cost]
   | cons byte rest ih =>
-    obtain ⟨same, cost⟩ := ih (acc.push byte) (spent + 1)
-    refine ⟨by simp only [bytesLoop, same]; exact congrArg ByteArray.mk (by simp [ByteArray.push]), ?_⟩
-    simp only [bytesLoop, cost, List.length_cons]
-    omega
+    obtain ⟨same, cost⟩ := WorkLoop.run_next (step := bytesStep) (s := (byte :: rest, acc)) rfl
+    obtain ⟨same', cost'⟩ := ih (acc.push byte)
+    unfold bytesLoop at *
+    rw [same, cost, same', cost']
+    simp only [bytesStep, work_bind_cost, WorkM.charge_cost, work_pure_cost, List.length_cons]
+    exact ⟨congrArg ByteArray.mk (by simp [ByteArray.push]), by omega⟩
 
 @[simp] theorem byteArrayWork_result (bytes : List UInt8) : (byteArrayWork bytes).result = ⟨bytes.toArray⟩ := by
-  simp only [byteArrayWork, work_bind_result, (bytesLoop_eq bytes _ 0).1]
+  simp only [byteArrayWork, work_bind_result, (bytesLoop_eq bytes _).1]
   exact congrArg ByteArray.mk (Array.empty_append ..)
 
 @[simp] theorem byteArrayWork_cost (bytes : List UInt8) : (byteArrayWork bytes).cost = 2 * bytes.length := by
-  simp only [byteArrayWork, work_bind_cost, lengthWork_cost, (bytesLoop_eq bytes _ 0).2]
+  simp only [byteArrayWork, work_bind_cost, lengthWork_cost, (bytesLoop_eq bytes _).2]
   omega
 
 /-! ## Decoding -/
@@ -290,63 +335,64 @@ then measures. -/
   WorkM.charge 12
   return decodeStep off input
 
-private def decodeLoopWork (source : Bool) :
-    Nat → Nat → List UInt8 → List Nat → Nat → WorkM (Except DecodeError (List Nat))
-  | _, _, [], acc, spent => do
-    WorkM.charge spent
-    return .ok (← WorkM.reverse acc)
-  | 0, off, _ :: _, _, spent => do
-    WorkM.charge spent
-    return .error ⟨off, .truncated⟩
-  | fuel + 1, off, a :: bs, acc, spent =>
-    WorkM.thread spent (decodeStepWork off (a :: bs)) fun step spent =>
-      match step with
-      | .error e => do
-        WorkM.charge spent
-        return .error e
-      | .ok s =>
-        if source && s.value == 0 then do
-          WorkM.charge spent
-          return .error ⟨off, .nul⟩
-        else if source && s.value == 0xFEFF then do
-          WorkM.charge spent
-          return .error ⟨off, .bom⟩
-        else decodeLoopWork source fuel (off + s.chunk.length) s.rest (s.value :: acc) spent
+/-- One chunk: the decoder's test of at most four bytes, then the chunk's scalar kept. -/
+@[inline] private def decodeChunkStep (source : Bool) :
+    (s : Nat × Nat × List UInt8 × List Nat) → WorkM (WorkLoop.Next (·.1) s (Except DecodeError (List Nat)))
+  | (_, _, [], acc) => do
+    let decoded ← WorkM.reverse acc
+    return .inl (.ok decoded)
+  | (0, off, _ :: _, _) => pure (.inl (.error ⟨off, .truncated⟩))
+  | (fuel + 1, off, a :: bs, acc) => do
+    match ← decodeStepWork off (a :: bs) with
+    | .error e => return .inl (.error e)
+    | .ok s =>
+      if source && s.value == 0 then return .inl (.error ⟨off, .nul⟩)
+      else if source && s.value == 0xFEFF then return .inl (.error ⟨off, .bom⟩)
+      else return .inr ⟨(fuel, off + s.chunk.length, s.rest, s.value :: acc), Nat.lt_succ_self _⟩
+
+private def decodeLoopWork (source : Bool) (fuel off : Nat) (input : List UInt8) (acc : List Nat) :
+    WorkM (Except DecodeError (List Nat)) :=
+  WorkLoop.run _ (decodeChunkStep source) (fuel, off, input, acc)
 
 def checkSourceWork (bytes : List UInt8) : WorkM (Except DecodeError (List Nat)) := do
   let fuel ← lengthWork bytes
-  decodeLoopWork true fuel 0 bytes [] 0
+  decodeLoopWork true fuel 0 bytes []
 
-private theorem decodeLoopWork_eq (source : Bool) (fuel off : Nat) (input : List UInt8) (acc : List Nat)
-    (spent : Nat) :
-    (decodeLoopWork source fuel off input acc spent).result = decodeFuel source fuel off input acc ∧
-      (decodeLoopWork source fuel off input acc spent).cost ≤ spent + 13 * input.length + acc.length := by
-  induction fuel generalizing off input acc spent with
+private theorem decodeLoopWork_eq (source : Bool) (fuel off : Nat) (input : List UInt8) (acc : List Nat) :
+    (decodeLoopWork source fuel off input acc).result = decodeFuel source fuel off input acc ∧
+      (decodeLoopWork source fuel off input acc).cost ≤ 13 * input.length + acc.length := by
+  induction fuel generalizing off input acc with
   | zero =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ (decodeChunkStep source) (0, off, input, acc)
+    unfold decodeLoopWork
+    rw [same, cost]
     cases input <;>
-      simp [decodeLoopWork, decodeFuel, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
-    omega
+      simp [decodeChunkStep, decodeFuel, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
   | succ fuel ih =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ (decodeChunkStep source) (fuel + 1, off, input, acc)
+    unfold decodeLoopWork at *
+    rw [same, cost]
     cases input with
     | nil =>
-      simp [decodeLoopWork, decodeFuel, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+      simp [decodeChunkStep, decodeFuel, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
     | cons a bs =>
-      simp only [decodeLoopWork, decodeFuel, WorkM.thread_eq, decodeStepWork, work_bind_result, work_bind_cost,
-        work_pure_result, work_pure_cost, WorkM.charge_cost]
       have many : (a :: bs).length = bs.length + 1 := rfl
+      simp only [decodeChunkStep, decodeFuel, decodeStepWork, work_bind_result, work_bind_cost,
+        work_pure_result, WorkM.charge_cost]
       cases decodeStep off (a :: bs) with
-      | error => refine ⟨?_, ?_⟩ <;> simp [work_pure_cost, work_bind_cost, work_bind_result, work_pure_result] <;> omega
+      | error => simp only [work_pure_result, work_pure_cost]; exact ⟨by simp, by omega⟩
       | ok s =>
         dsimp only
-        split
-        · refine ⟨?_, ?_⟩ <;> simp [work_pure_cost, work_bind_cost, work_bind_result, work_pure_result] <;> omega
-        · split
-          · refine ⟨?_, ?_⟩ <;> simp [work_pure_cost, work_bind_cost, work_bind_result, work_pure_result] <;> omega
-          · obtain ⟨same, cost⟩ := ih (off + s.chunk.length) s.rest (s.value :: acc) (spent + 12)
+        by_cases nul : (source && s.value == 0) = true
+        · simp only [nul, ↓reduceIte, work_pure_result, work_pure_cost]; exact ⟨by simp, by omega⟩
+        · by_cases bom : (source && s.value == 0xFEFF) = true
+          · simp only [nul, bom, Bool.false_eq_true, ↓reduceIte, work_pure_result, work_pure_cost]
+            exact ⟨by simp, by omega⟩
+          · obtain ⟨same, cost⟩ := ih (off + s.chunk.length) s.rest (s.value :: acc)
             have split := congrArg List.length s.split
             have some' : 0 < s.chunk.length := List.length_pos_iff.mpr (encodes_nonempty s.encodes)
             simp only [List.length_append, List.length_cons] at split cost
-            simp only [Nat.add_zero, List.length_cons]
+            simp only [nul, bom, Bool.false_eq_true, ↓reduceIte, work_pure_result, work_pure_cost]
             exact ⟨same, by omega⟩
 
 @[simp] theorem checkSourceWork_result (bytes : List UInt8) :
@@ -355,48 +401,58 @@ private theorem decodeLoopWork_eq (source : Bool) (fuel off : Nat) (input : List
   rfl
 
 theorem checkSourceWork_cost (bytes : List UInt8) : (checkSourceWork bytes).cost ≤ 14 * bytes.length := by
-  have scan := (decodeLoopWork_eq true bytes.length 0 bytes [] 0).2
+  have scan := (decodeLoopWork_eq true bytes.length 0 bytes []).2
   simp only [checkSourceWork, work_bind_cost, lengthWork_cost, lengthWork_result, List.length_nil] at *
   omega
 
 /-! ## Token classes -/
 
-private def scanIdentLoop : List Nat → List Nat → Nat → WorkM (List Nat × List Nat)
-  | [], acc, spent => do
-    WorkM.charge spent
-    return (← WorkM.reverse acc, [])
-  | c :: cs, acc, spent =>
-    if IdentContinue c then scanIdentLoop cs (c :: acc) (spent + 1)
-    else do
-      WorkM.charge (spent + 1)
-      return (← WorkM.reverse acc, c :: cs)
+@[inline] private def scanIdentStep :
+    (s : List Nat × List Nat) → WorkM (WorkLoop.Next (·.1.length) s (List Nat × List Nat))
+  | ([], acc) => do
+    let body ← WorkM.reverse acc
+    return .inl (body, [])
+  | (c :: cs, acc) => do
+    WorkM.charge 1
+    if IdentContinue c then return .inr ⟨(cs, c :: acc), Nat.lt_succ_self _⟩
+    else
+      let body ← WorkM.reverse acc
+      return .inl (body, c :: cs)
 
-@[inline] def scanIdentBodyWork (cs : List Nat) : WorkM (List Nat × List Nat) := scanIdentLoop cs [] 0
+private def scanIdentLoop (cs acc : List Nat) : WorkM (List Nat × List Nat) := WorkLoop.run _ scanIdentStep (cs, acc)
 
-private theorem scanIdentLoop_eq (cs acc : List Nat) (spent : Nat) :
-    (scanIdentLoop cs acc spent).result = (acc.reverse ++ (scanIdentBody cs).1, (scanIdentBody cs).2) ∧
-      (scanIdentLoop cs acc spent).cost ≤ spent + acc.length + 2 * (scanIdentBody cs).1.length + 1 := by
-  induction cs generalizing acc spent with
+def scanIdentBodyWork (cs : List Nat) : WorkM (List Nat × List Nat) := scanIdentLoop cs []
+
+private theorem scanIdentLoop_eq (cs acc : List Nat) :
+    (scanIdentLoop cs acc).result = (acc.reverse ++ (scanIdentBody cs).1, (scanIdentBody cs).2) ∧
+      (scanIdentLoop cs acc).cost ≤ acc.length + 2 * (scanIdentBody cs).1.length + 1 := by
+  induction cs generalizing acc with
   | nil =>
-    simp [scanIdentLoop, scanIdentBody, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ scanIdentStep ([], acc)
+    unfold scanIdentLoop
+    rw [same, cost]
+    simp [scanIdentStep, scanIdentBody, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
   | cons c cs ih =>
-    simp only [scanIdentLoop, scanIdentBody]
-    split
-    · obtain ⟨same, cost⟩ := ih (c :: acc) (spent + 1)
+    unfold scanIdentLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [scanIdentStep, scanIdentBody, work_bind_result, work_bind_cost, WorkM.charge_cost]
+    by_cases more : IdentContinue c
+    · obtain ⟨same, cost⟩ := ih (c :: acc)
+      simp only [more, ↓reduceIte, work_pure_result, work_pure_cost, Sum.elim_inr]
       refine ⟨by simp [same], ?_⟩
       simp only [List.length_cons] at *
       omega
-    · simp only [work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.reverse_result,
-        WorkM.reverse_cost, WorkM.charge_cost, List.append_nil, List.length_nil]
-      exact ⟨trivial, by omega⟩
+    · simp only [more, ↓reduceIte, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost,
+        Sum.elim_inl, WorkM.reverse_result, WorkM.reverse_cost, List.append_nil, List.length_nil]
+      exact ⟨by simp, by omega⟩
 
 @[simp] theorem scanIdentBodyWork_result (cs : List Nat) :
     (scanIdentBodyWork cs).result = scanIdentBody cs := by
-  simp [scanIdentBodyWork, (scanIdentLoop_eq cs [] 0).1]
+  simp [scanIdentBodyWork, (scanIdentLoop_eq cs []).1]
 
 theorem scanIdentBodyWork_cost (cs : List Nat) :
     (scanIdentBodyWork cs).cost ≤ 2 * (scanIdentBody cs).1.length + 1 := by
-  have cost := (scanIdentLoop_eq cs [] 0).2
+  have cost := (scanIdentLoop_eq cs []).2
   simpa [scanIdentBodyWork] using cost
 
 @[inline] def identifierWork : List Nat → WorkM (Option (List Nat × List Nat))
@@ -420,79 +476,89 @@ theorem scanIdentBodyWork_cost (cs : List Nat) :
 
 /-- A push writes the character's bytes; growing the text, which doubles its buffer, moves no more than twice
 its bytes in all. -/
-private def textLoop : List Nat → String → Nat → WorkM String
-  | [], acc, spent => do
-    WorkM.charge spent
-    return acc
-  | c :: cs, acc, spent =>
+@[inline] private def textStep : (s : List Nat × String) → WorkM (WorkLoop.Next (·.1.length) s String)
+  | ([], acc) => pure (.inl acc)
+  | (c :: cs, acc) => do
     let char := Char.ofNat c
-    textLoop cs (acc.push char) (spent + 1 + 3 * char.utf8Size)
+    WorkM.charge (1 + 3 * char.utf8Size)
+    return .inr ⟨(cs, acc.push char), Nat.lt_succ_self _⟩
 
-@[inline] def scalarTextWork (cs : List Nat) : WorkM String := textLoop cs "" 0
+private def textLoop (cs : List Nat) (acc : String) : WorkM String := WorkLoop.run _ textStep (cs, acc)
 
-private theorem textLoop_eq (cs : List Nat) (acc : String) (spent : Nat) :
-    (textLoop cs acc spent).result = acc ++ scalarText cs ∧
-      (textLoop cs acc spent).cost ≤ spent + 13 * cs.length := by
-  induction cs generalizing acc spent with
-  | nil => simp [textLoop, scalarText, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+def scalarTextWork (cs : List Nat) : WorkM String := textLoop cs ""
+
+private theorem textLoop_eq (cs : List Nat) (acc : String) :
+    (textLoop cs acc).result = acc ++ scalarText cs ∧ (textLoop cs acc).cost ≤ 13 * cs.length := by
+  induction cs generalizing acc with
+  | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ textStep ([], acc)
+    unfold textLoop
+    rw [same, cost]
+    simp [textStep, scalarText, work_pure_result, work_pure_cost]
   | cons c cs ih =>
-    obtain ⟨same, cost⟩ := ih (acc.push (Char.ofNat c)) (spent + 1 + 3 * (Char.ofNat c).utf8Size)
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ textStep (c :: cs, acc)
+    obtain ⟨same', cost'⟩ := ih (acc.push (Char.ofNat c))
+    unfold textLoop at *
+    rw [same, cost]
     have small := (Char.ofNat c).utf8Size_le_four
-    refine ⟨?_, by simp only [textLoop, List.length_cons]; omega⟩
-    refine same.trans ?_
+    simp only [textStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost]
+    refine ⟨same'.trans ?_, by simp only [List.length_cons]; omega⟩
     simp only [scalarText, List.map_cons, String.ofList_cons, String.push_eq_append, String.append_assoc]
 
 @[simp] theorem scalarTextWork_result (cs : List Nat) : (scalarTextWork cs).result = scalarText cs := by
-  simp [scalarTextWork, (textLoop_eq cs "" 0).1]
+  simp [scalarTextWork, (textLoop_eq cs "").1]
 
 theorem scalarTextWork_cost (cs : List Nat) : (scalarTextWork cs).cost ≤ 13 * cs.length := by
-  have cost := (textLoop_eq cs "" 0).2
+  have cost := (textLoop_eq cs "").2
   simpa [scalarTextWork] using cost
 
 /-- No spelling of the token catalogs is longer, in bytes. -/
 def catalogWidth : Nat := 8
 
-/-- The end of a search that found `entry`. Kept out of the loop, so the loop only reads the catalog: built in
-the loop, its answer would reuse the catalog's cells, and the catalog would be copied for each search. -/
-@[noinline] private def lookupFound {α : Type} (entry : String × α) (spent : Nat) : WorkM (Option (String × α)) := do
-  WorkM.charge spent
-  return some entry
+/-- The answer of a search that found `entry`. Kept out of the loop, so the loop only reads the catalog: built
+in the loop, its answer would reuse the catalog's cells, and the catalog would be copied for each search. -/
+@[noinline] private def lookupFound {α : Type} (entry : String × α) : Option (String × α) := some entry
 
-private def lookupLoop {α : Type} (name : String) :
-    List (String × α) → Nat → WorkM (Option (String × α))
-  | [], spent => do
-    WorkM.charge spent
-    return none
-  | entry :: rest, spent =>
-    if entry.1 == name then lookupFound entry (spent + (catalogWidth + 1))
-    else lookupLoop name rest (spent + (catalogWidth + 1))
+/-- One entry: its bytes compared with the name, at most `catalogWidth`, and the entry itself. -/
+@[inline] private def lookupStep {α : Type} (name : String) :
+    (s : List (String × α)) → WorkM (WorkLoop.Next (·.length) s (Option (String × α)))
+  | [] => pure (.inl none)
+  | entry :: rest => do
+    WorkM.charge (catalogWidth + 1)
+    if entry.1 == name then return .inl (lookupFound entry)
+    else return .inr ⟨rest, Nat.lt_succ_self _⟩
+
+private def lookupLoop {α : Type} (name : String) (table : List (String × α)) : WorkM (Option (String × α)) :=
+  WorkLoop.run _ (lookupStep name) table
 
 /-- Look a spelling up in a catalog, paying for each entry visited and its bytes compared. -/
 @[inline] def lookupWork {α : Type} (name : String) (table : List (String × α)) : WorkM (Option (String × α)) :=
-  lookupLoop name table 0
+  lookupLoop name table
 
-private theorem lookupLoop_eq {α : Type} (name : String) (table : List (String × α)) (spent : Nat) :
-    (lookupLoop name table spent).result = table.find? (fun entry => entry.1 == name) ∧
-      (lookupLoop name table spent).cost ≤ spent + 9 * table.length := by
-  induction table generalizing spent with
-  | nil => exact ⟨rfl, Nat.le_refl _⟩
+private theorem lookupLoop_eq {α : Type} (name : String) (table : List (String × α)) :
+    (lookupLoop name table).result = table.find? (fun entry => entry.1 == name) ∧
+      (lookupLoop name table).cost ≤ 9 * table.length := by
+  induction table with
+  | nil => exact ⟨(WorkLoop.run_stop rfl).1, Nat.le_of_eq (WorkLoop.run_stop rfl).2⟩
   | cons entry rest ih =>
-    obtain ⟨same, cost⟩ := ih (spent + (catalogWidth + 1))
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ (lookupStep name) (entry :: rest)
+    unfold lookupLoop at *
+    rw [same, cost]
     have width : catalogWidth = 8 := rfl
-    simp only [lookupLoop, List.find?_cons, List.length_cons]
+    simp only [lookupStep, List.find?_cons, List.length_cons, work_bind_result, work_bind_cost, WorkM.charge_cost]
     cases entry.1 == name with
-    | true => exact ⟨rfl, by simp only [↓reduceIte, lookupFound, work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega⟩
-    | false => exact ⟨same, by simp only [Bool.false_eq_true, ↓reduceIte]; omega⟩
+    | true => exact ⟨rfl, by simp only [↓reduceIte, work_pure_cost, work_pure_result]; omega⟩
+    | false => exact ⟨ih.1, by simp only [Bool.false_eq_true, ↓reduceIte, work_pure_cost, work_pure_result]; omega⟩
 
 @[simp] theorem lookupWork_result {α : Type} (name : String) (table : List (String × α)) :
-    (lookupWork name table).result = table.find? fun entry => entry.1 == name := (lookupLoop_eq name table 0).1
+    (lookupWork name table).result = table.find? fun entry => entry.1 == name := (lookupLoop_eq name table).1
 
 theorem catalogWidth_covers : ∀ entry ∈ wordTokens ++ punctuation, entry.1.utf8ByteSize ≤ catalogWidth := by
   decide
 
 theorem lookupWork_cost {α : Type} (name : String) (table : List (String × α)) :
     (lookupWork name table).cost ≤ 9 * table.length := by
-  simpa [lookupWork] using (lookupLoop_eq name table 0).2
+  simpa [lookupWork] using (lookupLoop_eq name table).2
 
 @[inline] def wordValueWork (name : String) : WorkM TokenValue := do
   let ⟨found, same⟩ ← (lookupWork name wordTokens).attach
@@ -506,24 +572,27 @@ theorem lookupWork_cost {α : Type} (name : String) (table : List (String × α)
   unfold wordValue
   split <;> split <;> simp_all
 
-private def digitsLoop (radix : Radix) :
-    Nat → List Nat → List Nat → Nat → WorkM (Option (List Nat × List Nat))
-  | _, [], acc, spent => do
-    WorkM.charge spent
-    return some (← WorkM.reverse acc, [])
-  | budget, c :: cs, acc, spent =>
+@[inline] private def digitsStep (radix : Radix) :
+    (s : Nat × List Nat × List Nat) → WorkM (WorkLoop.Next (·.2.1.length) s (Option (List Nat × List Nat)))
+  | (_, [], acc) => do
+    let digits ← WorkM.reverse acc
+    return .inl (some (digits, []))
+  | (budget, c :: cs, acc) => do
+    WorkM.charge 1
     if BaseDigit radix c then
       match budget with
-      | 0 => do
-        WorkM.charge (spent + 1)
-        return none
-      | budget + 1 => digitsLoop radix budget cs (c :: acc) (spent + 1)
-    else do
-      WorkM.charge (spent + 1)
-      return some (← WorkM.reverse acc, c :: cs)
+      | 0 => return .inl none
+      | budget + 1 => return .inr ⟨(budget, cs, c :: acc), Nat.lt_succ_self _⟩
+    else
+      let digits ← WorkM.reverse acc
+      return .inl (some (digits, c :: cs))
+
+private def digitsLoop (radix : Radix) (budget : Nat) (input acc : List Nat) :
+    WorkM (Option (List Nat × List Nat)) :=
+  WorkLoop.run _ (digitsStep radix) (budget, input, acc)
 
 def boundedDigitsWork (radix : Radix) (budget : Nat) (input : List Nat) :
-    WorkM (Option (List Nat × List Nat)) := digitsLoop radix budget input [] 0
+    WorkM (Option (List Nat × List Nat)) := digitsLoop radix budget input []
 
 /-- What the digit scan may cost: two units for each digit and one for the scalar after them, and for a
 run over the budget one for each scalar of the input. -/
@@ -531,45 +600,50 @@ def digitUnits (length : Nat) : Option (List Nat × List Nat) → Nat
   | some out => 2 * out.1.length + 1
   | none => length
 
-private theorem digitsLoop_eq (radix : Radix) (budget : Nat) (input acc : List Nat) (spent : Nat) :
-    (digitsLoop radix budget input acc spent).result =
+private theorem digitsLoop_eq (radix : Radix) (budget : Nat) (input acc : List Nat) :
+    (digitsLoop radix budget input acc).result =
         (boundedDigits radix budget input).map (fun out => (acc.reverse ++ out.1, out.2)) ∧
-      (digitsLoop radix budget input acc spent).cost ≤
-        spent + (if (boundedDigits radix budget input).isSome then acc.length else 0) +
+      (digitsLoop radix budget input acc).cost ≤
+        (if (boundedDigits radix budget input).isSome then acc.length else 0) +
           digitUnits input.length (boundedDigits radix budget input) := by
-  induction input generalizing budget acc spent with
+  induction input generalizing budget acc with
   | nil =>
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ (digitsStep radix) (budget, [], acc)
+    unfold digitsLoop
+    rw [same, cost]
     cases budget <;>
-      simp [digitsLoop, boundedDigits, digitUnits, work_bind_result, work_bind_cost, work_pure_result,
+      simp [digitsStep, boundedDigits, digitUnits, work_bind_result, work_bind_cost, work_pure_result,
         work_pure_cost]
   | cons c cs ih =>
-    cases budget with
-    | zero =>
-      simp only [digitsLoop, boundedDigits]
-      split
-      · exact ⟨rfl, by
-          simp only [digitUnits, work_bind_cost, work_pure_cost, WorkM.charge_cost, List.length_cons]; omega⟩
-      · simp [digitUnits, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
-        omega
-    | succ budget =>
-      simp only [digitsLoop, boundedDigits]
-      split
-      · obtain ⟨same, cost⟩ := ih budget (c :: acc) (spent + 1)
+    unfold digitsLoop at *
+    rw [WorkLoop.run_eq]
+    by_cases digit : BaseDigit radix c
+    · cases budget with
+      | zero =>
+        simp only [digitsStep, boundedDigits, digit, ↓reduceIte, work_bind_result, work_bind_cost,
+          work_pure_result, work_pure_cost, WorkM.charge_cost, Sum.elim_inl]
+        exact ⟨rfl, by simp only [digitUnits, List.length_cons]; omega⟩
+      | succ budget =>
+        obtain ⟨same, cost⟩ := ih budget (c :: acc)
+        simp only [digitsStep, boundedDigits, digit, ↓reduceIte, work_bind_result, work_bind_cost,
+          work_pure_result, work_pure_cost, WorkM.charge_cost, Sum.elim_inr]
         rw [same]
-        refine ⟨by cases boundedDigits radix budget cs <;> simp, Nat.le_trans cost ?_⟩
+        refine ⟨by cases boundedDigits radix budget cs <;> simp, ?_⟩
+        refine Nat.le_trans (Nat.add_le_add_left cost 1) ?_
         cases boundedDigits radix budget cs <;> simp [digitUnits] <;> omega
-      · simp [digitUnits, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
-        omega
+    · cases budget <;>
+        simp [digitsStep, boundedDigits, digit, digitUnits, work_bind_result, work_bind_cost, work_pure_result,
+          work_pure_cost] <;> omega
 
 @[simp] theorem boundedDigitsWork_result (radix : Radix) (budget : Nat) (input : List Nat) :
     (boundedDigitsWork radix budget input).result = boundedDigits radix budget input := by
-  rw [boundedDigitsWork, (digitsLoop_eq radix budget input [] 0).1]
+  rw [boundedDigitsWork, (digitsLoop_eq radix budget input []).1]
   cases boundedDigits radix budget input <;> rfl
 
 theorem boundedDigitsWork_cost (radix : Radix) (budget : Nat) (input : List Nat) :
     (boundedDigitsWork radix budget input).cost ≤
       digitUnits input.length (boundedDigits radix budget input) := by
-  simpa [boundedDigitsWork] using (digitsLoop_eq radix budget input [] 0).2
+  simpa [boundedDigitsWork] using (digitsLoop_eq radix budget input []).2
 
 /-- `front ++ tail`: `front` is reversed, then each cell is put before `tail`. -/
 def appendWork {α : Type} (front tail : List α) : WorkM (List α) := do
@@ -671,28 +745,34 @@ private def headsDiffer : List Nat → List Nat → Bool
   | a :: _, b :: _ => a != b
   | _, _ => false
 
-/-- Try every spelling of the table, keeping the longest so far, the later of two as long. -/
-private def matchLoop (input : List Nat) : List (List Nat) → Option (List Nat × List Nat) → Nat →
-    WorkM (Option (List Nat × List Nat))
-  | [], best, spent => do
-    WorkM.charge spent
-    return best
-  | token :: table, best, spent =>
-    if headsDiffer token input then matchLoop input table best (spent + 2)
+/-- One spelling of the table: two tests, the trial of the spelling, and when two matches are kept, both
+measured. -/
+@[inline] private def matchStep (input : List Nat) :
+    (s : List (List Nat) × Option (List Nat × List Nat)) →
+      WorkM (WorkLoop.Next (·.1.length) s (Option (List Nat × List Nat)))
+  | ([], best) => pure (.inl best)
+  | (token :: table, best) => do
+    WorkM.charge 2
+    if headsDiffer token input then return .inr ⟨(table, best), Nat.lt_succ_self _⟩
     else
-      WorkM.thread (spent + 2) (prefixRestWork token input) fun trial spent =>
-        match trial, token with
-        | none, _ | some _, [] => matchLoop input table best spent
-        | some rest, _ :: _ =>
-          match best with
-          | none => matchLoop input table (some (token, rest)) spent
-          | some other =>
-            WorkM.thread spent (lengthWork token) fun mine spent =>
-              WorkM.thread spent (lengthWork other.1) fun width spent =>
-                matchLoop input table (if mine < width then some other else some (token, rest)) spent
+      let trial ← prefixRestWork token input
+      match trial, token with
+      | none, _ | some _, [] => return .inr ⟨(table, best), Nat.lt_succ_self _⟩
+      | some rest, _ :: _ =>
+        match best with
+        | none => return .inr ⟨(table, some (token, rest)), Nat.lt_succ_self _⟩
+        | some other =>
+          let mine ← lengthWork token
+          let width ← lengthWork other.1
+          return .inr ⟨(table, if mine < width then some other else some (token, rest)), Nat.lt_succ_self _⟩
 
-@[inline] def longestMatchAuxWork (input : List Nat) (table : List (List Nat)) :
-    WorkM (Option (List Nat × List Nat)) := matchLoop input table none 0
+/-- Try every spelling of the table, keeping the longest so far, the later of two as long. -/
+private def matchLoop (input : List Nat) (table : List (List Nat)) (best : Option (List Nat × List Nat)) :
+    WorkM (Option (List Nat × List Nat)) :=
+  WorkLoop.run _ (matchStep input) (table, best)
+
+def longestMatchAuxWork (input : List Nat) (table : List (List Nat)) :
+    WorkM (Option (List Nat × List Nat)) := matchLoop input table none
 
 /-- The longer of two matches, the later one when they are as long. -/
 private def longer : Option (List Nat × List Nat) → Option (List Nat × List Nat) → Option (List Nat × List Nat)
@@ -716,27 +796,31 @@ private theorem longer_assoc (a b c : Option (List Nat × List Nat)) :
 
 private theorem matchLoop_eq {widest : Nat} (input : List Nat) (table : List (List Nat))
     (bounded : ∀ token ∈ table, token.length ≤ widest) (best : Option (List Nat × List Nat))
-    (short : ∀ found, best = some found → found.1.length ≤ widest) (spent : Nat) :
-    (matchLoop input table best spent).result = longer best (longestMatchAux input table) ∧
-      (matchLoop input table best spent).cost ≤ spent + (3 * widest + 2) * table.length := by
-  induction table generalizing best spent with
-  | nil => cases best <;> exact ⟨rfl, Nat.le_refl _⟩
+    (short : ∀ found, best = some found → found.1.length ≤ widest) :
+    (matchLoop input table best).result = longer best (longestMatchAux input table) ∧
+      (matchLoop input table best).cost ≤ (3 * widest + 2) * table.length := by
+  induction table generalizing best with
+  | nil => cases best <;> exact ⟨(WorkLoop.run_stop rfl).1, Nat.le_of_eq (WorkLoop.run_stop rfl).2⟩
   | cons token table ih =>
     have tail : ∀ other ∈ table, other.length ≤ widest :=
       fun other member => bounded other (List.mem_cons_of_mem _ member)
     have head := bounded token List.mem_cons_self
     have trial := prefixRestWork_cost token input
-    have skip (spent' : Nat) (few : spent' ≤ spent + 2 + widest)
+    obtain ⟨same, cost⟩ := WorkLoop.run_step _ (matchStep input) (token :: table, best)
+    unfold matchLoop at *
+    rw [same, cost]
+    have skip (paid : Nat) (few : paid ≤ 2 + widest)
         (none' : longestMatchAux input (token :: table) = longestMatchAux input table) :
-        (matchLoop input table best spent').result = longer best (longestMatchAux input (token :: table)) ∧
-          (matchLoop input table best spent').cost ≤ spent + (3 * widest + 2) * (token :: table).length := by
-      obtain ⟨same, cost⟩ := ih tail best short spent'
+        (WorkLoop.run _ (matchStep input) (table, best)).result = longer best (longestMatchAux input (token :: table)) ∧
+          paid + (WorkLoop.run _ (matchStep input) (table, best)).cost ≤
+            (3 * widest + 2) * (token :: table).length := by
+      obtain ⟨same, cost⟩ := ih tail best short
       refine ⟨same.trans (by rw [none']), ?_⟩
       simp only [List.length_cons, Nat.mul_succ]
       omega
-    simp only [matchLoop]
-    split
-    · rename_i differ
+    simp only [matchStep, work_bind_result, work_bind_cost, WorkM.charge_cost]
+    by_cases differ : headsDiffer token input = true
+    · simp only [differ, ↓reduceIte, work_pure_result, work_pure_cost]
       refine skip _ (by omega) ?_
       cases token with
       | nil => cases differ
@@ -746,38 +830,46 @@ private theorem matchLoop_eq {widest : Nat} (input : List Nat) (table : List (Li
         | cons b input =>
           have other : a ≠ b := by simpa [headsDiffer] using differ
           simp [longestMatchAux, prefixRest, other]
-    · simp only [WorkM.thread_eq, prefixRestWork_result]
-      split
-      · rename_i absent
-        exact skip _ (by omega) (by simp [longestMatchAux, absent])
-      · rename_i found
+    · simp only [differ, Bool.false_eq_true, ↓reduceIte, work_bind_result, work_bind_cost, prefixRestWork_result]
+      cases found : prefixRest token input with
+      | none =>
+        simp only [work_pure_result, work_pure_cost]
         exact skip _ (by omega) (by simp [longestMatchAux, found])
-      · rename_i _ _ rest a token _ found
-        have first : longestMatchAux input ((a :: token) :: table) =
-            longer (some (a :: token, rest)) (longestMatchAux input table) := by
-          simp only [longestMatchAux, found]
-          cases longestMatchAux input table <;> simp [longer]
-        have keep (next : Option (List Nat × List Nat)) (short' : ∀ found, next = some found → found.1.length ≤ widest)
-            (picked : next = longer best (some (a :: token, rest))) (spent' : Nat)
-            (few : spent' ≤ spent + 2 + 3 * widest) :
-            (matchLoop input table next spent').result = longer best (longestMatchAux input ((a :: token) :: table)) ∧
-              (matchLoop input table next spent').cost ≤
-                spent + (3 * widest + 2) * ((a :: token) :: table).length := by
-          obtain ⟨same, cost⟩ := ih tail next short' spent'
-          refine ⟨same.trans (by rw [first, picked, longer_assoc]), ?_⟩
-          simp only [List.length_cons, Nat.mul_succ] at *
-          omega
-        cases best with
-        | none => exact keep _ (fun _ same => by cases same; exact head) rfl _ (by omega)
-        | some other =>
-          have small := short other rfl
-          simp only [lengthWork_result, lengthWork_cost]
-          refine keep _ ?_ rfl _ (by omega)
-          intro found same
-          simp only [longer] at same
-          split at same <;> cases same
-          · exact small
-          · exact head
+      | some rest =>
+        cases token with
+        | nil =>
+          simp only [work_pure_result, work_pure_cost]
+          exact skip _ (by omega) (by simp [longestMatchAux, found])
+        | cons a token =>
+          have first : longestMatchAux input ((a :: token) :: table) =
+              longer (some (a :: token, rest)) (longestMatchAux input table) := by
+            simp only [longestMatchAux, found]
+            cases longestMatchAux input table <;> simp [longer]
+          have keep (next : Option (List Nat × List Nat))
+              (short' : ∀ found, next = some found → found.1.length ≤ widest)
+              (picked : next = longer best (some (a :: token, rest))) (paid : Nat) (few : paid ≤ 2 + 3 * widest) :
+              (WorkLoop.run _ (matchStep input) (table, next)).result =
+                  longer best (longestMatchAux input ((a :: token) :: table)) ∧
+                paid + (WorkLoop.run _ (matchStep input) (table, next)).cost ≤
+                  (3 * widest + 2) * ((a :: token) :: table).length := by
+            obtain ⟨same, cost⟩ := ih tail next short'
+            refine ⟨same.trans (by rw [first, picked, longer_assoc]), ?_⟩
+            simp only [List.length_cons, Nat.mul_succ] at *
+            omega
+          cases best with
+          | none =>
+            simp only [work_pure_result, work_pure_cost]
+            exact keep _ (fun _ same => by cases same; exact head) rfl _ (by omega)
+          | some other =>
+            have small := short other rfl
+            simp only [work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, lengthWork_result,
+              lengthWork_cost]
+            refine keep _ ?_ rfl _ (by omega)
+            intro found same
+            simp only [longer] at same
+            split at same <;> cases same
+            · exact small
+            · exact head
 
 @[simp] theorem longestMatchAuxWork_result (input : List Nat) (table : List (List Nat)) :
     (longestMatchAuxWork input table).result = longestMatchAux input table := by
@@ -790,12 +882,12 @@ private theorem matchLoop_eq {widest : Nat} (input : List Nat) (table : List (Li
       rcases List.mem_cons.mp member with rfl | member
       · exact Nat.le_add_right _ _
       · exact Nat.le_trans (rest other member) (Nat.le_add_left _ _)
-  exact (matchLoop_eq input table widths none nofun 0).1
+  exact (matchLoop_eq input table widths none nofun).1
 
 theorem longestMatchAuxWork_cost {widest : Nat} (input : List Nat) (table : List (List Nat))
     (bounded : ∀ token ∈ table, token.length ≤ widest) :
     (longestMatchAuxWork input table).cost ≤ (3 * widest + 2) * table.length := by
-  simpa [longestMatchAuxWork] using (matchLoop_eq input table bounded none nofun 0).2
+  simpa [longestMatchAuxWork] using (matchLoop_eq input table bounded none nofun).2
 
 /-- `punctuationToken`: the longest match, then the spelling's text looked up in the catalog. -/
 @[inline] def punctuationTokenWork (input : List Nat) : WorkM (Option (TokenValue × List Nat × List Nat)) := do
@@ -845,34 +937,40 @@ private theorem find_attach {α : Type} (p : α → Bool) (cells : List α) :
         cases same
         rfl
 
-/-- The consumed (`raw`) and decoded (`acc`) scalars so far, both reversed, and the number consumed. -/
-private def stringLoop : List Nat → List Nat → List Nat → Nat → Nat →
-    WorkM (Except (StringError × Nat) (List Nat × List Nat × List Nat))
-  | [], _, _, consumed, spent => do
-    WorkM.charge (spent + 1)
-    return .error (.unterminated, consumed)
-  | 34 :: rest, raw, acc, _, spent => do
-    WorkM.charge (spent + 1)
+/-- From the input, the consumed (`raw`) and decoded (`acc`) scalars so far, both reversed, and the number
+consumed. -/
+@[inline] private def stringStep :
+    (s : List Nat × List Nat × List Nat × Nat) →
+      WorkM (WorkLoop.Next (·.1.length) s (Except (StringError × Nat) (List Nat × List Nat × List Nat)))
+  | ([], _, _, consumed) => do
+    WorkM.charge 1
+    return .inl (.error (.unterminated, consumed))
+  | (34 :: rest, raw, acc, _) => do
+    WorkM.charge 1
     let taken ← WorkM.reverse (34 :: raw)
     let decoded ← WorkM.reverse acc
-    return .ok (taken, decoded, rest)
-  | 92 :: escaped :: input, raw, acc, consumed, spent =>
+    return .inl (.ok (taken, decoded, rest))
+  | (92 :: escaped :: input, raw, acc, consumed) => do
+    WorkM.charge 2
     match decodeEscape escaped with
-    | some decoded => stringLoop input (escaped :: 92 :: raw) (decoded :: acc) (consumed + 2) (spent + 2)
-    | none => do
-      WorkM.charge (spent + 2)
-      return .error (.invalidEscape escaped, consumed + 1)
-  | 92 :: [], _, _, consumed, spent => do
-    WorkM.charge (spent + 2)
-    return .error (.unterminated, consumed + 1)
-  | c :: input, raw, acc, consumed, spent =>
-    if ForbiddenRaw c then do
-      WorkM.charge (spent + 1)
-      return .error (.rawForbidden c, consumed)
-    else stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1)
+    | some decoded =>
+      return .inr ⟨(input, escaped :: 92 :: raw, decoded :: acc, consumed + 2),
+        Nat.lt_succ_of_lt (Nat.lt_succ_self _)⟩
+    | none => return .inl (.error (.invalidEscape escaped, consumed + 1))
+  | (92 :: [], _, _, consumed) => do
+    WorkM.charge 2
+    return .inl (.error (.unterminated, consumed + 1))
+  | (c :: input, raw, acc, consumed) => do
+    WorkM.charge 1
+    if ForbiddenRaw c then return .inl (.error (.rawForbidden c, consumed))
+    else return .inr ⟨(input, c :: raw, c :: acc, consumed + 1), Nat.lt_succ_self _⟩
 
-@[inline] def stringBodyWork (cs : List Nat) : WorkM (Except (StringError × Nat) (List Nat × List Nat × List Nat)) :=
-  stringLoop cs [] [] 0 0
+private def stringLoop (cs raw acc : List Nat) (consumed : Nat) :
+    WorkM (Except (StringError × Nat) (List Nat × List Nat × List Nat)) :=
+  WorkLoop.run _ stringStep (cs, raw, acc, consumed)
+
+def stringBodyWork (cs : List Nat) : WorkM (Except (StringError × Nat) (List Nat × List Nat × List Nat)) :=
+  stringLoop cs [] [] 0
 
 /-- What the loop returns from its accumulators: the body's scan after them, or its refusal's offset past
 the consumed scalars. -/
@@ -893,13 +991,13 @@ private def heldUnits (held : Nat) : Except (StringError × Nat) (List Nat × Li
   | .ok _ => held
   | .error _ => 0
 
-private theorem stringStep (raw acc raw' : List Nat) (c consumed length spent cost : Nat)
+private theorem stringShifted (raw acc raw' : List Nat) (c consumed length cost : Nat)
     (some' : 1 ≤ raw'.length) (scanned : Except (StringError × Nat) (List Nat × List Nat × List Nat))
-    (small : cost ≤ spent + raw'.length + heldUnits (raw'.length + raw.length + (acc.length + 1)) scanned +
+    (small : cost ≤ raw'.length + heldUnits (raw'.length + raw.length + (acc.length + 1)) scanned +
       stringScanUnits length scanned) :
     stringShift (raw'.reverse ++ raw) (c :: acc) (consumed + raw'.length) scanned =
         stringShift raw acc consumed (stringPrepend raw' c scanned) ∧
-      cost ≤ spent + heldUnits (raw.length + acc.length) (stringPrepend raw' c scanned) +
+      cost ≤ heldUnits (raw.length + acc.length) (stringPrepend raw' c scanned) +
         stringScanUnits (raw'.length + length) (stringPrepend raw' c scanned) := by
   cases scanned with
   | error e =>
@@ -909,63 +1007,78 @@ private theorem stringStep (raw acc raw' : List Nat) (c consumed length spent co
     simp only [heldUnits, stringScanUnits, stringShift, stringPrepend, List.length_append] at *
     exact ⟨by simp, by omega⟩
 
-private theorem stringLoop_eq (cs raw acc : List Nat) (consumed spent : Nat) :
-    (stringLoop cs raw acc consumed spent).result = stringShift raw acc consumed (stringBody cs) ∧
-      (stringLoop cs raw acc consumed spent).cost ≤
-        spent + heldUnits (raw.length + acc.length) (stringBody cs) + stringScanUnits cs.length (stringBody cs) := by
-  induction cs using stringBody.induct generalizing raw acc consumed spent with
+private theorem stringLoop_eq (cs raw acc : List Nat) (consumed : Nat) :
+    (stringLoop cs raw acc consumed).result = stringShift raw acc consumed (stringBody cs) ∧
+      (stringLoop cs raw acc consumed).cost ≤
+        heldUnits (raw.length + acc.length) (stringBody cs) + stringScanUnits cs.length (stringBody cs) := by
+  induction cs using stringBody.induct generalizing raw acc consumed with
   | case1 | case5 =>
-    simp [stringLoop, stringBody, stringShift, heldUnits, stringScanUnits, work_bind_result, work_bind_cost,
+    unfold stringLoop
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2]
+    simp [stringStep, stringBody, stringShift, heldUnits, stringScanUnits, work_bind_result, work_bind_cost,
       work_pure_result, work_pure_cost]
   | case2 rest =>
-    simp only [stringLoop, stringBody, stringShift, heldUnits, stringScanUnits, work_bind_result, work_bind_cost,
+    unfold stringLoop
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2]
+    simp only [stringStep, stringBody, stringShift, heldUnits, stringScanUnits, work_bind_result, work_bind_cost,
       work_pure_result, work_pure_cost, WorkM.reverse_result, WorkM.reverse_cost, WorkM.charge_cost,
       List.reverse_cons, List.append_nil, List.length_cons, List.length_nil]
     exact ⟨trivial, by omega⟩
   | case3 escaped input decoded found ih =>
-    obtain ⟨same, cost⟩ := ih (escaped :: 92 :: raw) (decoded :: acc) (consumed + 2) (spent + 2)
-    obtain ⟨shifted, small⟩ := stringStep raw acc [92, escaped] decoded consumed input.length spent _
-      (Nat.succ_pos _) (stringBody input) (Nat.le_trans cost (by
+    obtain ⟨same, cost⟩ := ih (escaped :: 92 :: raw) (decoded :: acc) (consumed + 2)
+    unfold stringLoop at *
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2]
+    simp only [stringStep, stringBody, found, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost,
+      WorkM.charge_cost]
+    obtain ⟨shifted, small⟩ := stringShifted raw acc [92, escaped] decoded consumed input.length _
+      (Nat.succ_pos _) (stringBody input) (Nat.le_trans (Nat.add_le_add_left cost 2) (by
         cases stringBody input <;> simp only [heldUnits, List.length_cons, List.length_nil] <;> omega))
-    simp only [stringLoop, stringBody, found]
-    refine ⟨same.trans shifted, Nat.le_trans small (Nat.le_of_eq ?_)⟩
-    rw [show [92, escaped].length + input.length = (92 :: escaped :: input).length by simp; omega]
+    have length : [92, escaped].length + input.length = (92 :: escaped :: input).length := by simp; omega
+    rw [length] at small
+    exact ⟨same.trans shifted, small⟩
   | case4 escaped input absent =>
-    simp only [stringLoop, stringBody, absent, stringShift, heldUnits, stringScanUnits, work_bind_result,
+    unfold stringLoop
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2]
+    simp only [stringStep, stringBody, absent, stringShift, heldUnits, stringScanUnits, work_bind_result,
       work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost]
     exact ⟨trivial, by omega⟩
   | case6 c input notQuote notEscape notEnd forbidden =>
-    have unfolded : stringLoop (c :: input) raw acc consumed spent =
-        (do WorkM.charge (spent + 1); return .error (.rawForbidden c, consumed)) := by
-      cases input <;> simp [stringLoop, forbidden]
+    have unfolded : stringStep (c :: input, raw, acc, consumed) =
+        (do WorkM.charge 1; return .inl (.error (.rawForbidden c, consumed))) := by
+      cases input <;> simp [stringStep, forbidden]
     have refused : stringBody (c :: input) = .error (.rawForbidden c, 0) := by
       cases input <;> simp [stringBody, forbidden]
-    rw [unfolded, refused]
+    unfold stringLoop
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2, unfolded, refused]
     exact ⟨rfl, by
-      simp only [heldUnits, stringScanUnits, work_bind_cost, work_pure_cost, WorkM.charge_cost]; omega⟩
+      simp only [heldUnits, stringScanUnits, work_bind_cost, work_bind_result, work_pure_cost, work_pure_result,
+        WorkM.charge_cost]; omega⟩
   | case7 c input notQuote notEscape notEnd allowed ih =>
-    have unfolded : stringLoop (c :: input) raw acc consumed spent =
-        stringLoop input (c :: raw) (c :: acc) (consumed + 1) (spent + 1) := by
-      cases input <;> simp [stringLoop, allowed]
+    have unfolded : stringStep (c :: input, raw, acc, consumed) =
+        (do WorkM.charge 1; return .inr ⟨(input, c :: raw, c :: acc, consumed + 1), Nat.lt_succ_self _⟩) := by
+      cases input <;> simp [stringStep, allowed]
     have scanned : stringBody (c :: input) = stringPrepend [c] c (stringBody input) := by
       cases input <;> simp [stringBody, allowed]
-    obtain ⟨same, cost⟩ := ih (c :: raw) (c :: acc) (consumed + 1) (spent + 1)
-    obtain ⟨shifted, small⟩ := stringStep raw acc [c] c consumed input.length spent _
-      (Nat.succ_pos _) (stringBody input) (Nat.le_trans cost (by
+    obtain ⟨same, cost⟩ := ih (c :: raw) (c :: acc) (consumed + 1)
+    unfold stringLoop at *
+    rw [(WorkLoop.run_step _ stringStep _).1, (WorkLoop.run_step _ stringStep _).2, unfolded, scanned]
+    simp only [work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost]
+    obtain ⟨shifted, small⟩ := stringShifted raw acc [c] c consumed input.length _
+      (Nat.succ_pos _) (stringBody input) (Nat.le_trans (Nat.add_le_add_left cost 1) (by
         cases stringBody input <;> simp only [heldUnits, List.length_cons, List.length_nil] <;> omega))
-    rw [unfolded, scanned]
-    refine ⟨same.trans shifted, Nat.le_trans small (Nat.le_of_eq ?_)⟩
-    rw [show [c].length + input.length = (c :: input).length by simp; omega]
+    have length : [c].length + input.length = (c :: input).length := by simp; omega
+    rw [length] at small
+    exact ⟨same.trans shifted, small⟩
 
 @[simp] theorem stringBodyWork_result (cs : List Nat) : (stringBodyWork cs).result = stringBody cs := by
-  rw [stringBodyWork, (stringLoop_eq cs [] [] 0 0).1]
+  rw [stringBodyWork, (stringLoop_eq cs [] [] 0).1]
   cases stringBody cs with
   | error => simp [stringShift]
   | ok => simp [stringShift]
 
 theorem stringBodyWork_cost (cs : List Nat) :
     (stringBodyWork cs).cost ≤ stringScanUnits cs.length (stringBody cs) := by
-  have cost := (stringLoop_eq cs [] [] 0 0).2
+  have cost := (stringLoop_eq cs [] [] 0).2
   unfold stringBodyWork
   refine Nat.le_trans cost ?_
   cases stringBody cs <;> simp [heldUnits]
@@ -1247,53 +1360,58 @@ theorem nextTokenWork_result {spell : StringSpelling} (exact' : spell.Exact)
                     rfl
                   | none => exact congrArg Except.error (unrecognizedTokenWork_result ..)
 
-/-- The production loop over the source. Four units for each step: its tests, its position and its piece. -/
-@[specialize] def tokensLoop (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) :
-    Nat → List Nat → Position → Bool → List Piece → Nat → WorkM (Except Refusal (List Piece))
-  | _, [], _, _, acc, spent => do
-    WorkM.charge spent
-    return .ok (← WorkM.reverse acc)
-  | 0, _ :: _, _, _, _, spent => do
-    WorkM.charge spent
-    return .error (.internal "lexer exhausted its progress bound")
-  | fuel + 1, c :: cs, pos, comment, acc, spent =>
+/-- One step of the production loop over the source. Four units for each step: its tests, its position and
+its piece. -/
+@[inline] def tokensStep (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) :
+    (s : Nat × List Nat × Position × Bool × List Piece) →
+      WorkM (WorkLoop.Next (·.1) s (Except Refusal (List Piece)))
+  | (_, [], _, _, acc) => do
+    let pieces ← WorkM.reverse acc
+    return .inl (.ok pieces)
+  | (0, _ :: _, _, _, _) => pure (.inl (.error (.internal "lexer exhausted its progress bound")))
+  | (fuel + 1, c :: cs, pos, comment, acc) => do
+    WorkM.charge 4
     if comment && c != 10 && c != 13 then
       if decide (CommentRaw c) then
         let stop := pos.advance c
-        tokensLoop spell fileId fuel cs stop true (extendComment fileId pos stop acc) (spent + 4)
-      else do
-        WorkM.charge (spent + 4)
-        return .error (lexFailure fileId pos (c :: cs) .comment)
+        return .inr ⟨(fuel, cs, stop, true, extendComment fileId pos stop acc), Nat.lt_succ_self _⟩
+      else return .inl (.error (lexFailure fileId pos (c :: cs) .comment))
     else if whitespace? c then
       let stop := pos.advance c
-      tokensLoop spell fileId fuel cs stop false (recordSpace fileId pos stop acc) (spent + 4)
+      return .inr ⟨(fuel, cs, stop, false, recordSpace fileId pos stop acc), Nat.lt_succ_self _⟩
     else
       match c :: cs with
       | 47 :: 47 :: rest =>
         let stop := (pos.advance 47).advance 47
-        tokensLoop spell fileId fuel rest stop true (.lineComment (pos.span stop fileId) :: acc) (spent + 4)
+        return .inr ⟨(fuel, rest, stop, true, .lineComment (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩
       | input =>
-        WorkM.thread (spent + 4) (nextTokenWork spell fileId input pos) fun token spent =>
-          match token with
-          | .error refusal => do
-            WorkM.charge spent
-            return .error refusal
-          | .ok (value, lexeme, rest) =>
-            WorkM.thread spent (foldlWork Position.advance pos lexeme) fun stop spent =>
-              tokensLoop spell fileId fuel rest stop false (.token value (pos.span stop fileId) :: acc) spent
+        match ← nextTokenWork spell fileId input pos with
+        | .error refusal => return .inl (.error refusal)
+        | .ok (value, lexeme, rest) =>
+          let stop ← foldlWork Position.advance pos lexeme
+          return .inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩
+
+/-- The production loop over the source. -/
+def tokensLoop (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat)
+    (pos : Position) (comment : Bool) (acc : List Piece) : WorkM (Except Refusal (List Piece)) :=
+  WorkLoop.run _ (tokensStep spell fileId) (fuel, input, pos, comment, acc)
 
 theorem tokensLoop_result {spell : StringSpelling} (exact' : spell.Exact)
     (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat) (pos : Position)
-    (comment : Bool) (acc : List Piece) (spent : Nat) :
-    (tokensLoop spell fileId fuel input pos comment acc spent).result =
+    (comment : Bool) (acc : List Piece) :
+    (tokensLoop spell fileId fuel input pos comment acc).result =
       tokens fileId fuel input pos comment acc := by
-  induction fuel generalizing input pos comment acc spent with
-  | zero => cases input <;> simp [tokensLoop, tokens, work_bind_result, work_pure_result]
+  induction fuel generalizing input pos comment acc with
+  | zero =>
+    rw [tokensLoop, WorkLoop.run_eq]
+    cases input <;> simp [tokensStep, tokens, work_bind_result, work_pure_result]
   | succ fuel ih =>
+    unfold tokensLoop at *
+    rw [WorkLoop.run_eq]
     cases input with
-    | nil => simp [tokensLoop, tokens, work_bind_result, work_pure_result]
+    | nil => simp [tokensStep, tokens, work_bind_result, work_pure_result]
     | cons c cs =>
-      simp only [tokensLoop, tokens]
+      simp only [tokensStep, tokens, work_bind_result]
       split
       · split
         · exact ih ..
@@ -1304,13 +1422,13 @@ theorem tokensLoop_result {spell : StringSpelling} (exact' : spell.Exact)
           · rename_i same
             cases same
             exact ih ..
-          · simp only [WorkM.thread_eq, nextTokenWork_result exact']
+          · simp only [work_bind_result, nextTokenWork_result exact']
             cases nextToken fileId (c :: cs) pos with
             | error => rfl
             | ok triple =>
               obtain ⟨value, lexeme, rest⟩ := triple
-              simp only [foldlWork_result, ih]
-              rfl
+              simp only [work_bind_result, work_pure_result, foldlWork_result, Sum.elim_inr]
+              exact (ih ..).trans rfl
 
 /-- `encodingFailure` from the list the decoder read. -/
 def encodingFailureWork (bytes : List UInt8) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) :
@@ -1333,11 +1451,11 @@ def lexLosslessWork (spell : StringSpelling) (exact' : spell.Exact) (src : ByteA
   | ⟨.error e, _⟩ => return .error (← encodingFailureWork bytes fileId e)
   | ⟨.ok cs, decoded⟩ =>
     let ⟨fuel, counted⟩ ← (lengthWork cs).attach
-    match ← (tokensLoop spell fileId fuel cs {} false [] 0).attach with
+    match ← (tokensLoop spell fileId fuel cs {} false []).attach with
     | ⟨.error e, _⟩ => return .error e
     | ⟨.ok _, scanned⟩ => return .ok (.ofScan
         (by rw [← checkSourceWork_result]; exact listed ▸ decoded)
-        (by rw [← tokensLoop_result exact' (spent := 0), ← lengthWork_result]; exact counted ▸ scanned))
+        (by rw [← tokensLoop_result exact', ← lengthWork_result]; exact counted ▸ scanned))
 
 @[simp] theorem lexLosslessWork_result {spell : StringSpelling} (exact' : spell.Exact) (src : ByteArray)
     (bytes : List UInt8) (listed : src.data.toList = bytes) (fileId : ConcreteSpec.Core.FileId) :
@@ -1367,7 +1485,7 @@ def lexLosslessWork (spell : StringSpelling) (exact' : spell.Exact) (src : ByteA
       split
       · rename_i e found _
         have scanned : tokens fileId cs.length cs {} false [] = .error e := by
-          rw [← tokensLoop_result exact' (spent := 0), ← lengthWork_result]; exact found
+          rw [← tokensLoop_result exact', ← lengthWork_result]; exact found
         split
         · rename_i scanned'
           cases scanned.symm.trans scanned'
@@ -1376,7 +1494,7 @@ def lexLosslessWork (spell : StringSpelling) (exact' : spell.Exact) (src : ByteA
           cases scanned.symm.trans scanned'
       · rename_i pieces found _
         have scanned : tokens fileId cs.length cs {} false [] = .ok pieces := by
-          rw [← tokensLoop_result exact' (spent := 0), ← lengthWork_result]; exact found
+          rw [← tokensLoop_result exact', ← lengthWork_result]; exact found
         split
         · rename_i scanned'
           cases scanned.symm.trans scanned'
@@ -1395,29 +1513,37 @@ def pieceBytes : Piece → Nat
   | .token (.stringLiteral text) span => (span.stop - span.start) + 3 * text.utf8ByteSize
   | piece => piece.span.stop - piece.span.start
 
-/-- Retain the pieces, last first, each with the copies `pieceBytes` counts, and put each in its run. -/
-private def retainLoop (stream : LosslessStream) :
-    List {piece // piece ∈ stream.pieces} → Runs → Nat → WorkM Runs
-  | [], runs, spent => do
-    WorkM.charge spent
-    return runs
-  | piece :: rest, runs, spent =>
-    retainLoop stream rest (runs.prepend (retainPiece stream piece)) (spent + 1 + pieceBytes piece.val)
+/-- Retain a piece with the copies `pieceBytes` counts, and put it in its run. -/
+@[inline] private def retainStep (stream : LosslessStream) :
+    (s : List {piece // piece ∈ stream.pieces} × Runs) → WorkM (WorkLoop.Next (·.1.length) s Runs)
+  | ([], runs) => pure (.inl runs)
+  | (piece :: rest, runs) => do
+    WorkM.charge (1 + pieceBytes piece.val)
+    return .inr ⟨(rest, runs.prepend (retainPiece stream piece)), Nat.lt_succ_self _⟩
+
+/-- Retain the pieces, last first. -/
+private def retainLoop (stream : LosslessStream) (pieces : List {piece // piece ∈ stream.pieces}) (runs : Runs) :
+    WorkM Runs :=
+  WorkLoop.run _ (retainStep stream) (pieces, runs)
+
+@[inline] private def entriesStep :
+    (s : List (List RawPiece × RetainedToken) × Array RetainedToken × Array (Array RawPiece)) →
+      WorkM (WorkLoop.Next (·.1.length) s (Array RetainedToken × Array (Array RawPiece)))
+  | ([], tokens, trivia) => pure (.inl (tokens, trivia))
+  | (entry :: rest, tokens, trivia) => do
+    WorkM.charge 1
+    let before ← toArrayWork entry.1
+    return .inr ⟨(rest, tokens.push entry.2, trivia.push before), Nat.lt_succ_self _⟩
 
 /-- The tokens and the trivia before each, into two arrays whose capacity is reserved. -/
-private def entriesLoop : List (List RawPiece × RetainedToken) → Array RetainedToken → Array (Array RawPiece) →
-    Nat → WorkM (Array RetainedToken × Array (Array RawPiece))
-  | [], tokens, trivia, spent => do
-    WorkM.charge spent
-    return (tokens, trivia)
-  | entry :: rest, tokens, trivia, spent =>
-    WorkM.thread (spent + 1) (toArrayWork entry.1) fun before spent =>
-      entriesLoop rest (tokens.push entry.2) (trivia.push before) spent
+private def entriesLoop (entries : List (List RawPiece × RetainedToken)) (tokens : Array RetainedToken)
+    (trivia : Array (Array RawPiece)) : WorkM (Array RetainedToken × Array (Array RawPiece)) :=
+  WorkLoop.run _ entriesStep (entries, tokens, trivia)
 
 def Runs.streamWork (runs : Runs) (source : Source) : WorkM ConcreteSpec.StageInterface.TokenStream := do
   let count ← lengthWork runs.entries
   let (tokens, trivia) ← entriesLoop runs.entries (Array.emptyWithCapacity count)
-    (Array.emptyWithCapacity (count + 1)) 0
+    (Array.emptyWithCapacity (count + 1))
   let last ← toArrayWork runs.trailing
   return ⟨source, tokens, trivia.push last⟩
 
@@ -1425,37 +1551,41 @@ def Runs.streamWork (runs : Runs) (source : Source) : WorkM ConcreteSpec.StageIn
 def retainWork (source : Source) (stream : LosslessStream) :
     WorkM ConcreteSpec.StageInterface.TokenStream := do
   let pieces ← WorkM.reverse stream.pieces.attach
-  let runs ← retainLoop stream pieces ⟨[], []⟩ 0
+  let runs ← retainLoop stream pieces ⟨[], []⟩
   runs.streamWork source
 
 private theorem retainLoop_eq (stream : LosslessStream) (pieces : List {piece // piece ∈ stream.pieces})
-    (runs : Runs) (spent : Nat) :
-    (retainLoop stream pieces runs spent).result =
+    (runs : Runs) :
+    (retainLoop stream pieces runs).result =
         pieces.foldl (fun runs piece => runs.prepend (retainPiece stream piece)) runs ∧
-      (retainLoop stream pieces runs spent).cost =
-        spent + pieces.length + (pieces.map fun piece => pieceBytes piece.val).sum := by
-  induction pieces generalizing runs spent with
-  | nil => exact ⟨rfl, rfl⟩
+      (retainLoop stream pieces runs).cost = pieces.length + (pieces.map fun piece => pieceBytes piece.val).sum := by
+  induction pieces generalizing runs with
+  | nil => exact WorkLoop.run_stop rfl
   | cons piece rest ih =>
-    obtain ⟨same, cost⟩ := ih (runs.prepend (retainPiece stream piece)) (spent + 1 + pieceBytes piece.val)
-    refine ⟨same, ?_⟩
-    simp only [retainLoop, cost, List.length_cons, List.map_cons, List.sum_cons]
-    omega
+    obtain ⟨same, cost⟩ := ih (runs.prepend (retainPiece stream piece))
+    unfold retainLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [retainStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost,
+      Sum.elim_inr, List.length_cons, List.map_cons, List.sum_cons, List.foldl_cons]
+    exact ⟨same, by omega⟩
 
 private theorem entriesLoop_eq (entries : List (List RawPiece × RetainedToken)) (tokens : Array RetainedToken)
-    (trivia : Array (Array RawPiece)) (spent : Nat) :
-    (entriesLoop entries tokens trivia spent).result =
+    (trivia : Array (Array RawPiece)) :
+    (entriesLoop entries tokens trivia).result =
         (tokens ++ (entries.map Prod.snd).toArray, trivia ++ (entries.map (List.toArray ∘ Prod.fst)).toArray) ∧
-      (entriesLoop entries tokens trivia spent).cost =
-        spent + entries.length + 2 * (entries.map fun entry => entry.1.length).sum := by
-  induction entries generalizing tokens trivia spent with
-  | nil => simp [entriesLoop, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost]
+      (entriesLoop entries tokens trivia).cost = entries.length + 2 * (entries.map fun entry => entry.1.length).sum := by
+  induction entries generalizing tokens trivia with
+  | nil =>
+    unfold entriesLoop
+    rw [(WorkLoop.run_step _ entriesStep _).1, (WorkLoop.run_step _ entriesStep _).2]
+    simp [entriesStep, work_pure_result, work_pure_cost]
   | cons entry rest ih =>
-    obtain ⟨same, cost⟩ := ih (tokens.push entry.2) (trivia.push entry.1.toArray) (spent + 1 + 2 * entry.1.length)
-    refine ⟨by simp [entriesLoop, WorkM.thread_eq, same], ?_⟩
-    simp only [entriesLoop, WorkM.thread_eq, toArrayWork_result, toArrayWork_cost, cost, List.length_cons,
-      List.map_cons, List.sum_cons]
-    omega
+    obtain ⟨same, cost⟩ := ih (tokens.push entry.2) (trivia.push entry.1.toArray)
+    unfold entriesLoop at *
+    rw [WorkLoop.run_eq]
+    simp only [entriesStep, work_bind_result, work_bind_cost, work_pure_result, work_pure_cost, WorkM.charge_cost,
+      toArrayWork_result, toArrayWork_cost, Sum.elim_inr, List.length_cons, List.map_cons, List.sum_cons]
+    exact ⟨by simp [same], by omega⟩
 
 @[simp] theorem Runs.streamWork_result (runs : Runs) (source : Source) :
     (runs.streamWork source).result = runs.stream source := by

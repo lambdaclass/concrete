@@ -436,43 +436,49 @@ theorem nextTokenWork_cost (fileId : ConcreteSpec.Core.FileId) (input : List Nat
                   omega
 
 theorem tokensLoop_cost (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat) (pos : Position)
-    (comment : Bool) (acc : List Piece) (spent : Nat) :
-    (tokensLoop consumedSpell fileId fuel input pos comment acc spent).cost ≤
-      spent + 622 * input.length + acc.length := by
-  induction fuel generalizing input pos comment acc spent with
-  | zero => cases input <;> simp [tokensLoop, work_bind_cost, work_pure_cost] <;> omega
+    (comment : Bool) (acc : List Piece) :
+    (tokensLoop consumedSpell fileId fuel input pos comment acc).cost ≤ 622 * input.length + acc.length := by
+  induction fuel generalizing input pos comment acc with
+  | zero =>
+    rw [tokensLoop, WorkLoop.run_eq]
+    cases input <;> simp [tokensStep, work_bind_cost, work_bind_result, work_pure_cost, work_pure_result]
   | succ fuel ih =>
     have recorded (stop : Position) : (recordSpace fileId pos stop acc).length ≤ acc.length + 1 := by
       unfold recordSpace; split <;> simp
     have extended (stop : Position) : (extendComment fileId pos stop acc).length ≤ acc.length + 1 := by
       unfold extendComment; split <;> simp
+    unfold tokensLoop at *
+    rw [WorkLoop.run_eq]
     cases input with
-    | nil => simp [tokensLoop, work_bind_cost, work_pure_cost]
+    | nil => simp [tokensStep, work_bind_cost, work_bind_result, work_pure_cost, work_pure_result]
     | cons c cs =>
-      simp only [tokensLoop]
+      simp only [tokensStep, work_bind_cost, work_bind_result, WorkM.charge_cost]
       have size : (c :: cs).length = cs.length + 1 := rfl
       split
       · split
-        · have next := ih cs (pos.advance c) true (extendComment fileId pos (pos.advance c) acc) (spent + 4)
+        · have next := ih cs (pos.advance c) true (extendComment fileId pos (pos.advance c) acc)
           have := extended (pos.advance c)
+          simp only [work_pure_cost, work_pure_result, Sum.elim_inr]
           omega
-        · simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost]; omega
+        · simp only [work_pure_cost, work_pure_result, Sum.elim_inl]; omega
       · split
-        · have next := ih cs (pos.advance c) false (recordSpace fileId pos (pos.advance c) acc) (spent + 4)
+        · have next := ih cs (pos.advance c) false (recordSpace fileId pos (pos.advance c) acc)
           have := recorded (pos.advance c)
+          simp only [work_pure_cost, work_pure_result, Sum.elim_inr]
           omega
         · split
           · rename_i rest same
             cases same
-            refine Nat.le_trans (ih ..) ?_
+            simp only [work_pure_cost, work_pure_result, Sum.elim_inr]
+            refine Nat.le_trans (Nat.add_le_add_left (ih ..) _) ?_
             simp only [List.length_cons]
             omega
           · have token := nextTokenWork_cost fileId (c :: cs) pos
-            simp only [WorkM.thread_eq, nextTokenWork_result consumedSpell_exact]
+            simp only [work_bind_cost, work_bind_result, nextTokenWork_result consumedSpell_exact]
             cases scanned : nextToken fileId (c :: cs) pos with
             | error =>
               rw [scanned] at token
-              simp only [work_bind_cost, WorkM.charge_cost, work_pure_cost, tokenScalars] at *
+              simp only [work_pure_cost, work_pure_result, Sum.elim_inl, tokenScalars] at *
               omega
             | ok triple =>
               obtain ⟨value, lexeme, rest⟩ := triple
@@ -480,36 +486,10 @@ theorem tokensLoop_cost (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input 
               obtain ⟨split, some'⟩ := token_split (nextToken_sound scanned)
               have split := congrArg List.length split
               have some' := List.length_pos_iff.mpr some'
-              refine Nat.le_trans (ih ..) ?_
+              simp only [work_bind_cost, work_bind_result, work_pure_cost, work_pure_result, Sum.elim_inr]
+              refine Nat.le_trans (Nat.add_le_add_left (ih ..) _) ?_
               simp only [foldlWork_cost, tokenScalars, List.length_append, List.length_cons] at *
               omega
-
-/-- The loop never loses what it was handed. -/
-theorem tokensLoop_spent (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) (fuel : Nat)
-    (input : List Nat) (pos : Position) (comment : Bool) (acc : List Piece) (spent : Nat) :
-    spent ≤ (tokensLoop spell fileId fuel input pos comment acc spent).cost := by
-  induction fuel generalizing input pos comment acc spent with
-  | zero => cases input <;> simp [tokensLoop, work_bind_cost, work_pure_cost]
-  | succ fuel ih =>
-    cases input with
-    | nil => simp [tokensLoop, work_bind_cost, work_pure_cost]
-    | cons c cs =>
-      have next (spent' : Nat) (more : spent + 4 ≤ spent') (input : List Nat) (pos : Position) (comment : Bool)
-          (acc : List Piece) : spent ≤ (tokensLoop spell fileId fuel input pos comment acc spent').cost :=
-        Nat.le_trans (by omega) (ih input pos comment acc spent')
-      simp only [tokensLoop]
-      split
-      · split
-        · exact next _ (Nat.le_refl _) ..
-        · simp only [work_bind_cost, WorkM.charge_cost]; omega
-      · split
-        · exact next _ (Nat.le_refl _) ..
-        · split
-          · exact next _ (Nat.le_refl _) ..
-          · simp only [WorkM.thread_eq]
-            split
-            · simp only [work_bind_cost, WorkM.charge_cost]; omega
-            · exact next _ (by omega) ..
 
 theorem encodingFailureWork_cost (bytes : List UInt8) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) :
     (encodingFailureWork bytes fileId error).cost ≤ 2 * bytes.length := by
@@ -530,7 +510,7 @@ theorem lexLosslessWork_cost (src : ByteArray) (bytes : List UInt8) (listed : sr
   · rename_i cs found decoded
     have short : cs.length ≤ bytes.length :=
       decodes_length (checkSource_sound ((checkSourceWork_result bytes).symm.trans found)).1
-    have scan := tokensLoop_cost fileId (lengthWork cs).result cs {} false [] 0
+    have scan := tokensLoop_cost fileId (lengthWork cs).result cs {} false []
     simp only [List.length_nil] at scan
     simp only [work_bind_cost, lengthWork_cost]
     split <;> simp only [work_pure_cost] <;> omega
@@ -653,7 +633,9 @@ theorem lexStreamWork_cost (source : ConcreteSpec.StageInterface.Source) :
 
 With `rescanSpell` in place of `consumedSpell` and nothing else changed, the scan gives the same
 tokens (`lexStreamWith_result`) and its charge on `k` empty literals grows with `k * k`
-(`rescan_quadratic`), so no linear bound holds (`rescan_unbounded`). -/
+(`rescan_quadratic`), so no linear bound holds (`rescan_unbounded`): in particular the registered
+lexer with that arm exceeds the bound `lexStreamBounded` carries on some one-file project
+(`rescan_not_bounded`). -/
 
 /-- One string literal under the old arm pays for everything left of the file, twice. -/
 theorem rescanSpell_cost_ge (cs taken rest : List Nat) (split : cs = taken ++ rest) :
@@ -687,10 +669,10 @@ theorem emptyStrings_length (k : Nat) : (emptyStrings k).length = 2 * k + 1 := b
   | succ k ih => simp only [emptyStrings, List.length_cons, ih]; omega
 
 theorem rescan_quadratic (fileId : ConcreteSpec.Core.FileId) (k fuel : Nat) (pos : Position)
-    (acc : List Piece) (spent : Nat) (enough : k < fuel) :
-    spent + 2 * (k * k) ≤ (tokensLoop rescanSpell fileId fuel (emptyStrings k) pos false acc spent).cost := by
-  induction k generalizing fuel pos acc spent with
-  | zero => exact tokensLoop_spent ..
+    (acc : List Piece) (enough : k < fuel) :
+    2 * (k * k) ≤ (tokensLoop rescanSpell fileId fuel (emptyStrings k) pos false acc).cost := by
+  induction k generalizing fuel pos acc with
+  | zero => exact Nat.zero_le _
   | succ k ih =>
     cases fuel with
     | zero => omega
@@ -710,19 +692,24 @@ theorem rescan_quadratic (fileId : ConcreteSpec.Core.FileId) (k fuel : Nat) (pos
         rfl
       have length := emptyStrings_length k
       have notSpace : whitespace? 34 = false := by decide
-      simp only [emptyStrings, tokensLoop, Bool.false_and, Bool.false_eq_true, ↓reduceIte, notSpace,
-        WorkM.thread_eq, found]
-      refine Nat.le_trans ?_ (ih fuel _ _ _ (by omega))
+      have later := ih fuel (Position.advance (Position.advance pos 34) 34) (.token (.stringLiteral (scalarText []))
+        (pos.span (Position.advance (Position.advance pos 34) 34) fileId) :: acc) (by omega)
+      unfold tokensLoop at *
+      rw [WorkLoop.run_eq]
+      simp only [emptyStrings, tokensStep, Bool.false_and, Bool.false_eq_true, ↓reduceIte, notSpace,
+        work_bind_cost, work_bind_result, WorkM.charge_cost, found, work_pure_cost, work_pure_result,
+        Sum.elim_inr, foldlWork_result, foldlWork_cost]
       have square : 2 * ((k + 1) * (k + 1)) = 2 * (k * k) + 4 * k + 2 := by
         rw [Nat.mul_add, Nat.add_mul]; omega
+      simp only [List.foldl_cons, List.foldl_nil] at later ⊢
       omega
 
 /-- **No linear bound holds for the arm ISS-0200 removed**: whatever the numerals of the bound, the scan of
 some file of empty strings costs more. -/
 theorem rescan_unbounded (fileId : ConcreteSpec.Core.FileId) (A B : Nat) :
     ∃ k, A * (emptyStrings k).length + B <
-      (tokensLoop rescanSpell fileId (emptyStrings k).length (emptyStrings k) {} false [] 0).cost := by
-  refine ⟨A + B + 1, Nat.lt_of_lt_of_le ?_ (rescan_quadratic fileId _ _ _ _ 0 ?_)⟩
+      (tokensLoop rescanSpell fileId (emptyStrings k).length (emptyStrings k) {} false []).cost := by
+  refine ⟨A + B + 1, Nat.lt_of_lt_of_le ?_ (rescan_quadratic fileId _ _ _ _ ?_)⟩
   · rw [emptyStrings_length]
     have wide : A * (2 * (A + B + 1) + 1) = 2 * (A * (A + B + 1)) + A := by
       rw [Nat.mul_succ, Nat.mul_left_comm]
@@ -731,6 +718,96 @@ theorem rescan_unbounded (fileId : ConcreteSpec.Core.FileId) (A B : Nat) :
     have rest : A + B + 1 ≤ (B + 1) * (A + B + 1) := Nat.le_mul_of_pos_left _ (Nat.succ_pos B)
     omega
   · rw [emptyStrings_length]; omega
+
+/-- The bytes of `emptyStrings k` are ASCII: each decodes to itself. -/
+theorem emptyStrings_decodes (k : Nat) :
+    ConcreteSpec.Surface0.Utf8.Decodes ((emptyStrings k).map UInt8.ofNat) (emptyStrings k) := by
+  have one (c : Nat) (ascii : Borrow.isScalar [c] = true) (small : c < 256) {bs cs}
+      (rest : ConcreteSpec.Surface0.Utf8.Decodes bs cs) : ConcreteSpec.Surface0.Utf8.Decodes (UInt8.ofNat c :: bs) (c :: cs) := by
+    have := ConcreteSpec.Surface0.Utf8.Decodes.cons (s := c) (chunk := [UInt8.ofNat c])
+      ⟨by simpa [ConcreteSpec.Surface0.Utf8.One, Nat.mod_eq_of_lt small] using ascii,
+       by simp [Nat.mod_eq_of_lt small]⟩ rest
+    simpa using this
+  induction k with
+  | zero => exact one 64 (by decide) (by decide) .nil
+  | succ k ih => exact one 34 (by decide) (by decide) (one 34 (by decide) (by decide) ih)
+
+/-- No scalar of `emptyStrings k` is one a source refuses. -/
+theorem emptyStrings_allowed (k : Nat) : ∀ c ∈ emptyStrings k, c ≠ 0 ∧ c ≠ 0xFEFF := by
+  induction k with
+  | zero => simp [emptyStrings]
+  | succ k ih => intro c member; simp only [emptyStrings, List.mem_cons] at member; rcases member with rfl | rfl | member <;> first | decide | exact ih c member
+
+/-- A one-file project holding `k` empty string literals and a final `@`. -/
+def rescanSource (k : Nat) : StageInterface.Source :=
+  ⟨Core.SourcePathSpan.Project.singleton Core.mainSourcePath
+    (Core.SourceText.ofBytes ((emptyStrings k).map UInt8.ofNat)), ⟨0⟩, StageInterface.slice0⟩
+
+/-- The file's scalars are `emptyStrings k` again. -/
+theorem rescanSource_bytes (k : Nat) :
+    (Core.SourceText.ofBytes ((emptyStrings k).map UInt8.ofNat)).bytes = emptyStrings k := by
+  have small : ∀ c ∈ emptyStrings k, c < 256 := by
+    induction k with
+    | zero => simp [emptyStrings]
+    | succ k ih => intro c member; simp only [emptyStrings, List.mem_cons] at member; rcases member with rfl | rfl | member <;> first | decide | exact ih c member
+  simp only [Core.SourceText.ofBytes, List.map_map]
+  conv => rhs; rw [← List.map_id (emptyStrings k)]
+  exact List.map_congr_left fun c member => by simp [Nat.mod_eq_of_lt (small c member)]
+
+theorem rescanSource_entryBytes (k : Nat) : entryBytes (rescanSource k) = (emptyStrings k).length := by
+  show (Core.SourceText.ofBytes ((emptyStrings k).map UInt8.ofNat)).bytes.length = _
+  rw [rescanSource_bytes]
+
+/-- The lossless scan of a file that decodes to `cs` pays at least for the token loop over `cs`. -/
+theorem lexLosslessWork_cost_ge (spell : StringSpelling) (exact' : spell.Exact) (src : ByteArray)
+    (bytes : List UInt8) (listed : src.data.toList = bytes) (fileId : Core.FileId) {cs : List Nat}
+    (decoded : checkSource bytes = .ok cs) :
+    (tokensLoop spell fileId cs.length cs {} false []).cost ≤
+      (lexLosslessWork spell exact' src bytes listed fileId).cost := by
+  simp only [lexLosslessWork, work_bind_cost, WorkM.attach]
+  split
+  · rename_i e found _
+    rw [checkSourceWork_result, decoded] at found
+    cases found
+  · rename_i cs' found _
+    rw [checkSourceWork_result, decoded] at found
+    cases found
+    simp only [work_bind_cost, lengthWork_result]
+    split <;> simp only [work_pure_cost] <;> omega
+
+/-- The registered lexer pays at least for the token loop over its entry file's scalars. -/
+theorem lexStreamWith_cost_ge (spell : StringSpelling) (exact' : spell.Exact)
+    (source : StageInterface.Source) (file : Core.SourcePathSpan.File)
+    (found : source.project.fileAt source.entryFile = some file) {cs : List Nat}
+    (decoded : checkSource (file.source.bytes.map UInt8.ofNat) = .ok cs) :
+    (tokensLoop spell source.entryFile cs.length cs {} false []).cost ≤
+      (lexStreamWith spell exact' source).cost := by
+  simp only [lexStreamWith, work_bind_cost]
+  split
+  · rename_i missing; rw [found] at missing; cases missing
+  · rename_i file' found'
+    rw [found] at found'
+    cases found'
+    simp only [work_bind_cost, WorkM.attach, lexFileWork, mapWork_result]
+    have scan := lexLosslessWork_cost_ge spell exact' (byteArrayWork (file.source.bytes.map UInt8.ofNat)).result
+      _ (by rw [byteArrayWork_result]) source.entryFile decoded
+    omega
+
+/-- **No bound linear in the file's bytes holds for the arm ISS-0200 removed**: with `rescanSpell` in
+place of `consumedSpell`, some file costs the registered lexer more than the bound of
+`lexStreamBounded` allows. -/
+theorem rescan_not_bounded :
+    ¬ ∀ source, (lexStreamWith rescanSpell rescanSpell_exact source).cost ≤ 658 * entryBytes source + 1 := by
+  intro bounded
+  obtain ⟨k, over⟩ := rescan_unbounded ⟨0⟩ 658 1
+  have decoded : checkSource
+      ((Core.SourceText.ofBytes ((emptyStrings k).map UInt8.ofNat)).bytes.map UInt8.ofNat) = .ok (emptyStrings k) := by
+    rw [rescanSource_bytes]
+    exact checkSource_complete (emptyStrings_decodes k) (emptyStrings_allowed k)
+  have scan := lexStreamWith_cost_ge rescanSpell rescanSpell_exact (rescanSource k) _ rfl decoded
+  have limit := bounded (rescanSource k)
+  rw [rescanSource_entryBytes] at limit
+  exact absurd (Nat.le_trans scan limit) (Nat.not_le_of_lt over)
 
 /-! ## What compiled code runs
 

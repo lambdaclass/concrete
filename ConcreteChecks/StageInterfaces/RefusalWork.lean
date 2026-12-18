@@ -127,7 +127,7 @@ example (source : Source) :
 than `refusal_work` allows the whole front end on a project of that file. -/
 example (fileId : ConcreteSpec.Core.FileId) : ∃ k,
     refusalBound .lexer ((Lex.emptyStrings k).length + 1) <
-      (Lex.tokensLoop Lex.rescanSpell fileId (Lex.emptyStrings k).length (Lex.emptyStrings k) {} false [] 0).cost := by
+      (Lex.tokensLoop Lex.rescanSpell fileId (Lex.emptyStrings k).length (Lex.emptyStrings k) {} false []).cost := by
   obtain ⟨k, over⟩ := Lex.rescan_unbounded fileId 2500000 3000000
   refine ⟨k, Nat.lt_of_le_of_lt ?_ over⟩
   generalize (Lex.emptyStrings k).length = bytes
