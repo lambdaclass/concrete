@@ -16,7 +16,8 @@
   Each root is the result of a `Concrete.BoundedWork`, which holds the charged function and the proof of its bound,
   and `refusal_work` charges the stages with the same bundles' functions and adds up their bounds, so the scan
   that runs is the scan whose charge is bounded. Every loop of the lexer, of the parser stage's own passes and
-  the elaborator's sum of terms is a step of `Concrete.WorkLoop.run`, which holds the running total itself and
+  the elaborator's sum of terms is a step of `Concrete.WorkLoop.run`, except the reversal of a built list
+  (`WorkM.reverse`, a reviewed loop whose cost is proved), which holds the running total itself and
   adds the charge each step returns: no code receives a loop's total. The sum of terms is a `run` whose step
   decodes each product with the decoder's own call; `WorkLoop.Total` and `Total.thread` are deleted. The front
   end's part of the SSA metering audit checks the code the compiler builds: the driver runs these roots, and
@@ -26,7 +27,7 @@
   function, `WorkM.attach`, a cast, `WorkLoop.run`'s step); given, in a full application, to a project
   function at a parameter whose declared type is a carrier, that function audited in turn; captured by a
   closure (a captured charge must be run by the closure on every path, and the closure itself run); or the
-  root's own bundle, built by `BoundedWork.mk` and given to `BoundedWork.run`. A charge must be run on every
+  bundle, built by `BoundedWork.mk` in any function and given to `BoundedWork.run` only in a root. A charge must be run on every
   path. Every other flow is refused with its own diagnostic: a carrier given to a local function, in a
   partial application (as an argument, or captured by the local function applied), to a generic or other
   non-carrier parameter, to a toolchain function (`Function.const` included), to an operation that is not
@@ -38,7 +39,8 @@
   terms give their steps that way, and the sum of terms' step matches on its state's fields rather than with
   an equation, so that no carrier is in a partial application. The audit checks the shape of the compiled
   code; it does not prove that a charge matches the work it stands for: a step, or a listed loop, that
-  charges less than the work it does is not caught (ISS-0205). Its controls
+  charges less than the work it does is not caught, nor is a charge given at a parameter whose type is a
+  carrier only through a type computed from another argument (ISS-0205). Its controls
   (`scripts/checks/compiler/front_end_metering.lean`) include an uncharged walk read through a charge's
   result in the string loop, a walk to the end of the file at each token, which the bound proof refuses, the
   walk over each token's lexeme handed on as a number with its charge dropped (`fun stop _`), which the audit
@@ -71,7 +73,8 @@
   The carrier rule, measured against 9680ca028 on the same inputs: instructions (callgrind) on 100 KB
   sources of empty strings, a comment, UTF-8, digits and identifiers, and on a sum of 2,040 parenthesized
   terms that the Core checker refuses, within 0.002 %; user plus system time, best and median of 11
-  interleaved runs on the one-MiB sources, the same before and after on empty strings (0.41/0.42 s), a
+  interleaved runs on the one-MiB sources of round 7's own benchmark (other files than the fuzz sources
+  above, so its figures are not comparable with theirs), the same before and after on empty strings (0.41/0.42 s), a
   comment (0.22/0.23 s) and identifiers (0.52/0.53 s), UTF-8 0.18/0.18 s before and 0.18/0.19 s after, and
   digits 0.50/0.51 s before and 0.52/0.53 s after (the same in 21 runs), where cachegrind counts the same
   instructions, cache misses and branch mispredictions on 100 KB of digits. The front end's audit file runs

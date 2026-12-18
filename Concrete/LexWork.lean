@@ -30,8 +30,8 @@ compiler builds:
   an argument it runs (`bind`'s action and next function, `WorkM.attach`, a cast, `WorkLoop.run`'s step);
   given, in an application that supplies every parameter, to a project function at a parameter whose
   declared type is a carrier, that function audited in turn; captured by a closure (a captured charge run by
-  the closure on every path, the closure itself run); or the root's own bundle (`BoundedWork.mk`, then
-  `BoundedWork.run`). A charge must be run on every path. Everything else is refused: a carrier given to a
+  the closure on every path, the closure itself run); or a bundle (`BoundedWork.mk`'s `work` in any
+  function, `BoundedWork.run` only in a root). A charge must be run on every path. Everything else is refused: a carrier given to a
   local function, in a partial application, to a generic or other non-carrier parameter, to a toolchain
   function, to an operation that is not listed, to a function value or a constructor, held as data,
   projected or taken apart, or given to code without a definition; a read of a charge's result or cost; and
@@ -42,7 +42,8 @@ compiler builds:
   function called is constant-time or called from a reviewed site.
 
 The audit checks the shape of the compiled code; it does not prove that a charge matches the work it stands
-for. It does not catch a step that charges less than the work it does (ISS-0205;
+for. It does not catch a step that charges less than the work it does, nor a charge given at a parameter whose
+type is a carrier only through a type computed from another argument (ISS-0205;
 `Concrete.Driver.RefusalWork`, "What is not caught").
 
 **One unit** is one list or array cell visited or built in one pass, one byte moved by a primitive
@@ -52,7 +53,8 @@ kind carries a numeral: the number of cells it can look at (`decodeStepWork`, `d
 before ISS-0200 and pays for both walks to the end of the file. No linear bound holds for it
 (`rescan_unbounded`), so it cannot be the lexer's bounded root (`rescan_not_bounded`).
 
-**Every pass is a loop of `WorkLoop.run`**, the trial of a spelling (`prefixRestWork`) included: a step
+**Every pass is a loop of `WorkLoop.run`**, except the charged reversal `WorkM.reverse`, a reviewed loop
+whose cost is proved (`WorkM.reverse_cost`); the trial of a spelling (`prefixRestWork`) included: a step
 from a state, which does its work in `WorkM` and gives the result or the next state. `run` holds the running
 total, adds the charge each step returns to it and makes the next call itself, so no code here receives a
 total. Where a step may pass a charge it computes is limited to the audit's flows above. The specialized loop

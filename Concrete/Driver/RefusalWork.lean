@@ -58,8 +58,8 @@ reads the code the compiler builds:
   - captured by a closure: a charge it captures must be run by the closure on every path, and the closure
     must itself be run (applied, or passed as `bind`'s next function); what its body does with anything it
     captures is audited like any other code;
-  - the root's own bundle: the charged function given to `BoundedWork.mk` as its `work`, and the bundle
-    given to `BoundedWork.run` in a root.
+  - a bundle: the charged function given to `BoundedWork.mk` as its `work`, in any function (building a
+    bundle runs nothing), and the bundle given to `BoundedWork.run`, only in a root.
 
   A charge must be run in one of these ways on every path. Everything else is refused, each with its own
   diagnostic: a carrier given to a local function (a join point is jumped to, not applied); a carrier in a
@@ -75,7 +75,9 @@ reads the code the compiler builds:
   and every toolchain function called is constant-time or called from a reviewed site.
 
 Every loop of the lexer, the coordinate check and the elaborator's sum of terms is a step of `WorkLoop.run`,
-which holds the running total itself and adds the charge each step returns: no code receives a loop's total,
+except the reversal of a built list (`WorkM.reverse`), a reviewed loop whose cost is proved
+(`WorkM.reverse_cost`). A `run`
+holds the running total itself and adds the charge each step returns: no code receives a loop's total,
 so none can drop or shrink it. The sum of terms is a `run` whose step decodes each product with the
 decoder's own call (`ElaborationWork.sumTailStep`); the decoder's functions, which call each other on
 smaller trees through `bind`, and the sealed parser machine are on the list of reviewed loops. What a step's
@@ -83,7 +85,9 @@ code does with a charge it computes, or with any other carrier, is limited to th
 
 **The audit checks the shape of the compiled code; it is not a proof that each charge matches the work it
 stands for.** What is not caught (ISS-0205): a step, or a loop on the reviewed list, that charges less than
-the work it does. That each step charges what it does, the numerals of its constant-size tests, and that the
+the work it does; and a charge given to a project function at a parameter whose declared type is a carrier
+only through a type computed from another argument (`Sel b`, where `Sel true` is a charge), which the
+compiled function no longer sees as a charge. That each step charges what it does, the numerals of its constant-size tests, and that the
 listed operations run the carriers they are given, are read from the definitions; none is a theorem or a
 check.
 
