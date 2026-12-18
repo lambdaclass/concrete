@@ -179,8 +179,8 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Build the harness and the library `concrete build` hashes into its receipt
-        run: nix develop --command env LEAN_NUM_THREADS=4 lake build Concrete.Native.Verify ConcreteChecks.Exhaustive.Harness
+      - name: Build the compiler, whose library `concrete build` hashes into its receipt, and the harness
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
 
       - name: Download the bundle
         uses: actions/download-artifact@v4
@@ -227,8 +227,8 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Build the compiler and the harness
-        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
+      - name: Build the compiler, the harness and the row-coverage checks
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness ConcreteChecks.ReturnsCode
 
       - name: Each planted bug is caught by its named program, with exactly the stated wrong result
         run: nix develop --command lean --run scripts/checks/compiler/wrong_compiler.lean --enumeration
