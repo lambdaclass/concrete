@@ -440,14 +440,14 @@ theorem tokensLoop_cost (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input 
     (tokensLoop consumedSpell fileId fuel input pos comment acc).cost ≤ 622 * input.length + acc.length := by
   induction fuel generalizing input pos comment acc with
   | zero =>
-    rw [tokensLoop, WorkLoop.run_eq]
+    rw [tokensLoop_eq, WorkLoop.run_eq]
     cases input <;> simp [tokensStep, work_bind_cost, work_bind_result, work_pure_cost, work_pure_result]
   | succ fuel ih =>
     have recorded (stop : Position) : (recordSpace fileId pos stop acc).length ≤ acc.length + 1 := by
       unfold recordSpace; split <;> simp
     have extended (stop : Position) : (extendComment fileId pos stop acc).length ≤ acc.length + 1 := by
       unfold extendComment; split <;> simp
-    unfold tokensLoop at *
+    simp only [tokensLoop_eq] at *
     rw [WorkLoop.run_eq]
     cases input with
     | nil => simp [tokensStep, work_bind_cost, work_bind_result, work_pure_cost, work_pure_result]
@@ -694,7 +694,7 @@ theorem rescan_quadratic (fileId : ConcreteSpec.Core.FileId) (k fuel : Nat) (pos
       have notSpace : whitespace? 34 = false := by decide
       have later := ih fuel (Position.advance (Position.advance pos 34) 34) (.token (.stringLiteral (scalarText []))
         (pos.span (Position.advance (Position.advance pos 34) 34) fileId) :: acc) (by omega)
-      unfold tokensLoop at *
+      simp only [tokensLoop_eq] at *
       rw [WorkLoop.run_eq]
       simp only [emptyStrings, tokensStep, Bool.false_and, Bool.false_eq_true, ↓reduceIte, notSpace,
         work_bind_cost, work_bind_result, WorkM.charge_cost, found, work_pure_cost, work_pure_result,

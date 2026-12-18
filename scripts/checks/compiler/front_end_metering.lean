@@ -13,8 +13,11 @@ each planted fault, where it must fail with exactly one error, the planted one; 
   `Function.const`, a charge captured by a closure that never runs, a charge applied to a function value, a
   charge given to an operation of `WorkM`'s instance that is not listed (`<$>`), a charge given to code
   without a definition (`@[extern]`), a charge given to a function whose `@[implemented_by]` code drops it,
-  and a new loop of `WorkLoop.run` whose step is not listed, or is a
-  lambda.
+  and a new loop of `WorkLoop.run` whose step is not listed, is a lambda, or is an unlisted function given in
+  a closure. Then the carriers of round 6: a charge given to a local polymorphic `pick` (Claude), a thunk
+  given to the toolchain's `id`, a closure that captures a charge applied to one of its two arguments, a
+  bundle whose charged function is projected out, and a case analysis of a type whose constructor holds a
+  thunk.
 * Text that no longer compiles (`unwritable`): the reviewers' walk at each token whose charge
   `WorkLoop.Total.thread` handed on with the walk's result and `Function.const` then dropped. `Total` is
   deleted, so no code is handed a loop's total.
@@ -23,11 +26,15 @@ each planted fault, where it must fail with exactly one error, the planted one; 
   it that a control names, and the proof lines a control names changed with it. Every other module is the
   tree's. Among them are the reviewers' faults: an uncharged walk in the string loop's step, alone and read
   through a charge's result, also as `result - result`; a walk to the end of the file at each token, whose
-  charge the step returns, so the lexer's bound proof refuses it; that walk's total handed on as a number
-  and dropped (`fun stop _`), which the audit refuses; the production spelling rule choosing between its
-  own spelling and the arm before ISS-0200 (`rescanSpell`) through a polymorphic `prefer`, or through a
-  fallback computed before its thunk, both of which compile with the lexer's bound and are refused by the
-  audit, and, as the positive control, through a fallback computed inside its thunk, which passes;
+  charge the step returns, so the lexer's bound proof refuses it; the walk over each token's lexeme
+  (`foldlWork Position.advance pos lexeme`) handed on as a number with its charge dropped (`fun stop _`),
+  which the audit refuses; the production spelling rule choosing between its own spelling and the arm before
+  ISS-0200 (`rescanSpell`) through a polymorphic `prefer`, through a fallback computed before its thunk,
+  through that fallback rule applied to the closure alone and then run (Codex, round 6), through a local
+  polymorphic `prefer` (Codex, round 6), or through thunks given to a selector whose parameters are generic
+  functions (Claude, round 6), all of which compile with the lexer's bound and are refused by the audit,
+  each with its own diagnostic, and, as the positive control, through a fallback computed inside its thunk,
+  which passes;
   `rescanSpell` put in the lexer's bounded root with its bound derived from the production arm's, which does
   not prove it (no proof can, `rescan_not_bounded`); and that arm run by the root without the bound, which
   the audit refuses.
@@ -97,6 +104,28 @@ def plantedLambdaLoop (cells : List Nat) : ConcreteSpec.WorkM Unit :=
   Concrete.WorkLoop.run List.length (fun
     | [] => pure (.inl ())
     | _ :: rest => pure (.inr ⟨rest, Nat.lt_succ_self _⟩)) cells
+def plantedClosureLoop (cells : List Nat) : ConcreteSpec.WorkM Unit :=
+  Concrete.WorkLoop.run _ (fun s => plantedSkipStep s) cells
+def plantedLocalPick (cells : List Nat) : ConcreteSpec.WorkM Nat :=
+  let pick : {α : Type} → α → α → α := fun a _ => a
+  pick (pure 0) (Concrete.Lex.lengthWork cells)
+def plantedToolchainThunk (cells : List Nat) : ConcreteSpec.WorkM Nat :=
+  (id fun (_ : Unit) => Concrete.Lex.lengthWork cells) ()
+def plantedPartialCapture (cells : List Nat) : ConcreteSpec.WorkM Nat :=
+  let counted := Concrete.Lex.lengthWork cells
+  let twice := fun (_ _ : Unit) => counted
+  let once := twice ()
+  once ()
+def plantedOpenBundle (bundle : Concrete.BoundedWork (fun (_ : Nat) => 0) (fun _ => 0)) (n : Nat) :
+    ConcreteSpec.WorkM Nat :=
+  bundle.work n
+inductive PlantedBox where
+  | thunk (run : Unit → ConcreteSpec.WorkM Nat)
+  | empty
+def plantedOpenBox (box : PlantedBox) : ConcreteSpec.WorkM Nat :=
+  match box with
+  | .thunk run => run ()
+  | .empty => pure 0
 "
 
 /-- A command after the planted definitions, and the one error it must report. -/
@@ -130,7 +159,19 @@ def plants : List (String × String × String) := [
     "plantedDropImplementation drops a charge (_counted)"),
   ("skip-step", "#front_end_loops plantedSkip", "plantedSkip runs the unreviewed loop plantedSkipStep (WorkLoop.run)"),
   ("lambda-step", "#front_end_loops plantedLambdaLoop",
-    "plantedLambdaLoop runs a loop whose step is not a named function")]
+    "plantedLambdaLoop runs a loop whose step is not a named function"),
+  -- A step given in a closure that applies it to all its arguments is read as that step, which must be listed.
+  ("closure-step", "#front_end_loops plantedClosureLoop",
+    "plantedClosureLoop runs the unreviewed loop plantedSkipStep (WorkLoop.run)"),
+  -- The carriers of round 6: a value whose type mentions a charge, refused everywhere but a listed flow.
+  ("local-pick", "#front_end_charges plantedLocalPick", "plantedLocalPick hands a charge to a local function (pick)"),
+  ("toolchain-thunk", "#front_end_charges plantedToolchainThunk",
+    "plantedToolchainThunk hands a charge to a toolchain function (id)"),
+  ("partial-capture", "#front_end_charges plantedPartialCapture",
+    "plantedPartialCapture hands a charge to a partial application (twice)"),
+  ("open-bundle", "#front_end_charges plantedOpenBundle",
+    "plantedOpenBundle takes a charge apart (projection of bundle)"),
+  ("open-box", "#front_end_charges plantedOpenBox", "plantedOpenBox takes a charge apart (cases on box)")]
 
 /-- Text that no longer compiles, because what it uses is deleted, with the one error it must report:
 the reviewers' walk at each token whose charge `WorkLoop.Total.thread` handed on with its result and
@@ -206,6 +247,17 @@ def fallbackHelper : String :=
   "  if fast then do WorkM.charge 1; return 34 :: taken\n" ++
   "  else fallback ()"
 
+/-- The same rule with the fallback first, so that it can be applied to the fallback alone (Codex, round 6). -/
+def fallbackFirstHelper : String :=
+  "@[noinline] def spellWithFallback (fallback : Unit → WorkM (List Nat))\n" ++
+  "    (fast : Bool) (taken : List Nat) : WorkM (List Nat) :=\n" ++
+  "  if fast then do WorkM.charge 1; return 34 :: taken\n" ++
+  "  else fallback ()"
+
+/-- A polymorphic selector that returns one of its arguments and drops the other. -/
+def pickHelper : String :=
+  "@[noinline] def pick {α : Type} (fast : Bool) (a b : α) : α :=\n  if fast then a else b"
+
 def mutations : List Mutation := [
   -- An uncharged walk to the end of the file at each scalar of a string, which every theorem accepts.
   { name := "string-walk", module := "Concrete/LexWork", original := stringArm,
@@ -260,6 +312,34 @@ def mutations : List Mutation := [
     dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "spellWithFallback"],
     diagnostic :=
       "Concrete.Lex.consumedSpell captures a charge in a closure that does not run on every path (spare)" },
+  -- Round 6 (Codex): the same fallback, its rule applied to the closure alone and then to the rest. The
+  -- selected branch never runs the closure; the audit refuses a carrier in a partial application.
+  { name := "partial-fallback", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough fallbackFirstHelper
+      "  let spare := rescanSpell input taken rest\n  let choose := spellWithFallback (fun _ => spare)\n  choose true taken",
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "spellWithFallback"],
+    diagnostic :=
+      "Concrete.Lex.consumedSpell hands a charge to a partial application (Concrete.Lex.spellWithFallback)" },
+  -- Round 6 (Codex): the polymorphic selector behind a local function, whose parameters are generic. The
+  -- audit refuses a carrier given to a local function.
+  { name := "local-prefer", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough pickHelper
+      ("  let prefer {α : Type} (a b : α) :=\n    pick (!input.isEmpty) a b\n" ++
+        "  prefer (do WorkM.charge 1; return 34 :: taken)\n    (rescanSpell input taken rest)"),
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "pick, List.isEmpty_cons, Bool.not_false"],
+    diagnostic := "Concrete.Lex.consumedSpell hands a charge to a local function (prefer)" },
+  -- Round 6 (Claude): both spellings given as thunks to a selector whose parameters are generic functions
+  -- (`Unit → α`), which runs both and keeps one. The audit refuses a carrier given to a generic parameter.
+  { name := "thunk-generic", module := "Concrete/LexWork", original := spellRules,
+    planted := spellThrough (pickHelper ++ "\n@[noinline] def preferThunk {α : Type} (fast : Bool) " ++
+        "(a b : Unit → α) : α :=\n  pick fast (a ()) (b ())")
+      ("  preferThunk true (fun _ => do WorkM.charge 1; return 34 :: taken)\n" ++
+        "    (fun _ => rescanSpell input taken rest)"),
+    command := "#front_end_charges Concrete.Lex.lexStreamWork",
+    dependents := ["Concrete/LexWorkBound"], dependentProofs := [spellBoundThrough "preferThunk, pick"],
+    diagnostic := "Concrete.Lex.consumedSpell hands a charge to a generic parameter (Concrete.Lex.preferThunk)" },
   -- Positive: the fallback computed inside its thunk, which runs only when it is chosen, passes.
   { name := "fallback-thunk", module := "Concrete/LexWork", original := spellRules,
     planted := spellThrough fallbackHelper

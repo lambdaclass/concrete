@@ -80,21 +80,22 @@ private theorem SumTail.rest_smaller {fields : List SyntaxTree} {op rhsProd rest
   omega
 
 /-- One node of a sum tail: the product after a `+`, decoded by `product`, which the loop's function gives
-for the trees inside `root`. Eight units for the node, and the product's own charge. -/
+for the trees inside `root`. Eight units for the node, and the product's own charge. It matches on the
+state's fields, not on `s.tree` with an equation, whose compiled alternatives would be applied to all but
+that equation: the front end's audit refuses a partial application of a closure that captures `product`. -/
 @[inline] def sumTailStep (root : SyntaxTree)
     (product : (tree : SyntaxTree) → sizeOf tree < sizeOf root → WorkM (Option Surface0.Expr))
     (s : SumTail root) : WorkM (WorkLoop.Next (fun s : SumTail root => sizeOf s.tree) s (Option Surface0.Expr)) :=
-  match shape : s.tree with
-  | .node .sumTail [] => do
+  match s with
+  | ⟨lhs, .node .sumTail [], _⟩ => do
     WorkM.charge 8
-    return .inl (some s.lhs)
-  | .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest] => do
+    return .inl (some lhs)
+  | ⟨lhs, .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest], inside⟩ => do
     WorkM.charge 8
-    match ← product rhsProd (SumTail.product_inside (shape ▸ s.inside)) with
+    match ← product rhsProd (SumTail.product_inside inside) with
     | none => return .inl none
     | some rhs =>
-      return .inr ⟨⟨.add s.lhs rhs (toSurfaceSpan opSpan), rest, SumTail.rest_inside (shape ▸ s.inside)⟩,
-        by show sizeOf rest < sizeOf s.tree; rw [shape]; exact SumTail.rest_smaller⟩
+      return .inr ⟨⟨.add lhs rhs (toSurfaceSpan opSpan), rest, SumTail.rest_inside inside⟩, SumTail.rest_smaller⟩
   | _ => do
     WorkM.charge 8
     return .inl none
@@ -125,9 +126,10 @@ mutual
   termination_by tree => sizeOf tree
 
   /-- The terms after the first, left to right: a loop of `WorkLoop.run` over the rest of the tail, whose
-  step decodes each product with this function's own call. -/
+  step decodes each product with this function's own call. The step is a closure that gives `sumTailStep`
+  all its arguments, so that the front end's audit reads where the decoder goes (`decodeSumTailWork_eq`). -/
   def decodeSumTailWork (lhs : Surface0.Expr) (tail : SyntaxTree) : WorkM (Option Surface0.Expr) :=
-    WorkLoop.run _ (sumTailStep tail fun tree _ => decodeProductWork tree) ⟨lhs, tail, Nat.le_refl _⟩
+    WorkLoop.run _ (fun s => sumTailStep tail (fun tree _ => decodeProductWork tree) s) ⟨lhs, tail, Nat.le_refl _⟩
   termination_by sizeOf tail
 
   def decodeExprWork : SyntaxTree → WorkM (Option Surface0.Expr)
@@ -197,6 +199,14 @@ private theorem Decodes.one {α : Type} {work : WorkM (Option α)} {result : Opt
   have : 1 ≤ treeWeight tree := by cases tree <;> simp only [treeWeight] <;> omega
   exact ⟨same, by omega, small⟩
 
+/-- The sum tail's loop with its step applied to the tail and the product decoder alone, which the proofs
+read; the definition gives the step all its arguments in a closure, so that the front end's audit reads
+where the decoder goes (`scripts/checks/compiler/ssa_metering.lean`, `auditCharges`). -/
+private theorem decodeSumTailWork_eq (lhs : Surface0.Expr) (tail : SyntaxTree) :
+    decodeSumTailWork lhs tail =
+      WorkLoop.run _ (sumTailStep tail fun tree _ => decodeProductWork tree) ⟨lhs, tail, Nat.le_refl _⟩ := by
+  rw [decodeSumTailWork]
+
 private theorem decodeExpr_spec :
     (∀ tree, Decodes (decodeAtomWork tree) (decodeAtom0 tree) exprSize 0 (treeWeight tree)) ∧
     (∀ tree, Decodes (decodeExprWork tree) (decodeExpr0 tree) exprSize 0 (treeWeight tree)) ∧
@@ -247,7 +257,7 @@ private theorem decodeExpr_spec :
     obtain ⟨work, small'⟩ := ihTail
     obtain ⟨same', cost'⟩ := work tail (Nat.le_refl _)
     have first := small value found
-    simp only [decodeExprWork, decodeExpr0, decodeSumTailWork, Decodes, work_bind_result, work_bind_cost,
+    simp only [decodeExprWork, decodeExpr0, decodeSumTailWork_eq, Decodes, work_bind_result, work_bind_cost,
       WorkM.charge_cost, treeWeight, fieldsWeight, same, found]
     exact ⟨same', by omega, fun result last => by have := small' result last; omega⟩
   case case7 =>
@@ -297,16 +307,17 @@ private theorem decodeExpr_spec :
     have some' : 1 ≤ treeWeight tree := by cases tree <;> simp only [treeWeight] <;> omega
     rw [refused]
     refine ⟨fun root inside => ?_, fun _ same => nomatch same⟩
-    have stops : (sumTailStep root (fun tree _ => decodeProductWork tree) ⟨lhs, tree, inside⟩) =
-        (do WorkM.charge 8; return .inl none) := by
+    have stops : ∀ s : SumTail root, s.tree = tree →
+        sumTailStep root (fun tree _ => decodeProductWork tree) s = (do WorkM.charge 8; return .inl none) := by
+      intro s shape
       unfold sumTailStep
       split
-      · rename_i shape; exact absurd shape (by assumption)
-      · rename_i shape; exact absurd shape (by simp_all)
+      · exact absurd shape.symm (by assumption)
+      · exact absurd shape.symm (by apply_assumption)
       · rfl
     obtain ⟨same', cost'⟩ := WorkLoop.run_step _ (sumTailStep root fun tree _ => decodeProductWork tree)
       ⟨lhs, tree, inside⟩
-    rw [stops] at same' cost'
+    rw [stops _ rfl] at same' cost'
     exact ⟨same', by rw [cost']; exact Nat.le_trans (show 8 + 0 + 0 ≤ 16 by decide) (by omega)⟩
   case case12 =>
     intro inner ih

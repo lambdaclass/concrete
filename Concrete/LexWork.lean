@@ -1408,10 +1408,18 @@ its piece. -/
           let stop ← foldlWork Position.advance pos lexeme
           return .inr ⟨(fuel, rest, stop, false, .token value (pos.span stop fileId) :: acc), Nat.lt_succ_self _⟩
 
-/-- The production loop over the source. -/
+/-- The production loop over the source. The step is a closure that gives `tokensStep` all its arguments:
+the front end's audit refuses a carrier of a charge (`spell`) in a partial application, and reads this
+closure's call instead (`scripts/checks/compiler/ssa_metering.lean`, `auditCharges` and `auditSteps`). -/
 def tokensLoop (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat)
     (pos : Position) (comment : Bool) (acc : List Piece) : WorkM (Except Refusal (List Piece)) :=
-  WorkLoop.run _ (tokensStep spell fileId) (fuel, input, pos, comment, acc)
+  WorkLoop.run _ (fun s => tokensStep spell fileId s) (fuel, input, pos, comment, acc)
+
+/-- The loop with its step applied to `spell` and `fileId` alone, which the proofs read. -/
+theorem tokensLoop_eq (spell : StringSpelling) (fileId : ConcreteSpec.Core.FileId) (fuel : Nat)
+    (input : List Nat) (pos : Position) (comment : Bool) (acc : List Piece) :
+    tokensLoop spell fileId fuel input pos comment acc =
+      WorkLoop.run _ (tokensStep spell fileId) (fuel, input, pos, comment, acc) := rfl
 
 theorem tokensLoop_result {spell : StringSpelling} (exact' : spell.Exact)
     (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat) (pos : Position)
@@ -1420,10 +1428,10 @@ theorem tokensLoop_result {spell : StringSpelling} (exact' : spell.Exact)
       tokens fileId fuel input pos comment acc := by
   induction fuel generalizing input pos comment acc with
   | zero =>
-    rw [tokensLoop, WorkLoop.run_eq]
+    rw [tokensLoop_eq, WorkLoop.run_eq]
     cases input <;> simp [tokensStep, tokens, work_bind_result, work_pure_result]
   | succ fuel ih =>
-    unfold tokensLoop at *
+    simp only [tokensLoop_eq] at *
     rw [WorkLoop.run_eq]
     cases input with
     | nil => simp [tokensStep, tokens, work_bind_result, work_pure_result]
