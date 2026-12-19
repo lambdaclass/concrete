@@ -568,6 +568,27 @@ Whether slice 0's closure needs all four added checkers to accept is an
 [open owner question](../../docs/decisions.md#decided-2026-12-14-more-lean-checkers); this record
 does not answer it.
 
+**A third run, at `58bff04f4`, and its reuse for `553c972e9`.** Final-roots run 50396879379 (event `push`,
+main at `58bff04f41546b830a7ddd7d074121abeb406e99`) ended `success` on both legs, `ubuntu-24.04` (x86-64)
+and `ubuntu-24.04-arm` (aarch64), each with `PROOF-FINAL-ROOTS: PASS=66 FAIL=0` (the two runs above report
+62). From its logs, on each leg: the counted acceptances are 7 of 8 (leanchecker, lean4lean, con-leche,
+nanoda, comparator, nano-lean, Tenet), and the required set (the original five, none disqualified) is
+among them; kefir gives no verdict (`internal.allocation`, exit 3, after 6874 of 25892 declarations, under
+the same 12 GiB limit); Q qualifies all eight on the 238 judged tests with 0 wrong and the incomplete
+counts of the tables above; and every check of the runner passes (`FAIL=0`), its controls included. Times and peak RSS are in that run's uploaded records and are not copied
+here. This record is written against main at `553c972e9`. `git diff --stat 58bff04f4 553c972e9` lists
+seven files: `.github/workflows/slice0-exhaustive.yml`, `ISSUES.tsv`, `ROADMAP.md`,
+`changelog.d/2026-12-19-slice0-wrong-compiler-5.md`, `docs/slice0/WRONG_COMPILER.md`,
+`scripts/checks/compiler/wrong_compiler.lean` and `scripts/checks/lib/slice0_common.sh`. The job builds the
+libraries `ConcreteSpec`, `ConcreteSpecEvidence` and `Concrete` in the `rootcheck` shell and runs
+`scripts/proofs/final_roots.lean`; none of the seven is a module of those libraries, a file under
+`scripts/proofs`, a Nix input or `final-roots.yml` (`wrong_compiler.lean` is a script outside every
+`lean_lib`), so the roots, their export and the checkers are the same at `553c972e9`, and the run stands
+for it. A change to any of those inputs needs a new run.
+
+**Pending, owner questions:** kefir's missing verdict and FrankenLean, which no run checks, stay as above;
+whether closure needs all four added checkers to accept is the owner's to decide.
+
 Each checker run on the roots and the controls is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`), each run on an arena test to 16 GiB (`arenaMemory`).
 
 **The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the five

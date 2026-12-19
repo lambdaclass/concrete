@@ -571,13 +571,18 @@ specification's. This is a test, not a proof. On each Linux target every compari
 * 17,065 should be accepted. Each was built by both backends, both executables ran, and their exit
   status, stdout and stderr were compared.
 
-| Target | Host | Commit | Longest of 8 shards | From the start of the builders' job to the end of the last shard |
-|---|---|---|---|---|
-| AArch64 Linux | GitHub `ubuntu-24.04-arm` | `d9bbc55db` | 2 h 24 min | 9 h 38 min |
-| x86_64 Linux | `concrete-ci-2` | `8b081a3fc` | 1 h 06 min | 4 h 38 min |
+| Target | Host | Commit | Harness | Longest of 8 shards | From the start of the builders' job to the end of the last shard |
+|---|---|---|---|---|---|
+| AArch64 Linux | GitHub `ubuntu-24.04-arm` | `d9bbc55db` | v5 | 2 h 24 min | 9 h 38 min |
+| x86_64 Linux | `concrete-ci-2` | `8b081a3fc` | v5 | 1 h 06 min | 4 h 38 min |
+| AArch64 Linux | GitHub `ubuntu-24.04-arm` | `82d0cff2d` | v6 | 3 h 13 min | 12 h 25 min |
+| x86_64 Linux | `concrete-ci-2` | `82d0cff2d` | v6 | 1 h 03 min | 4 h 41 min |
 
-These are CI runs 49806893732 and 49931517281, started on 2026-12-16. Neither is of the final release
-candidate, on which the run is repeated ([R-0756](../../ROADMAP.md#r-0756)).
+The first two are CI runs 49806893732 and 49931517281, started on 2026-12-16; the last two are CI runs
+50397934393 and 50397929999, started on 2026-12-18 with the current harness, which also compares the stage
+of a refusal. Each run has two shards running at a time. Whether 19 tokens is the bound the project's rule
+("the largest that runs in one night") gives is not yet decided, and neither is whether the fixed names and
+literals stand for every slice-0 program ([R-0756](../../ROADMAP.md#r-0756)).
 
 CI independently re-checks all theorems of `ConcreteSpec` and
 `ConcreteSpecEvidence` on every pull request, and those of `Concrete` before each merge and on main,
