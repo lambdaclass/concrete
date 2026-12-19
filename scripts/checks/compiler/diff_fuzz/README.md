@@ -63,9 +63,9 @@ LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gat
 The standalone shared runner calls `bounded_run` for the whole Lean gate.
 Its 180-second budget combines the previous 60-second generator and 120-second
 corpus budgets. The existing `gate_limits` helper applies the original caps.
-On the development host (2026-12-19) the whole gate took 135 s with a peak RSS
-of 2.09 GB, of which the campaign took 119 s; the generator build, its self-test
-and the controls took the remaining 16 s. The
+On the development host (2026-12-19) the whole gate took 142 s with a peak RSS
+of 2.08 GB, of which the campaign took 119 s; the generator build, its self-test
+and the 29 controls took the remaining 23 s. The
 campaign was sized to keep a margin for the CI runners; 300 cases took 175 s
 before this change. Shrinking stops 160 s after the gate starts (`shrinkDeadline`).
 The shared watchdog's deadline and retry controls are in
@@ -174,7 +174,8 @@ budget.
 
 On 2026-12-19 the 200 cases (249 inputs with the repaired programs) showed no
 disagreement between the compiler and the specification. 26 inputs stopped at
-an LCB limit where a size of the body is above it: the checked boundary chains
+an LCB limit, each at the first size of the body above its limit (the set
+`expectedStops` pins): the checked boundary chains
 11 to 13, and 23 inputs on the unchecked route, where small programs exceed the
 LCB limits (case 36: 25 additions, 518 values against 488; ISS-0207). Every
 label that `requiredCoverage` names occurs in the campaign. The gate prints the
