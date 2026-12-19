@@ -473,7 +473,7 @@ Quot.sound.
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
 - `Concrete.NativeImage.Receipt.issue_returnWords` : `Concrete.NativeImage.Receipt.RouteReturnWords`
-  [a48402be2e7f] (library Concrete)
+  [1f04da9bfd40] (library Concrete)
   **O-IW at every image with an issued receipt**, on either route (`RouteReturnWords`):
   `imageChecks_returnWords` of the producer's own checks.
   Hypotheses: none.
@@ -578,7 +578,7 @@ Quot.sound.
                                                     n.process.observes (trace.lcbBuild.image, env)
                                                       o)
 
-- `Concrete.NativeImage.Receipt.issue_bytes_image` [24324d2bfc1e] (library Concrete)
+- `Concrete.NativeImage.Receipt.issue_bytes_image` [86bc2a53eb89] (library Concrete)
   **The end-to-end claim of a build with an issued receipt, from its bytes to its image.** For the
   bytes one `concrete build` reads and every selection of what loading them gives for which `issue`
   gives a file: the `SOURCE` argument's bytes are admitted as `path`; the manifest's bytes resolve
@@ -709,7 +709,7 @@ Quot.sound.
                                                                       views).process.observes
                                                                 (trace.lcbBuild.image, env) o)
 
-- `Concrete.Native.Verify.lcbImage_sound` [93fad5739691] (library Concrete)
+- `Concrete.Native.Verify.lcbImage_sound` [40dd0f4b1ed1] (library Concrete)
   **An accepted term is the end-to-end claim of the published image, from the bytes read.** For
   every file whose bytes the term read: the path is admitted, the manifest's bytes resolve, the
   registered run from those bytes succeeds, the published certificate is the one the producer writes
@@ -1426,7 +1426,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [16a4a4d15bf8], assumed
+- `P_lean_runtime` (environment) [ad3edfb967d4], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1453,7 +1453,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (the catalog's Lean runtime premise).
 
-- `P_output_directory_exclusive` (environment) [b37d088da667], assumed
+- `P_output_directory_exclusive` (environment) [0b5690b86e74], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1504,7 +1504,7 @@ of those declarations and of the structure fields their definitions read.
     transaction; each names its replay environment (`executableEnvironment`,
     `Native.Library.environment`).
 
-- `P_replay_identity` (environment) [f9b91c28ea7a], assumed
+- `P_replay_identity` (environment) [9c3c3b155b1f], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
