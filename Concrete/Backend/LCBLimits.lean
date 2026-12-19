@@ -48,6 +48,37 @@ inductive BodySize (f : Source.Function) : String → Nat → Nat → Prop
       BodySize f "phi predecessors" phi.incoming.size 64
   | frameBytes : BodySize f "frame bytes" (frameBytes f) 4080
 
+/-- Every size of `BodySize`, as a list: the resource's name, the body's size and the limit
+(`mem_sizes`). -/
+def sizes (f : Source.Function) : List (String × Nat × Nat) :=
+  [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
+    ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] ++
+  (f.blocks.toList.flatMap fun block => block.phis.toList.map fun phi =>
+    ("phi predecessors", phi.incoming.size, 64)) ++
+  [("frame bytes", frameBytes f, 4080)]
+
+/-- `sizes` lists exactly the sizes `BodySize` relates. -/
+theorem mem_sizes {f : Source.Function} {resource : String} {measured limit : Nat} :
+    (resource, measured, limit) ∈ sizes f ↔ BodySize f resource measured limit := by
+  constructor
+  · intro member
+    simp only [sizes, List.mem_append, List.mem_cons, List.mem_flatMap, List.mem_map,
+      Array.mem_toList_iff, Prod.mk.injEq, List.not_mem_nil, or_false] at member
+    rcases member with ((⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩) |
+      ⟨block, inBlocks, phi, inPhis, rfl, rfl, rfl⟩) | ⟨rfl, rfl, rfl⟩
+    · exact .parameters
+    · exact .blocks
+    · exact .values
+    · exact .definitions
+    · exact .phiPredecessors inBlocks inPhis
+    · exact .frameBytes
+  · intro size
+    cases size with
+    | parameters | blocks | values | definitions | frameBytes => simp [sizes]
+    | phiPredecessors inBlocks inPhis =>
+      simp only [sizes, List.mem_append, List.mem_flatMap, List.mem_map, Array.mem_toList_iff]
+      exact .inl (.inr ⟨_, inBlocks, _, inPhis, rfl⟩)
+
 /-- The error that reports a size limit, in admission and in the job validator around it. -/
 private class LimitError (ε : Type) where
   limitError : String → Nat → Nat → ε
@@ -447,6 +478,14 @@ theorem validateJob_limit {job : FunctionJob} {resource : String} {measured limi
   cases ran : validateJobWithWork job with
   | error => rw [ran] at refused; cases refused; rfl
   | ok => rw [ran] at refused; cases refused
+
+/-- `validateJob_limit` with the sizes listed: a job-limit refusal states an entry of `sizes` of the
+job's body whose size is above its limit. -/
+theorem validateJob_sizes {job : FunctionJob} {resource : String} {measured limit : Nat}
+    (refused : validateJob job = .error (.admission (.resourceLimit resource measured limit))) :
+    (resource, measured, limit) ∈ sizes job.code.body ∧ limit < measured :=
+  let ⟨size, over⟩ := validateJob_limit refused
+  ⟨mem_sizes.mpr size, over⟩
 
 /-- A guard that does not fire leaves the rest. -/
 private theorem guard_passed {ε α : Type} {c : Prop} [Decidable c] {e : ε} {k : Unit → Except ε α}

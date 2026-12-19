@@ -130,6 +130,96 @@ theorem buildRefusal_eq_stages (backend : BackendKind) (target : Backend.LCB.Tar
       dsimp only [targetOutcome]
       cases stagedAfterAdmission (production (productionProfile backend target ssaWork imageStack)) admitted <;> rfl
 
+/-- What a build of one backend on `route` makes of a loaded input (`buildCarriers`). -/
+inductive Built (profile : Profile) where
+  /-- The first refusal of checks 1 to 4 (header), with the carriers handed to the emitter
+  (`handoff`) where the run reached it. -/
+  | refused (refusal : Refusal) (handoff : Option (Handoff slice0 profile))
+  /-- The carriers of the run (`carriers`), whose output the assembly accepts. -/
+  | built (carriers : Carriers slice0 profile)
+
+/-- The refusal of a build, if it has one. -/
+def Built.refusal {profile : Profile} : Built profile → Option Refusal
+  | .refused refusal _ => some refusal
+  | .built _ => none
+
+/-- The build of one backend on `route`: checks 1 to 4 (header) in their order, with the chain of
+`route` in place of the checked one in check 2 and 3. On the checked route its refusal is
+`buildRefusal` (`buildCarriers_checked`); its carriers are the run's (`buildCarriers_built`). -/
+def buildCarriers (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
+    (route : Route) (input : Stages.Input) : Built (productionProfile backend target ssaWork imageStack) :=
+  let passes := production (productionProfile backend target ssaWork imageStack)
+  match earlyRefusal input with
+  | some refusal => .refused refusal none
+  | none =>
+    match handoff passes route input.stageSource with
+    | .error failure => .refused (failure.toRefusal backend) none
+    | .ok h =>
+      match (registry passes).emit.run h.bir with
+      | .error failure => .refused ((Failure.stage failure).toRefusal backend) (some h)
+      | .ok output =>
+        match assemblyRefusal output with
+        | some refusal => .refused refusal (some h)
+        | none => .built ⟨h.mir, h.memory, h.ssa, h.bir, output⟩
+
+/-- **On the checked route, `buildCarriers` refuses exactly what `buildRefusal` refuses.** -/
+theorem buildCarriers_checked (backend : BackendKind) (target : Backend.LCB.Target)
+    (ssaWork imageStack : Nat) (input : Stages.Input) :
+    (buildCarriers backend target ssaWork imageStack .checked input).refusal =
+      buildRefusal backend target ssaWork imageStack input := by
+  unfold buildCarriers buildRefusal
+  cases earlyRefusal input with
+  | some refusal => rfl
+  | none =>
+    dsimp only
+    rw [build_eq_run, ← carriers_output, carriers_handoff]
+    cases handoff (production (productionProfile backend target ssaWork imageStack)) .checked
+      input.stageSource with
+    | error failure => rfl
+    | ok h =>
+      simp only [Except.bind]
+      cases (registry (production (productionProfile backend target ssaWork imageStack))).emit.run
+        h.bir with
+      | error failure => rfl
+      | ok output =>
+        simp only [Except.mapError, Except.map, pure, Except.pure]
+        cases assemblyRefusal output <;> rfl
+
+/-- The carriers of a build are those of the registered run of its route. -/
+theorem buildCarriers_built {backend : BackendKind} {target : Backend.LCB.Target}
+    {ssaWork imageStack : Nat} {route : Route} {input : Stages.Input}
+    {c : Carriers slice0 (productionProfile backend target ssaWork imageStack)}
+    (built : buildCarriers backend target ssaWork imageStack route input = .built c) :
+    carriers (production (productionProfile backend target ssaWork imageStack)) route
+      input.stageSource = .ok c := by
+  unfold buildCarriers at built
+  rw [carriers_handoff]
+  cases early : earlyRefusal input with
+  | some refusal => rw [early] at built; cases built
+  | none =>
+    rw [early] at built
+    dsimp only at built
+    cases ran : handoff (production (productionProfile backend target ssaWork imageStack)) route
+      input.stageSource with
+    | error failure => rw [ran] at built; cases built
+    | ok h =>
+      rw [ran] at built
+      dsimp only at built
+      cases emitted : (registry (production (productionProfile backend target ssaWork imageStack))).emit.run
+        h.bir with
+      | error failure => rw [emitted] at built; cases built
+      | ok output =>
+        rw [emitted] at built
+        dsimp only at built
+        cases assembled : assemblyRefusal output with
+        | some refusal => rw [assembled] at built; cases built
+        | none =>
+          rw [assembled] at built
+          cases built
+          show (Except.mapError Failure.stage _).bind _ = _
+          rw [emitted]
+          rfl
+
 namespace KernelEval
 
 /-- The source stage and `targetOutcome` at `profile`, with the parser run taken from the sparse engine;

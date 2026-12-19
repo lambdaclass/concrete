@@ -1,4 +1,5 @@
 import ConcreteChecks.Exhaustive.Compare
+import ConcreteChecks.Exhaustive.Print
 import ConcreteChecks.Exhaustive.Space
 import Std.Sync.Mutex
 import Concrete.CheckAnswer

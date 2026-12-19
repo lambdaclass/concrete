@@ -622,6 +622,47 @@ theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes sli
     iterate 13 refine bind_congr' fun _ => ?_
     cases (registry passes).emit.run _ <;> rfl
 
+/-- The carriers a run hands to the emitter: `Carriers` without the emitted output. -/
+structure Handoff (slice : Slice) (profile : Profile) where
+  mir : MIR (sliceLoweringLanguage slice) profile
+  memory : Memory (sliceLoweringLanguage slice) profile
+  ssa : SSA (sliceLoweringLanguage slice) profile
+  /-- The emitter's input. -/
+  bir : BIR (sliceLoweringLanguage slice) profile
+
+/-- `carriers` up to the emitter: the run of `route` until the BIR passes hand on the emitter's
+input (`carriers_handoff`). Where the emitter refuses, `bir` is the program it refused. -/
+def handoff {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Except Failure (Handoff slice profile) := do
+  let r := registry passes
+  let stream ← (r.lexer.run input).mapError .lex
+  let ast ← (ParserWork.parse slice stream).mapError .parse
+  let pending ← (r.elaborator.run ast).mapError .elaborate
+  let lowered ← match route with
+    | .checked => do
+      let admitted ← (r.admission.run pending).mapError .admission
+      (r.lowerCore.run admitted).mapError .stage
+    | .unchecked => do
+      let prepared ← (r.eligibility.run pending).mapError .stage
+      let core ← (r.typing.run prepared).mapError .stage
+      (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run lowered).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory' ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory').mapError .stage
+  let ssa' ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa').mapError .stage
+  let bir' ← (r.birPasses.run bir).mapError .pass
+  return ⟨mir, memory', ssa'.1, bir'⟩
+
+/-- **The carriers are `handoff` and then the emitter**, on either route. -/
+theorem carriers_handoff {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) :
+    carriers passes route input = (handoff passes route input).bind fun h =>
+      (((registry passes).emit.run h.bir).mapError .stage).bind fun output =>
+        pure ⟨h.mir, h.memory, h.ssa, h.bir, output⟩ := by
+  cases route <;> simp only [carriers, handoff, bind_eq, bind_assoc'] <;> rfl
+
 /-- A successful bind after a stage whose failure is wrapped: the stage succeeded, and the rest
 of the run succeeded from its output. -/
 theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
