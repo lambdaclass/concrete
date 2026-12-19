@@ -15,7 +15,9 @@ nix develop -c env LEAN_NUM_THREADS=4 lake env lean -M 16000 --run \
 ```
 
 A key has the form `slice0-v2:<campaign>:<index>`. Both numbers use canonical
-unsigned 64-bit decimal. A campaign starts at index zero. Its mandatory prefix
+unsigned 64-bit decimal. The key of a mutated case's repaired program, its
+program without the mutation, ends in `:repaired`; `replay` refuses it for a case
+that is not mutated. A campaign starts at index zero. Its mandatory prefix
 includes arithmetic and process boundaries, binding reuse, operand and statement
 order, LCB boundary chains, and single-defect source templates. The seeded tail
 varies expression shape, literals, prior-local reads, statement count, and layout.
@@ -48,20 +50,23 @@ local minimum under the implemented reductions. Pass it to `writeCase` to save
 and its replay key. In generation and replay, the minimized record fields are null.
 
 The generated corpus gate runs as a separate step in the CI gates shard.
-After building `concrete` and `ConcreteChecks.Exhaustive.Expect` (the CI step builds the
-latter before its bound), run it locally with:
+After building `concrete`, `ConcreteChecks.Exhaustive.Expect` and
+`ConcreteChecks.Exhaustive.Print` (the CI step builds the latter two before its bound),
+run it locally with:
 
 ```sh
-nix develop --command lake build concrete ConcreteChecks.Exhaustive.Expect
+nix develop --command lake build concrete ConcreteChecks.Exhaustive.Expect ConcreteChecks.Exhaustive.Print
 LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 ```
 
 The standalone shared runner calls `bounded_run` for the whole Lean gate.
 Its 180-second budget combines the previous 60-second generator and 120-second
 corpus budgets. The existing `gate_limits` helper applies the original caps.
-On the development host (2026-12-19) the whole gate took 119 s with a peak RSS
-of 2.06 GB, of which the campaign took 113 s. The campaign was sized to keep
-that margin for the CI runners. 300 cases took 175 s.
+On the development host (2026-12-19) the whole gate took 135 s with a peak RSS
+of 2.09 GB, of which the campaign took 119 s; the generator build, its self-test
+and the controls took the remaining 16 s. The
+campaign was sized to keep a margin for the CI runners; 300 cases took 175 s
+before this change. Shrinking stops 160 s after the gate starts (`shrinkDeadline`).
 The shared watchdog's deadline and retry controls are in
 [`lake_packages.sh`](../../lake_packages.sh#L533).
 
@@ -70,62 +75,92 @@ The shared watchdog's deadline and retry controls are in
 The gate runs the generator self-test, the planted controls below, and then the
 first 200 cases of campaign `slice0-v2:20261207:0`
 (`caseCount` in [`Corpus.lean`](Corpus.lean)). Each case, accepted or refused,
-mutated and invalid-encoding cases included, is judged on both routes and both
-backends, and so is the unmutated program of each mutated case.
+mutated and invalid-encoding cases included, and the repaired program of each
+mutated case, is judged on both backends, and on both routes except the
+boundary chains (cases 10 to 13), which run on the checked route only.
 
 - The specification's side is `Exhaustive.specification` on the same source
   bytes at `src/main.con`. It is the evaluator the
   [exhaustive harness](../../../../ConcreteChecks/Exhaustive/Harness.lean)
   and the fixture inventory are judged against. Where the scanner stops at its
   digit limit (`Exhaustive.scannerCutoff`), the compiler must print that
-  resource line instead.
-- The specification does not model backend resource limits. The boundary
-  chains (cases 10 to 13) carry the generator's exact prediction of the LCB
-  limit on the checked route (`boundsOf`). The compiler runs them on the checked
-  route only, because on the unchecked route each stops at the SSA work limit
-  after about 37 s (ISS-0196). The specification still answers both routes.
-  Elsewhere, an LCB stop at a resource limit on a program the specification
-  gives a return or a trap is the compiler declining. It is counted and listed,
-  not judged a disagreement. In the 200 cases these are 23 inputs, all on the
-  unchecked route, at the LCB value ceiling (for example 518 values against
-  488 for case 36). An LLVM limit, or any limit on a program the specification
-  refuses, is a disagreement.
-- The compiler's side is what the registered stages report in process on the
-  x86-64 Linux profile: `Driver.sourceLimitRefusal` and `Driver.carriers`.
-  A refusal is rendered as `concrete build` prints it (`Refusal.renderIn` and
-  its exit status). An accepted program's Memory and BIR carriers, the BIR
-  being the emitter's input, are evaluated by `Memory.Evaluate.evaluate` and
+  resource line instead. The specification answers both routes for every case.
+- The compiler's side is `Driver.buildCarriers` on the x86-64 Linux profile:
+  the checks of `concrete build` in their order (the `.con` rule and the source
+  limits, the chain, the LCB body assembly), with the chain of the route. On the checked
+  route its refusal is `Driver.buildRefusal` (`buildCarriers_checked`);
+  `concrete build` does not run the unchecked route. A refusal is rendered as
+  `concrete build` prints it (`Refusal.renderIn` and its exit status). An
+  accepted program's Memory and BIR carriers, the registered run's
+  (`buildCarriers_built`), are evaluated by `Memory.Evaluate.evaluate` and
   `BIR.Evaluate.evaluate`. Each is sound for its registered execution.
 - A return must have the same exit status and no stderr. A trap must have the
   same exit status and the same stderr bytes. A refusal must exit 1 with one
   line that opens at the same stage and cites the same rule, revision, line,
-  column and byte range (`Exhaustive.printsRefusal`, the predicate the
-  exhaustive harness judges a build's stderr with).
+  column and byte range (`Exhaustive.printsRefusal`, in
+  [`Print.lean`](../../../../ConcreteChecks/Exhaustive/Print.lean), the
+  predicate the exhaustive harness judges a build's stderr with).
+- The specification does not model the LCB backend's job limits. Where LCB
+  gives an answer, or stops with exit 2 after the run reached the emitter, the
+  gate measures the emitted LCB body: the run's output, or the registered
+  emitter's output before its job validation on the BIR carrier the run handed
+  it (`Driver.handoff`, `carriers_handoff`). It lists the sizes the validator
+  limits with its limits (`Backend.LCBLimits.sizes`, which `mem_sizes` proves
+  is exactly `BodySize`). Where a size is above its limit and the
+  specification gives a return or a trap on that route, the compiler must stop
+  with exit 2 and the line of one of those sizes (`validateJob_sizes`: a
+  job-limit refusal states one). Anywhere else it must give the
+  specification's answer. Every other resource stop, LLVM's included, is a
+  disagreement. The gate lists each accepted stop with its sizes above their
+  limits and the line printed.
 - The generator's tree prediction stays its own expectation. It must agree with
-  the specification's outcome class on both routes, reported under the subject
-  `generator`. It guides shrinking but never decides the verdict.
+  the specification's outcome class on both routes, and on the checked route
+  of each boundary chain with the size above its limit (none at 120 additions;
+  484 and 488 definitions against 480, then 492 values against 488), reported
+  under the subject `generator`. It guides shrinking but never decides the
+  verdict.
+- The boundary chains run on the checked route only, because on the unchecked
+  route each stops at the SSA work limit after about 37 s (ISS-0196), which the
+  exhaustive harness's inventory checks (`lcb_value_limit.con`).
 
-Any disagreement fails the gate. The gate prints the replay key, every
-differing field, and a record that holds the original source and, for the
-first three discrepancies, the shrunk one (`report`). Shrinking keeps a candidate only
-when the same comparison reports the same subject and outcome classes.
+Any disagreement fails the gate. The gate prints the replay key and every
+differing field at once. After the campaign it shrinks each failing input in
+turn (`report`), judging each candidate under the same comparison on the
+failing route and backend alone, and keeps a candidate only when the comparison
+reports the same subject and outcome classes. Shrinking stops at
+`shrinkDeadline`, 160 s after the gate starts; every candidate kept reproduces
+the discrepancy, so each failing input gets a record with the smallest case
+found, and the gate says when the deadline stopped one.
 
-The planted controls go through the same comparison on real results. Eight
-change the compiler's observation: a return status, a trap line, a trap status,
-a refusal's byte range, its rule revision, its exit status, an LLVM limit in
-place of a return, and an LCB limit in place of a refusal. Five change the
-specification's answer: a return value, a trap line, a refusal column, a rule
-revision, and the lexical stage in place of encoding. Three change the demand:
-the source refusal in place of the scanner's limit, the scanner's limit for a
-literal at the limit, and another LCB resource at the limit. Each must be
-reported, and only on the planted subjects. A last control plants a wrong
-return and shrinks it through the same comparison to the smallest return it
-changes.
+The planted controls change one input of the comparison on a real case, and
+each must be reported on exactly the planted subjects (none for the one that
+must pass). The replacements are real results: a result changed in one field,
+another case's observations or sizes, or the compiler run at another SSA work
+budget.
+
+- On the compiler's side (11): a return status, a trap line, a trap status, a
+  refusal's byte range, its rule revision, a source refusal at exit 2, a limit
+  stop at exit 1, an LLVM stop at an SSA work budget of 1 in place of a
+  return, case 13's LCB limit stop in place of case 45's return, case 12's LCB
+  stop in place of case 13's, and case 10's returns in place of case 13's stop.
+- On the limit rule (3): a stop where no size is above its limit, case 13's
+  stop and body on a program the specification refuses, and the scanner's
+  cutoff before case 13's body, which must pass.
+- On the specification's side (7): a return value, a trap line, a refusal
+  column, a rule revision, the lexical stage in place of encoding, no scanner
+  cutoff past the digit limit, and case 15's cutoff at the limit.
+- Through `report` (3): a wrong nonzero return planted on case 5 and on case
+  102's repaired program shrinks to `return 1;` with a key that replays the
+  input; on boundary chain 12, with the deadline already past, the record
+  holds the case itself.
 
 On 2026-12-19 the 200 cases (249 inputs with the repaired programs) showed no
-disagreement between the compiler and the specification. Every label that
-`requiredCoverage` names occurs in the campaign. The gate prints the campaign's
-`coverage.json` counts.
+disagreement between the compiler and the specification. 26 inputs stopped at
+an LCB limit where a size of the body is above it: the checked boundary chains
+11 to 13, and 23 inputs on the unchecked route, where small programs exceed the
+LCB limits (case 36: 25 additions, 518 values against 488; ISS-0207). Every
+label that `requiredCoverage` names occurs in the campaign. The gate prints the
+campaign's `coverage.json` counts.
 
 ## Integration dependencies
 
