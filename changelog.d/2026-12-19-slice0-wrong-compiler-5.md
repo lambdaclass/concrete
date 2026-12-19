@@ -1,8 +1,8 @@
 ### Wrong-compiler catalogue, rounds 15 and 16 (R-0757)
 
 The catalogue's rerun after #374 exited 2. Its runner now matches the LLVM theorems
-([round 15](../docs/slice0/WRONG_COMPILER.md#the-llvm-theorems-round-15),
-[round 16](../docs/slice0/WRONG_COMPILER.md#c1-on-every-host-and-what-llvmdetermines-states-round-16)).
+([round 15](docs/slice0/WRONG_COMPILER.md#the-llvm-theorems-round-15),
+[round 16](docs/slice0/WRONG_COMPILER.md#c1-on-every-host-and-what-llvmdetermines-states-round-16)).
 
 - The theorem build adds the modules of theorems that the library root imports and that the old
   target list left out: `Backend.LLVMDetermines`, `Driver.RefusalWork`, `Driver.ManifestRefusals`,
