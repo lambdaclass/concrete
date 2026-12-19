@@ -1312,12 +1312,14 @@ Concrete.Backend.LCBComplete.tree_of_built._proof_1_6	Quot.sound propext
 Concrete.Backend.LCBComplete.validateSource_body	Classical.choice Quot.sound propext
 Concrete.Backend.LCBComplete.valueName_valid	Classical.choice Quot.sound propext
 Concrete.Backend.LCBJob.lcbFunctionJob.eq_1	propext
+Concrete.Backend.LCBLimits.blockPhiSizes.eq_1	
 Concrete.Backend.LCBLimits.bodyJob_refusal	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.bodyJob_refusal._proof_1_1	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.definitions.eq_1	
 Concrete.Backend.LCBLimits.firstAbove.eq_1	
 Concrete.Backend.LCBLimits.maxPhis.eq_1	
 Concrete.Backend.LCBLimits.mem_sizes	Classical.choice Quot.sound propext	+6 simp auxiliaries
+Concrete.Backend.LCBLimits.phiSizes.eq_1	
 Concrete.Backend.LCBLimits.sizes.eq_1	
 Concrete.Backend.LCBLimits.validateJob_first	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.validateJob_limit	Classical.choice Quot.sound propext
@@ -14780,8 +14782,8 @@ _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.reify_sizes	Quo
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateJob_withWork	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first	Classical.choice Quot.sound propext	+3 simp auxiliaries
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_10	Quot.sound propext
-_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_7	Quot.sound propext
-_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_11	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_12	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_9	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_limit	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.admitUsing.match_3.eq_1	

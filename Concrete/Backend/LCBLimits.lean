@@ -50,21 +50,27 @@ inductive BodySize (f : Source.Function) : String → Nat → Nat → Prop
       BodySize f "phi predecessors" phi.incoming.size 64
   | frameBytes : BodySize f "frame bytes" (frameBytes f) 4080
 
+/-- The phi predecessor counts of a block, the limit of each. -/
+def blockPhiSizes (block : Source.Block) : List (String × Nat × Nat) :=
+  block.phis.toList.map fun phi => ("phi predecessors", phi.incoming.size, 64)
+
+/-- The phi predecessor counts of a function body, block by block, the limit of each. -/
+def phiSizes (f : Source.Function) : List (String × Nat × Nat) :=
+  f.blocks.toList.flatMap blockPhiSizes
+
 /-- Every size of `BodySize`, as a list: the resource's name, the body's size and the limit
 (`mem_sizes`), in the order the job validator checks them (`validateJob_first`). -/
 def sizes (f : Source.Function) : List (String × Nat × Nat) :=
   [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
     ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] ++
-  (f.blocks.toList.flatMap fun block => block.phis.toList.map fun phi =>
-    ("phi predecessors", phi.incoming.size, 64)) ++
-  [("frame bytes", frameBytes f, 4080)]
+  phiSizes f ++ [("frame bytes", frameBytes f, 4080)]
 
 /-- `sizes` lists exactly the sizes `BodySize` relates. -/
 theorem mem_sizes {f : Source.Function} {resource : String} {measured limit : Nat} :
     (resource, measured, limit) ∈ sizes f ↔ BodySize f resource measured limit := by
   constructor
   · intro member
-    simp only [sizes, List.mem_append, List.mem_cons, List.mem_flatMap, List.mem_map,
+    simp only [sizes, phiSizes, blockPhiSizes, List.mem_append, List.mem_cons, List.mem_flatMap, List.mem_map,
       Array.mem_toList_iff, Prod.mk.injEq, List.not_mem_nil, or_false] at member
     rcases member with ((⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩) |
       ⟨block, inBlocks, phi, inPhis, rfl, rfl, rfl⟩) | ⟨rfl, rfl, rfl⟩
@@ -76,9 +82,9 @@ theorem mem_sizes {f : Source.Function} {resource : String} {measured limit : Na
     · exact .frameBytes
   · intro size
     cases size with
-    | parameters | blocks | values | definitions | frameBytes => simp [sizes]
+    | parameters | blocks | values | definitions | frameBytes => simp [sizes, phiSizes]
     | phiPredecessors inBlocks inPhis =>
-      simp only [sizes, List.mem_append, List.mem_flatMap, List.mem_map, Array.mem_toList_iff]
+      simp only [sizes, phiSizes, blockPhiSizes, List.mem_append, List.mem_flatMap, List.mem_map, Array.mem_toList_iff]
       exact .inl (.inr ⟨_, inBlocks, _, inPhis, rfl⟩)
 
 /-- The first of `sizes` above its limit. The job validator checks the sizes of a body in the order of
@@ -472,38 +478,29 @@ private theorem forIn_first {α : Type} (g : α → List (String × Nat × Nat))
     | some x => rfl
     | none => exact forIn_first g each rows
 
-/-- The phi predecessor counts of `sizes`. -/
-private def phiSizes (f : Source.Function) : List (String × Nat × Nat) :=
-  f.blocks.toList.flatMap fun block => block.phis.toList.map fun phi =>
-    ("phi predecessors", phi.incoming.size, 64)
-
 /-- A job-limit refusal of body admission states the first size above its limit. -/
 private theorem validateSource_first (f : Source.Function) {r : String} {m l : Nat}
     (refused : validateSourceWithWork f = .error (.resourceLimit r m l)) :
     firstAbove (sizes f) = some (r, m, l) := by
   obtain ⟨size, over⟩ := validateSource_limit f r m l refused
-  have order : sizes f = [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
-      ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] ++ phiSizes f ++
-      [("frame bytes", frameBytes f, 4080)] := rfl
   unfold validateSourceWithWork at refused
   dsimp only at refused
   split at refused
-  · cases refused; simp [firstAbove, *]
+  · cases refused; simp [firstAbove, sizes, *]
   split at refused
-  · cases refused; simp [firstAbove, *]
+  · cases refused; simp [firstAbove, sizes, *]
   split at refused
-  · cases refused; simp [firstAbove, *]
+  · cases refused; simp [firstAbove, sizes, *]
   split at refused
-  · cases refused; simp [firstAbove, definitions, *]
-  rw [← Array.forIn_toList, forIn_first (fun block => block.phis.toList.map fun phi =>
-    ("phi predecessors", phi.incoming.size, 64)) ?each] at refused
+  · cases refused; simp [firstAbove, sizes, definitions, *]
+  rw [← Array.forIn_toList, forIn_first blockPhiSizes ?each] at refused
   case each =>
     intro block _
     rw [← Array.forIn_toList, forIn_first (fun phi => [("phi predecessors", phi.incoming.size, 64)]) ?inner]
     · have singles : ∀ rows : List Source.Phi, rows.flatMap (fun phi => [("phi predecessors", phi.incoming.size, 64)]) =
           rows.map fun phi => ("phi predecessors", phi.incoming.size, 64) := by
         intro rows; induction rows <;> simp_all
-      rw [singles]
+      rw [singles, blockPhiSizes]
       cases firstAbove _ <;> rfl
     case inner =>
       intro phi _
@@ -514,7 +511,7 @@ private theorem validateSource_first (f : Source.Function) {r : String} {m l : N
   have four : firstAbove [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
       ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] = none := by
     simp [firstAbove, definitions, *]
-  rw [order, firstAbove_append, firstAbove_append, four]
+  rw [sizes, firstAbove_append, firstAbove_append, four]
   change refusalOf (firstAbove (phiSizes f)) >>= _ = _ at refused
   cases phis : firstAbove (phiSizes f) with
   | some x =>
@@ -523,7 +520,7 @@ private theorem validateSource_first (f : Source.Function) {r : String} {m l : N
     rfl
   | none =>
     have mem := mem_sizes.mpr size
-    rw [order] at mem
+    rw [sizes] at mem
     simp only [List.mem_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
       or_false] at mem
     rcases mem with (((⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩)) | inPhis) |
