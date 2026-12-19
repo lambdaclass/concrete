@@ -50,12 +50,13 @@ local minimum under the implemented reductions. Pass it to `writeCase` to save
 and its replay key. In generation and replay, the minimized record fields are null.
 
 The generated corpus gate runs as a separate step in the CI gates shard.
-After building `concrete`, `ConcreteChecks.Exhaustive.Expect` and
-`ConcreteChecks.Exhaustive.Print` (the CI step builds the latter two before its bound),
-run it locally with:
+It loads its imports already built. `Gate.lean imports` prints them: the imports
+of `Corpus.lean` and `Slice0.lean` as Lean parses their headers, but `Slice0`,
+which the gate builds itself, and the toolchain's `Init`, `Std` and `Lean`. The
+CI step builds exactly these before its bound starts. Run it locally with:
 
 ```sh
-nix develop --command lake build concrete ConcreteChecks.Exhaustive.Expect ConcreteChecks.Exhaustive.Print
+LEAN_NUM_THREADS=4 nix develop --command bash -ec 'imports=$(lean --run scripts/checks/compiler/diff_fuzz/Gate.lean imports); lake build $imports'
 LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 ```
 
@@ -88,7 +89,8 @@ boundary chains (cases 10 to 13), which run on the checked route only.
 - The compiler's side is `Driver.buildCarriers` on the x86-64 Linux profile:
   the checks of `concrete build` in their order (the `.con` rule and the source
   limits, the chain, the LCB body assembly), with the chain of the route. On the checked
-  route its refusal is `Driver.buildRefusal` (`buildCarriers_checked`);
+  route its refusal is `Driver.buildRefusal`, which is defined as that refusal
+  and stated with the registered chain by `buildRefusal_eq_build`;
   `concrete build` does not run the unchecked route. A refusal is rendered as
   `concrete build` prints it (`Refusal.renderIn` and its exit status). An
   accepted program's Memory and BIR carriers, the registered run's
@@ -104,33 +106,42 @@ boundary chains (cases 10 to 13), which run on the checked route only.
   gives an answer, or stops with exit 2 after the run reached the emitter, the
   gate measures the emitted LCB body: the run's output, or the registered
   emitter's output before its job validation on the BIR carrier the run handed
-  it (`Driver.handoff`, `carriers_handoff`). It lists the sizes the validator
-  limits with its limits (`Backend.LCBLimits.sizes`, which `mem_sizes` proves
-  is exactly `BodySize`). Where a size is above its limit and the
+  it (`Driver.handoff`; `Driver.carriers` is defined as `handoff` and then
+  the emitter). It lists the sizes the validator limits with its limits, in the
+  order the validator checks them (`Backend.LCBLimits.sizes`, which `mem_sizes`
+  proves is exactly `BodySize`). Where a size is above its limit and the
   specification gives a return or a trap on that route, the compiler must stop
-  with exit 2 and the line of one of those sizes (`validateJob_sizes`: a
-  job-limit refusal states one). Anywhere else it must give the
-  specification's answer. Every other resource stop, LLVM's included, is a
-  disagreement. The gate lists each accepted stop with its sizes above their
-  limits and the line printed.
-- The generator's tree prediction stays its own expectation. It must agree with
-  the specification's outcome class on both routes, and on the checked route
-  of each boundary chain with the size above its limit (none at 120 additions;
-  484 and 488 definitions against 480, then 492 values against 488), reported
-  under the subject `generator`. It guides shrinking but never decides the
-  verdict.
+  with exit 2 and the line of the first size above its limit
+  (`firstAbove`; `validateJob_first` proves that a job-limit refusal states
+  exactly that size). Anywhere else it must give the specification's answer.
+  Every other resource stop, LLVM's included, is a disagreement. The gate
+  lists each accepted stop with that size and the line printed, and the set of
+  inputs that stop, with their subject and resource, is pinned
+  (`expectedStops`): a new or vanished stop fails the gate.
+- The generator's tree prediction is also checked, but the compiler is never
+  judged against it. It must agree with the specification's outcome class on
+  both routes, and on the checked route of each boundary chain with the first
+  size above its limit (none at 120 additions; 484 and 488 definitions against
+  480, then 492 values against 488). A disagreement is a discrepancy under the
+  subject `generator` and fails the gate like any other.
 - The boundary chains run on the checked route only, because on the unchecked
   route each stops at the SSA work limit after about 37 s (ISS-0196), which the
   exhaustive harness's inventory checks (`lcb_value_limit.con`).
 
-Any disagreement fails the gate. The gate prints the replay key and every
-differing field at once. After the campaign it shrinks each failing input in
-turn (`report`), judging each candidate under the same comparison on the
-failing route and backend alone, and keeps a candidate only when the comparison
-reports the same subject and outcome classes. Shrinking stops at
-`shrinkDeadline`, 160 s after the gate starts; every candidate kept reproduces
-the discrepancy, so each failing input gets a record with the smallest case
-found, and the gate says when the deadline stopped one.
+Any disagreement fails the gate, and so does an input the comparison cannot
+judge (a carrier its evaluator does not finish, for example); the campaign goes
+on past both. The gate prints the replay key and every differing field at once
+(`examine`). After the campaign, before any other check can stop it, it prints
+a record for each failing input in turn (`report`), which never throws. A
+discrepancy is shrunk under the same comparison: each candidate is judged on
+the failing route and backend alone, and kept only when the comparison reports
+the same subject and outcome classes; a candidate the comparison cannot judge
+does not reproduce it. A boundary chain's predicted size belongs to the case
+alone, so it is recorded with the case itself. Shrinking stops at
+`shrinkDeadline`, 160 s after the gate starts, and does not start after it;
+every candidate kept reproduces the discrepancy, so each failing input gets a
+record with the smallest case found, and the gate says when the deadline
+stopped one, or why an input was not shrunk.
 
 The planted controls change one input of the comparison on a real case, and
 each must be reported on exactly the planted subjects (none for the one that
@@ -138,21 +149,28 @@ must pass). The replacements are real results: a result changed in one field,
 another case's observations or sizes, or the compiler run at another SSA work
 budget.
 
-- On the compiler's side (11): a return status, a trap line, a trap status, a
+- On the compiler's side (12): a return status, a trap line, a trap status, a
   refusal's byte range, its rule revision, a source refusal at exit 2, a limit
   stop at exit 1, an LLVM stop at an SSA work budget of 1 in place of a
   return, case 13's LCB limit stop in place of case 45's return, case 12's LCB
-  stop in place of case 13's, and case 10's returns in place of case 13's stop.
-- On the limit rule (3): a stop where no size is above its limit, case 13's
-  stop and body on a program the specification refuses, and the scanner's
-  cutoff before case 13's body, which must pass.
+  stop in place of case 13's, case 10's returns in place of case 13's stop,
+  and the line of case 13's second size above its limit (definitions 492
+  against 480) in place of the first (values 492 against 488).
+- On the limit rule (4): a stop where no size is above its limit, case 13's
+  stop and body on a program the specification refuses, case 12's body sizes
+  on case 13 (reported under `generator` and on the refusal), and the
+  scanner's cutoff before case 13's body, which must pass.
 - On the specification's side (7): a return value, a trap line, a refusal
   column, a rule revision, the lexical stage in place of encoding, no scanner
   cutoff past the digit limit, and case 15's cutoff at the limit.
-- Through `report` (3): a wrong nonzero return planted on case 5 and on case
-  102's repaired program shrinks to `return 1;` with a key that replays the
-  input; on boundary chain 12, with the deadline already past, the record
-  holds the case itself.
+- Through `examine` and `report`, the campaign's own functions (6): a wrong
+  nonzero return planted on case 5 and on case 102's repaired program shrinks
+  to `return 1;` with a key that replays the input; on boundary chain 12, with
+  the deadline already past, the record holds the case itself; case 12's body
+  sizes on case 13 give a `generator` discrepancy that is recorded with case 13
+  itself; on case 5, where every smaller candidate cannot be judged (its
+  carriers get no evaluation steps), the record holds the case itself; and an
+  input that cannot be judged at all is recorded unshrunk.
 
 On 2026-12-19 the 200 cases (249 inputs with the repaired programs) showed no
 disagreement between the compiler and the specification. 26 inputs stopped at
