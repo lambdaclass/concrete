@@ -583,45 +583,6 @@ private theorem bind_congr' {ε α β : Type _} {x : Except ε α} {f g : α →
   · rfl
   · exact h _
 
-/-- The carriers of a run of either route, each pass block's output and the emitted output. The
-checked route's are its front end followed by `afterAdmissionCarriers` (`carriers_checked`);
-their final output is the run's (`carriers_output`). -/
-def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
-    (input : Source) : Except Failure (Carriers slice profile) := do
-  let r := registry passes
-  let stream ← (r.lexer.run input).mapError .lex
-  let ast ← (ParserWork.parse slice stream).mapError .parse
-  let pending ← (r.elaborator.run ast).mapError .elaborate
-  let lowered ← match route with
-    | .checked => do
-      let admitted ← (r.admission.run pending).mapError .admission
-      (r.lowerCore.run admitted).mapError .stage
-    | .unchecked => do
-      let prepared ← (r.eligibility.run pending).mapError .stage
-      let core ← (r.typing.run prepared).mapError .stage
-      (r.lowerUnchecked.run core).mapError .stage
-  let mir ← (r.mirPasses.run lowered).mapError .pass
-  let memory ← (r.lowerMemory.run mir).mapError .stage
-  let memory' ← (r.memoryPasses.run memory).mapError .pass
-  let ssa ← (r.buildSSA.run memory').mapError .stage
-  let ssa' ← (r.ssaPasses.run ssa).mapError .pass
-  let bir ← (r.buildBIR.run ssa').mapError .stage
-  let bir' ← (r.birPasses.run bir).mapError .pass
-  let output ← (r.emit.run bir').mapError .stage
-  return ⟨mir, memory', ssa'.1, bir', output⟩
-
-/-- The carriers' final output is the run's output, on either route. -/
-theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
-    (route : Route) (input : Source) :
-    (carriers passes route input).map Carriers.output = run passes route input := by
-  cases route
-  · simp only [carriers, run, afterParse, bind_eq, bind_map']
-    iterate 12 refine bind_congr' fun _ => ?_
-    cases (registry passes).emit.run _ <;> rfl
-  · simp only [carriers, run, afterParse, bind_eq, bind_map']
-    iterate 13 refine bind_congr' fun _ => ?_
-    cases (registry passes).emit.run _ <;> rfl
-
 /-- The carriers a run hands to the emitter: `Carriers` without the emitted output. -/
 structure Handoff (slice : Slice) (profile : Profile) where
   mir : MIR (sliceLoweringLanguage slice) profile
@@ -630,8 +591,8 @@ structure Handoff (slice : Slice) (profile : Profile) where
   /-- The emitter's input. -/
   bir : BIR (sliceLoweringLanguage slice) profile
 
-/-- `carriers` up to the emitter: the run of `route` until the BIR passes hand on the emitter's
-input (`carriers_handoff`). Where the emitter refuses, `bir` is the program it refused. -/
+/-- The run of `route` until the BIR passes hand on the emitter's input: `carriers` without the
+emitter. Where the emitter refuses, `bir` is the program it refused. -/
 def handoff {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
     (input : Source) : Except Failure (Handoff slice profile) := do
   let r := registry passes
@@ -655,13 +616,54 @@ def handoff {slice : Slice} {profile : Profile} (passes : Passes slice profile) 
   let bir' ← (r.birPasses.run bir).mapError .pass
   return ⟨mir, memory', ssa'.1, bir'⟩
 
-/-- **The carriers are `handoff` and then the emitter**, on either route. -/
-theorem carriers_handoff {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+/-- The carriers of a run of either route, each pass block's output and the emitted output: the
+carriers `handoff` gives, and the emitter's output from its BIR carrier. The checked route's are its
+front end followed by `afterAdmissionCarriers` (`carriers_checked`); their final output is the run's
+(`carriers_output`). -/
+def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Except Failure (Carriers slice profile) := do
+  let h ← handoff passes route input
+  let output ← ((registry passes).emit.run h.bir).mapError .stage
+  return ⟨h.mir, h.memory, h.ssa, h.bir, output⟩
+
+/-- A successful run's carriers are the ones `handoff` gives, with the emitter's output from its BIR
+carrier. -/
+theorem carriers_ok {slice : Slice} {profile : Profile} {passes : Passes slice profile} {route : Route}
+    {input : Source} {c : Carriers slice profile} (ran : carriers passes route input = .ok c) :
+    ∃ h output, handoff passes route input = .ok h ∧ (registry passes).emit.run h.bir = .ok output ∧
+      c = ⟨h.mir, h.memory, h.ssa, h.bir, output⟩ := by
+  unfold carriers at ran
+  cases handed : handoff passes route input with
+  | error => rw [handed] at ran; cases ran
+  | ok h =>
+    rw [handed] at ran
+    cases emitted : (registry passes).emit.run h.bir with
+    | error => simp only [bind, Except.bind, emitted, Except.mapError] at ran; cases ran
+    | ok output =>
+      simp only [bind, Except.bind, emitted, Except.mapError, pure, Except.pure] at ran
+      cases ran
+      exact ⟨h, output, rfl, emitted, rfl⟩
+
+/-- The emitter's step of `carriers`, after `handoff`, ends in the emitter's output. -/
+private theorem emitted_output {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {h : Handoff slice profile} :
+    ((pure h : Except Failure _).bind fun h => (((registry passes).emit.run h.bir).mapError Failure.stage).bind
+      fun output => Except.map Carriers.output
+        (pure (⟨h.mir, h.memory, h.ssa, h.bir, output⟩ : Carriers slice profile) : Except Failure _)) = ((registry passes).emit.run h.bir).mapError Failure.stage := by
+  show ((((registry passes).emit.run h.bir).mapError Failure.stage).bind _) = _
+  cases (registry passes).emit.run h.bir <;> rfl
+
+/-- The carriers' final output is the run's output, on either route. -/
+theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) :
-    carriers passes route input = (handoff passes route input).bind fun h =>
-      (((registry passes).emit.run h.bir).mapError .stage).bind fun output =>
-        pure ⟨h.mir, h.memory, h.ssa, h.bir, output⟩ := by
-  cases route <;> simp only [carriers, handoff, bind_eq, bind_assoc'] <;> rfl
+    (carriers passes route input).map Carriers.output = run passes route input := by
+  cases route
+  · simp only [carriers, handoff, run, afterParse, bind_eq, bind_assoc', bind_map']
+    iterate 12 refine bind_congr' fun _ => ?_
+    exact emitted_output
+  · simp only [carriers, handoff, run, afterParse, bind_eq, bind_assoc', bind_map']
+    iterate 13 refine bind_congr' fun _ => ?_
+    exact emitted_output
 
 /-- A successful bind after a stage whose failure is wrapped: the stage succeeded, and the rest
 of the run succeeded from its output. -/
@@ -714,18 +716,18 @@ theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice 
     obtain ⟨_, emitted, ran⟩ := mapError_bind_ok ran
     cases ran
     exact ⟨built, passed, bir, buildSSA, ssaPasses, rfl, buildBIR, birPasses, emitted⟩
-  simp only [carriers, bind_eq] at ran
+  simp only [carriers, handoff, bind_eq, bind_assoc'] at ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
   cases route with
   | checked =>
-    dsimp only at ran
+    simp only [bind_assoc'] at ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     exact tail ran
   | unchecked =>
-    dsimp only at ran
+    simp only [bind_assoc'] at ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
@@ -770,8 +772,8 @@ theorem carriers_eq_afterParse {slice : Slice} {profile : Profile} (passes : Pas
     (route : Route) (input : Source) :
     carriers passes route input =
       (((registry passes).lexer.run input).mapError Failure.lex >>= fun stream =>
-        ((registry passes).parser.run stream).mapError Failure.parse >>= carriersAfterParse passes route) :=
-  rfl
+        ((registry passes).parser.run stream).mapError Failure.parse >>= carriersAfterParse passes route) := by
+  cases route <;> simp only [carriers, handoff, bind_eq, bind_assoc'] <;> rfl
 
 /-- `carriers` with the parser run taken from the sparse engine; `none` if the engine stops. -/
 def KernelEval.carriersSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -902,7 +904,7 @@ theorem KernelEval.uncheckedCore_of_sparse {slice : Slice} {profile : Profile}
 theorem carriers_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) :
     carriers passes .checked input = (front passes input).bind (afterAdmissionCarriers passes) := by
-  simp only [carriers, front, bind_eq, bind_assoc']
+  simp only [carriers, handoff, front, bind_eq, bind_assoc']
   rfl
 
 /-- The checked route is its front end followed by the rest of the chain. -/

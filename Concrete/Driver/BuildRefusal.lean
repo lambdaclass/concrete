@@ -66,15 +66,73 @@ def assemblyRefusal : {profile : Profile} → BackendOutput profile → Option R
     | .error e => some (Backend.LCB.assembleRefusal e)
   | ⟨.llvm, _, _, _, _⟩, _ => none
 
-/-- **What `concrete build` of one backend refuses before the stack policy** (header, 1 to 4). -/
+/-- What a build of one backend on `route` makes of a loaded input (`buildCarriers`). -/
+inductive Built (profile : Profile) where
+  /-- The first refusal of checks 1 to 4 (header), with the carriers handed to the emitter
+  (`handoff`) where the run reached it. -/
+  | refused (refusal : Refusal) (handoff : Option (Handoff slice0 profile))
+  /-- The carriers of the run (`carriers`), whose output the assembly accepts. -/
+  | built (carriers : Carriers slice0 profile)
+
+/-- The refusal of a build, if it has one. -/
+def Built.refusal {profile : Profile} : Built profile → Option Refusal
+  | .refused refusal _ => some refusal
+  | .built _ => none
+
+/-- The build of one backend on `route`: checks 1 to 4 (header) in their order, with the chain of
+`route` in place of the checked one in check 2 and 3. On the checked route its refusal is
+`buildRefusal`; its carriers are the run's (`buildCarriers_built`). -/
+def buildCarriers (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
+    (route : Route) (input : Stages.Input) : Built (productionProfile backend target ssaWork imageStack) :=
+  let passes := production (productionProfile backend target ssaWork imageStack)
+  match earlyRefusal input with
+  | some refusal => .refused refusal none
+  | none =>
+    match handoff passes route input.stageSource with
+    | .error failure => .refused (failure.toRefusal backend) none
+    | .ok h =>
+      match (registry passes).emit.run h.bir with
+      | .error failure => .refused ((Failure.stage failure).toRefusal backend) (some h)
+      | .ok output =>
+        match assemblyRefusal output with
+        | some refusal => .refused refusal (some h)
+        | none => .built ⟨h.mir, h.memory, h.ssa, h.bir, output⟩
+
+/-- **What `concrete build` of one backend refuses before the stack policy** (header, 1 to 4): the
+refusal of `buildCarriers` on the checked route, the route `concrete build` runs. Stated with the
+registered chain `build`: `buildRefusal_eq_build`. -/
 def buildRefusal (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
     (input : Stages.Input) : Option Refusal :=
-  match earlyRefusal input with
-  | some refusal => some refusal
+  (buildCarriers backend target ssaWork imageStack .checked input).refusal
+
+/-- **`buildRefusal` is the first refusal of checks 1 to 4 with the registered chain `build`.** -/
+theorem buildRefusal_eq_build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
+    (input : Stages.Input) :
+    buildRefusal backend target ssaWork imageStack input =
+      match earlyRefusal input with
+      | some refusal => some refusal
+      | none =>
+        match build backend target ssaWork imageStack input.stageSource with
+        | .error refusal => some refusal
+        | .ok output => assemblyRefusal output := by
+  unfold buildRefusal buildCarriers
+  cases earlyRefusal input with
+  | some refusal => rfl
   | none =>
-    match build backend target ssaWork imageStack input.stageSource with
-    | .error refusal => some refusal
-    | .ok output => assemblyRefusal output
+    dsimp only
+    rw [build_eq_run, ← carriers_output]
+    unfold carriers
+    cases handoff (production (productionProfile backend target ssaWork imageStack)) .checked
+      input.stageSource with
+    | error failure => rfl
+    | ok h =>
+      simp only [bind, Except.bind]
+      cases (registry (production (productionProfile backend target ssaWork imageStack))).emit.run
+        h.bir with
+      | error failure => rfl
+      | ok output =>
+        simp only [Except.mapError, Except.map, pure, Except.pure]
+        cases assemblyRefusal output <;> rfl
 
 /-- What the target phase and the assembly make of an admitted program: the failing stage and its CLI
 refusal, or the assembly's refusal, if it has one. -/
@@ -113,7 +171,8 @@ theorem buildRefusal_eq_stages (backend : BackendKind) (target : Backend.LCB.Tar
         match targetOutcome (productionProfile backend target ssaWork imageStack) admitted with
         | .error (_, refusal) => some refusal
         | .ok assembly => assembly := by
-  unfold buildRefusal sourceStage
+  rw [buildRefusal_eq_build]
+  unfold sourceStage
   cases earlyRefusal input with
   | some refusal => rfl
   | none =>
@@ -130,61 +189,6 @@ theorem buildRefusal_eq_stages (backend : BackendKind) (target : Backend.LCB.Tar
       dsimp only [targetOutcome]
       cases stagedAfterAdmission (production (productionProfile backend target ssaWork imageStack)) admitted <;> rfl
 
-/-- What a build of one backend on `route` makes of a loaded input (`buildCarriers`). -/
-inductive Built (profile : Profile) where
-  /-- The first refusal of checks 1 to 4 (header), with the carriers handed to the emitter
-  (`handoff`) where the run reached it. -/
-  | refused (refusal : Refusal) (handoff : Option (Handoff slice0 profile))
-  /-- The carriers of the run (`carriers`), whose output the assembly accepts. -/
-  | built (carriers : Carriers slice0 profile)
-
-/-- The refusal of a build, if it has one. -/
-def Built.refusal {profile : Profile} : Built profile → Option Refusal
-  | .refused refusal _ => some refusal
-  | .built _ => none
-
-/-- The build of one backend on `route`: checks 1 to 4 (header) in their order, with the chain of
-`route` in place of the checked one in check 2 and 3. On the checked route its refusal is
-`buildRefusal` (`buildCarriers_checked`); its carriers are the run's (`buildCarriers_built`). -/
-def buildCarriers (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork imageStack : Nat)
-    (route : Route) (input : Stages.Input) : Built (productionProfile backend target ssaWork imageStack) :=
-  let passes := production (productionProfile backend target ssaWork imageStack)
-  match earlyRefusal input with
-  | some refusal => .refused refusal none
-  | none =>
-    match handoff passes route input.stageSource with
-    | .error failure => .refused (failure.toRefusal backend) none
-    | .ok h =>
-      match (registry passes).emit.run h.bir with
-      | .error failure => .refused ((Failure.stage failure).toRefusal backend) (some h)
-      | .ok output =>
-        match assemblyRefusal output with
-        | some refusal => .refused refusal (some h)
-        | none => .built ⟨h.mir, h.memory, h.ssa, h.bir, output⟩
-
-/-- **On the checked route, `buildCarriers` refuses exactly what `buildRefusal` refuses.** -/
-theorem buildCarriers_checked (backend : BackendKind) (target : Backend.LCB.Target)
-    (ssaWork imageStack : Nat) (input : Stages.Input) :
-    (buildCarriers backend target ssaWork imageStack .checked input).refusal =
-      buildRefusal backend target ssaWork imageStack input := by
-  unfold buildCarriers buildRefusal
-  cases earlyRefusal input with
-  | some refusal => rfl
-  | none =>
-    dsimp only
-    rw [build_eq_run, ← carriers_output, carriers_handoff]
-    cases handoff (production (productionProfile backend target ssaWork imageStack)) .checked
-      input.stageSource with
-    | error failure => rfl
-    | ok h =>
-      simp only [Except.bind]
-      cases (registry (production (productionProfile backend target ssaWork imageStack))).emit.run
-        h.bir with
-      | error failure => rfl
-      | ok output =>
-        simp only [Except.mapError, Except.map, pure, Except.pure]
-        cases assemblyRefusal output <;> rfl
-
 /-- The carriers of a build are those of the registered run of its route. -/
 theorem buildCarriers_built {backend : BackendKind} {target : Backend.LCB.Target}
     {ssaWork imageStack : Nat} {route : Route} {input : Stages.Input}
@@ -193,7 +197,7 @@ theorem buildCarriers_built {backend : BackendKind} {target : Backend.LCB.Target
     carriers (production (productionProfile backend target ssaWork imageStack)) route
       input.stageSource = .ok c := by
   unfold buildCarriers at built
-  rw [carriers_handoff]
+  unfold carriers
   cases early : earlyRefusal input with
   | some refusal => rw [early] at built; cases built
   | none =>
