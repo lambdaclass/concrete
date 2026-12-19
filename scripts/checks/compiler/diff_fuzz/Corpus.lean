@@ -644,20 +644,24 @@ private def controls (base : Plant) : IO (Nat × List String) := do
       try check catch e => problems := problems ++ [s!"control {name}: {e}"]
     return (checks.length - problems.length, problems)
 
-/-- What a run of the gate found: the keys of the inputs it wrote a record for, in campaign order,
-the campaign's coverage, and why it fails (none: it passes). -/
+/-- What a run of the gate found: the records `report` gave for the failing inputs, in campaign
+order, each with how it was made, the campaign's coverage, and why it fails (none: it passes). -/
 private structure Outcome where
-  recorded : List String
+  records : List (Lean.Json × Shrunk)
   coverage : Lean.NameMap Nat
   problems : List String
 
-/-- The gate on the campaign cases `indices`, every comparison under `base` (none in the gate): the
-planted controls, then the campaign, then a record for every failing input, before the gate's
-problems are stated. A failing control, a result the controls cannot have, an input that cannot be
-judged and a failure to shrink are each collected, not raised, so every failing input gets its
-record whatever the controls give. An input fails on a discrepancy, if it cannot be judged, or if the LCB limit stops
-the comparison accepted on it are not its pinned ones (`expectedStops`, the pins of these cases). -/
-private def orchestrate (base : Plant) (indices : List Nat) (deadline : Option Nat) : IO Outcome := do
+/-- The gate on the campaign cases `indices`, every comparison under `base` (none in the gate),
+against the LCB limit stops `pins` (`expectedStops` in the gate): the planted controls, then the
+campaign, then a record for every failing input, before the gate's problems are stated. A failing
+control, a result the controls cannot have, an input that cannot be judged and a failure to shrink
+are each collected, not raised, so every failing input gets its record whatever the controls give.
+An input fails on a discrepancy, if it cannot be judged, or if the LCB limit stops the comparison
+accepted on it are not the pins on its key. A pin whose key is no input of the campaign (an index
+outside it, a repaired key of a case that is not mutated, a malformed key) fails the gate, and so
+do pins not in campaign order. -/
+private def orchestrate (base : Plant) (indices : List Nat) (pins : List (String × String × String))
+    (deadline : Option Nat) : IO Outcome := do
   let (caught, controlProblems) ← controls base
   IO.println s!"Slice 0 corpus: {caught} planted controls caught"
   let campaign ← IO.monoMsNow
@@ -665,7 +669,6 @@ private def orchestrate (base : Plant) (indices : List Nat) (deadline : Option N
   let mut inputs : List Key := []
   let mut stops : List (Key × LimitStop) := []
   let mut failures : List (Key × Input × Bounds × Failure) := []
-  let pinned := expectedStops.filter fun (key, _) => (Key.parse key).any (indices.contains ·.seed.index)
   for index in indices do
     let seed : Seed := ⟨20261207, index⟩
     coverage := countCoverage coverage (generate seed)
@@ -674,9 +677,9 @@ private def orchestrate (base : Plant) (indices : List Nat) (deadline : Option N
       let (accepted, failure) ← examine key input (boundsOf seed) base
       stops := stops ++ accepted.map (key, ·)
       let observed := accepted.map fun s => (key.text, s.subject, s.predicted.1)
-      let pins := pinned.filter (·.1 == key.text)
-      let failure := failure.orElse fun _ => if observed == pins then none else
-        some (.unpinned s!"LCB limit stops {observed.map (·.2)}, pinned {pins.map (·.2)}")
+      let own := pins.filter (·.1 == key.text)
+      let failure := failure.orElse fun _ => if observed == own then none else
+        some (.unpinned s!"LCB limit stops {observed.map (·.2)}, pinned {own.map (·.2)}")
       if let some failure := failure then
         if let .unpinned why := failure then say s!"UNPINNED {key.text}: {why}"
         failures := failures ++ [(key, input, boundsOf seed, failure)]
@@ -687,28 +690,40 @@ private def orchestrate (base : Plant) (indices : List Nat) (deadline : Option N
     let (r, m, l) := s.predicted
     IO.println s!"  {key.text} {s.subject}: predicted {r} {m} > {l}; observed {(s.line.replace "\n" "").quote}"
   IO.println s!"coverage {(coverageJson coverage).compress}"
+  let mut records : List (Lean.Json × Shrunk) := []
   for (key, input, bounds, failure) in failures do
     say s!"REPLAY {key.text} ({failure.label})"
-    let _ ← report key input bounds base failure deadline
+    records := records ++ [← report key input bounds base failure deadline]
   let mut problems := controlProblems
-  -- The pins on the campaign's inputs were compared input by input; any other names an input it lacks.
-  let gone := pinned.filter fun (key, _) => !inputs.any (·.text == key)
+  -- The pins on the campaign's inputs were compared input by input; any other names no input of
+  -- it (a malformed key is no input's text, since every key's text parses back to it).
+  let gone := pins.filter fun (key, _) => !inputs.any (·.text == key)
   unless gone.isEmpty do problems := problems ++ [s!"pinned LCB limit stops on inputs the campaign lacks: {gone}"]
+  let positions := pins.filterMap fun (key, _) => inputs.findIdx? (·.text == key)
+  unless (positions.zip positions.tail).all fun (a, b) => a ≤ b do
+    problems := problems ++ ["the pinned LCB limit stops are not in campaign order"]
   unless failures.isEmpty do
     problems := problems ++ [s!"{failures.length} inputs where the compiler and the specification differ, \
       that cannot be judged, or whose LCB limit stops are not the pinned ones: {failures.map (·.1.text)}"]
-  return ⟨failures.map (·.1.text), coverage, problems⟩
+  return ⟨records, coverage, problems⟩
 
-/-- The orchestration check: the whole gate (`orchestrate`), on cases 5 and 13, under three
-regressions of the compiler or its evaluator. Each run must end with a record for every failing
-input, and with the controls' failure among its problems, of the kind given, or none. Under an
-evaluation bound of zero steps, cases 5 and 13 cannot be judged (each has carriers to evaluate) and
-neither can case 10, whose returns the controls need, so making the controls fails. Where the
-emitter makes case 13's checked LCB body one value larger (and the compiler prints that line),
-case 13 differs from the generator's predicted size, a boundary discrepancy, and each control on
-case 13 fails on its own. Where the emitter makes case 5's checked LCB body case 13's, and the
-compiler stops on it as on case 13, the comparison accepts the stop, which is not pinned; no
-control fails, and case 5 is recorded for its stops alone. Shrinking is past its deadline. -/
+/-- The orchestration check: the whole gate (`orchestrate`), on cases 5 and 13 against their pins
+alone (the pins of `expectedStops` on keys of those cases; the gate passes all of them), under three
+regressions of the compiler or its evaluator, with shrinking past its deadline. Each run must end,
+not throw, and checks two things. Its records, as `report` gave them, are for exactly the stated
+keys in campaign order, and each is the record of its key's input with that input as its smallest
+case (`caseRecord`, the input replayed from the key), made the stated way: stopped at the deadline
+for a discrepancy, unshrunk for an input not judged or recorded for its stops. Its control problems
+are as stated: one whose text starts with the given prefix, or none.
+- An evaluation bound of zero steps: cases 5 and 13 have carriers to evaluate and cannot be judged,
+  and neither can case 10, whose returns the controls need, so making the controls fails
+  (`controls: `).
+- The emitter makes case 13's checked LCB body one value larger (and the compiler prints that
+  line): case 13 differs from the generator's predicted size, a boundary discrepancy, and some
+  control fails (`control `).
+- The emitter makes case 5's checked LCB body case 13's, and the compiler stops on it as on case 13:
+  the comparison accepts the stop, which is not pinned, and case 5 is recorded for its stops; no
+  control fails. -/
 private def orchestrationChecks : IO (List String) := do
   let case5 := generate ⟨20261207, 5⟩
   let case13 := generate ⟨20261207, 13⟩
@@ -716,32 +731,42 @@ private def orchestrationChecks : IO (List String) := do
   let some (some first13) := (boundsOf ⟨20261207, 13⟩).chain | fail "case 13 is no boundary chain above a limit"
   let grown : Size := (first13.1, first13.2.1 + 1, first13.2.2)
   let atCheckedLCB (r : Interfaces.Route) (b : Interfaces.BackendKind) : Bool := r == .checked && b == .lcb
-  let regressions : List (String × Plant × List String × Option String) := [
+  let unshrunk : Shrunk := .unshrunk ""
+  -- (name, regression, the records' keys and how each is made, the control problems' prefix)
+  let regressions : List (String × Plant × List (String × Shrunk) × Option String) := [
     ("an evaluation bound of zero steps", { steps := fun _ _ => 0 },
-      ["slice0-v2:20261207:5", "slice0-v2:20261207:13"], some "controls: "),
+      [("slice0-v2:20261207:5", unshrunk), ("slice0-v2:20261207:13", unshrunk)], some "controls: "),
     ("case 13's checked LCB body one value larger",
       { sizes := fun i r b s => if i.source.data == case13.source.data && atCheckedLCB r b then
           s.map fun x => if x == first13 then grown else x else s
         compiler := fun i r b os => if i.source.data == case13.source.data && atCheckedLCB r b then os.map fun
           | (c, .stopped n line) => (c, .stopped n (if line == limitLine .lcb first13 then limitLine .lcb grown else line))
           | co => co else os },
-      ["slice0-v2:20261207:13"], some "control "),
+      [("slice0-v2:20261207:13", .deadline)], some "control "),
     ("case 13's checked LCB body and limit stop on case 5",
       { sizes := fun i r b s => if i.source.data == case5.source.data && atCheckedLCB r b then run13.sizes else s
         compiler := fun i r b os => if i.source.data == case5.source.data && atCheckedLCB r b then
           run13.observed else os },
-      ["slice0-v2:20261207:5"], none)]
+      [("slice0-v2:20261207:5", unshrunk)], none)]
+  -- Only these cases run, so only their pins apply; every pin of the gate is checked by the gate.
+  let indices := [5, 13]
+  let pins := expectedStops.filter fun (key, _) => (Key.parse key).any (indices.contains ·.seed.index)
   let mut problems : List String := []
-  for (name, base, recorded, controlsFail) in regressions do
+  for (name, base, expected, controlsFail) in regressions do
     say s!"ORCHESTRATION {name} (planted on the whole gate)"
-    let outcome ← orchestrate base [5, 13] (some 0)
+    let outcome ← orchestrate base indices pins (some 0)
+    let recordsAsStated := outcome.records.length == expected.length &&
+      (outcome.records.zip expected).all fun ((record, shrunk), (text, made)) =>
+        match (Key.parse text).bind fun key => (Key.input key).map (key, ·) with
+        | some (key, input) => record == caseRecord key input (some input) && shrunk.kind == made.kind
+        | none => false
     let controlProblems := outcome.problems.filter (·.startsWith "control")
     let controlsAsStated := match controlsFail with
       | some kind => controlProblems.any (·.startsWith kind)
       | none => controlProblems.isEmpty
-    unless outcome.recorded == recorded && controlsAsStated do
-      problems := problems ++ [s!"orchestration check {name}: records for {outcome.recorded}, \
-        problems {outcome.problems}"]
+    unless recordsAsStated && controlsAsStated do
+      problems := problems ++ [s!"orchestration check {name}: records \
+        {outcome.records.map fun (r, s) => s!"{r.compress} ({s.kind})"}, problems {outcome.problems}"]
   return problems
 
 /-- The gate (`SLICE0_GATE_MODE` unset): the generator's self-test, then `orchestrate` on the
@@ -757,7 +782,7 @@ private def run : IO Unit := do
       {(← IO.monoMsNow) - started} ms"
     return
   let selfTest ← (Slice0Fuzz.run ["self-test"]).toBaseIO
-  let outcome ← orchestrate {} (List.range caseCount) (some (started + shrinkDeadline))
+  let outcome ← orchestrate {} (List.range caseCount) expectedStops (some (started + shrinkDeadline))
   let mut problems := outcome.problems
   if let .error e := selfTest then problems := s!"generator self-test: {e}" :: problems
   let missing := requiredCoverage.filter fun tag => (outcome.coverage.find? (Lean.Name.mkSimple tag)).isNone

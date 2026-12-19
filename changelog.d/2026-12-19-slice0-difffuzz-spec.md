@@ -16,7 +16,8 @@ evaluator, `Exhaustive.specification`, which the exhaustive harness also uses
   to list exactly `BodySize`) is above its limit on a program the specification gives a return or a
   trap, and only with the line of the first such size in the validator's order
   (`Backend.LCBLimits.firstAbove`; `validateJob_first` proves a job-limit refusal states exactly that
-  size). Any other limit stop is a disagreement. The inputs that stop are pinned (`expectedStops`).
+  size). Any other limit stop is a disagreement. The inputs that stop are pinned (`expectedStops`),
+  in campaign order; a pin whose key is no input of the campaign fails the gate.
   `Driver.handoff` gives the emitter's input of a run, and `Driver.carriers` is now defined as
   `handoff` and then the emitter, so the body is measured without a second run.
 - The generator's tree prediction must agree with the specification's outcome class, and on the
@@ -31,7 +32,8 @@ evaluator, `Exhaustive.specification`, which the exhaustive harness also uses
   that cannot be judged does not reproduce it. A failing control or self-test is collected, not
   raised, and the records are printed before the gate states its problems. The orchestration check
   (`Gate.lean orchestration`, in CI after the gate) runs the whole gate on two cases under three
-  planted regressions of the compiler or evaluator and requires every record. A repaired program has its own replay key
+  planted regressions of the compiler or evaluator and requires the records `report` gives to be
+  exactly those of the failing inputs. A repaired program has its own replay key
   (`slice0-v2:<campaign>:<index>:repaired`).
 - On 2026-12-19 there was no disagreement. 26 inputs stopped at an LCB limit as predicted: the three
   checked boundary chains, and 23 on the unchecked route (ISS-0207).

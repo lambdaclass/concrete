@@ -61,7 +61,7 @@ LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gat
 LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 120 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean orchestration'
 ```
 
-The second command is the gate's orchestration check (below), which CI runs
+The third command is the gate's orchestration check (below), which CI runs
 after the gate, under its own bound.
 
 The standalone shared runner calls `bounded_run` for the whole Lean gate.
@@ -126,9 +126,12 @@ boundary chains (cases 10 to 13), which run on the checked route only.
   lists each accepted stop with that size and the line printed, and the set of
   inputs that stop, with their subject and resource, is pinned
   (`expectedStops`) and compared input by input: an input whose stops are not
-  its pinned ones fails the gate and gets a replay record (the case itself,
-  where the comparison agreed on it), and so does a pin on an input the campaign lacks
-  (with no record, since there is no input).
+  the pins on its key (a duplicated pin included) fails the gate and gets a
+  replay record (the case itself, where the comparison agreed on it). The gate
+  passes all of `expectedStops`: a pin whose key is no input of the campaign
+  (an index outside it, the repaired key of a case that is not mutated, or a
+  malformed key) fails it with no record, since there is no input, and so do
+  pins not in campaign order.
 - The generator's tree prediction is also checked, but the compiler is never
   judged against it. It must agree with the specification's outcome class on
   both routes, and on the checked route of each boundary chain with the first
@@ -142,13 +145,17 @@ boundary chains (cases 10 to 13), which run on the checked route only.
 Any disagreement fails the gate, and so does an input the comparison cannot
 judge (a carrier its evaluator does not finish, for example); the campaign goes
 on past both. The gate prints the replay key and every differing field at once
-(`examine`). Nothing in the gate's run (`orchestrate`) throws before every
-record is printed. The generator self-test and each planted control are run
-for their result, and a failure is collected, not raised, so a regression of
-the compiler or the evaluator that also breaks a control (or the real results
-the controls are made from) still leaves the campaign to run. After the
-campaign it prints a record for each failing input in turn (`report`), which
-never throws, and only then states the gate's problems. A
+(`examine`). The gate runs, in this order, the generator self-test, the
+planted controls, the campaign, and a record for each failing input in turn
+(`report`, which never throws); only then does it state its problems. Nothing
+in the gate's run (`orchestrate`) throws before every record is printed: the
+self-test and each planted control are run for their result, and a failure is
+collected, not raised, so a regression of the compiler or the evaluator that
+also breaks a control (or the real results the controls are made from) still
+leaves the campaign to run. The report controls run before the campaign and
+shrink with no deadline (or with one already past), so under a regression
+their shrinking runs before the campaign; it ends at a local minimum, and if it
+takes too long the gate fails at its time bound. A
 discrepancy is shrunk under the same comparison: each candidate is judged on
 the failing route and backend alone, and kept only when the comparison reports
 the same subject and outcome classes; a candidate the comparison cannot judge
@@ -206,22 +213,35 @@ campaign's `coverage.json` counts.
 ## The orchestration check
 
 `Gate.lean orchestration` runs the gate's whole run (`orchestrate`: the planted
-controls, the campaign, the records, the pins) on cases 5 and 13, under three
-regressions planted on every comparison of it, the controls' included
-(`Plant.over`; `orchestrationChecks` in [`Corpus.lean`](Corpus.lean)). Each must
-end, not throw, with a record for exactly the inputs that fail, and with the
-controls' failure of the stated kind among its problems:
+controls, the campaign, the records, the pins) on cases 5 and 13, against the
+pins of `expectedStops` on those cases' keys only (the gate itself passes all
+of them), under three regressions planted on every comparison of it, the
+controls' included (`Plant.over`; `orchestrationChecks` in
+[`Corpus.lean`](Corpus.lean)), with shrinking past its deadline. Each run must
+end, not throw, and two things are checked:
+
+- the records, as `report` gave them to `orchestrate`, are for exactly the
+  stated keys in campaign order, and each is the record of its key's input
+  replayed from the key, with that input as its smallest case (`caseRecord`),
+  made the stated way: stopped at the deadline for a discrepancy, unshrunk for
+  an input not judged or recorded for its stops. Replacing the campaign's
+  `report` call with `pure ()` fails the check (run on 2026-12-19);
+- the controls' problems: one starting with the stated prefix, or none.
+
+The regressions:
 
 - an evaluation bound of zero steps: cases 5 and 13 cannot be judged and are
-  recorded; making the controls fails, since case 10's returns cannot be had;
+  recorded unshrunk; making the controls fails (`controls: `), since case 10's
+  returns cannot be had;
 - case 13's checked LCB body one value larger, with the line the compiler then
   prints: case 13 differs from the generator's predicted size (a boundary
-  discrepancy) and is recorded, and each control on case 13 fails on its own;
+  discrepancy) and is recorded, stopped at the deadline; some control fails
+  (`control `; on 2026-12-19, 4 of the 29);
 - case 13's checked LCB body and limit stop on case 5: the comparison accepts
-  the stop, which is not pinned, so case 5 is recorded for its stops alone; no
-  control fails.
+  the stop, which is not pinned, so case 5 is recorded unshrunk for its stops
+  alone; no control fails.
 
-On the development host (2026-12-19) it took 52 s with a peak RSS of 2.09 GB.
+On the development host (2026-12-19) it took 51 s with a peak RSS of 2.09 GB.
 
 ## Integration dependencies
 
