@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 14
+# Wrong-compiler catalogue for slice 0, rounds 1 to 15
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -21,7 +21,8 @@ no verdict rule: it adds registered rows and checks for the mutants nothing stop
 catalogue again ([round 12](#the-mutants-nothing-stopped-round-12)). Round 13 makes a compiler's refusal of a
 program a control needs a failed check instead of a tool failure, lets every witness row be observed, and
 gives every mutant a verdict ([round 13](#refusals-of-a-program-a-control-needs-round-13)). Round 14 repairs
-checks and measures no mutant ([round 14](#failures-that-are-no-verdict-round-14)). To run the whole
+checks and measures no mutant ([round 14](#failures-that-are-no-verdict-round-14)). Round 15 brings the
+runner up to the LLVM theorems of #374 and moves C1 ([round 15](#the-llvm-theorems-round-15)). To run the whole
 catalogue, see [Running the whole catalogue](#running-the-whole-catalogue). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
@@ -649,9 +650,11 @@ also make the run exit 2, and `--resume` reruns them:
 - `pristine`: no change. Every step must pass, and every witness of the catalogue must match its
   expected observation (`control ok`, witness `same`), so each expectation is measured on the
   unchanged compiler.
-- `C1-planted-survivor`: the LLVM component decodes the literal 177 as 178. No row or fixture
-  uses 177, and the refinement theorems cover the LLVM emitter only by assuming its printer contract (`P_print`). It must be
-  reported `SURVIVOR` with `llvm exit 178`.
+- `C1-planted-survivor`: since round 15, LCB's x86-64 assembly printer loads the constant 177 as 178
+  (`load` in `LeanCompilerBackend/AMD64.lean`, the pinned dependency). No row or fixture uses 177, and
+  that printer is covered by the premise `P_lcb_compatibility` only. It must be reported `SURVIVOR` with
+  `lcb exit 178`. Through round 14 the plant was in the LLVM emitter's literal decoding
+  ([round 15](#the-llvm-theorems-round-15) says why it moved).
 - `C2-replay-differs`: in `buildSelection`, right after the replay run, one zero byte is appended
   to each linked executable the replay wrote and to the bytes its trace records for it, and the
   altered trace is accepted again. The original run is untouched whatever the paths. Each run's
@@ -810,6 +813,47 @@ control disturbs was *accepted* where a refusal was required:
 
 N4 rests on the trace check. Its log gives the frame check's own reason each of the five times it ran on the
 mutant's build: `lcb_body.s: concrete_body: the frame of 24 bytes misaligns the stack pointer`.
+
+### The LLVM theorems (round 15)
+
+The rerun at `58bff04f4` (after #373, #374 and #375) exited 2. Its five wrong rows had two causes.
+
+**A module of theorems outside the theorem build.** #374 added `Concrete.Backend.LLVMDetermines`
+(`behaviors_of_bytes`: a safe BIR's execution is the run of its emitted items). Only the library root
+`Concrete` imports it, and the theorem build (`theoremTargets`) did not. V2, V4 and V6 break its theorems
+(`follow_result`, `follow_branch`), so their theorem build passed and their default build failed there. The
+runner then read the failure as a fixture's and ran the rows, and `tests.sh rows` stopped before its first
+row: the full-import emitter imports `Concrete`, whose build failed. C1's plant broke `decodeLiteral_bits`,
+so the default build failed and the control failed.
+
+The theorem build now also names `LLVMDetermines`, `Driver.RefusalWork` (#375), `Driver.ManifestRefusals`,
+`Backend.StackBound.Slice0` and `FinalRoots`. Every module `Concrete.lean` imports is either in the import
+closure of the theorem build or named in `outsideTheoremBuild`, each with a reason (controls, the oracles'
+evaluator, the check helpers' answer channel, modules no compiler module imports). `--check` refuses a module
+in neither, so the next theorem module cannot land outside the theorem build unnoticed
+(`theoremBuildProblems`). V2, V4 and V6 must now read `killed: build`, named by the `LLVMDetermines` theorem.
+
+**A failed build recorded as a failed check.** `compiled_emitter` (`lib/slice0_common.sh`) set the gate's
+`fail` flag when an emitter's imports or its elaboration failed, without a check record. `readRows` requires
+the flag exactly when a check or a run recorded a failure, so it refused the run (`a fail flag 1 with 0
+failed checks`). Each of the two steps is now recorded as a build (`SITE build RC`), and the flag is left
+alone. `readRows` takes a run as runnable only when every build the gate recorded outside its rows passed
+(`gateBuilds`; through round 14, only LCB's command line, `library build`). A mutant whose default build fails
+in a module under `Concrete` now reads `not run (tests.sh builds the library Concrete, whose fixtures
+fail)` in its rows field, instead of `INCOMPLETE`. The controls' fake `tests.sh` records that build too.
+
+**C1 moved.** With the LLVM emitter covered, C1's old plant is no longer a fault that nothing catches. The
+point it moved to, LCB's x86-64 assembly text, is covered by a premise only: the proved LCB path ends at LCB's
+verified module (`P_lcb_compatibility`, weak spot 3), and the checks of an image's returned words
+(`NativeImage.ReturnCheck`) read arm64 images only. On an arm64 host the plant changes nothing, so C1 is a
+control of x86-64 runs. That is every run this file records.
+
+**C2 was right.** Its row reads `REFUSES A VALID PROGRAM (TOOL-FAILURE); no registered check fails`, and its
+rows field reads `stopped at the compiler's refusal of row tests/slice0/lcb_value_limit.con [llvm] (cli
+replay-differs)`, as in round 13. That row's `[llvm]` build is one the compiler must accept: only its `[lcb]`
+build is refused at a limit. The replay comparison refused it, with the class `replay-differs`. The public
+code of that refusal is `TOOL-FAILURE`, which the verdict names. The run's exit 2 came from C1 and the three
+`INCOMPLETE` rows.
 
 ### Running the whole catalogue
 
@@ -1299,17 +1343,19 @@ value for the literal 177 alone, which no row uses, so it still survives, as a c
 
 - None among the 41 mutants in round 13. V6, the survivor of rounds 3 to 11 (the LLVM component returns
   trap word `256 + min slot 1`), is stopped by the row `source_twelve_site_last_trap`: on LLVM the trap line
-  names another site, and LCB is right. The R-0756 enumeration also catches it, at 17 tokens or more. Both are
-  tests: no theorem covers the LLVM trap word, which is weak spot 1.
-- C1 is the planted survivor and is reported as one, as required.
+  names another site, and LCB is right. The R-0756 enumeration also catches it, at 17 tokens or more. At
+  round 13 both were tests: no theorem covered the LLVM trap word. Since #374 the theorem
+  `LLVMDetermines.follow_result` no longer builds under V6, and since round 15 the theorem build includes it
+  (not yet measured by a run of the catalogue).
+- C1 is the planted survivor and is reported as one, as required (round 13; round 15 moved its plant).
 
 ## Weak spots and the roadmap rows that close them
 
 | # | weak spot | mutants | what stops them today | closed by |
 |---|---|---|---|---|
-| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. `registered_refines_llvm` and `run_refines_llvm` cover LLVM by assuming the printer contract, so a wrong value gets past them. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6, C1 | **no theorem stops V1, V2 or V6**; in slice 0 only tests do, because checking LLVM images is slice 1 work. V1: the rows `source_boundary` and `source_exit_200`. V2: the five trapping source rows and the dual-route harness. V6: `source_twelve_site_last_trap` (round 12) and the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly). Nothing for C1 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). |
+| 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. `registered_refines_llvm` and `run_refines_llvm` cover LLVM by assuming the printer contract, so a wrong value gets past them. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies). Since #374, `Backend.LLVMDetermines` relates a safe BIR's execution to the run of its emitted items on a proof machine (`LLVMMachine`), which pins return and trap words: V2, V4 and V6 break it (round 15; to be measured), and so did C1's old plant. That machine gives every conversion (`trunc`, `sext`, `zext`) one meaning, so the conversion's kind is still `P_print`'s alone: V1 builds. | V1, V2, V6 | at round 13 **no theorem stopped V1, V2 or V6**; only tests did, because checking LLVM images is slice 1 work. V1: the rows `source_boundary` and `source_exit_200`. V2: the five trapping source rows and the dual-route harness. V6: `source_twelve_site_last_trap` (round 12) and the exhaustive enumeration at 17 tokens or more (R-0756, a test run nightly). Nothing for C1 | [R-0754](../../ROADMAP.md#r-0754), in slice 1 ([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)): every LLVM image is checked directly or through an equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). |
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue (`Concrete/PremiseCatalog.lean`) marks `P_rt` and `P_trap_site` as not needed for an image the checker accepts; [R-0621](../../ROADMAP.md#r-0621) owns the runtime itself. |
-| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (in the prologue `emitFunction` prints, `AMD64.lean`). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | the frame check of the published x86-64 assembly (round 12, a test on the assembly text) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
+| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (in the prologue `emitFunction` prints, `AMD64.lean`). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row's run passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4, C1 | for N4 the frame check of the published x86-64 assembly (round 12, a test on the assembly text); for C1, a wrong constant planted there since round 15, nothing (a control) | A checker of the linked `x86_64-linux` image. [R-0754](../../ROADMAP.md#r-0754)'s covers `aarch64-linux` only, where N4 changes nothing ([round 12](#the-mutants-nothing-stopped-round-12)). |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`; replay by digest under `P_digest_binding`; both in `Concrete/PremiseCatalog.lean`). Only the replay control sees the comparison go: the published bytes do not change. | P4, P5, C2 | C2 shows the comparison is live; the replay control fails when it is gone (round 12, a test) | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). `Trace.inventory_lines` proves that the inventory lists every file of the run that SHA-256 accepts with its digest (it stops P2), not that it lists nothing else. | P2, P6 | for P2 the theorem; for P6 the replay control (round 12, a test); also two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
 | 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5), the validators (`checkHandoff_iff`) and, on slice 0, the production run `Driver.run`, not the native steps of `concrete build` after it (`Driver.NoOverRefusal.accepted_or_stopped`: a program no rule forbids is accepted or stops at a named budget). | F5, L2, S1, S2, R2, R3 | at round 13's commit, no theorem: the producer's own validator refuses the program (for R3, the work budget does), the fixtures fail, and for all but R2 the rows fail too. R-0759's theorems, merged after that measurement, stop all six in the theorem build ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause, `Driver.NoOverRefusal.accepted_or_stopped` and `no_internal_failure`, and its decided budget rule, `Driver.defaultBudgetIsDecided`; all proved since). |
@@ -1333,7 +1379,7 @@ an obligation in text, handed to the image-checker stream (round 6).
 |---|---|---|
 | F5, L2, S1, S2, R2 | none now: `Driver.NoOverRefusal.no_internal_failure` states that no production run on a slice-0 source, on any profile and route, fails with a failure the CLI reports as `INTERNAL` (exit 4). The theorems it rests on stop these five mutants ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | none now: `Driver.defaultBudgetIsDecided` (`Concrete/Driver/Registry.lean`, in the trust report) states `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD Manifest.ssaWorkTicksDefault`, where the specification's `ssaWorkTicksDefault = 64000000` is written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. The statement is false for R3's function (`budgetCut_not_decided`). The theorem stops the mutant ([rerun](#rerun-of-the-refusing-mutants-2026-12-16)) | [R-0759](../../ROADMAP.md#r-0759) |
-| N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) (V1, V2 and V6, on LLVM, in slice 1) |
+| N2, N5, N7, V1, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) (V1, on LLVM, in slice 1; V2 and V6 are stopped by `LLVMDetermines` since #374, round 15) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan`. P2 is now stopped by the weaker `Trace.inventory_lines` (every file's line is listed); the equation is still not a theorem | 7d.4 |
 
 ## Obligation handed to the image-checker stream (R-0754)
@@ -1421,7 +1467,9 @@ it in Lean; the coordinator hands it to the image-checker stream.
   Round 13's is not that commit, so the catalogue runs once more there
   ([the command](#running-the-whole-catalogue)).
 - **V4 in slice 3**, the first slice whose programs can have its branch shape
-  ([the argument](#the-mutants-nothing-stopped-round-12)).
+  ([the argument](#the-mutants-nothing-stopped-round-12)). Since #374 the theorem
+  `LLVMDetermines.follow_branch` no longer builds under V4, for every shape, and since round 15 the theorem
+  build includes it; the rerun on the closure candidate is to record `killed: build`.
 - **Statement or proof script, for the other theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
   the round-3 review did for F3. Until then those rows say where the build stops, not that a

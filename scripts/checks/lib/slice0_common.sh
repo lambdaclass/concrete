@@ -46,7 +46,9 @@
 #   record_outcome NAME STEP VALUE: append one tab-separated record to the file named by
 #     CONCRETE_TEST_OUTCOMES (nothing when it is unset), for a caller that classifies a run from
 #     statuses the gate controls instead of its output (scripts/checks/compiler/wrong_compiler.lean).
-#     The gate records `library build RC` (the build of Concrete), `NAME build RC` for each `build`
+#     The gate records `library build RC` (the build of LCB's command line), `SITE build RC` for
+#     each step of compiled_emitter (the build of an emitter's imports, for the full-import
+#     emitter the library root Concrete, and its elaboration), `NAME build RC` for each `build`
 #     (a row's native build among them; `NAME cli CLASS` for a public CLI build of a row, CLASS
 #     from cli_class: `ok`, `refusal CODE`, `replay-differs`, `tool-failure` or `timeout`; `NAME
 #     cli-limit CLASS` for a CLI build that a row expects the compiler to refuse at a limit),
@@ -125,7 +127,9 @@ if [ "${slice0_lean_only:-0}" != 1 ]; then
   # IMPORTS-SITE, `lake setup-file`: Lean reads the header, Lake builds that import closure and
   # nothing else), then elaborate FILE once (the tool SITE), as module `Emitter` under DIR with the
   # package's options (`lake lean` applies `warningAsError`), so its examples and guards are
-  # checked once (a Lean error in either fails the gate; any other failure is a tool's); then set
+  # checked once (a Lean error in either fails the gate; any other failure is a tool's). Each step
+  # is recorded as a build, `IMPORTS-SITE build RC` and `SITE build RC`, never as a check: a failed
+  # one stops the gate before any row with the `fail` flag unset, the record saying why. Then set
   # `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that only
   # imports it), as the tool RUN-SITE: its status is its answer when the emitter reported it
   # (Concrete.CheckAnswer); a status it did not report (Lake's or Lean's own failure, an exception
@@ -137,16 +141,21 @@ if [ "${slice0_lean_only:-0}" != 1 ]; then
     local run_site=$3
     local dir=$4
     local file=$5
+    local rc=0
     mkdir -p "$dir"
     cp "$file" "$dir/Emitter.lean"
     echo 'import Emitter' >"$dir/Run.lean"
     bounded_tool -c lake_class -l "$dir/imports.log" "$imports_site" \
-      bounded 1800 lake setup-file "$dir/Emitter.lean" >"$dir/imports.log" 2>&1 ||
-      { tail -n 200 "$dir/imports.log" >&2; echo "slice0: building the imports of $file failed" >&2; fail=1; exit 1; }
+      bounded 1800 lake setup-file "$dir/Emitter.lean" >"$dir/imports.log" 2>&1 || rc=$?
+    record_outcome "$imports_site" build "$rc"
+    [ "$rc" = 0 ] ||
+      { tail -n 200 "$dir/imports.log" >&2; echo "slice0: building the imports of $file failed" >&2; exit 1; }
     bounded_tool -c lake_class -l "$dir/elaborate.log" "$site" \
       bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
-      "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
-      { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; fail=1; exit 1; }
+      "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 || rc=$?
+    record_outcome "$site" build "$rc"
+    [ "$rc" = 0 ] ||
+      { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; exit 1; }
     compiled=(bounded_tool -c bounded_answer_class "$run_site" bounded "$emit_secs" lake env bash -c \
       'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
   }
