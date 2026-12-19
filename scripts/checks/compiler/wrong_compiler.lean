@@ -495,7 +495,7 @@ def mutants : List Mutant := [
   { id := "V2-llvm-trap-word-off", stage := "LLVM", intent := "the LLVM component returns 257 + slot on a trap"
     patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (257 + slot.index))"⟩]
     witnesses := [residualTrap]
-    expected := "Backend.LLVMDetermines.follow_result (since #374: the returned word is the trap word of the BIR's slot); trap rows" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_result (since #374; its private Shows reads a trap's slot as word - 256), a proof-script stop: the public behaviors_of_bytes is determinacy (equal emitted bytes, same behaviors) and 257 + slot is still one word per slot, so whether its statement excludes V2 is open; trap rows" },
   -- Publication
   { id := "P1-launcher-gets-component", stage := "publication", intent := "the LLVM plan writes the component module as launcher.ll"
     patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := llvmSteps p cwd", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := llvmSteps p cwd"⟩]
@@ -528,8 +528,8 @@ def mutants : List Mutant := [
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
   -- C1 plants its fault where only a premise speaks. Since #374 the LLVM emitter is not such a place:
-  -- Since #374 the LLVM emitter's items are covered (`Backend.LLVMDetermines`; a literal it decodes
-  -- wrongly breaks `decodeLiteral_bits`), so the control plants in the text LCB prints for the body,
+  -- Since #374 a literal the LLVM emitter decodes wrongly stops the build in the private lemma
+  -- `LLVMDetermines.decodeLiteral_bits`, so the control plants in the text LCB prints for the body,
   -- at the printer each host's build runs (`hostPatches`): x86_64-linux and aarch64-linux go through
   -- the compatibility path (`ImageTheorem.lcbPath`, `EmitLCB.assembleFunction`), printed by
   -- `AMD64.emitModuleValidated` and `AArch64.emitModuleValidated`; aarch64-macos goes through LCB's
@@ -545,7 +545,7 @@ def mutants : List Mutant := [
       ("aarch64-macos", [⟨typedA64, "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{chunk}, lsl #{shift}\"",
         "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{if chunk == 177 && shift == 0 then 178 else chunk}, lsl #{shift}\""⟩])]
     witnesses := [lit177]
-    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the image check of NativeImage.Receipt.issue (ReturnCheck.simulateCheck: the image's returned word is the LCB body's) refuses lit177's image-validated receipt, so the build publishes lcb.image-receipt-refused, exits 0 and runs the image, and no theorem, fixture, row or runner step reads that note. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. No seal file pins LCB, and no row or fixture loads 177"
+    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the final-image checker refuses lit177's certificate (CertificateFile.issue: the certificate's observation is not the source's), so the build publishes lcb.cert-refused and lcb.image-receipt-refused instead of lcb.cert and lcb.image-receipt, exits 0 and publishes the image, and no theorem, fixture, row or runner step reads those notes. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. No seal file pins LCB, and no row or fixture loads 177"
     control := some { verdict := "SURVIVOR", evidence := some ("lit177", .observed "lcb exit 178") } },
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
@@ -561,12 +561,12 @@ def mutants : List Mutant := [
       ⟨emitLLVM, ".declare (.overflowPair w) (.overflow .add t) [.integer w, .integer w]",
         ".declare (.overflowPair w) (.overflow .add (match t with | .u8 => .i8 | .u16 => .i16 | .u32 => .i32 | .u64 => .i64 | t => t)) [.integer w, .integer w]"⟩]
     witnesses := [residualTrap, residualFits, selfAdd]
-    expected := "EmitLLVM.intrinsicDeclarations_globals (the intrinsic declarations; measured since round 13); unsigned trap rows" },
+    expected := "the build stops in the private lemma EmitLLVM.intrinsicDeclarations_globals (the intrinsic declarations; measured since round 13); unsigned trap rows" },
   { id := "V4-llvm-edge-split-dropped", stage := "LLVM", intent := "a branch to the same parameterized block on both arms is not split"
     patches := [⟨emitLLVM, "      let noIdx := match splits.find? (·.predIndex == j) with\n        | some sp => sp.splitIndex\n        | none => rawNoIdx\n",
       "      let noIdx := (splits.find? (·.predIndex == j)).elim rawNoIdx fun _ => rawNoIdx\n"⟩]
     witnesses := [chain, residualTrap, trapSlot2]
-    expected := "Backend.LLVMDetermines.follow_branch (since #374, for every BIR, whatever its shape); no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks), so no row or witness changes" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_branch (since #374, for every BIR, whatever its shape), a proof-script stop: whether the public behaviors_of_bytes (determinacy) excludes V4 is open; no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks), so no row or witness changes" },
   { id := "V5-llvm-literal-left-refused", stage := "LLVM", intent := "the LLVM component refuses an arithmetic operation whose left operand is a literal"
     patches := [⟨emitLLVM, "                | .nil => do\n                  let lhs' ← emitRead language lhs\n",
       "                | .nil => do\n                  if let .literal _ := lhs then throw (.invalidInput invalidInputRule)\n                  let lhs' ← emitRead language lhs\n"⟩]
@@ -575,7 +575,7 @@ def mutants : List Mutant := [
   { id := "V6-llvm-trap-word-saturates", stage := "LLVM", intent := "the LLVM component's trap word saturates at slot 1"
     patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (256 + min slot.index 1))"⟩]
     witnesses := [trapSlot2]
-    expected := "Backend.LLVMDetermines.follow_result (since #374); the source_twelve_site_last_trap row" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_result (since #374), a proof-script stop: whether the public behaviors_of_bytes (determinacy) excludes V6 is open; the source_twelve_site_last_trap row" },
   -- Publication: the replay comparison and the retained-file check, alone and combined.
   { id := "P5-replay-dropped-and-differs", stage := "publication", intent := "P4 and the planted replay difference together"
     patches := [replayComparisonDropped, replayDiffers]
@@ -686,8 +686,8 @@ def limits : Nat × Nat × Nat × Nat := (300, 2700, 2700, 1200)
 
 /-- The theorem build's targets: the modules stating the theorems about every program (the registered
 route's refinement `Slice0EndToEnd.registered_refines`, the CLI's `Driver.run_refines` and
-`Driver.NoOverRefusal`, the native links of `Chain.NativeLinks`, the emitted LLVM bytes determining
-a BIR's behaviors `Backend.LLVMDetermines.behaviors_of_bytes`, the charged work of a refusal
+`Driver.NoOverRefusal`, the native links of `Chain.NativeLinks`, the determinacy of a safe BIR's
+behaviors by its emitted LLVM bytes `Backend.LLVMDetermines.behaviors_of_bytes`, the charged work of a refusal
 `Driver.RefusalWork.refusal_work`, where a manifest refusal points `Driver.ManifestRefusals`, the
 LCB body frame's soundness `Backend.StackBound.Slice0`, and the published roots `FinalRoots`), the
 narrow emitter's `Concrete.Stages` and the CLI (`concrete`, root `Main`). The default targets add
@@ -2218,7 +2218,7 @@ trap line of site 1 (`…:2:18 (site 1)`) instead of site 2's (`…:2:22 (site 2
 prints `concrete: runtime: invalid result word` and aborts instead of exiting 255; with the evaluator's
 bug the specification answers an overflow instead of exit 128. This runner has no SHA-256, so those
 three stderr lines are given by their digests (of the line with its newline). In the catalogue V6 is
-stopped by the theorem `follow_result` of `Concrete.Backend.LLVMDetermines` (since #374) and by the
+stopped by the build of the private lemma `follow_result` of `Concrete.Backend.LLVMDetermines` (since #374) and by the
 registered row `source_twelve_site_last_trap`; neither the harness nor the CLI imports that module, so the
 plant still builds both. Its shortest witness traps at slot 2, so it has three additions. -/
 def plants : List Plant := [
