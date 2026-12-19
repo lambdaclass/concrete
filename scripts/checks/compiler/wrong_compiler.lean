@@ -1,3 +1,5 @@
+import Lean.Elab.ParseImportsFast
+
 /-!
 # Wrong-compiler catalogue for slice 0 (owner, 2026-12-09; ROADMAP R-0757)
 
@@ -212,6 +214,11 @@ structure Mutant where
   point. A mutant with several patches is one miscompilation spread over several sites (or two
   mutants combined, to see what stops the pair). -/
   patches : List Patch
+  /-- Further edits for one host target (`hostTarget`) each, applied after `patches` on that host
+  only: the same fault at the site that host's build runs (C1, whose LCB body goes through a
+  different printer on each host). A mutant that has them names every supported host (`hosts`,
+  `check`). -/
+  hostPatches : List (String × List Patch) := []
   witnesses : List Witness := []
   /-- The theorem or check the catalogue expected to stop the mutant (the verdict is measured). -/
   expected : String
@@ -222,6 +229,13 @@ structure Mutant where
   refusal, on its CLI witness and on the registered rows, which it stops at a row's public CLI
   build (`replay-differs`), not by an earlier check. -/
   control : Option Control := none
+
+/-- The edits of `m` on the host target `host`: `patches`, then that host's `hostPatches`. -/
+def Mutant.patchesOn (m : Mutant) (host : String) : List Patch :=
+  m.patches ++ ((m.hostPatches.lookup host).getD [])
+
+/-- The host targets the runner supports (`hostTarget`). -/
+def hosts : List String := ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
 
 /-! ## Witness programs -/
 
@@ -320,6 +334,8 @@ def wordLemmas := "Concrete/Backend/LCBWordLemmas.lean"
 def emitLLVM := "Concrete/Backend/EmitLLVM.lean"
 def runtime := "Concrete/Backend/Runtime.lean"
 def amd64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AMD64.lean"
+def aarch64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AArch64.lean"
+def typedA64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/Verified/TypedA64.lean"
 
 /-! Patches shared by a mutant and a combination of mutants. -/
 
@@ -475,11 +491,11 @@ def mutants : List Mutant := [
   { id := "V1-llvm-return-sext", stage := "LLVM", intent := "the LLVM component sign-extends a u8 return word"
     patches := [⟨emitLLVM, "      return [.instruction (.convert (.result j) .zext (.integer w, arg') (.integer .u32)),", "      return [.instruction (.convert (.result j) .sext (.integer w, arg') (.integer .u32)),"⟩]
     witnesses := [lit255]
-    expected := "nothing proved (P_print); the boundary rows" },
+    expected := "nothing proved: LLVMDetermines's machine (LLVMMachine) gives every conversion the same meaning, so P_print covers the kind; the boundary rows" },
   { id := "V2-llvm-trap-word-off", stage := "LLVM", intent := "the LLVM component returns 257 + slot on a trap"
     patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (257 + slot.index))"⟩]
     witnesses := [residualTrap]
-    expected := "nothing proved (P_print); trap rows" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_result (since #374; its private Shows reads a trap's slot as word - 256), a proof-script stop: the public behaviors_of_bytes is determinacy (equal emitted bytes, same behaviors) and 257 + slot is still one word per slot, so whether its statement excludes V2 is open; trap rows" },
   -- Publication
   { id := "P1-launcher-gets-component", stage := "publication", intent := "the LLVM plan writes the component module as launcher.ll"
     patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := llvmSteps p cwd", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := llvmSteps p cwd"⟩]
@@ -511,12 +527,26 @@ def mutants : List Mutant := [
     expected := "nothing: it changes neither phase the CLI runs (ConcreteChecks/WrongCompilerGaps.lean, cliRouteKey_inert); checked_overflow would build and trap on the unchecked route" },
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
-  { id := "C1-planted-survivor", stage := "control", intent := "planted: the LLVM component decodes the literal 177 as 178"
-    patches := [⟨emitLLVM, "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits n))",
-      "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits (if n = 177 then 178 else n)))"⟩]
+  -- C1 plants its fault where only a premise speaks. Since #374 the LLVM emitter is not such a place:
+  -- Since #374 a literal the LLVM emitter decodes wrongly stops the build in the private lemma
+  -- `LLVMDetermines.decodeLiteral_bits`, so the control plants in the text LCB prints for the body,
+  -- at the printer each host's build runs (`hostPatches`): x86_64-linux and aarch64-linux go through
+  -- the compatibility path (`ImageTheorem.lcbPath`, `EmitLCB.assembleFunction`), printed by
+  -- `AMD64.emitModuleValidated` and `AArch64.emitModuleValidated`; aarch64-macos goes through LCB's
+  -- verified path, whose instructions `Verified.TypedA64` renders (private `renderInstruction`). Each
+  -- text is a premise (P_lcb_compatibility, P_lcb_native), and no theorem reads the printed constant.
+  { id := "C1-planted-survivor", stage := "control", intent := "planted: the text LCB prints for the body loads the constant 177 as 178"
+    patches := []
+    hostPatches := [
+      ("x86_64-linux", [⟨amd64, "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w n}, {reg w r}\"]",
+        "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w (if n = 177 then 178 else n)}, {reg w r}\"]"⟩]),
+      ("aarch64-linux", [⟨aarch64, "  | .constant n => return if slots.registers.isEmpty then immediate width destination n\n    else compactImmediate width destination n",
+        "  | .constant n => return if slots.registers.isEmpty then immediate width destination (if n = 177 then 178 else n)\n    else compactImmediate width destination (if n = 177 then 178 else n)"⟩]),
+      ("aarch64-macos", [⟨typedA64, "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{chunk}, lsl #{shift}\"",
+        "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{if chunk == 177 && shift == 0 then 178 else chunk}, lsl #{shift}\""⟩])]
     witnesses := [lit177]
-    expected := "nothing: no row or fixture uses 177 and P_print covers the LLVM component; must be SURVIVOR"
-    control := some { verdict := "SURVIVOR", evidence := some ("lit177", .observed "llvm exit 178") } },
+    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the final-image checker refuses lit177's certificate (CertificateFile.issue: the certificate's observation is not the source's), so the build publishes lcb.cert-refused and lcb.image-receipt-refused instead of lcb.cert and lcb.image-receipt, exits 0 and publishes the image, and no theorem, fixture, row or runner step reads those notes. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. That renderer prints one instruction at a time, so there the plant changes every constant whose low halfword is 177 (a movz at shift 0), not 177 alone. No seal file pins LCB, and no row or fixture loads 177"
+    control := some { verdict := "SURVIVOR", evidence := some ("lit177", .observed "lcb exit 178") } },
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
     witnesses := [chain]
@@ -524,19 +554,19 @@ def mutants : List Mutant := [
     control := some { verdict := "REFUSES A VALID PROGRAM",
                       evidence := some ("chain", .replayRefused),
                       rows := .stoppedBy "replay-differs" } },
-  -- LLVM emitter (P_print), aimed at shapes the rows miss.
+  -- LLVM emitter, aimed at shapes the rows miss. Since #374 `Backend.LLVMDetermines` covers its items.
   { id := "V3-llvm-overflow-signed", stage := "LLVM", intent := "an unsigned residual add calls the signed overflow intrinsic"
     patches := [⟨emitLLVM, "pair (.overflow .add t) [(i, lhs'), (i, rhs')]",
         "pair (.overflow .add (match t with | .u8 => .i8 | .u16 => .i16 | .u32 => .i32 | .u64 => .i64 | t => t)) [(i, lhs'), (i, rhs')]"⟩,
       ⟨emitLLVM, ".declare (.overflowPair w) (.overflow .add t) [.integer w, .integer w]",
         ".declare (.overflowPair w) (.overflow .add (match t with | .u8 => .i8 | .u16 => .i16 | .u32 => .i32 | .u64 => .i64 | t => t)) [.integer w, .integer w]"⟩]
     witnesses := [residualTrap, residualFits, selfAdd]
-    expected := "nothing proved (P_print); unsigned trap rows" },
+    expected := "the build stops in the private lemma EmitLLVM.intrinsicDeclarations_globals (the intrinsic declarations; measured since round 13); unsigned trap rows" },
   { id := "V4-llvm-edge-split-dropped", stage := "LLVM", intent := "a branch to the same parameterized block on both arms is not split"
     patches := [⟨emitLLVM, "      let noIdx := match splits.find? (·.predIndex == j) with\n        | some sp => sp.splitIndex\n        | none => rawNoIdx\n",
       "      let noIdx := (splits.find? (·.predIndex == j)).elim rawNoIdx fun _ => rawNoIdx\n"⟩]
     witnesses := [chain, residualTrap, trapSlot2]
-    expected := "nothing: no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks); slice 3 (value if/else, && and ||) is the first that can, and must measure it again" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_branch (since #374, for every BIR, whatever its shape), a proof-script stop: whether the public behaviors_of_bytes (determinacy) excludes V4 is open; no slice 0 program has the shape (Interfaces.SSAGraph.BlockGuardsAddWithOverflow: the guard's arms go to different blocks), so no row or witness changes" },
   { id := "V5-llvm-literal-left-refused", stage := "LLVM", intent := "the LLVM component refuses an arithmetic operation whose left operand is a literal"
     patches := [⟨emitLLVM, "                | .nil => do\n                  let lhs' ← emitRead language lhs\n",
       "                | .nil => do\n                  if let .literal _ := lhs then throw (.invalidInput invalidInputRule)\n                  let lhs' ← emitRead language lhs\n"⟩]
@@ -545,7 +575,7 @@ def mutants : List Mutant := [
   { id := "V6-llvm-trap-word-saturates", stage := "LLVM", intent := "the LLVM component's trap word saturates at slot 1"
     patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (256 + min slot.index 1))"⟩]
     witnesses := [trapSlot2]
-    expected := "nothing proved (P_print); the source_twelve_site_last_trap row" },
+    expected := "the build stops in the private lemma LLVMDetermines.follow_result (since #374), a proof-script stop: whether the public behaviors_of_bytes (determinacy) excludes V6 is open; the source_twelve_site_last_trap row" },
   -- Publication: the replay comparison and the retained-file check, alone and combined.
   { id := "P5-replay-dropped-and-differs", stage := "publication", intent := "P4 and the planted replay difference together"
     patches := [replayComparisonDropped, replayDiffers]
@@ -654,15 +684,142 @@ def bounded (base cwd : FilePath) (secs grace : Nat) (script : String)
 CLI build of one mutant. -/
 def limits : Nat × Nat × Nat × Nat := (300, 2700, 2700, 1200)
 
-/-- The theorem build: the modules stating the headline theorems (the registered route's
-refinement `Slice0EndToEnd.registered_refines`, the CLI's `Driver.run_refines`, the native links
-of `Chain.NativeLinks`), the narrow emitter's `Concrete.Stages` and the CLI. The default targets
-add the kernel-evaluated fixtures (`Concrete.Certificate`, `ConcreteChecks`), which pin outputs
-of particular programs rather than prove a property of every program. The theorem build runs
-first for every mutant; when it passes, the mutant goes on to the default build, the rows and the
-witnesses even if the fixtures fail, so the verdict says whether anything beyond them stops it. -/
-def theoremTargets : String :=
-  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Driver.NoOverRefusal Concrete.Chain.NativeLinks concrete"
+/-- The theorem build's targets: the modules stating the theorems about every program (the registered
+route's refinement `Slice0EndToEnd.registered_refines`, the CLI's `Driver.run_refines` and
+`Driver.NoOverRefusal`, the native links of `Chain.NativeLinks`, the determinacy of a safe BIR's
+behaviors by its emitted LLVM bytes `Backend.LLVMDetermines.behaviors_of_bytes`, the charged work of a refusal
+`Driver.RefusalWork.refusal_work`, where a manifest refusal points `Driver.ManifestRefusals`, the
+LCB body frame's soundness `Backend.StackBound.Slice0`, and the published roots `FinalRoots`), the
+narrow emitter's `Concrete.Stages` and the CLI (`concrete`, root `Main`). The default targets add
+the kernel-evaluated fixtures (`Concrete.Certificate`, `ConcreteChecks`), which pin outputs of
+particular programs rather than prove a property of every program. The theorem build runs first
+for every mutant; when it passes, the mutant goes on to the default build, the rows and the
+witnesses even if the fixtures fail, so the verdict says whether anything beyond them stops it.
+Every module the library root `Concrete` imports is in these targets' import closure or named in
+`outsideTheoremBuild` (`theoremBuildProblems`, run by `--check`), so a module of theorems cannot
+land outside the theorem build unnoticed. -/
+def theoremModules : List String :=
+  ["Concrete.Stages", "Concrete.Slice0EndToEnd", "Concrete.Driver.Refines", "Concrete.Driver.NoOverRefusal",
+    "Concrete.Chain.NativeLinks", "Concrete.Backend.LLVMDetermines", "Concrete.Driver.RefusalWork",
+    "Concrete.Driver.ManifestRefusals", "Concrete.Backend.StackBound.Slice0", "Concrete.FinalRoots"]
+
+def theoremTargets : String := " ".intercalate (theoremModules ++ ["concrete"])
+
+/-- The modules the library root `Concrete` imports outside the theorem build's import closure, each
+with why: they prove nothing about the compiler's behavior on every program (controls and fixtures
+that pin particular programs, helpers of the checks, modules on no path of the compiler). -/
+def outsideTheoremBuild : List (String × String) := [
+  ("Concrete.BIR.Evaluate", "the fixtures' and the emitter's executable BIR evaluator, an oracle"),
+  ("Concrete.BIR.Text", "the emitter's BIR text, an oracle's input"),
+  ("Concrete.CheckAnswer", "the answer channel of the check helpers"),
+  ("Concrete.Driver.Reference", "the slice-1 reference driver of a check"),
+  ("Concrete.IntegratedCore.Controls", "controls"),
+  ("Concrete.LL1", "a compatibility import of the specification's LL(1) checker"),
+  ("Concrete.Memory.AddressCeilingControl", "a control"),
+  ("Concrete.Memory.AggregateLayoutControl", "a control"),
+  ("Concrete.Memory.Controls", "controls"),
+  ("Concrete.Memory.ExhaustionControl", "a control"),
+  ("Concrete.Memory.TransferControl", "a control"),
+  ("Concrete.Memory.TransferRollbackControl", "a control"),
+  ("Concrete.Native.PublicationControl", "the publication control's barrier"),
+  ("Concrete.NativeImage.Arm64Fidelity", "the ISA premise, stated in words"),
+  ("Concrete.NativeImage.Census", "the opcode census of the fixture images"),
+  ("Concrete.Origins", "location lemmas no compiler module imports"),
+  ("Concrete.Profile", "a budget constant no compiler module imports"),
+  ("Concrete.Validation.Lockstep", "a validation library no compiler module imports"),
+  ("Concrete.Validation.Trie", "a validation library no compiler module imports")]
+
+/-- The modules a Lean file's header imports, as Lean's own header parser reads them (`parseImports'`,
+the route of `scripts/checks/lib/module_graph.lean`): comments around and between the imports are
+Lean's to skip, and a header Lean cannot parse is an error, not a shorter list. `Init`, which Lean's
+header imports implicitly, is the toolchain's, not this package's, and is left out. -/
+def headerImports (text : String) (fileName : String) : IO (List String) := do
+  let header ← Lean.parseImports' text fileName
+  return (header.imports.toList.map (·.module.toString)).filter (· != "Init")
+
+/-- Where `targets` (with `Main`, the CLI's root) and `outside` fail to partition the imports of the
+library root `root`: a module in neither (it would build only in the default build, where an error
+in its theorems reads as a fixture's), one in both, a listed one the root no longer imports, a
+module listed twice, or a target with no file. `read m` is the text of module `m` when it is one of
+this package's own; the closure follows those, and another package's modules end it. -/
+partial def partitionProblems (targets outside : List String) (root : String)
+    (read : String → IO (Option String)) : IO (List String) := do
+  let rec close (todo seen : List String) : IO (List String) := do
+    match todo with
+    | [] => return seen
+    | m :: rest =>
+      if seen.contains m then close rest seen
+      else match ← read m with
+        | some text => close (rest ++ (← headerImports text m)) (seen ++ [m])
+        | none => close rest seen
+  let closure ← close (targets ++ ["Main"]) []
+  let rootImports ← headerImports root "Concrete.lean"
+  let mut problems := []
+  for m in targets do
+    if (← read m).isNone then problems := problems ++ [s!"{m}: a theorem target with no file"]
+  for m in rootImports do
+    match closure.contains m, outside.contains m with
+    | false, false => problems := problems ++ [s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"]
+    | true, true => problems := problems ++ [s!"{m}: in the theorem build and in outsideTheoremBuild"]
+    | _, _ => pure ()
+  for m in outside do
+    unless rootImports.contains m do problems := problems ++ [s!"{m}: in outsideTheoremBuild, not imported by Concrete.lean"]
+  unless outside.eraseDups.length == outside.length do problems := problems ++ ["outsideTheoremBuild names a module twice"]
+  return problems
+
+/-- The text of this package's module `m` under `base`, if it has a file. -/
+def moduleText (base : FilePath) (m : String) : IO (Option String) := do
+  let f := base / (m.replace "." "/" ++ ".lean")
+  if ← f.pathExists then return some (← IO.FS.readFile f) else return none
+
+/-- `partitionProblems` of the checkout at `base`: the theorem build's targets and
+`outsideTheoremBuild` against its `Concrete.lean`. -/
+def theoremBuildProblems (base : FilePath) : IO (List String) := do
+  partitionProblems theoremModules (outsideTheoremBuild.map (·.1))
+    (← IO.FS.readFile (base / "Concrete.lean")) (moduleText base)
+
+/-- The partition's negative control on the checkout at `base`: with
+`Concrete.Driver.ManifestRefusals` taken out of the theorem build's targets and its import moved to
+the end of the real `Concrete.lean` behind a trailing block comment, `partitionProblems` must
+report it (and nothing else). -/
+def rootPartitionControl (base : FilePath) : IO (Option String) := do
+  let m := "Concrete.Driver.ManifestRefusals"
+  let root ← IO.FS.readFile (base / "Concrete.lean")
+  let kept := (root.splitOn "\n").filter (·.trimAscii.toString != s!"import {m}")
+  unless kept.length + 1 == (root.splitOn "\n").length do
+    return some s!"Concrete.lean does not import {m} on one line of its own"
+  let moved := "\n".intercalate kept ++ s!"\nimport {m} /- diagnostics -/\n"
+  let got ← partitionProblems (theoremModules.erase m) (outsideTheoremBuild.map (·.1)) moved (moduleText base)
+  if got == [s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"] then return none
+  return some s!"with {m} out of the targets and its import commented, the partition reported {got}"
+
+/-- The partition's negative controls, on an in-memory package: a root importing a target `T`
+(which imports `H`), a listed `L`, and `N1`, `N2`, `N3` in neither, `N1` behind a trailing block
+comment on its import, `N2` after that line, `N3` after a nested block comment between imports. Each of
+`N1`, `N2`, `N3` must be reported, `H` (in the closure) and `L` (listed) must not; with `N1`,
+`N2`, `N3` listed, nothing is reported; a header Lean cannot parse is an error. -/
+def partitionControl : IO Unit := do
+  let files : List (String × String) :=
+    [("T", "import H\n"), ("H", ""), ("L", ""), ("N1", ""), ("N2", ""), ("N3", "")]
+  let read (m : String) : IO (Option String) := return files.lookup m
+  let root := "/- doc -/\nimport T\nimport L\nimport N1 /- note -/\nimport N2\n/- between\n  /- nested -/ -/\nimport N3 -- why\nimport H\n"
+  let neither (m : String) := s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"
+  let got ← partitionProblems ["T"] ["L"] root read
+  unless got == [neither "N1", neither "N2", neither "N3"] do
+    throw (IO.userError s!"partition control: {got}")
+  let got ← partitionProblems ["T"] ["L", "N1", "N2", "N3"] root read
+  unless got.isEmpty do throw (IO.userError s!"partition control, all listed: {got}")
+  let got ← partitionProblems ["T"] ["L", "N1", "N2", "N3", "H"] root read
+  unless got == ["H: in the theorem build and in outsideTheoremBuild"] do
+    throw (IO.userError s!"partition control, H in both: {got}")
+  let got ← partitionProblems ["T", "Gone"] ["L", "N1", "N2", "N3", "Gone2"] root read
+  unless got == ["Gone: a theorem target with no file", "Gone2: in outsideTheoremBuild, not imported by Concrete.lean"] do
+    throw (IO.userError s!"partition control, missing files: {got}")
+  match ← (partitionProblems ["T"] ["L"] "import T\nimport\n" read).toBaseIO with
+  | .ok got => throw (IO.userError s!"partition control: an unparsable header read as {got}")
+  | .error _ => pure ()
+
+#eval partitionControl
 
 def occurrences (text pattern : String) : Nat :=
   if pattern.isEmpty then 0 else (text.length - (text.replace pattern "").length) / pattern.length
@@ -706,11 +863,12 @@ def witnessPath (name : String) : String := s!"tests/wrong_compiler/{name}.con"
 right after the header line, so they run before any registered row can stop `tests.sh`. -/
 def witnessManifest : String := "tests/manifest-wrong-compiler.tsv"
 
-/-- The files of the checkout at `root` that the mutant changes, with their mutated text, or the
-first patch whose site does not occur exactly once (after the earlier patches) or changes nothing. -/
-def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × String))) := do
+/-- The files of the checkout at `root` that the mutant changes on the host target `host`
+(`Mutant.patchesOn`), with their mutated text, or the first patch whose site does not occur exactly
+once (after the earlier patches) or changes nothing. -/
+def patched (root : FilePath) (m : Mutant) (host : String) : IO (Except String (List (String × String))) := do
   let mut files : List (String × String) := []
-  for p in m.patches do
+  for p in m.patchesOn host do
     let text ← match files.lookup p.file with
       | some text => pure text
       | none => IO.FS.readFile (root / p.file)
@@ -720,9 +878,9 @@ def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × 
     files := (p.file, text.replace p.old p.new) :: files.filter (·.1 != p.file)
   return .ok files
 
-/-- Apply the mutant's patches to the worktree `slot`. -/
-def applyPatches (slot : FilePath) (m : Mutant) : IO Unit := do
-  match ← patched slot m with
+/-- Apply the mutant's patches for the host target `host` to the worktree `slot`. -/
+def applyPatches (slot : FilePath) (m : Mutant) (host : String) : IO Unit := do
+  match ← patched slot m host with
   | .ok files => for (file, text) in files do IO.FS.writeFile (slot / file) text
   | .error why => throw (IO.userError s!"{m.id}: {why}")
 
@@ -1549,7 +1707,9 @@ def fixtureKill (errors : List BuildError) : Option (List String) :=
 
 /-- One outcome record of a `tests.sh` run (`record_outcome` in `lib/slice0_common.sh`, enabled by
 `CONCRETE_TEST_OUTCOMES`): a row's `emit`, `build` (native) and `llvm`/`lcb` run statuses, the
-`library build` status and the gate's `fail` flag and `exit` status. -/
+status of each build the gate makes before its rows (`library build`, LCB's command line; each
+`build` of a name that is not a row's, such as each step of an emitter's compilation), and the
+gate's `fail` flag and `exit` status. -/
 structure Record where
   name : String
   step : String
@@ -1612,9 +1772,23 @@ def rowClass (records : List Record) (name : String) : RowClass :=
       | f => .incomplete s!"an unknown form `{clip 20 f}`"
     | some c => c
 
+/-- The builds a `tests.sh` run recorded outside its rows (`NAME build RC` of a name with no `expect`
+or `emit` record: `library`, LCB's command line; the driver's `build`; each step of
+`compiled_emitter`), with their recorded statuses. -/
+def gateBuilds (records : List Record) : List (String × String) :=
+  let rowNames := (records.filter fun r => r.step == "emit" || r.step == "expect").map (·.name)
+  (records.filter fun r => r.step == "build" && !rowNames.contains r.name).map
+    fun r => (r.name, r.value)
+
+/-- The builds of the gate's own (`gateBuilds`) whose recorded status is not 0. -/
+def failedGateBuilds (records : List Record) : List String :=
+  ((gateBuilds records).filter (·.2 != "0")).map (·.1)
+
 /-- A `tests.sh rows` run read from its exit status and records (`readRows`). -/
 structure RowsRun where
-  /-- The library `Concrete` (with the `Concrete.Certificate` fixtures) built, so rows ran. -/
+  /-- Every build the gate recorded outside its rows passed (`gateBuilds`): LCB's command line,
+  the driver, and each emitter's imports and elaboration, the full-import emitter's imports being
+  the library root `Concrete` with the `Concrete.Certificate` fixtures. Only then do rows run. -/
   runnable : Bool
   exit : Nat
   /-- Each row with records, and its class. -/
@@ -1639,17 +1813,19 @@ only from records that show it positively; every other run is `.error`, the reas
 `INCOMPLETE`:
 - the records are well formed: each step of each name is recorded once, every step is one
   `tests.sh` writes (`recordSteps`), the gate recorded its exit (equal to `code`), its `fail` flag
-  (0 or 1) and the library build, every check record is `failed`, every public CLI build has a
+  (0 or 1) and the library build, every build of the gate's own (`gateBuilds`) has a decimal exit
+  status below 256, as `bounded` reads one, every check record is `failed`, every public CLI build has a
   class `cli_class` writes, and no row is incomplete (`rowClass`) nor any CLI build a tool failure
   or a timeout;
-- a passing run (exit 0) built the library, ran at least one row, observed every row it began
+- a passing run (exit 0) passed every build of its own (`gateBuilds`), ran at least one row, observed every row it began
   (each step its form needs, `rowClass`), and recorded no failure: its `fail` flag is 0, no row
   differs, no check failed and nothing stopped it;
 - a failing run (exit 1) shows why: rows that differ, checks that recorded their failure, a stop
-  at the compiler's refusal of a row, or a library build that failed (no row ran); its `fail` flag
-  is 1 exactly when some check or some row's run recorded its failure (a row's emit that differs
-  stops the gate without the flag). A failure the gate reports without such a record (a command
-  that failed outside every check, a build that stopped it) says nothing about the compiler. -/
+  at the compiler's refusal of a row, or a build of the gate's own that failed (`gateBuilds`; no row
+  ran); its `fail` flag is 1 exactly when some check or some row's run recorded its failure (a
+  row's emit that differs, or a failed build, stops the gate without the flag). A failure the gate
+  reports without such a record (a command that failed outside every check and every recorded
+  build) says nothing about the compiler. -/
 def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
   let keys := records.map fun r => (r.name, r.step)
   unless keys.eraseDups.length == keys.length do
@@ -1663,7 +1839,9 @@ def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
     | some 0 => pure false
     | some 1 => pure true
     | _ => throw "no fail flag 0 or 1 recorded"
-  let some library := recorded records "library" "build" | throw "no record of the library build"
+  if (recorded records "library" "build").isNone then throw "no record of the library build"
+  if let some (n, v) := (gateBuilds records).find? fun b => ((decimal b.2).filter (· < 256)).isNone then
+    throw s!"{clip 80 n}: a build status `{clip 20 v}` that is not an exit status"
   let names := ((records.filter fun r => r.step == "emit" || r.step == "expect").map (·.name)).eraseDups
   let rows := names.map fun n => (n, rowClass records n)
   for (n, c) in rows do
@@ -1690,12 +1868,12 @@ def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
       if exit != 0 && ((r.step == "emit" && r.value == "19") || refusedByCli r) then some (r.name, s!"{r.step} {r.value}")
       else none
     | none => none
-  let run : RowsRun := { runnable := library == 0, exit, rows, checks, stoppedByRefusal }
+  let run : RowsRun := { runnable := (gateBuilds records).all (·.2 == "0"), exit, rows, checks, stoppedByRefusal }
   let runDiffers := records.any fun r => (r.step == "llvm" || r.step == "lcb") && r.value == "differs"
   if flag != (!checks.isEmpty || runDiffers) then
     throw s!"a fail flag {if flag then 1 else 0} with {checks.length} failed checks and {if runDiffers then "" else "no "}run that differs"
   if exit == 0 then
-    unless run.runnable do throw "exited 0 after the library build failed"
+    unless run.runnable do throw "exited 0 after a build of the gate's own failed"
     if rows.isEmpty then throw "exited 0 with no row"
     if let some (n, _) := rows.find? (·.2 matches .unobserved) then throw s!"exited 0 with row {n} unobserved"
     unless !flag && run.differing.isEmpty && stoppedByRefusal.isNone do
@@ -1703,7 +1881,7 @@ def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
   else if run.runnable && run.differing.isEmpty && checks.isEmpty && stoppedByRefusal.isNone then
     throw s!"exited {exit} with no failure of a check, a row or the compiler recorded"
   else if !run.runnable && !rows.isEmpty then
-    throw "rows ran after the library build failed"
+    throw "rows ran after a build of the gate's own failed"
   return run
 
 /-- The rows field's part for a run stopped at the compiler's refusal of row `name`, shown by
@@ -1754,7 +1932,7 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   let (reset, resetClass) ← resetSlot x base slot
   if resetClass.unfinished.isSome then
     return unfinished s!"INCOMPLETE: the reset of the worktree: {(resetClass.unfinished).getD "?"}: {clip 200 (tailLines 1 reset.out)}"
-  applyPatches slot m
+  applyPatches slot m (← hostTarget slot)
   let (sealRun, sealClass) ← x.tool "runner:seal" answerClass slot sealLimit 60 "bash scripts/checks/stage_interfaces.sh"
   IO.FS.writeFile (logs / "seal.log") sealRun.out
   if sealClass.unfinished.isSome then return incomplete "seal" sealClass
@@ -1825,16 +2003,18 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   let rowsRun ← match readRows (if rowsClass == .ok then 0 else 1) records with
     | .ok run => pure run
     | .error why => return verdictOf "?" "not run" s!"INCOMPLETE: tests.sh rows {why}"
-  -- `tests.sh` builds the library `Concrete`, which the default build has built.
+  -- Every build `tests.sh` makes before its rows (LCB's command line, the driver, each emitter's
+  -- imports and elaboration) builds modules the default build has built.
   if buildOk && !rowsRun.runnable then
     return verdictOf "?" "not run"
-      "INCOMPLETE: tests.sh's build of the library Concrete failed after the default build passed"
-  -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
-  -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
+      s!"INCOMPLETE: a build of tests.sh's own failed after the default build passed ({", ".intercalate (failedGateBuilds records)})"
+  -- Before its rows, `tests.sh` builds its own (`gateBuilds`), among them the full-import
+  -- emitter's imports, the library root `Concrete` with the `Concrete.Certificate` fixtures: when
+  -- one fails, no row runs, so the rows neither pass nor stop the mutant; the field names them.
   let rowDiffers := rowsRun.differing
   let rowChecksFail := rowsRun.runnable && (!rowsRun.checks.isEmpty || !rowDiffers.isEmpty)
   let rowsVerdict :=
-    if !rowsRun.runnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
+    if !rowsRun.runnable then s!"not run (builds of tests.sh's own failed: {", ".intercalate (failedGateBuilds records)})"
     else if rowsRun.exit == 0 then "pass"
     else
       let parts := (if rowDiffers.isEmpty then [] else [s!"rows differ: {", ".intercalate rowDiffers}"]) ++
@@ -2037,9 +2217,10 @@ def overflowAt (column site : Nat) : String :=
 trap line of site 1 (`…:2:18 (site 1)`) instead of site 2's (`…:2:22 (site 2)`); with N7 the LCB image
 prints `concrete: runtime: invalid result word` and aborts instead of exiting 255; with the evaluator's
 bug the specification answers an overflow instead of exit 128. This runner has no SHA-256, so those
-three stderr lines are given by their digests (of the line with its newline). No theorem or fixture stops
-V6; in the catalogue the registered row `source_twelve_site_last_trap` does. Its shortest witness traps at
-slot 2, so it has three additions. -/
+three stderr lines are given by their digests (of the line with its newline). In the catalogue V6 is
+stopped by the build of the private lemma `follow_result` of `Concrete.Backend.LLVMDetermines` (since #374) and by the
+registered row `source_twelve_site_last_trap`; neither the harness nor the CLI imports that module, so the
+plant still builds both. Its shortest witness traps at slot 2, so it has three additions. -/
 def plants : List Plant := [
   { mutant := catalogued "V6-llvm-trap-word-saturates", side := .llvm
     tokens := 17, cases := 60556, case := 37700, route := "unchecked"
@@ -2176,7 +2357,7 @@ def runPlant (x : Exec) (base slot out : FilePath) (p : Plant) : IO String := do
   match ← step "before" builders with
   | .error why => return s!"INCOMPLETE: {why}"
   | .ok before =>
-    applyPatches slot p.mutant
+    applyPatches slot p.mutant (← hostTarget slot)
     match ← step "after" p.build with
     | .error why => return s!"INCOMPLETE: {why}"
     | .ok after => return p.verdict before after
@@ -2205,8 +2386,6 @@ def tsvRow (key : Key) (v : Verdict) : String :=
 
 def lowerHex (n : Nat) (s : String) : Bool :=
   s.length == n && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
-
-def hosts : List String := ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
 
 /-- Whether `verdict` has one of the forms the runner writes (`measure`, `controlled`, `worker`):
 a whole verdict for the fixed ones, the first words followed by their detail for the others. -/
@@ -2346,9 +2525,10 @@ control's witnesses (CLI and row witnesses both) with no patches, in an empty wo
 manifest has no row. -/
 
 /-- How the fake processes end: the seal's answer; the theorem build's and the default build's
-runs; the status `tests.sh` records for the library build (not 0: the fixtures fail, no row
-runs); the registered rows' records of the fake row `fake_row`'s two runs, extra records, the
-`fail` flag and the exit status (by default 0, or 1 when the library build fails); the class of
+runs; the status `tests.sh` records for the build of the full-import emitter's imports, the library
+root `Concrete` (not 0: its fixtures fail, no row runs); the registered rows' records of the fake row
+`fake_row`'s two runs, extra records, the `fail` flag and the exit status (by default 0, or 1 when
+that build fails); the class of
 the public CLI build at which the registered rows stop (`tests.sh rows` then exits 1 after
 recording it), if they stop, and their output; the witness rows the compiler refuses, at the first of
 which a witness pass stops; the CLI witnesses' build (a failed one publishes nothing) and the
@@ -2360,7 +2540,7 @@ structure Script where
   sealRun : Run := ⟨.exited 0, ""⟩
   theorems : Run := ⟨.exited 0, ""⟩
   build : Run := ⟨.exited 0, ""⟩
-  library : Nat := 0
+  fullImports : Nat := 0
   rowRuns : String × String := ("ok", "ok")
   rowsExtra : List Record := []
   rowsFail : Nat := 0
@@ -2408,7 +2588,7 @@ def rowRecords (id : String) (runs : String × String := ("ok", "ok")) : String 
   s!"{id}\texpect\truns\n{id}\temit\t0\n{id}\tbuild\t0\n{id}\tllvm\t{runs.1}\n{id}\tlcb\t{runs.2}\n"
 
 /-- The fake processes: `tests.sh rows` writes the records of a run of `fake_row` and every row of
-its manifest (`CONCRETE_TEST_MANIFEST`), or of a run stopped by the library build; a CLI build
+its manifest (`CONCRETE_TEST_MANIFEST`), or of a run stopped by the build of the library root; a CLI build
 publishes both executables; the watchdog reports each program's run as `witnessAnswer`. -/
 def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd : FilePath) (_ _ : Nat)
     (text : String) (env : Array (String × Option String)) : IO Run := do
@@ -2429,7 +2609,7 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     let registered := site == "runner:rows"
     let accepted := if registered then ids else ids.takeWhile (!script.witnessRefused.contains ·)
     let refused := (ids.drop accepted.length).head?
-    let rows := if script.library != 0 then ""
+    let rows := if script.fullImports != 0 then ""
       else String.join (accepted.map (rowRecords ·)) ++
         (match refused with | some id => s!"{id}\texpect\truns\n{id}\temit\t19\n" | none => "") ++
         (if registered then rowRecords "fake_row" script.rowRuns else "")
@@ -2437,10 +2617,10 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     let (rows, fail, exit) := match script.rowsStop, registered with
       | some cls, true =>
         (rows ++ extra ++ s!"tests/slice0/lcb_value_limit.con [llvm]\tcli\t{cls}\n", script.rowsFail, (script.rowsExit.getD 1))
-      | _, true => (rows ++ extra, script.rowsFail, script.rowsExit.getD (if script.library == 0 then 0 else 1))
-      | _, false => (rows, 0, if script.library == 0 && refused.isNone then 0 else 1)
+      | _, true => (rows ++ extra, script.rowsFail, script.rowsExit.getD (if script.fullImports == 0 then 0 else 1))
+      | _, false => (rows, 0, if script.fullImports == 0 && refused.isNone then 0 else 1)
     let some records := envOf env "CONCRETE_TEST_OUTCOMES" | throw (IO.userError "fake: no records file")
-    IO.FS.writeFile records (s!"library\tbuild\t{script.library}\n" ++ rows ++ s!"gate\tfail\t{fail}\ngate\texit\t{exit}\n")
+    IO.FS.writeFile records (s!"library\tbuild\t0\ntests:emitter-full-imports\tbuild\t{script.fullImports}\n" ++ rows ++ s!"gate\tfail\t{fail}\ngate\texit\t{exit}\n")
     pure ⟨.exited exit.toUInt32, if registered then script.rowsOut else ""⟩
   | "runner:cli-witness" =>
     if script.cliWitness.code != some 0 then return script.cliWitness
@@ -2514,7 +2694,7 @@ def dispatch (m : Mutant) (script : Script) (fault : Option (String × FaultKind
 site's own classifier); the emitter's sites are reached when the fixtures fail (`emitterRows`),
 the others on a passing run. -/
 def faultControls : IO Unit := do
-  let fixturesFail : Script := { build := sourceError, library := 1 }
+  let fixturesFail : Script := { build := sourceError, fullImports := 1 }
   for site in toolSites.filter (fun t => t.file == runnerFile && !t.site.startsWith "runner:enumeration") do
     let script := if site.site.startsWith "runner:emitter" || site.site == "runner:ranges" then fixturesFail else {}
     let (baseline, calls) ← dispatch (probe) script none
@@ -2692,7 +2872,7 @@ witness rows): its exit 1 is an observation that differs only when the emitter r
 missing the compiled emitter's module, or from an exception that escaped the emitter (which
 `Concrete.CheckAnswer` never reports), reports nothing and is `INCOMPLETE`. -/
 def answerControls : IO Unit := do
-  let fixturesFail : Script := { build := sourceError, library := 1 }
+  let fixturesFail : Script := { build := sourceError, fullImports := 1 }
   let (v, _) ← dispatch (probe) { fixturesFail with emitterRun := ⟨.exited 1, "differs"⟩ } none
   unless final v.verdict && (v.witness.splitOn "(exit 1)").length > 1 do
     throw (IO.userError s!"answer control: a reported exit 1 gives `{v.verdict}`: {v.witness}")
@@ -2790,9 +2970,9 @@ def buildControls : IO Unit := do
   expect "seal exits 1 without its answer" inTheorem { sealAnswer := none, sealRun := ⟨.exited 1, ""⟩, theorems := sourceError }
     (·.verdict.startsWith "INCOMPLETE: seal: a tool failure")
   expect "default build, tool failure" inTheorem { build := lakeFailure } (·.verdict.startsWith "INCOMPLETE: lake build: a tool failure")
-  expect "default build, error in an example" inExample { build := sourceError, library := 1 } fun v =>
+  expect "default build, error in an example" inExample { build := sourceError, fullImports := 1 } fun v =>
     v.verdict == "killed: fixtures (no witness change)" && v.signature == "fixtures: example : probe = 1 := rfl"
-  expect "default build, error in no declaration" "" { build := sourceError, library := 1 }
+  expect "default build, error in no declaration" "" { build := sourceError, fullImports := 1 }
     (·.verdict.startsWith "INCOMPLETE: no Lean error of the default build lies in a declaration's or command's range")
 
 #eval buildControls
@@ -2902,6 +3082,24 @@ def emitted (code : String) : List Record :=
 #guard ((readRows 1 (emitted "10")).toOption.map (·.differing)) == some ["r"]
 #guard ((readRows 1 (emitted "19")).toOption.bind (·.stoppedByRefusal)) == some ("r", "emit 19")
 #guard (readRows 1 (emitted "2")).toOption.isNone
+-- A build of the gate's own that fails (here the full-import emitter's imports, the library root
+-- `Concrete`) stops it before any row, without the fail flag: no row ran. With the flag (as
+-- `compiled_emitter` set it before it recorded its builds), or with a row after it, the run says
+-- nothing. A row's own native build is the row's, not the gate's.
+def importsFailed : List Record :=
+  [⟨"library", "build", "0"⟩, ⟨"tests:emitter-full-imports", "build", "1"⟩, ⟨"gate", "fail", "0"⟩, ⟨"gate", "exit", "1"⟩]
+#guard ((readRows 1 importsFailed).toOption.map (·.runnable)) == some false
+#guard (readRows 1 (importsFailed.map fun r => if r.step == "fail" then { r with value := "1" } else r)).toOption.isNone
+#guard (readRows 1 (importsFailed.take 2 ++ [⟨"r", "expect", "emit-only"⟩, ⟨"r", "emit", "0"⟩] ++ importsFailed.drop 2)).toOption.isNone
+#guard (readRows 0 (passing.map fun r => if r.name == "library" then { r with value := "1" } else r)).toOption.isNone
+#guard gateBuilds passing == [("library", "0")]
+#guard failedGateBuilds importsFailed == ["tests:emitter-full-imports"]
+-- A gate build's status is an exit status: any other value (here `bogus` in place of the failed
+-- emitter build, which without the check reads as a run stopped by that build) is refused.
+#guard (readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "bogus" } else r)).toOption.isNone
+-- The boundary: 255 is an exit status, so the failed build stops the run; 256 is none, and is refused.
+#guard ((readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "255" } else r)).toOption.map (·.runnable)) == some false
+#guard (readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "256" } else r)).toOption.isNone
 -- A row is read by its recorded form: a row that runs needs its build and both runs, so its emit
 -- alone is no pass; an emit-only row has no run record; a row without a form, or with one value
 -- outside ok/differs/incomplete beside the other's `differs`, says nothing.
@@ -3169,17 +3367,32 @@ def companions : List (String × String) := [
 def check (base : FilePath) : IO UInt32 := do
   let mut bad := 0
   for p in plants do
-    if p.mutant.patches.isEmpty then IO.eprintln s!"{p.mutant.id}: a planted bug without a patch"; bad := bad + 1
+    if hosts.any (p.mutant.patchesOn · |>.isEmpty) then IO.eprintln s!"{p.mutant.id}: a planted bug without a patch"; bad := bad + 1
   for m in mutants ++ [evaluatorBug] do
-    if m.patches.isEmpty then continue
-    match ← patched base m with
-    | .error why => IO.eprintln s!"{m.id}: {why}"; bad := bad + 1
-    | .ok _ => IO.println s!"ok   {m.id}: one site each in {", ".intercalate (m.patches.map (·.file))}"
+    if m.patches.isEmpty && m.hostPatches.isEmpty then continue
+    -- Host patches name every supported host once, each with an edit: on every host the mutant
+    -- plants its fault at the site that host's build runs.
+    unless m.hostPatches.isEmpty || (m.hostPatches.map (·.1) == hosts && m.hostPatches.all (!·.2.isEmpty)) do
+      IO.eprintln s!"{m.id}: host patches for {m.hostPatches.map (·.1)}, not an edit for each supported host {hosts}"; bad := bad + 1
+    let on := if m.hostPatches.isEmpty then [hosts.headD ""] else hosts
+    for h in on do
+      let onHost := if m.hostPatches.isEmpty then "" else s!" on {h}"
+      match ← patched base m h with
+      | .error why => IO.eprintln s!"{m.id}{onHost}: {why}"; bad := bad + 1
+      | .ok _ => IO.println s!"ok   {m.id}{onHost}: one site each in {", ".intercalate ((m.patchesOn h).map (·.file))}"
   let ids := mutants.map (·.id)
   unless ids.eraseDups.length == ids.length do
     IO.eprintln "two mutants share an id"; bad := bad + 1
   let controls := (mutants.filter (·.control.isSome)).length
   IO.println s!"{mutants.length - controls} mutants, {controls - 1} controls and the pristine control"
+  let partition ← theoremBuildProblems base
+  for p in partition do IO.eprintln s!"theorem build: {p}"
+  if partition.isEmpty then
+    IO.println s!"ok   every module of the library root is in the theorem build ({theoremModules.length} targets and the CLI) or one of {outsideTheoremBuild.length} named outside it"
+  else bad := bad + 1
+  match ← rootPartitionControl base with
+  | none => IO.println "ok   a library-root import outside the theorem build and the list is reported, also behind a trailing block comment"
+  | some why => IO.eprintln s!"the partition control failed: {why}"; bad := bad + 1
   let problems ← siteProblems base
   for p in problems do IO.eprintln p
   if problems.isEmpty then
@@ -3308,7 +3521,8 @@ def main (args : List String) : IO UInt32 := do
   | "--enumeration" :: ids => enumeration base ids
   | ["--list"] =>
     for m in mutants do
-      IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file))}\t{m.intent}\t{m.expected}"
+      let hostFiles := m.hostPatches.map fun (h, ps) => s!"{h}: {", ".intercalate (ps.map (·.file))}"
+      IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file) ++ hostFiles)}\t{m.intent}\t{m.expected}"
     return 0
   | _ =>
     let rec options (jobs : Nat) (dir : FilePath) (resume : Bool) :
