@@ -1,6 +1,7 @@
 import Lean
 
-/-! Build and check the registered corpus in a private Lean search path.
+/-! Build the generator in a private Lean search path, then judge the registered
+compiler against the specification on the generated corpus (`Corpus.lean`).
 The shared bounded runner owns the deadline for the entire campaign. -/
 
 open System

@@ -277,8 +277,9 @@ def Expected.sameClass : Expected → Expected → Bool
   | _, _ => false
 
 /-- Predict the class and count addition slots on the generated tree. This is
-generator metadata used for coverage and shrink filtering. Differential
-comparisons must use the resealed interpreter on the rendered bytes. -/
+generator metadata used for coverage and shrink filtering. The corpus gate
+(`Corpus.lean`) judges the compiler against the specification's evaluator on
+the rendered bytes, not against this prediction. -/
 private abbrev Prediction := StateT Nat (Except Nat)
 
 private def Expr.predict {n : Nat} (env : Fin n → UInt8) : Expr n → Prediction UInt8
@@ -431,7 +432,7 @@ private def Program.weight {n : Nat} : Program n → Nat
   | .ret expr => expr.weight
   | .bind rhs rest => 1 + rhs.weight + rest.weight
 
-private def Input.weight : Input → Nat
+def Input.weight : Input → Nat
   | .badSource _ payload | .longDecimal _ payload => payload.toNat
   | .typed p layout | .mutated _ p layout =>
     p.weight + ([layout.crlf, layout.comment, layout.groupLeft, layout.contextualName].count true)
@@ -531,7 +532,7 @@ def writeCase (dir : System.FilePath) (seed : Seed) (original : Input)
     IO.FS.writeBinFile (dir / "minimized.con") input.source
   IO.FS.writeFile (dir / "record.json") ((caseRecord seed original minimized).compress ++ "\n")
 
-private def coverageJson (counts : Lean.NameMap Nat) : Json :=
+def coverageJson (counts : Lean.NameMap Nat) : Json :=
   let entries := counts.toList.map fun (tag, n) => (tag.toString (escape := false), toJson n)
   Json.mkObj (entries.mergeSort fun a b => a.1 <= b.1)
 
@@ -553,7 +554,7 @@ private def writeCampaign (dir : System.FilePath) (campaign : UInt64) (count : N
 private def require (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)
 
-private def requiredCoverage : List String :=
+def requiredCoverage : List String :=
   ["return", "binding", "local-read", "copy-reuse", "addition", "left-chain", "left-group",
     "right-group", "contextual-local", "comment", "lf", "crlf", "literal/0", "literal/1",
     "literal/127", "literal/128", "literal/134", "literal/254", "literal/255",
@@ -651,7 +652,8 @@ private def selfTest : IO Unit := do
   require initiallyRejected "shrinker accepted an initially non-failing input"
 
   -- Model an off-by-one result bug that affects successful nonzero returns.
-  -- Only the plumbing is under test until a registered oracle is available.
+  -- Only the shrinker is under test here; the corpus gate (`Corpus.lean`) plants
+  -- its discrepancy on the registered compiler and shrinks it the same way.
   let plantedMismatch := fun (input : Input) => do
     match input.expected with
     | .exit value => return value != 0 && value != value + 1
