@@ -151,6 +151,7 @@ is refused; `local` checks the schedule parser's refusals (`scheduleControls`).
 | `hardware` (CI on main, run 49637183153) | `ee25a67e` | the same runner type, kernel version and processor | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 8775124724142577630) + 4 images | the same counts, 293 s |
 | `hardware` (CI on main, run 49777470132) | `d4b7adde` | the same | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 16705162214613495762) + 4 images | the same counts, 281 s |
 | `hardware` (CI on main, run 49806537067) | `d9bbc55d` | the same | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 8177799659557960918) + 4 images | the same counts, 292 s |
+| `hardware` (CI merge group of #375, run 50380439847, job 155431394874, success) | `58bff04f4` (the merge group's head, which landed as main) | `ubuntu-24.04-arm`, Linux 7.0.0-1020-azure aarch64; CPU implementer 0x41, part 0xd49 (Arm Neoverse-N2), variant 0x0, revision 0 | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 11171676186143571170) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 285 s |
 | `hardware` mode, local test of the CI path, 2026-12-12 | round-2 working tree, before `604813c8` | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |
 
 Run 48989474690 ran round 2's harness on the processor. Round 3 (`7652af5e`, `b4a573da`) changes the
@@ -173,6 +174,24 @@ harness change is the wording of one comment and one message of the check driver
 from (`LaunchWitness.armLaunch`), and the generator did not change. The four runs' logs name the same four
 corpus-image digests. The numbers are from each run's `isa-conformance-aarch64-linux` artifact, which
 GitHub keeps for 90 days. These runs are on GitHub's hosted aarch64 runner; none is on the Mac mini.
+
+**The latest run, and its reuse for `553c972e9`.** The job `ISA conformance (aarch64-linux hardware)` of
+CI run 50380439847 (event `merge_group`, the merge queue of #375) ran at `58bff04f41546b830a7ddd7d074121abeb406e99`,
+the commit main then took. Its result is `success`; the numbers in the table are from that job's log, which
+names the same four corpus-image digests as run 49806537067's. This record is written against main at
+`553c972e9`; #376 and #377 landed between the two. `git diff --stat 58bff04f4
+553c972e9` lists seven files: `.github/workflows/slice0-exhaustive.yml`, `ISSUES.tsv`, `ROADMAP.md`,
+`changelog.d/2026-12-19-slice0-wrong-compiler-5.md`, `docs/slice0/WRONG_COMPILER.md`,
+`scripts/checks/compiler/wrong_compiler.lean` and `scripts/checks/lib/slice0_common.sh`. The job builds
+`scripts/checks/compiler/isa_conformance.lean` with `isa_conformance.toml` against the workspace's Lean
+libraries and reads the committed corpus images; `lean_action_ci.yml`, which defines the job, did not change.
+None of the seven files is a module of a Lean library, the harness, its lakefile, a corpus image or that
+workflow: `wrong_compiler.lean` is a script run by `lean --run`, outside every `lean_lib`, and the shell
+library is read by `tests.sh`, not by this job. So the run stands for `553c972e9` too. A later change to
+the model, the generator, the harness or the corpus needs a new run.
+
+**Pending, an owner question:** the Mac mini run. No run in this table is on the Mac mini, and the owner has
+not ruled whether that run moves to the aarch64-macos target ([open](#open)).
 
 The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
 image digests and the elapsed time, and uploads the log, every run with each image's SHA-256
