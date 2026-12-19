@@ -1316,7 +1316,10 @@ Concrete.Backend.LCBLimits.bodyJob_refusal	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.bodyJob_refusal._proof_1_1	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.definitions.eq_1	
 Concrete.Backend.LCBLimits.maxPhis.eq_1	
+Concrete.Backend.LCBLimits.mem_sizes	Classical.choice Quot.sound propext	+6 simp auxiliaries
+Concrete.Backend.LCBLimits.sizes.eq_1	
 Concrete.Backend.LCBLimits.validateJob_limit	Classical.choice Quot.sound propext
+Concrete.Backend.LCBLimits.validateJob_sizes	Classical.choice Quot.sound propext
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.inj	
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.injEq	propext
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.sizeOf_spec	
@@ -2883,6 +2886,12 @@ Concrete.Driver.BuildBytes.mk.sizeOf_spec
 Concrete.Driver.BuildBytes.run_checked	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.run_of_load	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.run_ok	Classical.choice Quot.sound propext
+Concrete.Driver.Built.built.inj	Quot.sound propext
+Concrete.Driver.Built.built.injEq	Quot.sound propext
+Concrete.Driver.Built.built.sizeOf_spec	Quot.sound propext
+Concrete.Driver.Built.refused.inj	Quot.sound propext
+Concrete.Driver.Built.refused.injEq	Quot.sound propext
+Concrete.Driver.Built.refused.sizeOf_spec	Quot.sound propext
 Concrete.Driver.Carriers.mk.inj	Quot.sound propext
 Concrete.Driver.Carriers.mk.injEq	Quot.sound propext
 Concrete.Driver.Carriers.mk.sizeOf_spec	Quot.sound propext
@@ -2933,6 +2942,9 @@ Concrete.Driver.Failure.stage.injEq	propext
 Concrete.Driver.Failure.stage.sizeOf_spec	
 Concrete.Driver.Failure.toRefusal_fromFront	Classical.choice Quot.sound propext
 Concrete.Driver.Failure.toRefusal_of_sourceCause	Classical.choice Quot.sound propext
+Concrete.Driver.Handoff.mk.inj	Quot.sound propext
+Concrete.Driver.Handoff.mk.injEq	Quot.sound propext
+Concrete.Driver.Handoff.mk.sizeOf_spec	Quot.sound propext
 Concrete.Driver.InstanceKey.mk.inj	
 Concrete.Driver.InstanceKey.mk.injEq	propext
 Concrete.Driver.InstanceKey.mk.sizeOf_spec	
@@ -3170,6 +3182,8 @@ Concrete.Driver.afterAdmission_error_of_staged	Classical.choice Quot.sound prope
 Concrete.Driver.afterAdmission_error_staged	Classical.choice Quot.sound propext
 Concrete.Driver.afterParse.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.build._proof_1	
+Concrete.Driver.buildCarriers_built	Classical.choice Quot.sound propext
+Concrete.Driver.buildCarriers_checked	Classical.choice Quot.sound propext
 Concrete.Driver.buildRefusal_eq_stages	Classical.choice Quot.sound propext
 Concrete.Driver.build_eq_phases	Classical.choice Quot.sound propext
 Concrete.Driver.build_eq_run	Classical.choice Quot.sound propext
@@ -3182,6 +3196,7 @@ Concrete.Driver.carriersFor_output	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_bir_wf	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_checked	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_eq_afterParse	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_handoff	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_output	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_ssa	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_unchecked_mir	Classical.choice Quot.sound propext
@@ -3210,6 +3225,7 @@ Concrete.Driver.front.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.front_fromFront	Classical.choice Quot.sound propext
 Concrete.Driver.front_production	Classical.choice Quot.sound propext
 Concrete.Driver.groupByAddress_size	Quot.sound propext
+Concrete.Driver.handoff.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.imageStackBytesOf.eq_1	
 Concrete.Driver.imageStackBytesOf_default	
 Concrete.Driver.imageStackDemand.eq_1	Classical.choice Quot.sound propext
@@ -16684,8 +16700,16 @@ _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_1
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_2	
 _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.mem_pick	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.preservesOwnerMutability_of_sameBlocks	Quot.sound propext
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildCarriers.match_1.eq_1	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildCarriers.match_1.eq_2	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal.match_1.eq_1	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal.match_1.eq_2	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.sourceStage.match_1.eq_1	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.sourceStage.match_1.eq_2	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.targetOutcome.match_1.eq_1	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.targetOutcome.match_1.eq_2	
+_private.Concrete.Driver.BuildRefusal.0.Except.map.match_1.eq_1	
+_private.Concrete.Driver.BuildRefusal.0.Except.map.match_1.eq_2	
 _private.Concrete.Driver.Bytes.0.Concrete.Driver.io_bind_error	
 _private.Concrete.Driver.Bytes.0.Concrete.Driver.io_bind_ok	
 _private.Concrete.Driver.Bytes.0.Concrete.Driver.io_mk_pure	
