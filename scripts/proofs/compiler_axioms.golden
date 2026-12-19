@@ -1315,11 +1315,12 @@ Concrete.Backend.LCBJob.lcbFunctionJob.eq_1	propext
 Concrete.Backend.LCBLimits.bodyJob_refusal	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.bodyJob_refusal._proof_1_1	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.definitions.eq_1	
+Concrete.Backend.LCBLimits.firstAbove.eq_1	
 Concrete.Backend.LCBLimits.maxPhis.eq_1	
 Concrete.Backend.LCBLimits.mem_sizes	Classical.choice Quot.sound propext	+6 simp auxiliaries
 Concrete.Backend.LCBLimits.sizes.eq_1	
+Concrete.Backend.LCBLimits.validateJob_first	Classical.choice Quot.sound propext
 Concrete.Backend.LCBLimits.validateJob_limit	Classical.choice Quot.sound propext
-Concrete.Backend.LCBLimits.validateJob_sizes	Classical.choice Quot.sound propext
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.inj	
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.injEq	propext
 Concrete.Backend.LCBWordLemmas.DecodedReturnWord.exit.sizeOf_spec	
@@ -3183,7 +3184,7 @@ Concrete.Driver.afterAdmission_error_staged	Classical.choice Quot.sound propext
 Concrete.Driver.afterParse.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.build._proof_1	
 Concrete.Driver.buildCarriers_built	Classical.choice Quot.sound propext
-Concrete.Driver.buildCarriers_checked	Classical.choice Quot.sound propext
+Concrete.Driver.buildRefusal_eq_build	Classical.choice Quot.sound propext
 Concrete.Driver.buildRefusal_eq_stages	Classical.choice Quot.sound propext
 Concrete.Driver.build_eq_phases	Classical.choice Quot.sound propext
 Concrete.Driver.build_eq_run	Classical.choice Quot.sound propext
@@ -3196,7 +3197,7 @@ Concrete.Driver.carriersFor_output	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_bir_wf	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_checked	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_eq_afterParse	Classical.choice Quot.sound propext
-Concrete.Driver.carriers_handoff	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_ok	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_output	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_ssa	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_unchecked_mir	Classical.choice Quot.sound propext
@@ -14767,6 +14768,8 @@ _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.arrayMapIdxM_ma
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.arrayMapM_map	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.arrayMapM_size	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.counts.eq_1	
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.firstAbove_append	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.forIn_first	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.guard_passed	
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.job_measures	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.mapIdxM_go_map	propext
@@ -14774,6 +14777,12 @@ _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.mapM_map	Quot.s
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.measured_of_sizes	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.measured_of_sizes._proof_1_1	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.reify_sizes	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateJob_withWork	Classical.choice Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first	Classical.choice Quot.sound propext	+3 simp auxiliaries
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_10	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_7	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_first._proof_1_9	Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.Concrete.Backend.LCBLimits.validateSource_limit	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.admitUsing.match_3.eq_1	
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.admitUsing.match_3.eq_2	
@@ -14786,6 +14795,8 @@ _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.shape.match_1
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.shape.match_1.eq_2	
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.shape.match_1.eq_3	
 _private.Concrete.Backend.LCBLimits.0.LeanCompilerBackend.Verified.shape.match_1.eq_4	
+_private.Concrete.Backend.LCBLimits.0.List.filter.match_1.eq_1	
+_private.Concrete.Backend.LCBLimits.0.List.filter.match_1.eq_2	
 _private.Concrete.Backend.LCBWordLemmas.0.Concrete.Backend.LCBWordLemmas.nat_and_two_pow_sub_one_eq_mod	Quot.sound propext
 _private.Concrete.Backend.LCBWordLemmas.0.Concrete.Backend.LCBWordLemmas.returns_le	Quot.sound propext
 _private.Concrete.Backend.LCBWordLemmas.0.Concrete.Backend.LCBWordLemmas.testBit_two_pow_sub_one	Quot.sound propext
@@ -16702,8 +16713,8 @@ _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.mem_pick	Quot.s
 _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.preservesOwnerMutability_of_sameBlocks	Quot.sound propext
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildCarriers.match_1.eq_1	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildCarriers.match_1.eq_2	
-_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal.match_1.eq_1	
-_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal.match_1.eq_2	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal_eq_build.match_1.eq_1	
+_private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.buildRefusal_eq_build.match_1.eq_2	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.sourceStage.match_1.eq_1	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.sourceStage.match_1.eq_2	
 _private.Concrete.Driver.BuildRefusal.0.Concrete.Driver.targetOutcome.match_1.eq_1	
@@ -16868,6 +16879,7 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_congr'
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_done	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_eq	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_map'	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.emitted_output	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_bind	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_id'	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_mapError	
