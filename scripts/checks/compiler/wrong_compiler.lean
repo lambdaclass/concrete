@@ -545,7 +545,7 @@ def mutants : List Mutant := [
       ("aarch64-macos", [⟨typedA64, "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{chunk}, lsl #{shift}\"",
         "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{if chunk == 177 && shift == 0 then 178 else chunk}, lsl #{shift}\""⟩])]
     witnesses := [lit177]
-    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the final-image checker refuses lit177's certificate (CertificateFile.issue: the certificate's observation is not the source's), so the build publishes lcb.cert-refused and lcb.image-receipt-refused instead of lcb.cert and lcb.image-receipt, exits 0 and publishes the image, and no theorem, fixture, row or runner step reads those notes. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. No seal file pins LCB, and no row or fixture loads 177"
+    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the final-image checker refuses lit177's certificate (CertificateFile.issue: the certificate's observation is not the source's), so the build publishes lcb.cert-refused and lcb.image-receipt-refused instead of lcb.cert and lcb.image-receipt, exits 0 and publishes the image, and no theorem, fixture, row or runner step reads those notes. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. That renderer prints one instruction at a time, so there the plant changes every constant whose low halfword is 177 (a movz at shift 0), not 177 alone. No seal file pins LCB, and no row or fixture loads 177"
     control := some { verdict := "SURVIVOR", evidence := some ("lit177", .observed "lcb exit 178") } },
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
@@ -1814,7 +1814,7 @@ only from records that show it positively; every other run is `.error`, the reas
 - the records are well formed: each step of each name is recorded once, every step is one
   `tests.sh` writes (`recordSteps`), the gate recorded its exit (equal to `code`), its `fail` flag
   (0 or 1) and the library build, every build of the gate's own (`gateBuilds`) has a decimal exit
-  status, every check record is `failed`, every public CLI build has a
+  status below 256, as `bounded` reads one, every check record is `failed`, every public CLI build has a
   class `cli_class` writes, and no row is incomplete (`rowClass`) nor any CLI build a tool failure
   or a timeout;
 - a passing run (exit 0) passed every build of its own (`gateBuilds`), ran at least one row, observed every row it began
@@ -1840,7 +1840,7 @@ def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
     | some 1 => pure true
     | _ => throw "no fail flag 0 or 1 recorded"
   if (recorded records "library" "build").isNone then throw "no record of the library build"
-  if let some (n, v) := (gateBuilds records).find? (decimal ·.2 |>.isNone) then
+  if let some (n, v) := (gateBuilds records).find? fun b => ((decimal b.2).filter (· < 256)).isNone then
     throw s!"{clip 80 n}: a build status `{clip 20 v}` that is not an exit status"
   let names := ((records.filter fun r => r.step == "emit" || r.step == "expect").map (·.name)).eraseDups
   let rows := names.map fun n => (n, rowClass records n)
@@ -3097,6 +3097,9 @@ def importsFailed : List Record :=
 -- A gate build's status is an exit status: any other value (here `bogus` in place of the failed
 -- emitter build, which without the check reads as a run stopped by that build) is refused.
 #guard (readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "bogus" } else r)).toOption.isNone
+-- The boundary: 255 is an exit status, so the failed build stops the run; 256 is none, and is refused.
+#guard ((readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "255" } else r)).toOption.map (·.runnable)) == some false
+#guard (readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "256" } else r)).toOption.isNone
 -- A row is read by its recorded form: a row that runs needs its build and both runs, so its emit
 -- alone is no pass; an emit-only row has no run record; a row without a form, or with one value
 -- outside ok/differs/incomplete beside the other's `differs`, says nothing.
