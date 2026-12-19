@@ -9,7 +9,9 @@ The job validator of the pinned package refuses a job whose function body is too
 profile with `AdmissionError.resourceLimit resource measured limit`. `validateJob_limit`: such a
 refusal states a size of that job's own body (`BodySize`), and the size is above the stated limit.
 So a validator that refused below its limit, or reported a size the body does not have, would not
-satisfy it.
+satisfy it. `validateJob_first`: the size is the first of the body's `sizes` above its limit
+(`firstAbove`), the order in which the validator checks them, so a validator that reported a later size
+above its limit would not satisfy it either.
 
 `bodyJob_refusal`: of the body job the compiler builds (`LCBJob.lcbFunctionJob`), the validator accepts
 the header, the plans and the debug record, so it refuses one only where body admission
@@ -48,6 +50,42 @@ inductive BodySize (f : Source.Function) : String → Nat → Nat → Prop
       BodySize f "phi predecessors" phi.incoming.size 64
   | frameBytes : BodySize f "frame bytes" (frameBytes f) 4080
 
+/-- Every size of `BodySize`, as a list: the resource's name, the body's size and the limit
+(`mem_sizes`), in the order the job validator checks them (`validateJob_first`). -/
+def sizes (f : Source.Function) : List (String × Nat × Nat) :=
+  [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
+    ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] ++
+  (f.blocks.toList.flatMap fun block => block.phis.toList.map fun phi =>
+    ("phi predecessors", phi.incoming.size, 64)) ++
+  [("frame bytes", frameBytes f, 4080)]
+
+/-- `sizes` lists exactly the sizes `BodySize` relates. -/
+theorem mem_sizes {f : Source.Function} {resource : String} {measured limit : Nat} :
+    (resource, measured, limit) ∈ sizes f ↔ BodySize f resource measured limit := by
+  constructor
+  · intro member
+    simp only [sizes, List.mem_append, List.mem_cons, List.mem_flatMap, List.mem_map,
+      Array.mem_toList_iff, Prod.mk.injEq, List.not_mem_nil, or_false] at member
+    rcases member with ((⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩) |
+      ⟨block, inBlocks, phi, inPhis, rfl, rfl, rfl⟩) | ⟨rfl, rfl, rfl⟩
+    · exact .parameters
+    · exact .blocks
+    · exact .values
+    · exact .definitions
+    · exact .phiPredecessors inBlocks inPhis
+    · exact .frameBytes
+  · intro size
+    cases size with
+    | parameters | blocks | values | definitions | frameBytes => simp [sizes]
+    | phiPredecessors inBlocks inPhis =>
+      simp only [sizes, List.mem_append, List.mem_flatMap, List.mem_map, Array.mem_toList_iff]
+      exact .inl (.inr ⟨_, inBlocks, _, inPhis, rfl⟩)
+
+/-- The first of `sizes` above its limit. The job validator checks the sizes of a body in the order of
+`sizes` (`LCBLimits.sizes`), so this is the size it refuses a body for (`validateJob_first`). -/
+def firstAbove (sizes : List (String × Nat × Nat)) : Option (String × Nat × Nat) :=
+  sizes.find? fun (_, measured, limit) => limit < measured
+
 /-- The error that reports a size limit, in admission and in the job validator around it. -/
 private class LimitError (ε : Type) where
   limitError : String → Nat → Nat → ε
@@ -55,51 +93,54 @@ private class LimitError (ε : Type) where
 private instance : LimitError AdmissionError := ⟨.resourceLimit⟩
 private instance : LimitError CompileError := ⟨fun r m l => .admission (.resourceLimit r m l)⟩
 
-/-- Every job-limit refusal of `x` states a size of `f` above its limit. -/
-private def Measures (f : Source.Function) {ε α : Type} [LimitError ε] (x : Except ε α) : Prop :=
-  ∀ resource measured limit, x = .error (LimitError.limitError resource measured limit) →
-    BodySize f resource measured limit ∧ limit < measured
+/-- Every job-limit refusal of `x` satisfies `P`. -/
+private def Measures {ε α : Type} [LimitError ε] (P : String → Nat → Nat → Prop) (x : Except ε α) : Prop :=
+  ∀ resource measured limit, x = .error (LimitError.limitError resource measured limit) → P resource measured limit
 
-private theorem Measures.ok {f : Source.Function} {ε α : Type} [LimitError ε] {a : α} : Measures f (.ok a : Except ε α) := fun _ _ _ => nofun
+/-- A size of `f`'s body above its limit. -/
+private def Above (f : Source.Function) (resource : String) (measured limit : Nat) : Prop :=
+  BodySize f resource measured limit ∧ limit < measured
 
-private theorem Measures.other {f : Source.Function} {ε α : Type} [LimitError ε] {e : ε}
-    (other : ∀ r m l, e ≠ LimitError.limitError r m l) : Measures f (.error e : Except ε α) :=
+private theorem Measures.ok {P : String → Nat → Nat → Prop} {ε α : Type} [LimitError ε] {a : α} : Measures P (.ok a : Except ε α) := fun _ _ _ => nofun
+
+private theorem Measures.other {P : String → Nat → Nat → Prop} {ε α : Type} [LimitError ε] {e : ε}
+    (other : ∀ r m l, e ≠ LimitError.limitError r m l) : Measures P (.error e : Except ε α) :=
   fun _ _ _ same => absurd (Except.error.inj same) (other _ _ _)
 
-private theorem Measures.bind {f : Source.Function} {ε α β : Type} [LimitError ε] {x : Except ε α}
-    {k : α → Except ε β} (first : Measures f x) (next : ∀ a, x = .ok a → Measures f (k a)) :
-    Measures f (x >>= k) := by
+private theorem Measures.bind {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {x : Except ε α}
+    {k : α → Except ε β} (first : Measures P x) (next : ∀ a, x = .ok a → Measures P (k a)) :
+    Measures P (x >>= k) := by
   cases x with
   | error e => exact fun _ _ _ same => first _ _ _ (by cases same; rfl)
   | ok a => exact next a rfl
 
-private theorem Measures.map {f : Source.Function} {ε α β : Type} [LimitError ε] {x : Except ε α} {g : α → β}
-    (first : Measures f x) : Measures f (g <$> x) := by
+private theorem Measures.map {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {x : Except ε α} {g : α → β}
+    (first : Measures P x) : Measures P (g <$> x) := by
   cases x with
   | error e => exact fun _ _ _ same => first _ _ _ (by cases same; rfl)
   | ok a => exact fun _ _ _ => nofun
 
-private theorem Measures.relabeled {f : Source.Function} {α ε ε' : Type} [LimitError ε'] {x : Except ε α} {g : ε → ε'}
-    (other : ∀ e r m l, g e ≠ LimitError.limitError r m l) : Measures f (x.mapError g) := by
+private theorem Measures.relabeled {P : String → Nat → Nat → Prop} {α ε ε' : Type} [LimitError ε'] {x : Except ε α} {g : ε → ε'}
+    (other : ∀ e r m l, g e ≠ LimitError.limitError r m l) : Measures P (x.mapError g) := by
   cases x with
   | error e => exact .other (other e)
   | ok a => exact .ok
 
 /-- A guard that refuses, then the rest. -/
-private theorem Measures.guard {f : Source.Function} {ε β : Type} [LimitError ε] {c : Prop} [Decidable c] {e : ε}
-    {k : Unit → Except ε β} (refuses : c → Measures f (.error e : Except ε β))
-    (next : ¬ c → Measures f (k ())) :
-    Measures f (if c then (throw e : Except ε Unit) >>= k else k ()) := by
+private theorem Measures.guard {P : String → Nat → Nat → Prop} {ε β : Type} [LimitError ε] {c : Prop} [Decidable c] {e : ε}
+    {k : Unit → Except ε β} (refuses : c → Measures P (.error e : Except ε β))
+    (next : ¬ c → Measures P (k ())) :
+    Measures P (if c then (throw e : Except ε Unit) >>= k else k ()) := by
   split
   · rename_i h; exact refuses h
   · rename_i h; exact next h
 
 private theorem Measures.limited {f : Source.Function} {r : String} {m l : Nat} (size : BodySize f r m l) :
-    m > l → ∀ {β : Type}, Measures f (.error (.resourceLimit r m l) : Except AdmissionError β) :=
+    m > l → ∀ {β : Type}, Measures (Above f) (.error (.resourceLimit r m l) : Except AdmissionError β) :=
   fun over _ _ _ _ same => by cases same; exact ⟨size, over⟩
 
-private theorem Measures.loop {f : Source.Function} {ε α β : Type} [LimitError ε] {step : α → β → Except ε (ForInStep β)} :
-    ∀ {rows : List α} {start : β}, (∀ a ∈ rows, ∀ b, Measures f (step a b)) → Measures f (forIn rows start step)
+private theorem Measures.loop {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {step : α → β → Except ε (ForInStep β)} :
+    ∀ {rows : List α} {start : β}, (∀ a ∈ rows, ∀ b, Measures P (step a b)) → Measures P (forIn rows start step)
   | [], _, _ => .ok
   | a :: rows, start, body => by
     rw [List.forIn_cons]
@@ -108,22 +149,22 @@ private theorem Measures.loop {f : Source.Function} {ε α β : Type} [LimitErro
     | done _ => exact .ok
     | yield _ => exact .loop fun a member => body a (by simp [member])
 
-private theorem Measures.arrayLoop {f : Source.Function} {ε α β : Type} [LimitError ε] {rows : Array α} {start : β}
+private theorem Measures.arrayLoop {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {rows : Array α} {start : β}
     {step : α → β → Except ε (ForInStep β)}
-    (body : ∀ a ∈ rows, ∀ b, Measures f (step a b)) : Measures f (forIn rows start step) := by
+    (body : ∀ a ∈ rows, ∀ b, Measures P (step a b)) : Measures P (forIn rows start step) := by
   rw [← Array.forIn_toList]
   exact .loop fun a member => body a (by simpa using member)
 
-private theorem Measures.fold {f : Source.Function} {ε α β : Type} [LimitError ε] {step : β → α → Except ε β}
-    (body : ∀ b a, Measures f (step b a)) : ∀ {rows : List α} {start : β}, Measures f (rows.foldlM step start)
+private theorem Measures.fold {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {step : β → α → Except ε β}
+    (body : ∀ b a, Measures P (step b a)) : ∀ {rows : List α} {start : β}, Measures P (rows.foldlM step start)
   | [], _ => .ok
   | a :: rows, start => by
     rw [List.foldlM_cons]
     exact .bind (body _ _) fun _ _ => .fold body
 
-private theorem Measures.mapM {f : Source.Function} {ε α β : Type} [LimitError ε] {step : α → Except ε β}
-    (body : ∀ a, Measures f (step a)) {rows : Array α} : Measures f (rows.mapM step) := by
-  have list : ∀ rows : List α, Measures f (rows.mapM step) := by
+private theorem Measures.mapM {P : String → Nat → Nat → Prop} {ε α β : Type} [LimitError ε] {step : α → Except ε β}
+    (body : ∀ a, Measures P (step a)) {rows : Array α} : Measures P (rows.mapM step) := by
+  have list : ∀ rows : List α, Measures P (rows.mapM step) := by
     intro rows
     induction rows with
     | nil => exact .ok
@@ -135,13 +176,13 @@ private theorem Measures.mapM {f : Source.Function} {ε α β : Type} [LimitErro
 
 /-- A name lookup refuses an unknown name, not a size. The package's two lookups are private, so each
 use infers `step` and checks by `rfl` that it is the lookup written here. -/
-private theorem Measures.lookup {f : Source.Function}
+private theorem Measures.lookup {P : String → Nat → Nat → Prop}
     {step : LeanCompilerBackend.NameIndex.Lookup String Nat → String → Except AdmissionError Nat}
     {ids : LeanCompilerBackend.NameIndex.Lookup String Nat} {name : String} (message : String → String)
     (same : step = fun ids name => do
       let some i := ids.get name | throw (.invalidInput (message name))
       pure i) :
-    Measures f (step ids name) := by
+    Measures P (step ids name) := by
   subst same
   dsimp only
   cases ids.get name with
@@ -150,19 +191,19 @@ private theorem Measures.lookup {f : Source.Function}
 
 /-- Admission of one operand: it is refused by kind, or for an unknown name or a wrong width. The
 package's admission function `step` is private, so each use infers it and checks these four cases. -/
-private theorem Measures.operand {f : Source.Function} {α : Type}
+private theorem Measures.operand {P : String → Nat → Nat → Prop} {α : Type}
     {step : LeanCompilerBackend.Operand → Except AdmissionError α} (value : LeanCompilerBackend.Operand)
-    (constant : ∀ v, Measures f (step (.constant v)) := by exact fun _ => .ok)
-    (symbol : ∀ v, Measures f (step (.symbol v)) := by exact fun _ => .other (by nofun))
-    (threadSymbol : ∀ v, Measures f (step (.threadSymbol v)) := by exact fun _ => .other (by nofun))
-    (temporary : ∀ v, Measures f (step (.temporary v)) := by
+    (constant : ∀ v, Measures P (step (.constant v)) := by exact fun _ => .ok)
+    (symbol : ∀ v, Measures P (step (.symbol v)) := by exact fun _ => .other (by nofun))
+    (threadSymbol : ∀ v, Measures P (step (.threadSymbol v)) := by exact fun _ => .other (by nofun))
+    (temporary : ∀ v, Measures P (step (.temporary v)) := by
       refine fun _ => .bind ?_ fun _ _ => ?_
       · exact .lookup (fun name => s!"unknown temporary %{name}") rfl
       · generalize (_ : Array (String × LeanCompilerBackend.Width))[(_ : Nat)]? = found
         cases found with
         | none => exact .other (by nofun)
         | some => exact .guard (fun _ => .other (by nofun)) fun _ => .ok) :
-    Measures f (step value) := by
+    Measures P (step value) := by
   cases value with
   | constant v => exact constant v
   | symbol v => exact symbol v
@@ -175,15 +216,15 @@ private theorem admit_measures {f : Source.Function} {named : LeanCompilerBacken
     (parameters : named.parameters.size = f.parameters.size) (blocks : named.blocks.size = f.blocks.size)
     (defined : named.blocks.foldl (fun n b => n + b.phis.size + b.instructions.size) 0 = definitions f)
     (frame : ((8 * (named.locals.size + named.blocks.foldl (fun n b => max n b.phis.size) 0) + 15) / 16) * 16 =
-      frameBytes f) : Measures f (admitWithWork named) := by
+      frameBytes f) : Measures (Above f) (admitWithWork named) := by
   have size (r m m' l) (same : m = m') (body : BodySize f r m' l) :
-      Measures f (if m > l then .error (.resourceLimit r m l) else .ok () : Except AdmissionError Unit) := by
+      Measures (Above f) (if m > l then .error (.resourceLimit r m l) else .ok () : Except AdmissionError Unit) := by
     subst same
     split
     · exact .limited body ‹_›
     · exact .ok
   unfold admitWithWork
-  change Measures f (ite _ _ _)
+  change Measures (Above f) (ite _ _ _)
   iterate 7
     refine .guard (fun _ => .other (by nofun)) fun _ => ?_
     try dsimp only
@@ -375,7 +416,7 @@ private theorem measured_of_sizes {f : Source.Function} {named : LeanCompilerBac
     rfl
 
 /-- A job-limit refusal of a function body states one of its sizes, above the limit. -/
-private theorem validateSource_limit (f : Source.Function) : Measures f (validateSourceWithWork f) := by
+private theorem validateSource_limit (f : Source.Function) : Measures (Above f) (validateSourceWithWork f) := by
   unfold validateSourceWithWork
   refine .guard (fun over => .limited .parameters over) fun _ => ?_
   refine .guard (fun over => .limited .blocks over) fun _ => ?_
@@ -384,7 +425,7 @@ private theorem validateSource_limit (f : Source.Function) : Measures f (validat
   refine .bind (.arrayLoop fun block inBlocks _ => .bind (.arrayLoop fun phi inPhis _ =>
     .guard (fun over => .limited (.phiPredecessors inBlocks inPhis) over) fun _ => .ok) fun _ _ => .ok) fun _ _ => ?_
   refine .bind ?_ fun projected shaped => ?_
-  · change Measures f (f.blocks.mapM _ >>= _)
+  · change Measures (Above f) (f.blocks.mapM _ >>= _)
     refine .bind (.mapM fun block => .bind (.mapM fun inst => ?_) fun _ _ => .ok) fun _ _ => .ok
     split
     · split
@@ -410,7 +451,94 @@ private theorem validateSource_limit (f : Source.Function) : Measures f (validat
   refine .bind (admit_measures inputs blocks defined frame) fun _ _ => ?_
   exact .guard (fun _ => .other (by nofun)) fun _ => .ok
 
-private theorem job_measures (job : FunctionJob) : Measures job.code.body (validateJobWithWork job) := by
+/-- The refusal a size gives, if it is above its limit. -/
+private def refusalOf : Option (String × Nat × Nat) → Except AdmissionError Unit
+  | some (resource, measured, limit) => .error (.resourceLimit resource measured limit)
+  | none => .ok ()
+
+/-- `firstAbove` of an append. -/
+private theorem firstAbove_append (a b : List (String × Nat × Nat)) :
+    firstAbove (a ++ b) = (firstAbove a).or (firstAbove b) := List.find?_append
+
+/-- A loop that refuses at the first of its rows' sizes above its limit. -/
+private theorem forIn_first {α : Type} (g : α → List (String × Nat × Nat))
+    {step : α → Unit → Except AdmissionError (ForInStep Unit)}
+    (each : ∀ a b, step a b = (refusalOf (firstAbove (g a))).map fun _ => .yield ()) :
+    ∀ (rows : List α), forIn rows () step = refusalOf (firstAbove (rows.flatMap g))
+  | [] => rfl
+  | a :: rows => by
+    rw [List.forIn_cons, each, List.flatMap_cons, firstAbove_append]
+    cases firstAbove (g a) with
+    | some x => rfl
+    | none => exact forIn_first g each rows
+
+/-- The phi predecessor counts of `sizes`. -/
+private def phiSizes (f : Source.Function) : List (String × Nat × Nat) :=
+  f.blocks.toList.flatMap fun block => block.phis.toList.map fun phi =>
+    ("phi predecessors", phi.incoming.size, 64)
+
+/-- A job-limit refusal of body admission states the first size above its limit. -/
+private theorem validateSource_first (f : Source.Function) {r : String} {m l : Nat}
+    (refused : validateSourceWithWork f = .error (.resourceLimit r m l)) :
+    firstAbove (sizes f) = some (r, m, l) := by
+  obtain ⟨size, over⟩ := validateSource_limit f r m l refused
+  have order : sizes f = [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
+      ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] ++ phiSizes f ++
+      [("frame bytes", frameBytes f, 4080)] := rfl
+  unfold validateSourceWithWork at refused
+  dsimp only at refused
+  split at refused
+  · cases refused; simp [firstAbove, *]
+  split at refused
+  · cases refused; simp [firstAbove, *]
+  split at refused
+  · cases refused; simp [firstAbove, *]
+  split at refused
+  · cases refused; simp [firstAbove, definitions, *]
+  rw [← Array.forIn_toList, forIn_first (fun block => block.phis.toList.map fun phi =>
+    ("phi predecessors", phi.incoming.size, 64)) ?each] at refused
+  case each =>
+    intro block _
+    rw [← Array.forIn_toList, forIn_first (fun phi => [("phi predecessors", phi.incoming.size, 64)]) ?inner]
+    · have singles : ∀ rows : List Source.Phi, rows.flatMap (fun phi => [("phi predecessors", phi.incoming.size, 64)]) =
+          rows.map fun phi => ("phi predecessors", phi.incoming.size, 64) := by
+        intro rows; induction rows <;> simp_all
+      rw [singles]
+      cases firstAbove _ <;> rfl
+    case inner =>
+      intro phi _
+      simp only [firstAbove, List.find?_cons, List.find?_nil]
+      by_cases above : phi.incoming.size > 64
+      · rw [ite_eq_left above, decide_eq_true above]; rfl
+      · rw [ite_eq_right above, decide_eq_false above]; rfl
+  have four : firstAbove [("parameters", f.parameters.size, 8), ("blocks", f.blocks.size, 64),
+      ("values", f.valueWidths.size, 488), ("definitions", definitions f, 480)] = none := by
+    simp [firstAbove, definitions, *]
+  rw [order, firstAbove_append, firstAbove_append, four]
+  change refusalOf (firstAbove (phiSizes f)) >>= _ = _ at refused
+  cases phis : firstAbove (phiSizes f) with
+  | some x =>
+    rw [phis] at refused
+    cases refused
+    rfl
+  | none =>
+    have mem := mem_sizes.mpr size
+    rw [order] at mem
+    simp only [List.mem_append, List.mem_cons, Prod.mk.injEq, List.not_mem_nil,
+      or_false] at mem
+    rcases mem with (((⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩)) | inPhis) |
+      ⟨rfl, rfl, rfl⟩
+    · omega
+    · omega
+    · omega
+    · simp only [definitions] at over; omega
+    · exact absurd over (by simpa using List.find?_eq_none.mp phis _ inPhis)
+    · simp [firstAbove, over]
+
+/-- The job validator refuses for a resource limit only where body admission does, so a job-limit refusal
+of the job satisfies what every such refusal of body admission does. -/
+private theorem job_measures (job : FunctionJob) {P : String → Nat → Nat → Prop}
+    (body : Measures P (validateSourceWithWork job.code.body)) : Measures P (validateJobWithWork job) := by
   unfold validateJobWithWork
   refine .guard (fun _ => .other (by nofun)) fun _ => ?_
   refine .guard (fun _ => .other (by nofun)) fun _ => ?_
@@ -419,7 +547,7 @@ private theorem job_measures (job : FunctionJob) : Measures job.code.body (valid
   refine .bind (fun r m l refused => ?_) fun _ _ => ?_
   · obtain ⟨error, refused, same⟩ := mapError_eq_error.mp refused
     cases same
-    exact validateSource_limit _ r m l refused
+    exact body r m l refused
   refine .guard (fun _ => .other (by nofun)) fun _ => ?_
   refine .guard (fun _ => .other (by nofun)) fun _ => ?_
   refine .bind ?_ fun _ _ => .ok
@@ -437,16 +565,29 @@ private theorem job_measures (job : FunctionJob) : Measures job.code.body (valid
       | none => exact .ok
       | some last => exact .guard (fun _ => .other (by nofun)) fun _ => .ok
 
-/-- **A job-limit refusal measures the job**: the job validator refuses a job for a resource limit
-only with a size of that job's body, and the size is above the stated limit. -/
-theorem validateJob_limit {job : FunctionJob} {resource : String} {measured limit : Nat}
-    (refused : validateJob job = .error (.admission (.resourceLimit resource measured limit))) :
-    BodySize job.code.body resource measured limit ∧ limit < measured := by
-  refine job_measures job resource measured limit ?_
+/-- `validateJob` is `validateJobWithWork` without the work. -/
+private theorem validateJob_withWork {job : FunctionJob} {e : CompileError} (refused : validateJob job = .error e) :
+    validateJobWithWork job = .error e := by
   unfold validateJob at refused
   cases ran : validateJobWithWork job with
   | error => rw [ran] at refused; cases refused; rfl
   | ok => rw [ran] at refused; cases refused
+
+/-- **A job-limit refusal measures the job**: the job validator refuses a job for a resource limit
+only with a size of that job's body, and the size is above the stated limit. -/
+theorem validateJob_limit {job : FunctionJob} {resource : String} {measured limit : Nat}
+    (refused : validateJob job = .error (.admission (.resourceLimit resource measured limit))) :
+    BodySize job.code.body resource measured limit ∧ limit < measured :=
+  job_measures job (validateSource_limit _) resource measured limit (validateJob_withWork refused)
+
+/-- **A job-limit refusal states the first size above its limit**, in the validator's order: of the
+job's body's `sizes`, the first above its limit (`firstAbove`). -/
+theorem validateJob_first {job : FunctionJob} {resource : String} {measured limit : Nat}
+    (refused : validateJob job = .error (.admission (.resourceLimit resource measured limit))) :
+    firstAbove (sizes job.code.body) = some (resource, measured, limit) :=
+  validateSource_first _ (job_measures job
+    (P := fun r m l => validateSourceWithWork job.code.body = .error (.resourceLimit r m l))
+    (fun _ _ _ same => same) resource measured limit (validateJob_withWork refused))
 
 /-- A guard that does not fire leaves the rest. -/
 private theorem guard_passed {ε α : Type} {c : Prop} [Decidable c] {e : ε} {k : Unit → Except ε α}

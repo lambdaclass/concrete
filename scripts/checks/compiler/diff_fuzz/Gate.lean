@@ -1,15 +1,31 @@
 import Lean
 
-/-! Build and check the registered corpus in a private Lean search path.
-The shared bounded runner owns the deadline for the entire campaign. -/
+/-! Build the generator in a private Lean search path, then judge the registered
+compiler against the specification on the generated corpus (`Corpus.lean`).
+The shared bounded runner owns the deadline for the entire campaign.
+
+With the argument `imports` it prints, instead, the modules the gate needs built
+before it runs: the imports of `Corpus.lean` and `Slice0.lean` as Lean parses their
+headers, but `Slice0` itself, which the gate builds, and the toolchain's `Init`,
+`Std` and `Lean`. CI builds exactly these before the gate's bound starts. -/
 
 open System
 set_option autoImplicit false
 
-def main (args : List String) : IO UInt32 := do
-  unless args.isEmpty do
-    throw (IO.userError "the Slice 0 corpus gate takes no arguments")
-  let dir := "scripts/checks/compiler/diff_fuzz"
+private def dir : String := "scripts/checks/compiler/diff_fuzz"
+
+/-- The workspace modules `Corpus.lean` and `Slice0.lean` import (module header). -/
+private def imports : IO (List Lean.Name) := do
+  let mut found : List Lean.Name := []
+  for file in [s!"{dir}/Corpus.lean", s!"{dir}/Slice0.lean"] do
+    let header ← Lean.parseImports' (← IO.FS.readFile file) file
+    for i in header.imports do
+      unless i.module == `Slice0 || [`Init, `Std, `Lean].contains i.module.getRoot ||
+          found.contains i.module do
+        found := found ++ [i.module]
+  return found
+
+private def gate : IO UInt32 := do
   IO.FS.withTempDir fun work => do
     let lean := #["env", "lean", "-M", "16000"]
     let build ← IO.Process.spawn {
@@ -26,3 +42,10 @@ def main (args : List String) : IO UInt32 := do
       env := #[("LEAN_PATH", some searchPath)]
     }
     corpus.wait
+
+def main : List String → IO UInt32
+  | [] => gate
+  | ["imports"] => do
+    IO.println (" ".intercalate ((← imports).map toString))
+    return 0
+  | _ => throw (IO.userError "usage: Gate.lean [imports]")

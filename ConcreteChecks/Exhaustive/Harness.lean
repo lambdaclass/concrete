@@ -1,4 +1,5 @@
 import ConcreteChecks.Exhaustive.Compare
+import ConcreteChecks.Exhaustive.Print
 import ConcreteChecks.Exhaustive.Space
 import Std.Sync.Mutex
 import Concrete.CheckAnswer
@@ -705,27 +706,11 @@ def judgeStop (o : ObservationTrace) (status : Nat) (ok : String → Bool) : Ver
     !o.outputExists && ok (text o.buildStderr) then .pass
   else .mismatch
 
-/-- Whether the line the compiler prints opens as a refusal at `stage` by `rule` at byte `start` does
-(`Concrete.Refusal.renderIn`): `encoding` and `lex` cite the same rule and differ only
-here. The rule, cited at the end of the line, tells apart the stages that open alike. The entry point's
-own message is recognized by the rule's name, at whatever revision `rule` cites. -/
-def opensAs (stage : Stage) (rule : String) (start : Nat) (line : String) : Bool :=
-  let syntax_ := "SYNTAX: syntax error: "
-  let encoding := s!"{syntax_}invalid source at byte "
-  match stage with
-  | .encoding => line.startsWith s!"{encoding}{start}: "
-  | .lex | .parse => line.startsWith syntax_ && !line.startsWith encoding
-  | .eligibility => line.startsWith "SLICE-0: not supported in slice 0: "
-  | .surface =>
-    line.startsWith (if rule.startsWith s!"{``ConcreteSpec.Core.Slice0Rules.EntryName}@" then
-      "SLICE-0: expected the entry point 'main' " else "CORE-CHECK: checker refusal: ")
-  | .core => line.startsWith "CORE-CHECK: checker refusal: "
-
 /-- Compare one recorded observation of the program at `path` with the specification's answer. An image's output is compared
 by its SHA-256 (`RunTrace`): no output is the digest of no bytes, and a trap line is the digest of
 the expected bytes (an expectation beyond SHA-256's length bound matches nothing). A refusal is
 judged by the build's stderr bytes, which the trace keeps: one line that opens as a refusal at the
-expected stage (`opensAs`) and ends with the expected citation. -/
+expected stage and ends with the expected citation (`printsRefusal`). -/
 def judge (e : Expected) (o : ObservationTrace) (path : String := casePath) : Verdict :=
   if o.build.ending == .timedOut then .timeout else
   let empty := Concrete.NativePolicy.hexDigest .empty
@@ -735,8 +720,7 @@ def judge (e : Expected) (o : ObservationTrace) (path : String := casePath) : Ve
   | .trap n bytes => judgeImages o fun r =>
     r.ending == .exited n && some r.stdout == empty && some r.stderr == Concrete.NativePolicy.hexDigest bytes
   | .refuse stage rule start stop line col =>
-    let cite := s!" [rule {rule}, {path}:{line}:{col}, bytes {start}..{stop}]\n"
-    judgeStop o 1 fun err => opensAs stage rule start err && err.endsWith cite && (err.splitOn "\n").length == 2
+    judgeStop o 1 (printsRefusal stage rule start stop line col path)
 
 /-- The verdict of a case, from the specification's answer for it (or why there is none) and the
 observation recorded of it (`none`: the harness could not observe it): `judge`, or `INFRA` without
@@ -2256,14 +2240,8 @@ def demandOf (f : Inventory.Fixture) (route : Route) : Demand :=
     | .checked => c.checked
     | .unchecked => c.unchecked
   match f.scanner, backend with
-  | some c, _ => .cutoff s!"RESOURCE: integer digit at byte {c.place.start} exceeds limit {c.limit} \
-      [rule {ruleText c.rule}, {f.path}:{c.place.line}:{c.place.column}, bytes {c.place.start}..{c.place.stop}]\n"
-  | none, some c =>
-    let what := if c.resource == "ssa-work-ticks" then
-        s!"SSA checking: attempted tick {Concrete.groupedDigits c.measured} exceeds \
-          `budgets.ssa-work-ticks` = {Concrete.groupedDigits c.limit} in `Concrete.toml`"
-      else s!"{c.resource}: {c.measured} exceeds limit {c.limit}"
-    .cutoff s!"BACKEND-LIMIT: incomplete (LCB backend: {what})\n"
+  | some c, _ => .cutoff (scannerLimitLine c.limit c.rule c.place f.path)
+  | none, some c => .cutoff (backendLimitLine "LCB" c.resource c.measured c.limit)
   | none, none => .answer <| (f.outcome route).expected <| match f.outcome route with
     | .traps _ trap => (trap.line f.path).toUTF8
     | _ => .empty

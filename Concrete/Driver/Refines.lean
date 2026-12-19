@@ -92,8 +92,11 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
     rw [production_eq]
     cases route <;> exact ready
   let r := registry (production profile)
-  simp only [carriers, bind_eq] at ran
-  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨h, _, handed, -, rfl⟩ := carriers_ok ran
+  show h.bir.WF (language := sliceLanguage slice0)
+  unfold handoff at handed
+  simp only [bind_eq] at handed
+  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok handed
   obtain ⟨ast, parsed, ran⟩ := mapError_bind_ok ran
   obtain ⟨pending, elaborated, ran⟩ := mapError_bind_ok ran
   have streamWF := stage_output (Frontend.Validate.lexer_validated _ rfl) entry lexed
@@ -108,9 +111,8 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
         ((r.ssaPasses.run ssa).mapError Failure.pass).bind fun ssa' =>
         ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
-        ((r.emit.run bir').mapError Failure.stage).bind fun output =>
-          pure ⟨mir, memory', ssa'.1, bir', output⟩) = .ok c →
-      c.bir.WF (language := sliceLanguage slice0) := by
+          pure ⟨mir, memory', ssa'.1, bir'⟩) = .ok h →
+      h.bir.WF (language := sliceLanguage slice0) := by
     intro lowered loweredWF ran
     obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
     obtain rfl : lowered = mir := Except.ok.inj (mirPasses : Except.ok lowered = Except.ok mir)
@@ -123,7 +125,6 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
     obtain ⟨bir, buildBIR, ran⟩ := mapError_bind_ok ran
     obtain ⟨bir', birPasses, ran⟩ := mapError_bind_ok ran
     obtain rfl : bir = bir' := Except.ok.inj (birPasses : Except.ok bir = Except.ok bir')
-    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     cases ran
     have memoryWF := stage_output (Memory.Validate.lowerMemory_validated (production profile) rfl)
       loweredWF lowerMemory
@@ -167,8 +168,10 @@ theorem carriers_unchecked_mir {profile : Profile} {input : Source} {c : Carrier
     have ready := Slice0EndToEnd.ready erased.symm
     rw [production_eq]
     exact ready
-  simp only [carriers, bind_eq] at ran
-  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨h, _, handed, -, rfl⟩ := carriers_ok ran
+  unfold handoff at handed
+  simp only [bind_eq] at handed
+  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok handed
   obtain ⟨ast, parsed, ran⟩ := mapError_bind_ok ran
   obtain ⟨pending, elaborated, ran⟩ := mapError_bind_ok ran
   obtain ⟨prepared, eligible, ran⟩ := mapError_bind_ok ran
@@ -183,7 +186,6 @@ theorem carriers_unchecked_mir {profile : Profile} {input : Source} {c : Carrier
   obtain ⟨ssa', _, ran⟩ := mapError_bind_ok ran
   obtain ⟨bir, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨bir', _, ran⟩ := mapError_bind_ok ran
-  obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
   cases ran
   have streamWF := stage_output (Frontend.Validate.lexer_validated _ rfl) entry lexed
   have astWF := stage_output (Frontend.Validate.parser_validated (production profile)) streamWF parsed

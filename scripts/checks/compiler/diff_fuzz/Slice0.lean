@@ -277,8 +277,9 @@ def Expected.sameClass : Expected → Expected → Bool
   | _, _ => false
 
 /-- Predict the class and count addition slots on the generated tree. This is
-generator metadata used for coverage and shrink filtering. Differential
-comparisons must use the resealed interpreter on the rendered bytes. -/
+generator metadata used for coverage and shrink filtering. The corpus gate
+(`Corpus.lean`) judges the compiler against the specification's evaluator on
+the rendered bytes, not against this prediction. -/
 private abbrev Prediction := StateT Nat (Except Nat)
 
 private def Expr.predict {n : Nat} (env : Fin n → UInt8) : Expr n → Prediction UInt8
@@ -356,6 +357,31 @@ def generate (seed : Seed) : Input :=
         return Input.typed program layout
       (gen.run initial).1
 
+/-- The program of a mutated case without its mutation, which the corpus gate also judges. -/
+def Input.repaired : Input → Option Input
+  | .mutated _ program layout => some (.typed program layout)
+  | _ => none
+
+/-- A replay key: a case's seed, and whether it selects the case's repaired program
+(`Input.repaired`). Its text is the seed's, with `:repaired` appended for a repaired program. -/
+structure Key where
+  seed : Seed
+  repaired : Bool := false
+  deriving BEq, Repr
+
+def Key.text (k : Key) : String := if k.repaired then s!"{k.seed.text}:repaired" else k.seed.text
+
+def Key.parse (text : String) : Option Key := do
+  let suffix := ":repaired"
+  let repaired := text.endsWith suffix
+  let seed ← Seed.parse (if repaired then String.ofList (text.toList.take (text.length - suffix.length)) else text)
+  let key : Key := ⟨seed, repaired⟩
+  if key.text == text then some key else none
+
+/-- The input a key selects; `none` for the repaired key of a case that is not mutated. -/
+def Key.input (k : Key) : Option Input :=
+  if k.repaired then (generate k.seed).repaired else some (generate k.seed)
+
 private def Expr.addCount {n : Nat} : Expr n → Nat
   | .add lhs rhs => lhs.addCount + rhs.addCount + 1
   | _ => 0
@@ -431,7 +457,7 @@ private def Program.weight {n : Nat} : Program n → Nat
   | .ret expr => expr.weight
   | .bind rhs rest => 1 + rhs.weight + rest.weight
 
-private def Input.weight : Input → Nat
+def Input.weight : Input → Nat
   | .badSource _ payload | .longDecimal _ payload => payload.toNat
   | .typed p layout | .mutated _ p layout =>
     p.weight + ([layout.crlf, layout.comment, layout.groupLeft, layout.contextualName].count true)
@@ -511,9 +537,9 @@ private def sourceJson (input : Input) : Json :=
   | some text => Json.mkObj [("encoding", toJson "utf8"), ("text", toJson text)]
   | none => Json.mkObj [("encoding", toJson "bytes"), ("bytes", toJson (bytes.data.map UInt8.toNat))]
 
-def caseRecord (seed : Seed) (original : Input) (minimized : Option Input) : Json :=
+def caseRecord (key : Key) (original : Input) (minimized : Option Input) : Json :=
   Json.mkObj [
-    ("seed", toJson seed.text),
+    ("seed", toJson key.text),
     ("expected", original.expected.json),
     ("source", sourceJson original),
     ("minimizedSource", (minimized.map sourceJson).getD Json.null),
@@ -523,15 +549,15 @@ def caseRecord (seed : Seed) (original : Input) (minimized : Option Input) : Jso
 
 /-- When an oracle finds a discrepancy, pass `some` of the output of `shrink`.
 The original bytes and replay key are retained alongside the minimized input. -/
-def writeCase (dir : System.FilePath) (seed : Seed) (original : Input)
+def writeCase (dir : System.FilePath) (key : Key) (original : Input)
     (minimized : Option Input := none) : IO Unit := do
   IO.FS.createDir dir
   IO.FS.writeBinFile (dir / "source.con") original.source
   if let some input := minimized then
     IO.FS.writeBinFile (dir / "minimized.con") input.source
-  IO.FS.writeFile (dir / "record.json") ((caseRecord seed original minimized).compress ++ "\n")
+  IO.FS.writeFile (dir / "record.json") ((caseRecord key original minimized).compress ++ "\n")
 
-private def coverageJson (counts : Lean.NameMap Nat) : Json :=
+def coverageJson (counts : Lean.NameMap Nat) : Json :=
   let entries := counts.toList.map fun (tag, n) => (tag.toString (escape := false), toJson n)
   Json.mkObj (entries.mergeSort fun a b => a.1 <= b.1)
 
@@ -541,7 +567,7 @@ private def writeCampaign (dir : System.FilePath) (campaign : UInt64) (count : N
   for index in [:count] do
     let seed : Seed := ⟨campaign, index⟩
     let input := generate seed
-    writeCase (dir / toString index) seed input
+    writeCase (dir / toString index) { seed } input
     coverage := countCoverage coverage input
   let summary := Json.mkObj [
     ("seed", toJson (Seed.text ⟨campaign, 0⟩)),
@@ -553,7 +579,7 @@ private def writeCampaign (dir : System.FilePath) (campaign : UInt64) (count : N
 private def require (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)
 
-private def requiredCoverage : List String :=
+def requiredCoverage : List String :=
   ["return", "binding", "local-read", "copy-reuse", "addition", "left-chain", "left-group",
     "right-group", "contextual-local", "comment", "lf", "crlf", "literal/0", "literal/1",
     "literal/127", "literal/128", "literal/134", "literal/254", "literal/255",
@@ -568,6 +594,9 @@ private def selfTest : IO Unit := do
   for bad in ["slice0-v1:0:0", "slice0-v2:00:0", "slice0-v2:0:-1",
               "slice0-v2:18446744073709551616:0", "slice0-v2:0:18446744073709551616"] do
     require (Seed.parse bad |>.isNone) s!"accepted invalid seed {bad}"
+  for bad in ["slice0-v2:0:0:repaired:repaired", "slice0-v2:0:0:", "slice0-v2:0:0:Repaired",
+              "slice0-v2:00:0:repaired", "slice0-v1:0:0:repaired"] do
+    require (Key.parse bad |>.isNone) s!"accepted invalid key {bad}"
   for campaign in [0, 1, 0xffffffffffffffff] do
     let mut counts : Lean.NameMap Nat := {}
     for index in [:prefixLength + 64] do
@@ -598,6 +627,17 @@ private def selfTest : IO Unit := do
   require ((program.source layout) == good &&
       independent.source.data == (good.replace "+ v0;" "+ v0").toUTF8.data)
     "seeded mutation did not preserve the independent atomic bindings"
+  -- A repaired program has its own key, which replays its bytes; a case that is not mutated has none.
+  let repairedKey := "slice0-v2:20261207:102:repaired"
+  require (match Key.parse repairedKey with
+      | some key => key == ⟨⟨20261207, 102⟩, true⟩ && key.text == repairedKey &&
+        (key.input.map (·.source.data)) == some good.toUTF8.data
+      | none => false)
+    "the repaired key does not replay the repaired program"
+  require (Key.parse "slice0-v2:20261207:102" == some ⟨⟨20261207, 102⟩, false⟩ &&
+      ((Key.input ⟨⟨20261207, 102⟩, false⟩).map (·.source.data)) == some independent.source.data &&
+      (Key.input ⟨⟨20261207, 45⟩, true⟩).isNone)
+    "a case key or a repaired key of a case that is not mutated replays wrongly"
   let multiplication := generate ⟨20261207, 37⟩
   require (multiplication.expected == .refusal .multiply &&
       multiplication.coverage.contains "mutation/unsupported-multiply")
@@ -651,7 +691,8 @@ private def selfTest : IO Unit := do
   require initiallyRejected "shrinker accepted an initially non-failing input"
 
   -- Model an off-by-one result bug that affects successful nonzero returns.
-  -- Only the plumbing is under test until a registered oracle is available.
+  -- Only the shrinker is under test here; the corpus gate (`Corpus.lean`) plants
+  -- its discrepancy on the registered compiler and shrinks it the same way.
   let plantedMismatch := fun (input : Input) => do
     match input.expected with
     | .exit value => return value != 0 && value != value + 1
@@ -676,13 +717,13 @@ private def selfTest : IO Unit := do
   require (!(← plantedMismatch (generate ⟨0, 6⟩))) "overflow triggered the planted mismatch"
   IO.FS.withTempDir fun dir => do
     let path := dir / "failure"
-    writeCase path seed original (some minimized)
+    writeCase path { seed } original (some minimized)
     let originalBytes ← IO.FS.readBinFile (path / "source.con")
     let minimizedBytes ← IO.FS.readBinFile (path / "minimized.con")
     let record ← IO.FS.readFile (path / "record.json")
     require (originalBytes.data == original.source.data && minimizedBytes.data == minimized.source.data)
       "failure files do not match the replay and shrink inputs"
-    require (record == (caseRecord seed original (some minimized)).compress ++ "\n")
+    require (record == (caseRecord { seed } original (some minimized)).compress ++ "\n")
       "failure record did not round-trip"
   IO.println "Slice 0 generator self-test passed"
 
@@ -694,8 +735,11 @@ private def parseSeed (text : String) : IO Seed :=
 def run : List String → IO Unit
   | ["self-test"] => selfTest
   | ["replay", text, dir] => do
-    let seed ← parseSeed text
-    writeCase dir seed (generate seed)
+    let some key := Key.parse text
+      | throw (IO.userError "expected canonical key slice0-v2:<uint64>:<uint64>[:repaired]")
+    let some input := key.input
+      | throw (IO.userError s!"{key.seed.text} is not a mutated case, and has no repaired program")
+    writeCase dir key input
   | ["generate", text, countText, dir] => do
     let seed ← parseSeed text
     let some count := countText.toNat?
@@ -705,7 +749,7 @@ def run : List String → IO Unit
       s!"expected a case count between {prefixLength} and 100000"
     writeCampaign dir seed.campaign count
   | _ => throw (IO.userError
-      "usage: self-test | replay SEED OUT | generate CAMPAIGN_SEED COUNT OUT")
+      "usage: self-test | replay KEY OUT | generate CAMPAIGN_SEED COUNT OUT")
 
 end Slice0Fuzz
 
