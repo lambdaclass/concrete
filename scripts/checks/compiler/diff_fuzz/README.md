@@ -58,16 +58,24 @@ CI step builds exactly these before its bound starts. Run it locally with:
 ```sh
 LEAN_NUM_THREADS=4 nix develop --command bash -ec 'imports=$(lean --run scripts/checks/compiler/diff_fuzz/Gate.lean imports); lake build $imports'
 LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
+LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 120 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean orchestration'
 ```
+
+The second command is the gate's orchestration check (below), which CI runs
+after the gate, under its own bound.
 
 The standalone shared runner calls `bounded_run` for the whole Lean gate.
 Its 180-second budget combines the previous 60-second generator and 120-second
 corpus budgets. The existing `gate_limits` helper applies the original caps.
 On the development host (2026-12-19) the whole gate took 142 s with a peak RSS
-of 2.08 GB, of which the campaign took 119 s; the generator build, its self-test
+of 2.09 GB, of which the campaign took 119 s; the generator build, its self-test
 and the 29 controls took the remaining 23 s. The
 campaign was sized to keep a margin for the CI runners; 300 cases took 175 s
-before this change. Shrinking stops 160 s after the gate starts (`shrinkDeadline`).
+before this change. Shrinking stops 160 s after `Gate.lean` starts
+(`shrinkDeadline`; `Gate.lean` passes its start as `SLICE0_GATE_STARTED`), which
+is after Lean has loaded it, a moment after the bound starts. A run the bound
+stops prints nothing (`bounded_run`), so the deadline is what lets a failing gate
+end within the bound with its records.
 The shared watchdog's deadline and retry controls are in
 [`lake_packages.sh`](../../lake_packages.sh#L533).
 
@@ -117,7 +125,10 @@ boundary chains (cases 10 to 13), which run on the checked route only.
   Every other resource stop, LLVM's included, is a disagreement. The gate
   lists each accepted stop with that size and the line printed, and the set of
   inputs that stop, with their subject and resource, is pinned
-  (`expectedStops`): a new or vanished stop fails the gate.
+  (`expectedStops`) and compared input by input: an input whose stops are not
+  its pinned ones fails the gate and gets a replay record (the case itself,
+  where the comparison agreed on it), and so does a pin on an input the campaign lacks
+  (with no record, since there is no input).
 - The generator's tree prediction is also checked, but the compiler is never
   judged against it. It must agree with the specification's outcome class on
   both routes, and on the checked route of each boundary chain with the first
@@ -131,17 +142,27 @@ boundary chains (cases 10 to 13), which run on the checked route only.
 Any disagreement fails the gate, and so does an input the comparison cannot
 judge (a carrier its evaluator does not finish, for example); the campaign goes
 on past both. The gate prints the replay key and every differing field at once
-(`examine`). After the campaign, before any other check can stop it, it prints
-a record for each failing input in turn (`report`), which never throws. A
+(`examine`). Nothing in the gate's run (`orchestrate`) throws before every
+record is printed. The generator self-test and each planted control are run
+for their result, and a failure is collected, not raised, so a regression of
+the compiler or the evaluator that also breaks a control (or the real results
+the controls are made from) still leaves the campaign to run. After the
+campaign it prints a record for each failing input in turn (`report`), which
+never throws, and only then states the gate's problems. A
 discrepancy is shrunk under the same comparison: each candidate is judged on
 the failing route and backend alone, and kept only when the comparison reports
 the same subject and outcome classes; a candidate the comparison cannot judge
 does not reproduce it. A boundary chain's predicted size belongs to the case
 alone, so it is recorded with the case itself. Shrinking stops at
-`shrinkDeadline`, 160 s after the gate starts, and does not start after it;
+`shrinkDeadline`, 160 s after `Gate.lean` starts, and does not start after it;
 every candidate kept reproduces the discrepancy, so each failing input gets a
 record with the smallest case found, and the gate says when the deadline
-stopped one, or why an input was not shrunk.
+stopped one, or why an input was not shrunk. A record is shrunk on the input's
+first discrepancy only. Where that is a boundary chain's predicted size, which
+only the case itself shows, any other discrepancy of that input is replayed
+from the case's key, unshrunk: shrinking it would mean shrinking a chain of 120
+or more additions one addition at a time, over a hundred compilations, too slow
+for the gate's bound.
 
 The planted controls change one input of the comparison on a real case, and
 each must be reported on exactly the planted subjects (none for the one that
@@ -163,7 +184,8 @@ budget.
 - On the specification's side (7): a return value, a trap line, a refusal
   column, a rule revision, the lexical stage in place of encoding, no scanner
   cutoff past the digit limit, and case 15's cutoff at the limit.
-- Through `examine` and `report`, the campaign's own functions (6): a wrong
+- Through `examine` and `report`, the campaign's own functions, with no
+  shrinking deadline (6): a wrong
   nonzero return planted on case 5 and on case 102's repaired program shrinks
   to `return 1;` with a key that replays the input; on boundary chain 12, with
   the deadline already past, the record holds the case itself; case 12's body
@@ -180,6 +202,26 @@ an LCB limit, each at the first size of the body above its limit (the set
 LCB limits (case 36: 25 additions, 518 values against 488; ISS-0207). Every
 label that `requiredCoverage` names occurs in the campaign. The gate prints the
 campaign's `coverage.json` counts.
+
+## The orchestration check
+
+`Gate.lean orchestration` runs the gate's whole run (`orchestrate`: the planted
+controls, the campaign, the records, the pins) on cases 5 and 13, under three
+regressions planted on every comparison of it, the controls' included
+(`Plant.over`; `orchestrationChecks` in [`Corpus.lean`](Corpus.lean)). Each must
+end, not throw, with a record for exactly the inputs that fail, and with the
+controls' failure of the stated kind among its problems:
+
+- an evaluation bound of zero steps: cases 5 and 13 cannot be judged and are
+  recorded; making the controls fails, since case 10's returns cannot be had;
+- case 13's checked LCB body one value larger, with the line the compiler then
+  prints: case 13 differs from the generator's predicted size (a boundary
+  discrepancy) and is recorded, and each control on case 13 fails on its own;
+- case 13's checked LCB body and limit stop on case 5: the comparison accepts
+  the stop, which is not pinned, so case 5 is recorded for its stops alone; no
+  control fails.
+
+On the development host (2026-12-19) it took 52 s with a peak RSS of 2.09 GB.
 
 ## Integration dependencies
 

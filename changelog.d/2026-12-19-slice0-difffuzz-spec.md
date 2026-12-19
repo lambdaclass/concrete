@@ -26,9 +26,12 @@ evaluator, `Exhaustive.specification`, which the exhaustive harness also uses
   real results changed in one field, replaced by another case's real result, or the compiler run at
   an SSA work budget of 1, and the scanner and sizes that `demandOf` reads. Six more go through the
   campaign's own `examine` and `report`. Every failing input, including one the comparison cannot
-  judge, gets a replay record: a discrepancy is shrunk on its failing route and backend until a
-  deadline inside the gate's bound, a candidate that cannot be judged does not reproduce it, and
-  the records are printed before any other check can stop the gate. A repaired program has its own replay key
+  judge or whose LCB limit stops are not its pinned ones, gets a replay record: a discrepancy is
+  shrunk on its failing route and backend until a deadline inside the gate's bound, and a candidate
+  that cannot be judged does not reproduce it. A failing control or self-test is collected, not
+  raised, and the records are printed before the gate states its problems. The orchestration check
+  (`Gate.lean orchestration`, in CI after the gate) runs the whole gate on two cases under three
+  planted regressions of the compiler or evaluator and requires every record. A repaired program has its own replay key
   (`slice0-v2:<campaign>:<index>:repaired`).
 - On 2026-12-19 there was no disagreement. 26 inputs stopped at an LCB limit as predicted: the three
   checked boundary chains, and 23 on the unchecked route (ISS-0207).

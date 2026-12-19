@@ -211,21 +211,32 @@ private structure LimitStop where
   line : String
 
 /-- A planted error: a change to one input of the comparison, a real result of one side or what
-the gate measures, before the comparison judges it. -/
+the gate measures, before the comparison judges it. Each field changes the gate's own value. -/
 private structure Plant where
-  /-- The compiler's observations on a route and backend. -/
-  compiler : Interfaces.Route → Interfaces.BackendKind → List (String × Observed) →
-    List (String × Observed) := fun _ _ o => o
-  /-- The SSA work budget the compiler runs at on a route and backend. -/
-  ssaWork : Interfaces.Route → Interfaces.BackendKind → Nat := fun _ _ => Driver.productionSSAWork
-  /-- The LCB body's sizes on a route and backend. -/
-  sizes : Interfaces.Route → Interfaces.BackendKind → List Size → List Size := fun _ _ s => s
+  /-- The compiler's observations of an input on a route and backend. -/
+  compiler : Input → Interfaces.Route → Interfaces.BackendKind → List (String × Observed) →
+    List (String × Observed) := fun _ _ _ o => o
+  /-- The SSA work budget the compiler runs at on a route and backend (the gate's:
+  `Driver.productionSSAWork`). -/
+  ssaWork : Interfaces.Route → Interfaces.BackendKind → Nat → Nat := fun _ _ n => n
+  /-- The LCB body's sizes of an input on a route and backend. -/
+  sizes : Input → Interfaces.Route → Interfaces.BackendKind → List Size → List Size := fun _ _ _ s => s
   /-- The specification's answer on a route. -/
   spec : Interfaces.Route → Exhaustive.Expected → Exhaustive.Expected := fun _ e => e
   /-- Where the specification's scanner stops. -/
   scanner : Option Scanner → Option Scanner := id
-  /-- The step bound of both carrier evaluators on an input. -/
-  steps : Input → Nat := fun _ => stepBound
+  /-- The step bound of both carrier evaluators on an input (the gate's: `stepBound`). -/
+  steps : Input → Nat → Nat := fun _ n => n
+
+/-- `p` planted over `base`: each field changes what `base` made of the gate's value. A control's
+plant goes over the regression the orchestration check injects into the whole gate. -/
+private def Plant.over (p base : Plant) : Plant where
+  compiler i r b os := p.compiler i r b (base.compiler i r b os)
+  ssaWork r b n := p.ssaWork r b (base.ssaWork r b n)
+  sizes i r b s := p.sizes i r b (base.sizes i r b s)
+  spec r e := p.spec r (base.spec r e)
+  scanner s := p.scanner (base.scanner s)
+  steps i n := p.steps i (base.steps i n)
 
 private def routes : List Interfaces.Route := [.checked, .unchecked]
 private def backends : List Interfaces.BackendKind := [.lcb, .llvm]
@@ -262,8 +273,9 @@ private def compareCase (input : Input) (bounds : Bounds) (plant : Plant := {})
   for route in bounds.routes do
     for backend in backends do
       unless only.all (· == some (route, backend)) do continue
-      let run ← observe backend route (plant.ssaWork route backend) loaded (plant.steps input)
-      let sizes := plant.sizes route backend run.sizes
+      let run ← observe backend route (plant.ssaWork route backend Driver.productionSSAWork) loaded
+        (plant.steps input stepBound)
+      let sizes := plant.sizes input route backend run.sizes
       let first := Backend.LCBLimits.firstAbove sizes
       if let (.checked, .lcb, some chain) := (route, backend, bounds.chain) then
         unless first == chain do
@@ -272,7 +284,7 @@ private def compareCase (input : Input) (bounds : Bounds) (plant : Plant := {})
             caseOnly := true,
             detail := s!"predicted the first LCB size above its limit {repr chain}; the body's {repr first}" }] }
       let demand := demandOf planted route backend sizes
-      for (carrier, o) in plant.compiler route backend run.observed do
+      for (carrier, o) in plant.compiler input route backend run.observed do
         let subject := s!"{routeName route} {backendName backend} {carrier}"
         if demand.judge o then
           if let (.cutoff _, none, some size, .stopped _ line) := (demand, planted.scanner, first, o) then
@@ -302,8 +314,8 @@ private def caseCount : Nat := 200
 
 /-- The LCB limit stops the campaign accepts, in campaign order: the input's key, the subject and the
 first size above its limit, as the campaign of 2026-12-19 gave them: the three checked boundary chains
-that are above a limit, and 23 inputs on the unchecked route (ISS-0207). A change in which inputs stop,
-or at which resource, fails the gate. -/
+that are above a limit, and 23 inputs on the unchecked route (ISS-0207). An input whose stops change,
+in which inputs stop or at which resource, fails the gate with its record. -/
 private def expectedStops : List (String × String × String) := [
     ("slice0-v2:20261207:11", "checked lcb refusal", "definitions"),
     ("slice0-v2:20261207:12", "checked lcb refusal", "definitions"),
@@ -332,8 +344,9 @@ private def expectedStops : List (String × String × String) := [
     ("slice0-v2:20261207:188", "unchecked lcb refusal", "values"),
     ("slice0-v2:20261207:191", "unchecked lcb refusal", "definitions")]
 
-/-- How long after the gate starts shrinking stops (ms), so that every record is printed within the
-gate's 180 s bound. -/
+/-- How long after the gate starts shrinking stops (ms), so that the gate ends within its 180 s bound
+with a record for every failing input. The start is the moment `Gate.lean` starts
+(`SLICE0_GATE_STARTED`), after Lean has loaded it, or else the moment this file's `run` starts. -/
 private def shrinkDeadline : Nat := 160000
 
 /-- The inputs judged for a case: the case, and the repaired program of a mutated case. -/
@@ -350,16 +363,22 @@ private def say (line : String) : IO Unit := do
   h.putStrLn line
   h.flush
 
-/-- Why an input failed: a discrepancy (the first the comparison reported), or an error that left it
-unjudged. -/
+/-- Why an input failed: a discrepancy (the first the comparison reported), an error that left it
+unjudged, or LCB limit stops the comparison accepted that are not the input's pinned ones
+(`expectedStops`). -/
 private inductive Failure where
   | differs (first : Discrepancy)
   | unjudged (why : String)
+  | unpinned (why : String)
+
+private def Failure.label : Failure → String
+  | .differs d => d.subject | .unjudged _ => "unjudged" | .unpinned _ => "LCB limit stops"
 
 /-- How a failure's record was made: shrunk to a local minimum; stopped at the gate's deadline (the
 record holds the smallest case found by then, the case itself if the deadline had passed); or not
-shrunk, because the input was not judged or the comparison restricted to the discrepancy's route
-and backend did not reproduce it (the record holds the case itself). -/
+shrunk, because the input was not judged, its failure is its limit stops, or the comparison
+restricted to the discrepancy's route and backend did not reproduce it (the record holds the case
+itself). -/
 private inductive Shrunk where
   | minimal
   | deadline
@@ -371,14 +390,18 @@ private def Shrunk.kind : Shrunk → Nat
 
 /-- The smallest case `report` finds for a failure, and how. -/
 private def minimize (input : Input) (bounds : Bounds) (plant : Plant) (failure : Failure)
-    (deadline : Nat) : IO (Input × Shrunk) := do
-  let .differs first := failure | return (input, .unshrunk "the input was not judged")
-  if (← IO.monoMsNow) >= deadline then return (input, .deadline)
+    (deadline : Option Nat) : IO (Input × Shrunk) := do
+  let first ← match failure with
+    | .differs first => pure first
+    | .unjudged _ => return (input, .unshrunk "the input was not judged")
+    | .unpinned _ => return (input, .unshrunk "the comparison agreed; its LCB limit stops are not the pinned ones")
+  let passed : IO Bool := return deadline.any ((← IO.monoMsNow) >= ·)
+  if ← passed then return (input, .deadline)
   let stopped ← IO.mkRef false
   let stillFails (candidate : Input) : IO Bool := do
     let original := candidate.source.data == input.source.data
     if !original && first.caseOnly then return false
-    if !original && (← IO.monoMsNow) >= deadline then
+    if !original && (← passed) then
       stopped.set true
       return false
     -- The case keeps its bounds; a smaller program is no boundary chain, and keeps only the routes.
@@ -396,10 +419,10 @@ private def minimize (input : Input) (bounds : Bounds) (plant : Plant) (failure 
 shrunk under the same comparison: each candidate is judged on the discrepancy's route and backend
 alone, on the routes of the case's bounds, and kept only if the comparison reports the same key; a
 candidate the comparison cannot judge does not reproduce it. Shrinking stops at `deadline`
-(monotonic ms), and does not start after it. Every candidate kept reproduces the discrepancy, so a
-stopped shrink still gives a replay case. This never throws, so every failure gets its record. -/
+(monotonic ms; none: no deadline), and does not start after it. Every candidate kept reproduces the
+discrepancy, so a stopped shrink still gives a replay case. This never throws, so every failure gets its record. -/
 private def report (key : Key) (input : Input) (bounds : Bounds) (plant : Plant)
-    (failure : Failure) (deadline : Nat) : IO (Lean.Json × Shrunk) := do
+    (failure : Failure) (deadline : Option Nat) : IO (Lean.Json × Shrunk) := do
   let (minimized, shrunk) ← minimize input bounds plant failure deadline
   let record := caseRecord key input (some minimized)
   say s!"  record {record.compress}"
@@ -428,17 +451,24 @@ private def judgeAt (index : Nat) (plant : Plant) : IO Judged := do
   let seed : Seed := ⟨20261207, index⟩
   IO.ofExcept (compareCase (generate seed) (boundsOf seed) plant)
 
-/-- A real run of the compiler on a campaign case, on one route and backend. -/
-private def runAt (index : Nat) (route : Interfaces.Route) (backend : Interfaces.BackendKind) : IO Run := do
-  let loaded ← IO.ofExcept ((Stages.Input.load path (generate ⟨20261207, index⟩).source).mapError (·.message))
-  IO.ofExcept (observe backend route Driver.productionSSAWork loaded)
+/-- A real run of the compiler on a campaign case, on one route and backend, under `base` (the
+regression the orchestration check injects; none in the gate). -/
+private def runAt (base : Plant) (index : Nat) (route : Interfaces.Route)
+    (backend : Interfaces.BackendKind) : IO Run := do
+  let input := generate ⟨20261207, index⟩
+  let loaded ← IO.ofExcept ((Stages.Input.load path input.source).mapError (·.message))
+  let run ← IO.ofExcept (observe backend route (base.ssaWork route backend Driver.productionSSAWork) loaded
+    (base.steps input stepBound))
+  return ⟨base.compiler input route backend run.observed, base.sizes input route backend run.sizes⟩
 
 /-- The planted controls: each changes one input of the comparison on one real case, and the
 comparison must report exactly the planted subjects (none for a control that must pass). The
 replacements are real results: another case's observations or sizes, or the compiler's run at
 another SSA work budget, or a real result changed in one field. Then planted discrepancies go
-through `report` and must come back as records that replay and shrink. -/
-private def controls (deadline : Nat) : IO Nat := do
+through `report` and must come back as records that replay and shrink. Every plant goes over `base`
+(`Plant.over`), and the real results come from runs under it. Each control is a named check that
+throws if it fails; making them throws if a real result they need cannot be had. -/
+private def plantedControls (base : Plant) : IO (List (String × IO Unit)) := do
   -- `…, bytes a..b]` → `…, bytes a..b+1]`: the stop of the line's citation.
   let shiftStop (line : String) : String :=
     match line.toList.reverse with
@@ -462,25 +492,28 @@ private def controls (deadline : Nat) : IO Nat := do
       (b : Interfaces.BackendKind) : Bool := r == route && b == backend
   let onlyAt (route : Interfaces.Route) (backend : Interfaces.BackendKind) (carrier : String)
       (change : Observed → Observed) : Plant :=
-    { compiler := fun r b os => if at_ route backend r b then
+    { compiler := fun _ r b os => if at_ route backend r b then
         os.map fun (c, o) => (c, if c == carrier then change o else o) else os }
   let replaced (route : Interfaces.Route) (backend : Interfaces.BackendKind)
       (donor : List (String × Observed)) : Plant :=
-    { compiler := fun r b os => if at_ route backend r b then donor else os }
+    { compiler := fun _ r b os => if at_ route backend r b then donor else os }
   let atRoute (route : Interfaces.Route) (change : Exhaustive.Expected → Exhaustive.Expected) : Plant :=
     { spec := fun r e => if r == route then change e else e }
+  let sizesAt (route : Interfaces.Route) (backend : Interfaces.BackendKind)
+      (change : List Size → List Size) : Plant :=
+    { sizes := fun _ r b s => if at_ route backend r b then change s else s }
   let returnPlusOne : Observed → Observed
     | .returned s e => .returned (if s == 0 then s else s + 1) e | o => o
   -- Real results of other cases: case 13's and case 12's checked LCB limit stops, case 10's
   -- checked LCB returns, case 13's and case 12's checked LCB bodies, case 15's scanner cutoff.
-  let run13 ← runAt 13 .checked .lcb
+  let run13 ← runAt base 13 .checked .lcb
   let stop13 := run13.observed
-  let run12 ← runAt 12 .checked .lcb
+  let run12 ← runAt base 12 .checked .lcb
   let stop12 := run12.observed
   let sizes12 := run12.sizes
-  let returns10 := (← runAt 10 .checked .lcb).observed
+  let returns10 := (← runAt base 10 .checked .lcb).observed
   let sizes13 := run13.sizes
-  let some scanner15 := (← IO.ofExcept (specify (generate ⟨20261207, 15⟩).source)).scanner
+  let some scanner15 := base.scanner (← IO.ofExcept (specify (generate ⟨20261207, 15⟩).source)).scanner
     | fail "case 15 has no scanner cutoff"
   -- Case 13's body is above two limits; the validator reports the first (values), not the second.
   let some second13 := ((sizes13.filter fun (_, measured, limit) => limit < measured).drop 1).head?
@@ -513,7 +546,7 @@ private def controls (deadline : Nat) : IO Nat := do
       onlyAt .checked .lcb "refusal" fun | .stopped _ line => .stopped 1 line | o => o,
       ["checked lcb refusal"]),
     ("compiler: an LLVM stop at an SSA work budget of 1, in place of a return", 45,
-      { ssaWork := fun r b => if at_ .unchecked .llvm r b then 1 else Driver.productionSSAWork },
+      { ssaWork := fun r b n => if at_ .unchecked .llvm r b then 1 else n },
       ["unchecked llvm refusal"]),
     ("compiler: case 13's LCB limit stop in place of a return", 45, replaced .checked .lcb stop13,
       ["checked lcb refusal"]),
@@ -525,16 +558,15 @@ private def controls (deadline : Nat) : IO Nat := do
       onlyAt .checked .lcb "refusal" fun | .stopped n _ => .stopped n (limitLine .lcb second13) | o => o,
       ["checked lcb refusal"]),
     ("limit: a stop where no size is above its limit", 36,
-      { sizes := fun r b s => if at_ .unchecked .lcb r b then s.map fun (n, m, l) => (n, min m l, l) else s },
+      sizesAt .unchecked .lcb fun s => s.map fun (n, m, l) => (n, min m l, l),
       ["unchecked lcb refusal"]),
     ("limit: case 13's stop and body on a program the specification refuses", 30,
-      { replaced .unchecked .lcb stop13 with sizes := fun r b s => if at_ .unchecked .lcb r b then sizes13 else s },
+      { replaced .unchecked .lcb stop13 with sizes := (sizesAt .unchecked .lcb fun _ => sizes13).sizes },
       ["unchecked lcb refusal"]),
     ("limit: case 12's body sizes on case 13", 13,
-      { sizes := fun r b s => if at_ .checked .lcb r b then sizes12 else s },
-      ["generator", "checked lcb refusal"]),
+      sizesAt .checked .lcb (fun _ => sizes12), ["generator", "checked lcb refusal"]),
     ("limit: the scanner's cutoff before case 13's LCB body (must pass)", 15,
-      { sizes := fun _ b s => if b == .lcb then sizes13 else s }, []),
+      { sizes := fun _ _ b s => if b == .lcb then sizes13 else s }, []),
     ("specification: another return value", 45,
       atRoute .checked fun | .exit n => .exit (n + 1) | e => e, both .checked ["Memory", "BIR"]),
     ("specification: another trap line", 6,
@@ -553,11 +585,11 @@ private def controls (deadline : Nat) : IO Nat := do
       { scanner := fun _ => none }, all "refusal"),
     ("specification: case 15's scanner cutoff for a literal at the limit", 14,
       { scanner := fun _ => some scanner15 }, all "refusal")]
-  for (name, index, plant, expected) in cases do
-    let found := (← judgeAt index plant).found
+  let judged := cases.map fun (name, index, plant, expected) => (s!"{name} (case {index})", do
+    let found := (← judgeAt index (plant.over base)).found
     let subjects := (found.map (·.subject)).mergeSort
     unless subjects == expected.mergeSort do
-      fail s!"control {name} (case {index}): reported {found.map fun d => s!"{d.subject}: {d.detail}"}"
+      fail s!"reported {found.map fun d => s!"{d.subject}: {d.detail}"}")
   -- The reporting path, through the campaign's own `examine` and `report`: each plant's failure
   -- comes back as a record whose key replays the input, made as stated. A wrong nonzero return,
   -- on a case and on a mutated case's repaired program, shrinks to the smallest return the plant
@@ -579,65 +611,157 @@ private def controls (deadline : Nat) : IO Nat := do
     ("a wrong return on a boundary chain past the deadline", { seed := ⟨20261207, 12⟩ },
       generate ⟨20261207, 12⟩, wrongReturn, true, .deadline, none),
     ("case 12's body sizes on case 13", { seed := ⟨20261207, 13⟩ }, generate ⟨20261207, 13⟩,
-      { sizes := fun r b s => if at_ .checked .lcb r b then sizes12 else s }, false, .minimal, none),
+      sizesAt .checked .lcb (fun _ => sizes12), false, .minimal, none),
     ("a wrong return whose smaller candidates cannot be judged", { seed := ⟨20261207, 5⟩ }, case5,
-      { wrongReturn with steps := fun i => if i.source.data == case5.source.data then stepBound else 0 },
+      { wrongReturn with steps := fun i n => if i.source.data == case5.source.data then n else 0 },
       false, .minimal, none),
-    ("an input that cannot be judged", { seed := ⟨20261207, 5⟩ }, case5, { steps := fun _ => 0 }, false,
+    ("an input that cannot be judged", { seed := ⟨20261207, 5⟩ }, case5, { steps := fun _ _ => 0 }, false,
       .unshrunk "", none)]
-  for (name, key, input, plant, late, made, minimizedExpected) in reports do
-    say s!"CONTROL {name} (planted)"
-    let (_, some failure) ← examine key input (boundsOf key.seed) plant
-      | fail s!"control report {name} ({key.text}): no failure"
-    let (record, shrunk) ← report key input (boundsOf key.seed) plant failure (if late then 0 else deadline)
-    let replayed := (record.getObjValAs? String "seed").toOption.bind Key.parse |>.bind Key.input
-    let minimized := match minimizedExpected with
-      | some expected => record.getObjValD "minimizedExpected" == expected
-      | none => record.getObjValD "minimizedSource" == record.getObjValD "source"
-    unless shrunk.kind == made.kind && replayed.map (·.source.data) == some input.source.data && minimized do
-      fail s!"control report {name} ({key.text}): record {record.compress}"
-  return cases.length + reports.length
+  -- A report control shrinks with no deadline, or with one already past.
+  let reported := reports.map fun (name, key, input, plant, late, made, minimizedExpected) =>
+    (s!"report {name} ({key.text})", do
+      say s!"CONTROL {name} (planted)"
+      let plant := plant.over base
+      let (_, some failure) ← examine key input (boundsOf key.seed) plant
+        | fail "no failure"
+      let (record, shrunk) ← report key input (boundsOf key.seed) plant failure (if late then some 0 else none)
+      let replayed := (record.getObjValAs? String "seed").toOption.bind Key.parse |>.bind Key.input
+      let minimized := match minimizedExpected with
+        | some expected => record.getObjValD "minimizedExpected" == expected
+        | none => record.getObjValD "minimizedSource" == record.getObjValD "source"
+      unless shrunk.kind == made.kind && replayed.map (·.source.data) == some input.source.data && minimized do
+        fail s!"record {record.compress}")
+  return judged ++ reported
 
-private def run : IO Unit := do
-  let started ← IO.monoMsNow
-  let deadline := started + shrinkDeadline
-  Slice0Fuzz.run ["self-test"]
-  IO.println s!"Slice 0 corpus: {← controls deadline} planted controls caught"
+/-- Run the planted controls over `base`, every one whatever the others give: the number caught,
+and a problem for each one that is not (or one for all, if their real results cannot be had). -/
+private def controls (base : Plant) : IO (Nat × List String) := do
+  match ← (plantedControls base).toBaseIO with
+  | .error e => return (0, [s!"controls: their real results cannot be had ({e})"])
+  | .ok checks =>
+    let mut problems : List String := []
+    for (name, check) in checks do
+      try check catch e => problems := problems ++ [s!"control {name}: {e}"]
+    return (checks.length - problems.length, problems)
+
+/-- What a run of the gate found: the keys of the inputs it wrote a record for, in campaign order,
+the campaign's coverage, and why it fails (none: it passes). -/
+private structure Outcome where
+  recorded : List String
+  coverage : Lean.NameMap Nat
+  problems : List String
+
+/-- The gate on the campaign cases `indices`, every comparison under `base` (none in the gate): the
+planted controls, then the campaign, then a record for every failing input, before the gate's
+problems are stated. A failing control, a result the controls cannot have, an input that cannot be
+judged and a failure to shrink are each collected, not raised, so every failing input gets its
+record whatever the controls give. An input fails on a discrepancy, if it cannot be judged, or if the LCB limit stops
+the comparison accepted on it are not its pinned ones (`expectedStops`, the pins of these cases). -/
+private def orchestrate (base : Plant) (indices : List Nat) (deadline : Option Nat) : IO Outcome := do
+  let (caught, controlProblems) ← controls base
+  IO.println s!"Slice 0 corpus: {caught} planted controls caught"
   let campaign ← IO.monoMsNow
   let mut coverage : Lean.NameMap Nat := {}
-  let mut inputs := 0
+  let mut inputs : List Key := []
   let mut stops : List (Key × LimitStop) := []
   let mut failures : List (Key × Input × Bounds × Failure) := []
-  for index in [:caseCount] do
+  let pinned := expectedStops.filter fun (key, _) => (Key.parse key).any (indices.contains ·.seed.index)
+  for index in indices do
     let seed : Seed := ⟨20261207, index⟩
     coverage := countCoverage coverage (generate seed)
     for (key, input) in inputsOf seed do
-      inputs := inputs + 1
-      let (accepted, failure) ← examine key input (boundsOf seed)
+      inputs := inputs ++ [key]
+      let (accepted, failure) ← examine key input (boundsOf seed) base
       stops := stops ++ accepted.map (key, ·)
+      let observed := accepted.map fun s => (key.text, s.subject, s.predicted.1)
+      let pins := pinned.filter (·.1 == key.text)
+      let failure := failure.orElse fun _ => if observed == pins then none else
+        some (.unpinned s!"LCB limit stops {observed.map (·.2)}, pinned {pins.map (·.2)}")
       if let some failure := failure then
+        if let .unpinned why := failure then say s!"UNPINNED {key.text}: {why}"
         failures := failures ++ [(key, input, boundsOf seed, failure)]
-  IO.println s!"Slice 0 corpus: {caseCount} cases, {inputs} inputs, against the specification \
+  IO.println s!"Slice 0 corpus: {indices.length} cases, {inputs.length} inputs, against the specification \
     in {((← IO.monoMsNow) - campaign)} ms"
   IO.println s!"LCB limit stops, each at the first size of the emitted body above its limit: {stops.length}"
   for (key, s) in stops do
     let (r, m, l) := s.predicted
     IO.println s!"  {key.text} {s.subject}: predicted {r} {m} > {l}; observed {(s.line.replace "\n" "").quote}"
   IO.println s!"coverage {(coverageJson coverage).compress}"
-  -- Every failure's record first, so that no later check cuts one off.
   for (key, input, bounds, failure) in failures do
-    say s!"REPLAY {key.text} ({match failure with | .differs d => d.subject | .unjudged _ => "unjudged"})"
-    let _ ← report key input bounds {} failure deadline
-  let mut problems : List String := []
+    say s!"REPLAY {key.text} ({failure.label})"
+    let _ ← report key input bounds base failure deadline
+  let mut problems := controlProblems
+  -- The pins on the campaign's inputs were compared input by input; any other names an input it lacks.
+  let gone := pinned.filter fun (key, _) => !inputs.any (·.text == key)
+  unless gone.isEmpty do problems := problems ++ [s!"pinned LCB limit stops on inputs the campaign lacks: {gone}"]
   unless failures.isEmpty do
-    problems := problems ++ [s!"{failures.length} inputs where the compiler and the specification differ \
-      or that cannot be judged: {failures.map (·.1.text)}"]
-  let missing := requiredCoverage.filter fun tag => (coverage.find? (Lean.Name.mkSimple tag)).isNone
+    problems := problems ++ [s!"{failures.length} inputs where the compiler and the specification differ, \
+      that cannot be judged, or whose LCB limit stops are not the pinned ones: {failures.map (·.1.text)}"]
+  return ⟨failures.map (·.1.text), coverage, problems⟩
+
+/-- The orchestration check: the whole gate (`orchestrate`), on cases 5 and 13, under three
+regressions of the compiler or its evaluator. Each run must end with a record for every failing
+input, and with the controls' failure among its problems, of the kind given, or none. Under an
+evaluation bound of zero steps, cases 5 and 13 cannot be judged (each has carriers to evaluate) and
+neither can case 10, whose returns the controls need, so making the controls fails. Where the
+emitter makes case 13's checked LCB body one value larger (and the compiler prints that line),
+case 13 differs from the generator's predicted size, a boundary discrepancy, and each control on
+case 13 fails on its own. Where the emitter makes case 5's checked LCB body case 13's, and the
+compiler stops on it as on case 13, the comparison accepts the stop, which is not pinned; no
+control fails, and case 5 is recorded for its stops alone. Shrinking is past its deadline. -/
+private def orchestrationChecks : IO (List String) := do
+  let case5 := generate ⟨20261207, 5⟩
+  let case13 := generate ⟨20261207, 13⟩
+  let run13 ← runAt {} 13 .checked .lcb
+  let some (some first13) := (boundsOf ⟨20261207, 13⟩).chain | fail "case 13 is no boundary chain above a limit"
+  let grown : Size := (first13.1, first13.2.1 + 1, first13.2.2)
+  let atCheckedLCB (r : Interfaces.Route) (b : Interfaces.BackendKind) : Bool := r == .checked && b == .lcb
+  let regressions : List (String × Plant × List String × Option String) := [
+    ("an evaluation bound of zero steps", { steps := fun _ _ => 0 },
+      ["slice0-v2:20261207:5", "slice0-v2:20261207:13"], some "controls: "),
+    ("case 13's checked LCB body one value larger",
+      { sizes := fun i r b s => if i.source.data == case13.source.data && atCheckedLCB r b then
+          s.map fun x => if x == first13 then grown else x else s
+        compiler := fun i r b os => if i.source.data == case13.source.data && atCheckedLCB r b then os.map fun
+          | (c, .stopped n line) => (c, .stopped n (if line == limitLine .lcb first13 then limitLine .lcb grown else line))
+          | co => co else os },
+      ["slice0-v2:20261207:13"], some "control "),
+    ("case 13's checked LCB body and limit stop on case 5",
+      { sizes := fun i r b s => if i.source.data == case5.source.data && atCheckedLCB r b then run13.sizes else s
+        compiler := fun i r b os => if i.source.data == case5.source.data && atCheckedLCB r b then
+          run13.observed else os },
+      ["slice0-v2:20261207:5"], none)]
+  let mut problems : List String := []
+  for (name, base, recorded, controlsFail) in regressions do
+    say s!"ORCHESTRATION {name} (planted on the whole gate)"
+    let outcome ← orchestrate base [5, 13] (some 0)
+    let controlProblems := outcome.problems.filter (·.startsWith "control")
+    let controlsAsStated := match controlsFail with
+      | some kind => controlProblems.any (·.startsWith kind)
+      | none => controlProblems.isEmpty
+    unless outcome.recorded == recorded && controlsAsStated do
+      problems := problems ++ [s!"orchestration check {name}: records for {outcome.recorded}, \
+        problems {outcome.problems}"]
+  return problems
+
+/-- The gate (`SLICE0_GATE_MODE` unset): the generator's self-test, then `orchestrate` on the
+campaign, then its coverage. With `SLICE0_GATE_MODE=orchestration`, the orchestration check. -/
+private def run : IO Unit := do
+  let started ← match (← IO.getEnv "SLICE0_GATE_STARTED").bind String.toNat? with
+    | some started => pure started
+    | none => IO.monoMsNow
+  if (← IO.getEnv "SLICE0_GATE_MODE") == some "orchestration" then
+    let problems ← orchestrationChecks
+    unless problems.isEmpty do fail (String.intercalate "; " problems)
+    IO.println s!"Slice 0 corpus: the gate wrote every record under each regression, in \
+      {(← IO.monoMsNow) - started} ms"
+    return
+  let selfTest ← (Slice0Fuzz.run ["self-test"]).toBaseIO
+  let outcome ← orchestrate {} (List.range caseCount) (some (started + shrinkDeadline))
+  let mut problems := outcome.problems
+  if let .error e := selfTest then problems := s!"generator self-test: {e}" :: problems
+  let missing := requiredCoverage.filter fun tag => (outcome.coverage.find? (Lean.Name.mkSimple tag)).isNone
   unless missing.isEmpty do problems := problems ++ [s!"the campaign misses coverage {missing}"]
-  let observed := stops.map fun (key, s) => (key.text, s.subject, s.predicted.1)
-  unless observed == expectedStops do
-    problems := problems ++ [s!"the LCB limit stops are not the pinned ones (`expectedStops`): \
-      new {observed.filter (!expectedStops.contains ·)}, gone {expectedStops.filter (!observed.contains ·)}"]
   unless problems.isEmpty do fail (String.intercalate "; " problems)
   IO.println "Slice 0 registered corpus agrees with the specification"
 

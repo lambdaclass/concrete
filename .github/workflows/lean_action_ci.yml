@@ -524,8 +524,9 @@ jobs:
         # The gate loads its imports already built. `Gate.lean imports` lists them from the headers of
         # Corpus.lean and Slice0.lean (among them the specification's evaluator, the printed-refusal
         # judgments and the LCB size table, outside what tests.sh builds); they are built here, outside the
-        # gate's 180 s bound.
-        run: LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; imports=$(lean --run scripts/checks/compiler/diff_fuzz/Gate.lean imports); lake build $imports; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
+        # gate's 180 s bound. Then the gate's orchestration check (`Gate.lean orchestration`) runs under its
+        # own 120 s bound.
+        run: LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; imports=$(lean --run scripts/checks/compiler/diff_fuzz/Gate.lean imports); lake build $imports; gate_limits 64 40000; bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean; exec bash scripts/checks/lib/bounded.sh 120 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean orchestration'
 
   # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
