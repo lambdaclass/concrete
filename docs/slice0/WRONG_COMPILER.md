@@ -942,7 +942,19 @@ no macOS build exists here, so the observation `lcb exit 178` that the control r
 - The rows field of a mutant whose gate builds failed names them: `not run (builds of tests.sh's own failed:
   NAMES)`, as the `INCOMPLETE` message after a passing default build does.
 
-**Measured** (round 16): pending; recorded with the commit it was measured at.
+**Measured** (round 16) on `x86_64-linux`, with the runner given the six changed rows (`--jobs 1`; exit 0;
+"6 run now, 0 kept … 0 new survivors, 0 refuse a valid program"), at the commit the results key names,
+`391a95afa`, tree `49672e0499c8e0f107c7ae871e87b358786683b5`. That commit's code and this file's text above
+this paragraph are what ran; the commit that records this paragraph changes only this file. The harness's
+stamp after the round rewrites the commit SHAs, not the tree, so on the branch the measured commit is the
+one with that tree. Results: the pristine control `control ok`; C1 `SURVIVOR: miscompiles`, `lit177`: lcb
+exit 178, llvm exit 177 (pristine 177 on both), seal, build and rows passing; C2 `REFUSES A VALID PROGRAM
+(TOOL-FAILURE); no registered check fails`, rows field `FAIL (exit 1): stopped at the compiler's refusal of
+row tests/slice0/lcb_value_limit.con [llvm] (cli replay-differs)`, as in round 15; V2 and V6 `killed:
+build`, signature `build: theorem _private.Concrete.Backend.LLVMDetermines.0.Concrete.Backend.LLVMDetermines.follow_result`
+(error at `LLVMDetermines.lean:1526:32`); V4 `killed: build`, signature naming the private `follow_branch`
+(errors from `LLVMDetermines.lean:1319:83`). The runner's signatures name the private lemmas by their
+private names. The other 38 mutants were not run again.
 
 ### Running the whole catalogue
 
