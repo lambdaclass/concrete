@@ -520,7 +520,10 @@ jobs:
       - name: Manifest tests (LLVM and LCB, native; shard ${{ matrix.shard }})
         run: nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}
       - name: Slice 0 generated corpus controls
-        if: matrix.shard == 'gates'
+        if: matrix.shard == 'rows'
+        # It runs in the `rows` shard, which ends well inside its limit (23 min on x86-64 and 37 min on
+        # aarch64-macos in run 50546942922); the x86-64 `gates` shard took 58 min on main (run
+        # 50507419557), and with this step added it reached its 60 min limit (run 50546942922).
         # The gate loads its imports already built. `Gate.lean imports` lists them from the headers of
         # Corpus.lean and Slice0.lean (among them the specification's evaluator, the printed-refusal
         # judgments and the LCB size table, outside what tests.sh builds); they are built here, outside the

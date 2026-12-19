@@ -49,7 +49,7 @@ local minimum under the implemented reductions. Pass it to `writeCase` to save
 `minimized.con`, `minimizedSource`, and `minimizedExpected` alongside the original
 and its replay key. In generation and replay, the minimized record fields are null.
 
-The generated corpus gate runs as a separate step in the CI gates shard.
+The generated corpus gate runs as a separate step in the CI rows shard.
 It loads its imports already built. `Gate.lean imports` prints them: the imports
 of `Corpus.lean` and `Slice0.lean` as Lean parses their headers, but `Slice0`,
 which the gate builds itself, and the toolchain's `Init`, `Std` and `Lean`. The
