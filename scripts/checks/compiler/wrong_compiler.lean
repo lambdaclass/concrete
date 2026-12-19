@@ -1,3 +1,5 @@
+import Lean.Elab.ParseImportsFast
+
 /-!
 # Wrong-compiler catalogue for slice 0 (owner, 2026-12-09; ROADMAP R-0757)
 
@@ -212,6 +214,11 @@ structure Mutant where
   point. A mutant with several patches is one miscompilation spread over several sites (or two
   mutants combined, to see what stops the pair). -/
   patches : List Patch
+  /-- Further edits for one host target (`hostTarget`) each, applied after `patches` on that host
+  only: the same fault at the site that host's build runs (C1, whose LCB body goes through a
+  different printer on each host). A mutant that has them names every supported host (`hosts`,
+  `check`). -/
+  hostPatches : List (String × List Patch) := []
   witnesses : List Witness := []
   /-- The theorem or check the catalogue expected to stop the mutant (the verdict is measured). -/
   expected : String
@@ -222,6 +229,13 @@ structure Mutant where
   refusal, on its CLI witness and on the registered rows, which it stops at a row's public CLI
   build (`replay-differs`), not by an earlier check. -/
   control : Option Control := none
+
+/-- The edits of `m` on the host target `host`: `patches`, then that host's `hostPatches`. -/
+def Mutant.patchesOn (m : Mutant) (host : String) : List Patch :=
+  m.patches ++ ((m.hostPatches.lookup host).getD [])
+
+/-- The host targets the runner supports (`hostTarget`). -/
+def hosts : List String := ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
 
 /-! ## Witness programs -/
 
@@ -320,6 +334,8 @@ def wordLemmas := "Concrete/Backend/LCBWordLemmas.lean"
 def emitLLVM := "Concrete/Backend/EmitLLVM.lean"
 def runtime := "Concrete/Backend/Runtime.lean"
 def amd64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AMD64.lean"
+def aarch64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AArch64.lean"
+def typedA64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/Verified/TypedA64.lean"
 
 /-! Patches shared by a mutant and a combination of mutants. -/
 
@@ -512,16 +528,24 @@ def mutants : List Mutant := [
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
   -- C1 plants its fault where only a premise speaks. Since #374 the LLVM emitter is not such a place:
-  -- `Backend.LLVMDetermines` relates every safe BIR to the run of its emitted items, so a literal the
-  -- emitter decodes wrongly breaks `decodeLiteral_bits`. LCB's x86-64 assembly text is: the proved
-  -- LCB path ends at LCB's verified module, and its text to the linked executable is the premise
-  -- P_lcb_compatibility; the checks of an image's returned words (`NativeImage.ReturnCheck`) read
-  -- arm64 images only, and the stack fact an x86-64 image gets bounds its stack, not its values.
-  { id := "C1-planted-survivor", stage := "control", intent := "planted: LCB's x86-64 assembly loads the constant 177 as 178"
-    patches := [⟨amd64, "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w n}, {reg w r}\"]",
-      "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w (if n = 177 then 178 else n)}, {reg w r}\"]"⟩]
+  -- Since #374 the LLVM emitter's items are covered (`Backend.LLVMDetermines`; a literal it decodes
+  -- wrongly breaks `decodeLiteral_bits`), so the control plants in the text LCB prints for the body,
+  -- at the printer each host's build runs (`hostPatches`): x86_64-linux and aarch64-linux go through
+  -- the compatibility path (`ImageTheorem.lcbPath`, `EmitLCB.assembleFunction`), printed by
+  -- `AMD64.emitModuleValidated` and `AArch64.emitModuleValidated`; aarch64-macos goes through LCB's
+  -- verified path, whose instructions `Verified.TypedA64` renders (private `renderInstruction`). Each
+  -- text is a premise (P_lcb_compatibility, P_lcb_native), and no theorem reads the printed constant.
+  { id := "C1-planted-survivor", stage := "control", intent := "planted: the text LCB prints for the body loads the constant 177 as 178"
+    patches := []
+    hostPatches := [
+      ("x86_64-linux", [⟨amd64, "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w n}, {reg w r}\"]",
+        "  | .constant n => pure [s!\"\\tmov{if w == .long then \"absq\" else \"l\"} ${Semantics.constant w (if n = 177 then 178 else n)}, {reg w r}\"]"⟩]),
+      ("aarch64-linux", [⟨aarch64, "  | .constant n => return if slots.registers.isEmpty then immediate width destination n\n    else compactImmediate width destination n",
+        "  | .constant n => return if slots.registers.isEmpty then immediate width destination (if n = 177 then 178 else n)\n    else compactImmediate width destination (if n = 177 then 178 else n)"⟩]),
+      ("aarch64-macos", [⟨typedA64, "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{chunk}, lsl #{shift}\"",
+        "  | .movz width reg chunk shift => s!\"\\tmovz {register width reg}, #{if chunk == 177 && shift == 0 then 178 else chunk}, lsl #{shift}\""⟩])]
     witnesses := [lit177]
-    expected := "nothing, on an x86-64 host: LCB's AMD64 printer is premise P_lcb_compatibility, read by no theorem, seal file or check of an image's returned words (those are arm64's), and no row or fixture uses 177; must be SURVIVOR (on an arm64 host the plant changes nothing: CONTROL FAILED)"
+    expected := "nothing on any host; must be SURVIVOR. x86_64-linux: LCB's AMD64 printer (premise P_lcb_compatibility); no checker reads an x86-64 image's words. aarch64-linux: LCB's AArch64 printer (P_lcb_compatibility); the image check of NativeImage.Receipt.issue (ReturnCheck.simulateCheck: the image's returned word is the LCB body's) refuses lit177's image-validated receipt, so the build publishes lcb.image-receipt-refused, exits 0 and runs the image, and no theorem, fixture, row or runner step reads that note. aarch64-macos: the verified path's text, the private TypedA64.renderInstruction (P_lcb_native), which no theorem unfolds at movz; no image checker on that host. No seal file pins LCB, and no row or fixture loads 177"
     control := some { verdict := "SURVIVOR", evidence := some ("lit177", .observed "lcb exit 178") } },
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
@@ -705,58 +729,97 @@ def outsideTheoremBuild : List (String × String) := [
   ("Concrete.Validation.Lockstep", "a validation library no compiler module imports"),
   ("Concrete.Validation.Trie", "a validation library no compiler module imports")]
 
-/-- The modules a Lean file's header imports: its `import` lines (each up to a trailing line comment),
-before the first line that is neither blank, a comment nor an import. Block comments (`/-` to `-/`,
-nested) may stand before and between them, as in `Concrete/Premises.lean`. -/
-def headerImports (text : String) : List String := Id.run do
-  let mut out := []
-  let mut depth := 0
-  for line in (text.splitOn "\n").map (·.trimAscii.toString) do
-    let opens := (line.splitOn "/-").length - 1
-    let closes := (line.splitOn "-/").length - 1
-    if depth > 0 || line.startsWith "/-" then
-      depth := depth + opens - closes
-      continue
-    if line.isEmpty || line.startsWith "--" then continue
-    match ((line.splitOn "--").headD "").splitOn " " |>.filter (!·.isEmpty) with
-    | ["import", m] => out := out ++ [m]
-    | _ => break
-  return out
+/-- The modules a Lean file's header imports, as Lean's own header parser reads them (`parseImports'`,
+the route of `scripts/checks/lib/module_graph.lean`): comments around and between the imports are
+Lean's to skip, and a header Lean cannot parse is an error, not a shorter list. `Init`, which Lean's
+header imports implicitly, is the toolchain's, not this package's, and is left out. -/
+def headerImports (text : String) (fileName : String) : IO (List String) := do
+  let header ← Lean.parseImports' text fileName
+  return (header.imports.toList.map (·.module.toString)).filter (· != "Init")
 
-#guard headerImports "/-\nDoc /- nested -/ text\n-/\nimport A -- why\n-- note\n\nimport B.C\n/-! doc -/\nimport D\nnamespace X\nimport E\n" ==
-  ["A", "B.C", "D"]
-
-/-- Where the theorem build's targets and `outsideTheoremBuild` fail to partition the imports of
-the library root `Concrete.lean`: a module in neither (it would build only in the default build,
-where an error in its theorems reads as a fixture's), one in both, a listed one the root no
-longer imports, or a target with no file. The closure follows the imports of this package's own modules (`Main` for
-`concrete`); another package's modules end it. -/
-partial def theoremBuildProblems (base : FilePath) : IO (List String) := do
-  let fileOf (m : String) : FilePath := base / (m.replace "." "/" ++ ".lean")
+/-- Where `targets` (with `Main`, the CLI's root) and `outside` fail to partition the imports of the
+library root `root`: a module in neither (it would build only in the default build, where an error
+in its theorems reads as a fixture's), one in both, a listed one the root no longer imports, a
+module listed twice, or a target with no file. `read m` is the text of module `m` when it is one of
+this package's own; the closure follows those, and another package's modules end it. -/
+partial def partitionProblems (targets outside : List String) (root : String)
+    (read : String → IO (Option String)) : IO (List String) := do
   let rec close (todo seen : List String) : IO (List String) := do
     match todo with
     | [] => return seen
     | m :: rest =>
       if seen.contains m then close rest seen
-      else
-        let f := fileOf m
-        if ← f.pathExists then close (rest ++ headerImports (← IO.FS.readFile f)) (seen ++ [m])
-        else close rest seen
-  let closure ← close (theoremModules ++ ["Main"]) []
-  let root ← headerImports <$> IO.FS.readFile (base / "Concrete.lean")
-  let outside := outsideTheoremBuild.map (·.1)
+      else match ← read m with
+        | some text => close (rest ++ (← headerImports text m)) (seen ++ [m])
+        | none => close rest seen
+  let closure ← close (targets ++ ["Main"]) []
+  let rootImports ← headerImports root "Concrete.lean"
   let mut problems := []
-  for m in theoremModules do
-    unless ← (fileOf m).pathExists do problems := problems ++ [s!"{m}: a theorem target with no file"]
-  for m in root do
+  for m in targets do
+    if (← read m).isNone then problems := problems ++ [s!"{m}: a theorem target with no file"]
+  for m in rootImports do
     match closure.contains m, outside.contains m with
     | false, false => problems := problems ++ [s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"]
     | true, true => problems := problems ++ [s!"{m}: in the theorem build and in outsideTheoremBuild"]
     | _, _ => pure ()
   for m in outside do
-    unless root.contains m do problems := problems ++ [s!"{m}: in outsideTheoremBuild, not imported by Concrete.lean"]
+    unless rootImports.contains m do problems := problems ++ [s!"{m}: in outsideTheoremBuild, not imported by Concrete.lean"]
   unless outside.eraseDups.length == outside.length do problems := problems ++ ["outsideTheoremBuild names a module twice"]
   return problems
+
+/-- The text of this package's module `m` under `base`, if it has a file. -/
+def moduleText (base : FilePath) (m : String) : IO (Option String) := do
+  let f := base / (m.replace "." "/" ++ ".lean")
+  if ← f.pathExists then return some (← IO.FS.readFile f) else return none
+
+/-- `partitionProblems` of the checkout at `base`: the theorem build's targets and
+`outsideTheoremBuild` against its `Concrete.lean`. -/
+def theoremBuildProblems (base : FilePath) : IO (List String) := do
+  partitionProblems theoremModules (outsideTheoremBuild.map (·.1))
+    (← IO.FS.readFile (base / "Concrete.lean")) (moduleText base)
+
+/-- The partition's negative control on the checkout at `base`: with
+`Concrete.Driver.ManifestRefusals` taken out of the theorem build's targets and its import moved to
+the end of the real `Concrete.lean` behind a trailing block comment, `partitionProblems` must
+report it (and nothing else). -/
+def rootPartitionControl (base : FilePath) : IO (Option String) := do
+  let m := "Concrete.Driver.ManifestRefusals"
+  let root ← IO.FS.readFile (base / "Concrete.lean")
+  let kept := (root.splitOn "\n").filter (·.trimAscii.toString != s!"import {m}")
+  unless kept.length + 1 == (root.splitOn "\n").length do
+    return some s!"Concrete.lean does not import {m} on one line of its own"
+  let moved := "\n".intercalate kept ++ s!"\nimport {m} /- diagnostics -/\n"
+  let got ← partitionProblems (theoremModules.erase m) (outsideTheoremBuild.map (·.1)) moved (moduleText base)
+  if got == [s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"] then return none
+  return some s!"with {m} out of the targets and its import commented, the partition reported {got}"
+
+/-- The partition's negative controls, on an in-memory package: a root importing a target `T`
+(which imports `H`), a listed `L`, and `N1`, `N2`, `N3` in neither, `N1` behind a trailing block
+comment on its import, `N2` after that line, `N3` after a nested block comment between imports. Each of
+`N1`, `N2`, `N3` must be reported, `H` (in the closure) and `L` (listed) must not; with `N1`,
+`N2`, `N3` listed, nothing is reported; a header Lean cannot parse is an error. -/
+def partitionControl : IO Unit := do
+  let files : List (String × String) :=
+    [("T", "import H\n"), ("H", ""), ("L", ""), ("N1", ""), ("N2", ""), ("N3", "")]
+  let read (m : String) : IO (Option String) := return files.lookup m
+  let root := "/- doc -/\nimport T\nimport L\nimport N1 /- note -/\nimport N2\n/- between\n  /- nested -/ -/\nimport N3 -- why\nimport H\n"
+  let neither (m : String) := s!"{m}: imported by Concrete.lean, neither in the theorem build nor in outsideTheoremBuild"
+  let got ← partitionProblems ["T"] ["L"] root read
+  unless got == [neither "N1", neither "N2", neither "N3"] do
+    throw (IO.userError s!"partition control: {got}")
+  let got ← partitionProblems ["T"] ["L", "N1", "N2", "N3"] root read
+  unless got.isEmpty do throw (IO.userError s!"partition control, all listed: {got}")
+  let got ← partitionProblems ["T"] ["L", "N1", "N2", "N3", "H"] root read
+  unless got == ["H: in the theorem build and in outsideTheoremBuild"] do
+    throw (IO.userError s!"partition control, H in both: {got}")
+  let got ← partitionProblems ["T", "Gone"] ["L", "N1", "N2", "N3", "Gone2"] root read
+  unless got == ["Gone: a theorem target with no file", "Gone2: in outsideTheoremBuild, not imported by Concrete.lean"] do
+    throw (IO.userError s!"partition control, missing files: {got}")
+  match ← (partitionProblems ["T"] ["L"] "import T\nimport\n" read).toBaseIO with
+  | .ok got => throw (IO.userError s!"partition control: an unparsable header read as {got}")
+  | .error _ => pure ()
+
+#eval partitionControl
 
 def occurrences (text pattern : String) : Nat :=
   if pattern.isEmpty then 0 else (text.length - (text.replace pattern "").length) / pattern.length
@@ -800,11 +863,12 @@ def witnessPath (name : String) : String := s!"tests/wrong_compiler/{name}.con"
 right after the header line, so they run before any registered row can stop `tests.sh`. -/
 def witnessManifest : String := "tests/manifest-wrong-compiler.tsv"
 
-/-- The files of the checkout at `root` that the mutant changes, with their mutated text, or the
-first patch whose site does not occur exactly once (after the earlier patches) or changes nothing. -/
-def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × String))) := do
+/-- The files of the checkout at `root` that the mutant changes on the host target `host`
+(`Mutant.patchesOn`), with their mutated text, or the first patch whose site does not occur exactly
+once (after the earlier patches) or changes nothing. -/
+def patched (root : FilePath) (m : Mutant) (host : String) : IO (Except String (List (String × String))) := do
   let mut files : List (String × String) := []
-  for p in m.patches do
+  for p in m.patchesOn host do
     let text ← match files.lookup p.file with
       | some text => pure text
       | none => IO.FS.readFile (root / p.file)
@@ -814,9 +878,9 @@ def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × 
     files := (p.file, text.replace p.old p.new) :: files.filter (·.1 != p.file)
   return .ok files
 
-/-- Apply the mutant's patches to the worktree `slot`. -/
-def applyPatches (slot : FilePath) (m : Mutant) : IO Unit := do
-  match ← patched slot m with
+/-- Apply the mutant's patches for the host target `host` to the worktree `slot`. -/
+def applyPatches (slot : FilePath) (m : Mutant) (host : String) : IO Unit := do
+  match ← patched slot m host with
   | .ok files => for (file, text) in files do IO.FS.writeFile (slot / file) text
   | .error why => throw (IO.userError s!"{m.id}: {why}")
 
@@ -1716,6 +1780,10 @@ def gateBuilds (records : List Record) : List (String × String) :=
   (records.filter fun r => r.step == "build" && !rowNames.contains r.name).map
     fun r => (r.name, r.value)
 
+/-- The builds of the gate's own (`gateBuilds`) whose recorded status is not 0. -/
+def failedGateBuilds (records : List Record) : List String :=
+  ((gateBuilds records).filter (·.2 != "0")).map (·.1)
+
 /-- A `tests.sh rows` run read from its exit status and records (`readRows`). -/
 structure RowsRun where
   /-- Every build the gate recorded outside its rows passed (`gateBuilds`): LCB's command line,
@@ -1745,7 +1813,8 @@ only from records that show it positively; every other run is `.error`, the reas
 `INCOMPLETE`:
 - the records are well formed: each step of each name is recorded once, every step is one
   `tests.sh` writes (`recordSteps`), the gate recorded its exit (equal to `code`), its `fail` flag
-  (0 or 1) and the library build, every check record is `failed`, every public CLI build has a
+  (0 or 1) and the library build, every build of the gate's own (`gateBuilds`) has a decimal exit
+  status, every check record is `failed`, every public CLI build has a
   class `cli_class` writes, and no row is incomplete (`rowClass`) nor any CLI build a tool failure
   or a timeout;
 - a passing run (exit 0) passed every build of its own (`gateBuilds`), ran at least one row, observed every row it began
@@ -1771,6 +1840,8 @@ def readRows (code : Nat) (records : List Record) : Except String RowsRun := do
     | some 1 => pure true
     | _ => throw "no fail flag 0 or 1 recorded"
   if (recorded records "library" "build").isNone then throw "no record of the library build"
+  if let some (n, v) := (gateBuilds records).find? (decimal ·.2 |>.isNone) then
+    throw s!"{clip 80 n}: a build status `{clip 20 v}` that is not an exit status"
   let names := ((records.filter fun r => r.step == "emit" || r.step == "expect").map (·.name)).eraseDups
   let rows := names.map fun n => (n, rowClass records n)
   for (n, c) in rows do
@@ -1861,7 +1932,7 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   let (reset, resetClass) ← resetSlot x base slot
   if resetClass.unfinished.isSome then
     return unfinished s!"INCOMPLETE: the reset of the worktree: {(resetClass.unfinished).getD "?"}: {clip 200 (tailLines 1 reset.out)}"
-  applyPatches slot m
+  applyPatches slot m (← hostTarget slot)
   let (sealRun, sealClass) ← x.tool "runner:seal" answerClass slot sealLimit 60 "bash scripts/checks/stage_interfaces.sh"
   IO.FS.writeFile (logs / "seal.log") sealRun.out
   if sealClass.unfinished.isSome then return incomplete "seal" sealClass
@@ -1936,14 +2007,14 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
   -- imports and elaboration) builds modules the default build has built.
   if buildOk && !rowsRun.runnable then
     return verdictOf "?" "not run"
-      s!"INCOMPLETE: a build of tests.sh's own failed after the default build passed ({", ".intercalate ((gateBuilds records).filter (·.2 != "0") |>.map (·.1))})"
-  -- Before its rows, `tests.sh` builds the full-import emitter's imports, the library root
-  -- `Concrete`, which holds the `Concrete.Certificate` fixtures: when they fail, no row runs, so
-  -- the rows neither pass nor stop the mutant.
+      s!"INCOMPLETE: a build of tests.sh's own failed after the default build passed ({", ".intercalate (failedGateBuilds records)})"
+  -- Before its rows, `tests.sh` builds its own (`gateBuilds`), among them the full-import
+  -- emitter's imports, the library root `Concrete` with the `Concrete.Certificate` fixtures: when
+  -- one fails, no row runs, so the rows neither pass nor stop the mutant; the field names them.
   let rowDiffers := rowsRun.differing
   let rowChecksFail := rowsRun.runnable && (!rowsRun.checks.isEmpty || !rowDiffers.isEmpty)
   let rowsVerdict :=
-    if !rowsRun.runnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
+    if !rowsRun.runnable then s!"not run (builds of tests.sh's own failed: {", ".intercalate (failedGateBuilds records)})"
     else if rowsRun.exit == 0 then "pass"
     else
       let parts := (if rowDiffers.isEmpty then [] else [s!"rows differ: {", ".intercalate rowDiffers}"]) ++
@@ -2286,7 +2357,7 @@ def runPlant (x : Exec) (base slot out : FilePath) (p : Plant) : IO String := do
   match ← step "before" builders with
   | .error why => return s!"INCOMPLETE: {why}"
   | .ok before =>
-    applyPatches slot p.mutant
+    applyPatches slot p.mutant (← hostTarget slot)
     match ← step "after" p.build with
     | .error why => return s!"INCOMPLETE: {why}"
     | .ok after => return p.verdict before after
@@ -2315,8 +2386,6 @@ def tsvRow (key : Key) (v : Verdict) : String :=
 
 def lowerHex (n : Nat) (s : String) : Bool :=
   s.length == n && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
-
-def hosts : List String := ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
 
 /-- Whether `verdict` has one of the forms the runner writes (`measure`, `controlled`, `worker`):
 a whole verdict for the fixed ones, the first words followed by their detail for the others. -/
@@ -3024,6 +3093,10 @@ def importsFailed : List Record :=
 #guard (readRows 1 (importsFailed.take 2 ++ [⟨"r", "expect", "emit-only"⟩, ⟨"r", "emit", "0"⟩] ++ importsFailed.drop 2)).toOption.isNone
 #guard (readRows 0 (passing.map fun r => if r.name == "library" then { r with value := "1" } else r)).toOption.isNone
 #guard gateBuilds passing == [("library", "0")]
+#guard failedGateBuilds importsFailed == ["tests:emitter-full-imports"]
+-- A gate build's status is an exit status: any other value (here `bogus` in place of the failed
+-- emitter build, which without the check reads as a run stopped by that build) is refused.
+#guard (readRows 1 (importsFailed.map fun r => if r.name == "tests:emitter-full-imports" then { r with value := "bogus" } else r)).toOption.isNone
 -- A row is read by its recorded form: a row that runs needs its build and both runs, so its emit
 -- alone is no pass; an emit-only row has no run record; a row without a form, or with one value
 -- outside ok/differs/incomplete beside the other's `differs`, says nothing.
@@ -3291,12 +3364,19 @@ def companions : List (String × String) := [
 def check (base : FilePath) : IO UInt32 := do
   let mut bad := 0
   for p in plants do
-    if p.mutant.patches.isEmpty then IO.eprintln s!"{p.mutant.id}: a planted bug without a patch"; bad := bad + 1
+    if hosts.any (p.mutant.patchesOn · |>.isEmpty) then IO.eprintln s!"{p.mutant.id}: a planted bug without a patch"; bad := bad + 1
   for m in mutants ++ [evaluatorBug] do
-    if m.patches.isEmpty then continue
-    match ← patched base m with
-    | .error why => IO.eprintln s!"{m.id}: {why}"; bad := bad + 1
-    | .ok _ => IO.println s!"ok   {m.id}: one site each in {", ".intercalate (m.patches.map (·.file))}"
+    if m.patches.isEmpty && m.hostPatches.isEmpty then continue
+    -- Host patches name every supported host once, each with an edit: on every host the mutant
+    -- plants its fault at the site that host's build runs.
+    unless m.hostPatches.isEmpty || (m.hostPatches.map (·.1) == hosts && m.hostPatches.all (!·.2.isEmpty)) do
+      IO.eprintln s!"{m.id}: host patches for {m.hostPatches.map (·.1)}, not an edit for each supported host {hosts}"; bad := bad + 1
+    let on := if m.hostPatches.isEmpty then [hosts.headD ""] else hosts
+    for h in on do
+      let onHost := if m.hostPatches.isEmpty then "" else s!" on {h}"
+      match ← patched base m h with
+      | .error why => IO.eprintln s!"{m.id}{onHost}: {why}"; bad := bad + 1
+      | .ok _ => IO.println s!"ok   {m.id}{onHost}: one site each in {", ".intercalate ((m.patchesOn h).map (·.file))}"
   let ids := mutants.map (·.id)
   unless ids.eraseDups.length == ids.length do
     IO.eprintln "two mutants share an id"; bad := bad + 1
@@ -3307,6 +3387,9 @@ def check (base : FilePath) : IO UInt32 := do
   if partition.isEmpty then
     IO.println s!"ok   every module of the library root is in the theorem build ({theoremModules.length} targets and the CLI) or one of {outsideTheoremBuild.length} named outside it"
   else bad := bad + 1
+  match ← rootPartitionControl base with
+  | none => IO.println "ok   a library-root import outside the theorem build and the list is reported, also behind a trailing block comment"
+  | some why => IO.eprintln s!"the partition control failed: {why}"; bad := bad + 1
   let problems ← siteProblems base
   for p in problems do IO.eprintln p
   if problems.isEmpty then
@@ -3435,7 +3518,8 @@ def main (args : List String) : IO UInt32 := do
   | "--enumeration" :: ids => enumeration base ids
   | ["--list"] =>
     for m in mutants do
-      IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file))}\t{m.intent}\t{m.expected}"
+      let hostFiles := m.hostPatches.map fun (h, ps) => s!"{h}: {", ".intercalate (ps.map (·.file))}"
+      IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file) ++ hostFiles)}\t{m.intent}\t{m.expected}"
     return 0
   | _ =>
     let rec options (jobs : Nat) (dir : FilePath) (resume : Bool) :
