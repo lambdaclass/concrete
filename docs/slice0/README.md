@@ -337,6 +337,30 @@ syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
 and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 
+The work limit meters one check: the SSA renaming check that the registered SSA
+producer runs on the Memory program and the SSA program it built from it
+(`Memory.SSARenamingCheck.checkProducerRenaming`, run from the limit in
+[Program.lean](../../Concrete/Memory/SSARenamingCheck/Program.lean), called by
+`Memory.ReferenceSSA.buildSSAImage`). Each backend's build runs it from the full limit,
+which each backend's profile carries (`Driver.productionProfile`). A tick is one unit of
+that check's work ([Work.lean](../../Concrete/Memory/SSARenamingCheck/Work.lean)): the check
+spends one before each obligation it tests (`require`) and each list element it walks
+(`requireEach`, `chargeRows`), reserves units before each structural comparison
+(`EqualityWork`, one per list row), and spends one per UTF-8 byte of a name it reads
+(`meteredNameChars`). How many units it needs depends only on the two programs, not on
+time or on how long the built program runs. Nothing else is charged: lexing, parsing,
+elaboration, admission, the MIR and Memory lowerings, BIR building and emission, the
+producer's own construction of the SSA program, and the checks it makes before the
+renaming check (`checkVirtualRootsCopy`, the residual-check and lifetime preflights and
+`SSA.checkHandoff`) run outside the limit; the check does not compare or charge the
+project's source text. The work the check leaves is handed to the registered SSA passes,
+and slice 0 registers none. When the remaining budget cannot pay for the next unit, the
+check stops there with no result, and `concrete build` refuses the program under the
+resource rule `Profile.maxSSAWork` revision 1 with `BACKEND-LIMIT` and exit status 2. The
+message names the backend, the attempted tick and the key, for example
+``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.
+The attempted tick is always the limit plus one, not the work the program needs.
+
 The schema also admits `[policy] max-stack-bytes`, a whole-program stack limit
 in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB).
 `concrete build` checks it on each linked image before publishing. On
