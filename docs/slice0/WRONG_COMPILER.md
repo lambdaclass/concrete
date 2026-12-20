@@ -25,8 +25,9 @@ checks and measures no mutant ([round 14](#failures-that-are-no-verdict-round-14
 runner up to the LLVM theorems of #374 and moves C1 ([round 15](#the-llvm-theorems-round-15)); round 16 plants C1
 on every supported host and corrects what round 15 said those theorems cover
 ([round 16](#c1-on-every-host-and-what-llvmdetermines-states-round-16)). To run the whole
-catalogue, see [Running the whole catalogue](#running-the-whole-catalogue); its full run on 2026-12-19 is
-[the closing run](#the-closing-run-2026-12-19). The measure of the accepted
+catalogue, see [Running the whole catalogue](#running-the-whole-catalogue); its full run on 2026-12-20, at
+`b00910a40`, is [the closing run](#the-closing-run-at-b00910a40-2026-12-20), which supersedes
+[the run of 2026-12-19](#the-closing-run-2026-12-19). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -983,16 +984,52 @@ mutant's verdict only if that verdict is final and was measured at the same comm
 it always reruns the pristine control and C1 and C2 first. It exits 0 when every verdict it measured is
 final, 2 otherwise. It uses one slot and two threads; peak memory was not measured.
 
-Measured duration: [the closing run](#the-closing-run-2026-12-19) measured all 44 from nothing in one piece in
-3 h 36 min on this host (30 cores, shared with other work). The run before it, at `58bff04f4` (same section),
+Measured duration: [the closing run](#the-closing-run-at-b00910a40-2026-12-20) measured all 44 from nothing in
+one piece in 3 h 54 min on this host (30 cores, shared with other work), and
+[the run of 2026-12-19](#the-closing-run-2026-12-19) in 3 h 36 min. The run before that, at `58bff04f4` (same section),
 also ran all 44 from nothing in one piece, from 22:21:12Z to 02:34:11Z (4 h 13 min), but exited 2 with four
-verdicts not the required ones, so it is a time for a failed run. Before those two, the only figure was about
+verdicts not the required ones, so it is a time for a failed run. Before those three, the only figure was about
 six and a half hours, as a sum of two parts. The run of 2026-12-16 at `47173760` took 4 h 31 min
 for the pristine control, C1, C2 and 34 mutants. The other seven (F1, F5, L2, S1, R2, R3 and V2) had taken about
 2 h 5 min of slot time in a run with two slots that was stopped before it finished. A mutant the theorem build stops
 takes from a few seconds to about a minute; one that reaches the rows takes 8 to 29 minutes.
 
+### The closing run at b00910a40 (2026-12-20)
+
+**The full run.** At `b00910a4034641ba59b5269fbfaf2e2708bc8f93` (tree
+`11477a207c5e30239ea3d180cd2eb70cdbb2cd1b`), #379 as merged on main, on `x86_64-linux` with tool identity
+`e9c195551ef0934a327c7b1c9fe8ed92b7c797e9516ce8be9cc8a8276a12bbeb`, one slot, from 2026-12-20T02:34:46Z to
+06:28:40Z (3 h 54 min), exit 0. The runner's summary: "44 run now, 0 kept … 0 new survivors (), 0 refuse a
+valid program ()". Every row of its `results.tsv` names that commit, tree, host and tool identity. Every
+mutant's verdict, and each control's, is the same as in [the run of 2026-12-19](#the-closing-run-2026-12-19)
+(the `id` and `verdict` columns of the two `results.tsv` files are identical):
+
+- the pristine control: `control ok`;
+- C1: `SURVIVOR: miscompiles` (`lit177`: lcb exit 178, llvm exit 177), and C2: `REFUSES A VALID PROGRAM
+  (TOOL-FAILURE); no registered check fails`. Each control reads as it must;
+- 40 of the 41 mutants are stopped: 31 `killed: build` (V2, V4 and V6 among them), 1 `killed: seal + build`,
+  3 `killed: seal + fixtures + rows` (N2, N5, N7) and 5 `killed: rows` (N4, V1, P4, P5, P6);
+- E2: `not stopped (no witness change)`, the mutant known to be inert
+  ([its argument](#the-mutants-nothing-stopped-round-12)).
+
+It supersedes the run at `48b49f3f8` below as the closing run because #379 changed compiler code
+(`Concrete/Driver` and `Concrete/Backend/LCBLimits.lean`), which the reuse account below that run cannot
+cover. Its log and `results.tsv` are kept on the development host (the coordinator's stream directory
+`final-wrongc-b00910a40`) and are not tracked.
+
+**Reuse for `a42ae717f`.** Main is now `a42ae717f` (#380). `git diff --stat b00910a40 a42ae717f` lists four
+files: `ISSUES.tsv`, `ROADMAP.md`, `changelog.d/2026-12-20-slice0-closing-records-2.md` and
+`docs/slice0/README.md`. No step of the run reads them: the runner (`wrong_compiler.lean`), the seal
+(`stage_interfaces.sh`), `tests.sh` and the shell libraries under `scripts/checks/lib` name none of them, none
+is a Lean module, and no Lean module includes a file by `include_str`.
+So the verdicts above stand for `a42ae717f`. As below, this is an argument, not the runner's own key: a
+`--resume` at `a42ae717f` would measure everything again, since the tree differs. Which commit slice 0
+closes on is not decided; on any later commit that changes code this account has to be redone, or the
+catalogue run again.
+
 ### The closing run (2026-12-19)
+
+Superseded as the closing run by [the run at `b00910a40`](#the-closing-run-at-b00910a40-2026-12-20).
 
 **The full run.** At `48b49f3f865514714901fc79c7d7d2d31819111b` (tree
 `7c96b7ffe9f97da02fe8652bfb0832c6ce037dc7`), the last code commit of #377, on `x86_64-linux` with tool
@@ -1628,8 +1665,8 @@ it in Lean; the coordinator hands it to the image-checker stream.
 - **The seven mutants without a round-12 verdict** (F5, L2, S1, S2, R2, R3 and V2) have one in
   [round 13](#results). Closed.
 - **The closure candidate.** R-0757's done-when asks for the measurement on the exact commit slice 0 closes on.
-  [The closing run](#the-closing-run-2026-12-19) measured the whole catalogue at `48b49f3f8` (exit 0, no
-  survivor, no valid program refused, both controls as required) and stands for main at `553c972e9` by the
+  [The closing run](#the-closing-run-at-b00910a40-2026-12-20) measured the whole catalogue at `b00910a40` (exit 0, no
+  survivor, no valid program refused, both controls as required) and stands for main at `a42ae717f` by the
   reuse account there. Which commit slice 0 closes on is not decided; on any other commit that account is
   redone or the catalogue runs again ([the command](#running-the-whole-catalogue)).
 - **V4 in slice 3**, the first slice whose programs can have its branch shape

@@ -287,6 +287,57 @@ environment, which the Nix development shell sets up:
 Neither CLI has a publication barrier or reads any other `CONCRETE_*`
 variable.
 
+### A clean-host run (2026-12-20)
+
+The commands of [Build and run](#build-and-run) and [Verify a build](#verify-a-build), then the
+package page's `nix build .#concrete`, were followed at
+`a42ae717f830cf0bba4d5ce7de81040f71b8023d` (tree `76cd25812f4e6b39c54de6f375c8636808bdb9cd`) on
+`concrete-ci-2` (x86_64 Linux, 30 cores), in a fresh clone with a fresh `HOME`. The development shell
+gave Lean 4.35.0 and clang 21.1.8. Every step exited 0.
+
+Cache context. The Nix store was already populated by earlier work on that host, so this is not a cold
+Nix store: the development shell started in 1.3 s, and `nix build` fetched 66 store paths from
+`cache.nixos.org` and built 4 derivations, `concrete-0.1.0` among them. Lake had no cache: `lake build
+concrete` fetched `lean-compiler-backend` from GitHub and ran 721 jobs (359 Lean modules, 359 C
+objects and the executable built, none replayed). Two jobs of main's CI run 50605023577 ran on the
+same host during the run (Root checks until 09:04:39Z, Lean build until 09:16:33Z); the run itself took
+from 09:04:13Z to 09:13:12Z.
+
+Each step was timed with GNU `time -v`. Peak memory is the largest resident set of any process the
+step waited for. `nix build` runs its builds in the Nix daemon, outside that process tree, so its figure
+is the client's alone.
+
+| Step | Wall time | Peak memory | Result |
+|---|---|---|---|
+| `git clone`, then check out the commit | 7.6 s | 447 MiB | the commit and tree above |
+| `nix develop -c true` | 1.3 s | 420 MiB | |
+| `lake build concrete` | 2 min 04 s | 1.99 GiB | 1,065 s of user time (904% CPU) |
+| `concrete build tests/slice0/answer.con --backend llvm` | 9.6 s | 475 MiB | `language-rules version 0.1`; `llvm.exe` exits 42 |
+| `concrete build tests/slice0/bindings.con --backend lcb` | 9.5 s | 475 MiB | `language-rules version 0.1`; `lcb.exe` exits 42 |
+| `concrete build tests/slice0/answer.con` (both backends) | 10.2 s | 472 MiB | `language-rules version 0.1` |
+| `concrete verify` of that directory | 1 min 33 s | 9.52 GiB | both backends verified (below) |
+| `nix build .#concrete` | 4 min 38 s | 1.15 GiB (client) | the package |
+| the package's `concrete help` | 0.04 s | 116 MiB | the usage line |
+| the package's `concrete build tests/slice0/answer.con`, in the development shell | 5.2 s | 361 MiB | `language-rules version 0.1`; `llvm.exe` and `lcb.exe` exit 42 |
+
+Each built program ran in under 0.01 s with a peak of 5.6 MiB. In `concrete verify`, the kernel checked
+the LLVM declaration in 31,713 ms and 232,484,132 heartbeats, and the LCB declaration in 50,021 ms and
+289,191,659 heartbeats, against a budget of 1,200,000,000 each; `lcb.exe` has no image-validated receipt
+on x86_64 Linux, so the kernel checked no claim of the image.
+
+Sizes, in bytes: the development CLI `.lake/build/bin/concrete` 129,467,016 and the package's
+`concrete` 125,622,568; `llvm.exe` 8,160 and `lcb.exe` 8,288 for `answer.con` (the same from either
+CLI), and `lcb.exe` 8,384 for `bindings.con`.
+
+This run does not cover:
+
+* the AArch64 Linux and Apple Silicon macOS hosts;
+* the unchecked route: no option of `concrete build` selects it ([Refused programs](#refused-programs));
+* SSA ticks: no output of `concrete build` or `concrete verify`, and no published file, reports the SSA work
+  a build spends. The receipt records the work limit, not the work, and the only message that names a tick
+  is the `BACKEND-LIMIT` refusal, whose attempted tick is the limit plus one;
+* CI step times, which are in the CI runs and not measured here.
+
 ## Language and project file
 
 A program is a single `fn main() -> u8` with zero or more immutable
@@ -669,10 +720,13 @@ specification's. This is a test, not a proof. On each Linux target every compari
 | x86_64 Linux | `concrete-ci-2` | `8b081a3fc` | v5 | 1 h 06 min | 4 h 38 min |
 | AArch64 Linux | GitHub `ubuntu-24.04-arm` | `82d0cff2d` | v6 | 3 h 13 min | 12 h 25 min |
 | x86_64 Linux | `concrete-ci-2` | `82d0cff2d` | v6 | 1 h 03 min | 4 h 41 min |
+| AArch64 Linux | GitHub `ubuntu-24.04-arm` | `b00910a40` | v6 | 3 h 11 min | 13 h 04 min |
+| x86_64 Linux | `concrete-ci-2` | `b00910a40` | v6 | 1 h 00 min | 4 h 23 min |
 
-The first two are CI runs 49806893732 and 49931517281, started on 2026-12-16; the last two are CI runs
+The first two are CI runs 49806893732 and 49931517281, started on 2026-12-16; the next two are CI runs
 50397934393 and 50397929999, started on 2026-12-18 with the current harness, which also compares the stage
-of a refusal. Each run has two shards running at a time. Whether 19 tokens is the bound the project's rule
+of a refusal; the last two are CI runs 50571042268 and 50571043958, started on 2026-12-20 at `b00910a40`
+(#379 as merged), with the same harness. Each run has two shards running at a time. Whether 19 tokens is the bound the project's rule
 ("the largest that runs in one night") gives is not yet decided, and neither is whether the fixed names and
 literals stand for every slice-0 program ([R-0756](../../ROADMAP.md#r-0756)).
 
