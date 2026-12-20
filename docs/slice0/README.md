@@ -343,21 +343,60 @@ producer runs on the Memory program and the SSA program it built from it
 [Program.lean](../../Concrete/Memory/SSARenamingCheck/Program.lean), called by
 `Memory.ReferenceSSA.buildSSAImage`). Each backend's build runs it from the full limit,
 which each backend's profile carries (`Driver.productionProfile`). A tick is one unit of
-that check's work ([Work.lean](../../Concrete/Memory/SSARenamingCheck/Work.lean)): the check
-spends one before each obligation it tests (`require`) and each list element it walks
-(`requireEach`, `chargeRows`), reserves units before each structural comparison
-(`EqualityWork`, one per list row), and spends one per UTF-8 byte of a name it reads
-(`meteredNameChars`). How many units it needs depends only on the two programs, not on
-time or on how long the built program runs. Nothing else is charged: lexing, parsing,
-elaboration, admission, the MIR and Memory lowerings, BIR building and emission, the
-producer's own construction of the SSA program, and the checks it makes before the
-renaming check (`checkVirtualRootsCopy`, the residual-check and lifetime preflights and
-`SSA.checkHandoff`) run outside the limit; the check does not compare or charge the
-project's source text. The work the check leaves is handed to the registered SSA passes,
-and slice 0 registers none. When the remaining budget cannot pay for the next unit, the
-check stops there with no result, and `concrete build` refuses the program under the
-resource rule `Profile.maxSSAWork` revision 1 with `BACKEND-LIMIT` and exit status 2. The
-message names the backend, the attempted tick and the key, for example
+that check's work. The check is `Memory.SSARenamingCheck.producerCheck`, a value of the work
+monad `CheckM` ([Work.lean](../../Concrete/Memory/SSARenamingCheck/Work.lean)), and the
+exact definition of the work a program needs is that check's: `CheckM.needs` states that it
+needs a definite number of units, stops under the work rule at every smaller budget, and from
+there on gives one result whatever the budget. `CheckM`'s constructor is private to
+Work.lean, which exposes two charges: `tick`, one unit, and `chargeCount`, a given number of
+units at once. Every unit the check spends is one of these. Its charges are of these kinds:
+
+- One unit at each step of its walk over the two programs: before each obligation it tests
+  (`require`, `requireSome`), each list or array element it walks (`requireEach`, `eachRow`,
+  `chargeRows` and Work.lean's metered list operations, such as `meteredMap`, `meteredFilter`
+  and `meteredGet`), and each function, block, terminator, edge, worklist node, binding update
+  and origin it visits.
+- Each structural comparison (`meteredEq`, `meteredDisjoint`): one unit, then a reservation
+  for each operand (`EqualityWork.charge`). That reservation is one unit per list row, one
+  charge per natural number of its binary length `Nat.log2 n + 1` (`chargeNat`: the numbers
+  of places, blocks and values, operation checks' discriminators, path ordinals, occurrence
+  indices, and an origin's operation and each field of its source span), and one charge per
+  name of its UTF-8 bytes. Scalar types, Booleans and bytes add nothing to the comparison's unit.
+- Each name it reads (`meteredNameChars`): one charge of its UTF-8 bytes.
+- Its key indices ([KeyIndex.lean](../../Concrete/Memory/SSARenamingCheck/KeyIndex.lean)):
+  for each natural number it encodes as a key (`natKeyM`), one unit, then one charge of its
+  32-bit word count `Nat.log2 n / 32 + 1`, then one charge of `2 * (Nat.log2 n + 1) + 2` if
+  the number is below 2^32, or else one charge of `2 * words + 33` before encoding the rest
+  of the number the same way; one unit per element of a list key and one for its end, per
+  tag bit of an occurrence or sum key, and per row of an index it builds; and, in each lookup or
+  insertion, one unit per trie node it visits (the key's bits plus one).
+- Each row prefix it drops (`dropRows`): one charge of the number of rows dropped.
+- Each binding fact read from the cached binding analysis (`reserveCached`, in
+  [BindingWork.lean](../../Concrete/Memory/SSARenamingCheck/BindingWork.lean)): one unit per
+  root, then one charge of the graph's block count and one of the fact's cached tally.
+
+The [stage interface notes](../compiler/STAGE_INTERFACES.md) describe the same comparison and
+key charges. The kernel-checked control `oversized_layout_uses_numeric_budget`
+([WorkLimit.lean](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean)) puts the same
+layout size in both headers of a registered producer pair and proves that the check spends
+12,819 units when the size is 1 and 12,000 more when it is 2^6000, twice the growth of the
+size's binary length from 1 to 6,001.
+
+How many units the check needs depends only on the two programs, not on time or on how long
+the built program runs. Nothing else draws on this limit: lexing, parsing, elaboration,
+admission, the MIR and Memory lowerings, BIR building and emission, the producer's own
+construction of the SSA program, and the checks it makes before the renaming check
+(`checkVirtualRootsCopy`, the residual-check and lifetime preflights and `SSA.checkHandoff`)
+run outside it, and the check does not compare or charge the project's source text. The front
+end counts its own work separately (`WorkM`, [WorkLoop.lean](../../Concrete/WorkLoop.lean));
+that count is bounded by theorems (`Driver.RefusalWork`) and compared with no limit. The work
+the check leaves is handed to the registered SSA passes, and slice 0 registers none.
+
+A charge is paid whole or not at all: `tick` needs one unit, and `chargeCount` refuses a
+charge larger than what is left, even when some budget remains. The first charge the
+remaining budget cannot pay stops the check with no result, and `concrete build` refuses the
+program under the resource rule `Profile.maxSSAWork` revision 1 with `BACKEND-LIMIT` and exit
+status 2. The message names the backend, the attempted tick and the key, for example
 ``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.
 The attempted tick is always the limit plus one, not the work the program needs.
 
