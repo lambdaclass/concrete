@@ -508,10 +508,11 @@ jobs:
     # time on the development host (2026-12-17); not yet measured in this job. They run after the
     # controls above, and their process peaks at 5.6 GB, below one kernel verification's 8.4-9.1 GB. 90 min
     # holds the setup, the 60 min tests.sh gives the controls' first try and the kernel controls.
-    # `gates` also has 90 min. On ubuntu-latest the x86-64 `gates` job took 34 min (run 50482877786),
-    # 58 min (50507419557) and 57 min (merge group 50594221783), and reached its 60 min limit in runs
-    # 50546942922 and 50605023577 (main at a42ae717f), so 60 min left no margin for the runner's
-    # variance. ISS-0212 tracks rebalancing the shards so that each fits well inside its limit.
+    # `gates` also has 90 min, on both of its platforms (x86-64 and aarch64-macos). On ubuntu-latest the
+    # x86-64 `gates` job took 34 min (run 50482877786), 58 min (50507419557) and 57 min (merge group
+    # 50594221783), and reached its 60 min limit in run 50605023577 (main at a42ae717f) and in run
+    # 50546942922, where it also ran the generated corpus step that has since moved to `rows`; so 60 min
+    # left no margin for the runner's variance. ISS-0212 tracks rebalancing the shards so that each fits well inside its limit.
     timeout-minutes: ${{ (matrix.shard == 'verify' || matrix.shard == 'gates') && 90 || 60 }}
     permissions:
       contents: read
