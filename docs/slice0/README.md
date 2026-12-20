@@ -344,32 +344,59 @@ producer runs on the Memory program and the SSA program it built from it
 `Memory.ReferenceSSA.buildSSAImage`). Each backend's build runs it from the full limit,
 which each backend's profile carries (`Driver.productionProfile`). A tick is one unit of
 that check's work. The check is `Memory.SSARenamingCheck.producerCheck`, a value of the work
-monad `CheckM` ([Work.lean](../../Concrete/Memory/SSARenamingCheck/Work.lean)), and the
-exact definition of the work a program needs is that check's: `CheckM.needs` states that it
-needs a definite number of units, stops under the work rule at every smaller budget, and from
-there on gives one result whatever the budget. `CheckM`'s constructor is private to
-Work.lean, which exposes two charges: `tick`, one unit, and `chargeCount`, a given number of
-units at once. Every unit the check spends is one of these. Its charges are of these kinds:
+monad `CheckM` ([Work.lean](../../Concrete/Memory/SSARenamingCheck/Work.lean)), and
+`checkProducerRenaming` runs it once from `Profile.maxSSAWork` (`Program.lean:237`). The exact
+definition of the work a program needs is that check's: `CheckM.needs` (`Work.lean:78`) states
+that it needs a definite number of units, stops under the work rule at every smaller budget, and
+from there on gives one result whatever the budget.
+
+Every unit drawn from the limit is spent by one of two charging primitives, both in Work.lean:
+`tick` (`Work.lean:165`), one unit, and `chargeCount` (`Work.lean:222`), a given number of units
+at once. `CheckM`'s constructor is private to Work.lean, and the module's other definitions that
+build a `CheckM` spend nothing of their own: `pure` (`Work.lean:124`) and `reject`
+(`Work.lean:170`) spend nothing, `bind` (`Work.lean:127`) spends what its two parts spend, and
+`measured` (`Work.lean:1177`) spends exactly what the check it wraps spends. Outside Work.lean the
+SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) reports any use of the
+constructor, its field or its eliminators, and accepts `CheckM.run` only at each budget wrapper's
+pinned run. Every other charge is built from these two; for example `chargeNat`
+(`Work.lean:261`) is one `chargeCount` of a natural number's binary length `Nat.log2 n + 1`. A
+charge is paid whole or not at all: `tick` needs one unit, and `chargeCount` refuses a charge
+larger than what is left, even when some budget remains.
+
+The check's main kinds of charge include:
 
 - One unit at each step of its walk over the two programs: before each obligation it tests
   (`require`, `requireSome`), each list or array element it walks (`requireEach`, `eachRow`,
   `chargeRows` and Work.lean's metered list operations, such as `meteredMap`, `meteredFilter`
-  and `meteredGet`), and each function, block, terminator, edge, worklist node, binding update
-  and origin it visits.
-- Each structural comparison (`meteredEq`, `meteredDisjoint`): one unit, then a reservation
-  for each operand (`EqualityWork.charge`). That reservation is one unit per list row, one
-  charge per natural number of its binary length `Nat.log2 n + 1` (`chargeNat`: the numbers
-  of places, blocks and values, operation checks' discriminators, path ordinals, occurrence
+  and `meteredGet`), each Memory instruction it renames (`Segment.lean:539`), and each
+  function, block, terminator, edge, worklist node, binding update and origin it visits.
+- Each structural comparison (`meteredEq`, `Work.lean:358`; `meteredDisjoint`,
+  `Work.lean:406`): one unit, then a reservation for each operand (`EqualityWork.charge`). That
+  reservation is one unit per list row, one `chargeNat` per natural number (the numbers of
+  places, blocks and values, operation checks' discriminators, path ordinals, occurrence
   indices, and an origin's operation and each field of its source span), and one charge per
-  name of its UTF-8 bytes. Scalar types, Booleans and bytes add nothing to the comparison's unit.
+  name of its UTF-8 bytes. Scalar types, Booleans and bytes add nothing to the comparison's
+  unit.
+- Operand reservations made directly inside metered predicates and plans, without a
+  comparison's unit: the incoming-edge analysis (`Incoming.lean:257`, `:276`, `:584`), the
+  static check's guard shapes (`SSAStaticCheck.lean:284`, `:310-311`) and the binding events
+  (`chargeBindingEvent`, `BindingWork.lean:224-230`).
+- Each identifier increment (`meteredSucc`, `Work.lean:694-698`): one `chargeNat` of the
+  identifier before adding one. `meteredParams` (`Work.lean:700-707`) makes one per parameter
+  it allocates, with one unit, for each block's parameters (`Program.lean:207`) and in the
+  residual-add continuation (`Segment.lean:132-133`).
 - Each name it reads (`meteredNameChars`): one charge of its UTF-8 bytes.
 - Its key indices ([KeyIndex.lean](../../Concrete/Memory/SSARenamingCheck/KeyIndex.lean)):
   for each natural number it encodes as a key (`natKeyM`), one unit, then one charge of its
   32-bit word count `Nat.log2 n / 32 + 1`, then one charge of `2 * (Nat.log2 n + 1) + 2` if
   the number is below 2^32, or else one charge of `2 * words + 33` before encoding the rest
   of the number the same way; one unit per element of a list key and one for its end, per
-  tag bit of an occurrence or sum key, and per row of an index it builds; and, in each lookup or
-  insertion, one unit per trie node it visits (the key's bits plus one).
+  tag bit of an occurrence or sum key, and per row of a trie it builds. Building a key index
+  first probes the table's size, one unit per row up to nine (`shortTable`,
+  `KeyIndex.lean:586-595`). A table of up to eight rows stays a list, and a lookup in it is a
+  linear search with one comparison per row it passes (`meteredLookup`,
+  `KeyIndex.lean:623-631`). In a larger table, and in every key map, a lookup or insertion
+  encodes the key and then charges one unit per trie node it visits (the key's bits plus one).
 - Each row prefix it drops (`dropRows`): one charge of the number of rows dropped.
 - Each binding fact read from the cached binding analysis (`reserveCached`, in
   [BindingWork.lean](../../Concrete/Memory/SSARenamingCheck/BindingWork.lean)): one unit per
@@ -388,13 +415,15 @@ admission, the MIR and Memory lowerings, BIR building and emission, the producer
 construction of the SSA program, and the checks it makes before the renaming check
 (`checkVirtualRootsCopy`, the residual-check and lifetime preflights and `SSA.checkHandoff`)
 run outside it, and the check does not compare or charge the project's source text. The front
-end counts its own work separately (`WorkM`, [WorkLoop.lean](../../Concrete/WorkLoop.lean));
-that count is bounded by theorems (`Driver.RefusalWork`) and compared with no limit. The work
-the check leaves is handed to the registered SSA passes, and slice 0 registers none.
+end counts its own work separately (`WorkM`, [WorkLoop.lean](../../Concrete/WorkLoop.lean))
+and compares that count with no limit. Its aggregate bound covers refusals only:
+`Driver.RefusalWork.refusal_work` bounds the total charge of a run that the front end refuses,
+linear in the project's bytes and number of files, with a logarithm more when the Core checker
+refuses; `Driver.RefusalWork.frontEndWork` gives nothing when the front end accepts, so that
+theorem bounds no accepted program's front-end work. The work the check leaves is handed to the registered
+SSA passes, and slice 0 registers none.
 
-A charge is paid whole or not at all: `tick` needs one unit, and `chargeCount` refuses a
-charge larger than what is left, even when some budget remains. The first charge the
-remaining budget cannot pay stops the check with no result, and `concrete build` refuses the
+The first charge the remaining budget cannot pay stops the check with no result, and `concrete build` refuses the
 program under the resource rule `Profile.maxSSAWork` revision 1 with `BACKEND-LIMIT` and exit
 status 2. The message names the backend, the attempted tick and the key, for example
 ``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.

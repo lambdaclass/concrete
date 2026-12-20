@@ -22,11 +22,18 @@ Results and measurements only, at main `b00910a40`. None of them is an owner rul
   sealed registry labels `buildBIR` `.provedValidator`, against the ruling; and the rulings do
   not classify the elaborator, eligibility, typing, admission or LLVM emitter slots.
 - `ssa-work-ticks`: the [user page](docs/slice0/README.md) now states what the limit meters (the
-  SSA renaming check only, whose work `CheckM.needs` defines), every kind of charge that draws on
-  it (single ticks, comparisons with the binary length of each natural number and the bytes of each
-  name, key encoding, dropped rows, cached binding facts), that a charge larger than what is left
-  is refused whole, what draws on no limit (the front end counts its own work, compared with no
-  limit), and the `Profile.maxSSAWork` refusal.
+  SSA renaming check only, whose work `CheckM.needs` defines), that every unit drawn from it is
+  spent by one of two charging primitives (`tick`, one unit, and `chargeCount`, a given number of
+  units), that a charge larger than what is left is refused whole, the main kinds of charge, not a
+  complete list (single ticks, including one per Memory instruction; comparisons and operand
+  reservations made directly inside metered predicates; the binary length of each identifier
+  incremented; name bytes; key encoding, the size probe of each key index, linear lookup in tables
+  of up to eight rows and trie lookup in larger ones; dropped rows; cached binding facts), what
+  draws on no limit (the front end counts its own work, compared with no limit; its aggregate bound
+  covers front-end refusals only), and the `Profile.maxSSAWork` refusal.
+- R-0583 also names the elaborator and typing bindings (`Concrete.Frontend.Validate.elaborator_sound`,
+  `Concrete.Chain.typing_sound`) and records that the two routes run surface preparation in
+  different edges: eligibility on the unchecked route, admission on the checked route.
 - Four new open rows in [ISSUES.tsv](ISSUES.tsv) from the reviews of #379: ISS-0208 (a diff_fuzz
   comment overstates how replay keys round-trip), ISS-0209 (the orchestration check never checks
   that the gate fails when an input fails), ISS-0210 (the pin checks have no automated control) and
