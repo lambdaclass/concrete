@@ -352,16 +352,16 @@ from there on gives one result whatever the budget.
 
 Every unit drawn from the limit is spent by one of two charging primitives, both in Work.lean:
 `tick` (`Work.lean:165`), one unit, and `chargeCount` (`Work.lean:222`), a given number of units
-at once. `CheckM`'s constructor is private to Work.lean, and the module's other definitions that
-build a `CheckM` spend nothing of their own: `pure` (`Work.lean:124`) and `reject`
-(`Work.lean:170`) spend nothing, `bind` (`Work.lean:127`) spends what its two parts spend, and
-`measured` (`Work.lean:1177`) spends exactly what the check it wraps spends. Outside Work.lean the
-SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) reports any use of the
-constructor, its field or its eliminators, and accepts `CheckM.run` only at each budget wrapper's
-pinned run. Every other charge is built from these two; for example `chargeNat`
-(`Work.lean:261`) is one `chargeCount` of a natural number's binary length `Nat.log2 n + 1`. A
-charge is paid whole or not at all: `tick` needs one unit, and `chargeCount` refuses a charge
-larger than what is left, even when some budget remains.
+at once. `CheckM`'s constructor is private to Work.lean, and every `CheckM` built there runs
+only the steps of `tick`, `chargeCount` and of the checks passed to it. The SSA metering audit
+(`scripts/checks/compiler/ssa_metering.lean`) covers the dependency closure of its configured
+production roots (`productionRoots` in that file), not every module. Within that closure and outside
+Work.lean it reports any use of the constructor, its field or its eliminators, and accepts
+`CheckM.run` only at each budget wrapper's pinned run. Code outside the closure, such as the test
+fixtures in `ConcreteChecks`, may call `CheckM.run` elsewhere. Every other charge is built from
+these two; for example `chargeNat` (`Work.lean:261`) is one `chargeCount` of a natural number's
+binary length `Nat.log2 n + 1`. A charge is paid whole or not at all: `tick` needs one unit, and
+`chargeCount` refuses a charge larger than what is left, even when some budget remains.
 
 The check's main kinds of charge include:
 
