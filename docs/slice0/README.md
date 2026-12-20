@@ -299,7 +299,7 @@ Cache context. The Nix store was already populated by earlier work on that host,
 Nix store: the development shell started in 1.3 s, and `nix build` fetched 66 store paths from
 `cache.nixos.org` and built 4 derivations, `concrete-0.1.0` among them. Lake had no cache: `lake build
 concrete` fetched `lean-compiler-backend` from GitHub and ran 721 jobs (359 Lean modules, 359 C
-objects and the executable built, none replayed). Two jobs of main's CI run 50605023577 ran on the
+objects and the executable, 719 of them printed as built and none replayed). Two jobs of main's CI run 50605023577 ran on the
 same host during the run (Root checks until 09:04:39Z, Lean build until 09:16:33Z); the run itself took
 from 09:04:13Z to 09:13:12Z.
 
@@ -320,7 +320,7 @@ is the client's alone.
 | the package's `concrete help` | 0.04 s | 116 MiB | the usage line |
 | the package's `concrete build tests/slice0/answer.con`, in the development shell | 5.2 s | 361 MiB | `language-rules version 0.1`; `llvm.exe` and `lcb.exe` exit 42 |
 
-Each built program ran in under 0.01 s with a peak of 5.6 MiB. In `concrete verify`, the kernel checked
+The programs the table says exit 42 ran in under 0.01 s each, with peaks of 5,656, 5,684 and 5,688 KiB for the three run steps (the last runs both of the package's programs); the two programs of the both-backends build were verified, not run. In `concrete verify`, the kernel checked
 the LLVM declaration in 31,713 ms and 232,484,132 heartbeats, and the LCB declaration in 50,021 ms and
 289,191,659 heartbeats, against a budget of 1,200,000,000 each; `lcb.exe` has no image-validated receipt
 on x86_64 Linux, so the kernel checked no claim of the image.
