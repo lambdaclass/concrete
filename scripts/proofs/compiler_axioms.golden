@@ -10028,6 +10028,12 @@ Concrete.Native.Verify.whenLoaded_ok	Classical.choice Quot.sound propext
 Concrete.Native.VerifyCommand.Context.mk.inj	Classical.choice Quot.sound propext
 Concrete.Native.VerifyCommand.Context.mk.injEq	Classical.choice Quot.sound propext
 Concrete.Native.VerifyCommand.Context.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.Native.VerifyCommand.Evaluator.compiled.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.Native.VerifyCommand.Evaluator.kernel.inj	Classical.choice Quot.sound propext
+Concrete.Native.VerifyCommand.Evaluator.kernel.injEq	Classical.choice Quot.sound propext
+Concrete.Native.VerifyCommand.Evaluator.kernel.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.Native.VerifyCommand.Mode.compiled.sizeOf_spec	
+Concrete.Native.VerifyCommand.Mode.kernel.sizeOf_spec	
 Concrete.Native.VerifyCommand.reproduce._proof_1	Classical.choice Quot.sound propext
 Concrete.Native.admitStack._proof_1	Classical.choice Quot.sound propext
 Concrete.Native.admitStack_error_iff	Classical.choice Quot.sound propext
