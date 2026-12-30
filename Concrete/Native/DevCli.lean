@@ -11,7 +11,9 @@ parameter: `Main.lean` passes `Native.buildInto`, and the publication qualificat
 select, build and verify a program by the same code and differ only in the qualification barrier.
 The publication step records receipts against the development replay environment
 (`Native.Library.environment`). `concrete verify` (`Native.VerifyCommand.verify`) and the kernel's check in
-`concrete verify-image` (`Native.VerifyCommand.imageVerdict`) exist in this CLI only.
+`concrete verify-image` (`Native.VerifyCommand.imageVerdict`) exist in this CLI only. `concrete build`
+runs no kernel. The two commands do, unless `--compiled` asks for the same checks in compiled code
+(`Native.VerifyCommand.Mode`): the kernel's verdict is the default, so the weaker one is always spelled out.
 -/
 
 open System
@@ -26,8 +28,8 @@ abbrev Publish := Policy → FilePath → Selection → Evidence.Replay.Environm
 
 def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
-    "concrete verify OUTPUT-DIRECTORY SOURCE.con | " ++
-    "concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
+    "concrete verify [--compiled] OUTPUT-DIRECTORY SOURCE.con | " ++
+    "concrete verify-image [--compiled] SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
     "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | concrete help"
 
 private def requiredEnv (name : String) : IO String := do
@@ -69,20 +71,20 @@ private def build (publish : Publish) (read : IO.Ref FilesRead)
 
 /-- `concrete verify DIR SOURCE` at the development shell's target and tool policy: the refusal, if
 the verifier refuses the publication. -/
-private def verify (read : IO.Ref FilesRead) (dir source : FilePath) :
+private def verify (read : IO.Ref FilesRead) (mode : VerifyCommand.Mode) (dir source : FilePath) :
     ExceptT Refusal IO (Option String) := do
   let target ← detectTarget
-  Native.VerifyCommand.verify dir source target.lcb (← loadPolicy target)
+  Native.VerifyCommand.verify mode dir source target.lcb (← loadPolicy target)
     (fun bytes => read.modify ({ · with manifest := some bytes }))
     (fun input => read.modify ({ · with source := some input.stageSource }))
 
 /-- Run `concrete verify`: exit 0 when every backend passes every layer of
-`Native.VerifyCommand.verify` (the kernel's checks and the compiled reproduction),
+`Native.VerifyCommand.verify` (the checks by `mode`'s evaluator and the compiled reproduction),
 1 with `verify refused: …` on stderr when the verifier refuses the publication, and a refusal's exit
 code otherwise. -/
-private def verifyMain (dir source : FilePath) : IO UInt32 := do
+private def verifyMain (mode : VerifyCommand.Mode) (dir source : FilePath) : IO UInt32 := do
   let read ← IO.mkRef {}
-  let result ← try (verify read dir source).run catch e => pure (.error (.internal (toString e)))
+  let result ← try (verify read mode dir source).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok none => return 0
   | .ok (some refused) =>
@@ -93,14 +95,20 @@ private def verifyMain (dir source : FilePath) : IO UInt32 := do
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  let read ← IO.mkRef {}
+  let read : IO.Ref FilesRead ← IO.mkRef {}
+  let (mode, imageArgs) := match args with
+    | "verify-image" :: "--compiled" :: rest => (VerifyCommand.Mode.compiled, "verify-image" :: rest)
+    | _ => (.kernel, args)
   if let some command := verifyImageCommand (fun bytes => read.modify ({ · with manifest := some bytes }))
-      VerifyCommand.imageVerdict args then
+      (VerifyCommand.imageVerdict mode) imageArgs then
     match ← (try command.run catch e => pure (.error (.internal (toString e)))) with
     | .ok verdict => return ← reportVerdict verdict
     | .error e => return ← report (← read.get) e
-  if let ["verify", dir, source] := args then
-    return ← verifyMain dir source
+  match args with
+  | ["verify", "--compiled", dir, source] => return ← verifyMain .compiled dir source
+  | ["verify", "--compiled", _] => return ← report (← read.get) (.usageError usage)
+  | ["verify", dir, source] => return ← verifyMain .kernel dir source
+  | _ => pure ()
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run

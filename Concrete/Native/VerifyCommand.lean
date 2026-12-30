@@ -8,6 +8,16 @@ import Concrete.Native.VerifyImage
 /-!
 # `concrete verify` (R-0743 step 7d.4)
 
+**Two evaluators, one set of checks** (`Evaluator`; owner, 2026-12-30,
+`docs/decisions.md`, "Kernel replay is a release audit"). `concrete verify` has the Lean kernel evaluate
+the terms below: it is the audit a release needs, and costs minutes and gigabytes for each image.
+`concrete verify --compiled` evaluates the same terms on the same bytes in this executable's compiled
+code, in seconds: it is the routine check, and its verdict rests on `P_lean_compiler`, as
+`concrete build`'s own checks do. A line of the first starts `verified` and names the kernel; a line of
+the second starts `checked` and says that no kernel checked it. Everything else (the reads, the
+reproduction, the refusals' names) is common to the two. The text below describes the first; the second
+differs in steps 2, 3 and 5: it hashes the library in place, imports nothing, and evaluates the terms itself.
+
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` checks a directory `concrete build` published for
 `SOURCE.con`, offline. It selects the source as `concrete build` does (`Driver.selectBuild`: the
 canonical project-relative path, `Concrete.toml` in the working directory, at the verifier's target)
@@ -57,7 +67,7 @@ read, `Verify.lcbImage_sound` for the image, and `Reproduce.check_sound` and
 
 An image is verified with its certificate and no receipt by `concrete verify-image`
 (`Concrete.Native.VerifyImage`), which in this CLI has the kernel check an LCB image by the same theorem
-(`imageVerdict`). It serves a publication this command refuses at the receipt's build identity, such as
+(`imageVerdict`), or with `--compiled` evaluates the same term in compiled code. It serves a publication this command refuses at the receipt's build identity, such as
 one the installed compiler made.
 
 Outcomes: accepted (exit 0); refused, a publication the verifier read and a check refuses, written
@@ -231,29 +241,59 @@ def readLLVM (ctx : Context) (snapshot : Reproduce.Snapshot) : ExceptT Refusal I
     linkInputs := ← readLinkInputs ctx.policy snapshot llvmObjects
     executable := ← readDigest .executable snapshot "llvm.exe" }
 
-/-- Have the kernel check the declaration; when it refuses, name the check (`named`). -/
-def verifyOne (env : Environment) (backend : String) (named : Unit → Except String Unit) (name : Name)
-    (term : Expr) : ExceptT Refusal IO (Except String Cost) := do
-  match ← liftM (kernelCheck env name term) with
-  | .checked cost _ => return .ok cost
-  | .undecided reason => throw (.toolFailure s!"verify {backend}: {reason}")
-  | .refused =>
+/-- Which evaluator a command names: the kernel (`concrete verify`, `concrete verify-image`) or
+compiled code (the same commands with `--compiled`). -/
+inductive Mode where
+  | kernel
+  | compiled
+
+/-- **Who evaluates the terms of a verification** (`Verify.lcb`, `Verify.llvm`, `Verify.lcbImage`) on
+what the command read (header). What a term's truth establishes (`Verify.lcb_check`,
+`Verify.lcbImage_sound`) does not depend on the evaluator; what says that it is true does. -/
+inductive Evaluator where
+  /-- The Lean kernel, in the environment imported from the verifier's copy of its library: the
+  term's truth rests on `P_lean_kernel`. -/
+  | kernel (env : Environment)
+  /-- This executable's compiled code, and no kernel: the term's truth rests on `P_lean_compiler`. -/
+  | compiled
+
+/-- The start of a backend's verdict line. -/
+def Evaluator.verdict (backend : String) : Evaluator → String
+  | .kernel _ => s!"verified {backend}: "
+  | .compiled => s!"checked {backend} in compiled code, not by the Lean kernel: "
+
+/-- Evaluate `term` (`Verify.{backend}` of what was read), whose value compiled code computes as
+`value`: the clause of the verdict that says who found it true; when it is false, the refusal with the
+name of a failed check (`named`). -/
+def verifyOne (evaluator : Evaluator) (backend : String) (named : Unit → Except String Unit) (name : Name)
+    (term : Expr) (value : Unit → Bool) : ExceptT Refusal IO (Except String String) := do
+  let refused (who : String) : Except String String :=
     let reason := match named () with
       | .error reason => reason
       | .ok () => "the compiled diagnosis names no failed check"
-    return .error s!"{backend}: the kernel refused Concrete.Native.Verify.{backend} = true: {reason}"
+    .error s!"{backend}: {who} refused Concrete.Native.Verify.{backend} = true: {reason}"
+  match evaluator with
+  | .compiled =>
+    return if value () then .ok s!"Concrete.Native.Verify.{backend} evaluates to true" else refused "compiled code"
+  | .kernel env =>
+    match ← liftM (kernelCheck env name term) with
+    | .checked cost _ =>
+      return .ok (s!"the kernel checked Concrete.Native.Verify.{backend} = true in " ++
+        s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget})")
+    | .undecided reason => throw (.toolFailure s!"verify {backend}: {reason}")
+    | .refused => return refused "the kernel"
 
-/-- The kernel's check of one backend's term on the snapshot. -/
-def kernelVerify (env : Environment) (ctx : Context) (snapshot : Reproduce.Snapshot) (backend : String) :
-    ExceptT Refusal IO (Except String Cost) := do
+/-- The evaluation of one backend's term on the snapshot. -/
+def verifyBackend (evaluator : Evaluator) (ctx : Context) (snapshot : Reproduce.Snapshot) (backend : String) :
+    ExceptT Refusal IO (Except String String) := do
   if backend == "lcb" then
     let p ← readLCB ctx snapshot
-    verifyOne env backend (fun () => Refusal.lcb p) `Concrete.Native.VerifyCommand.verifiedLCB
-      (mkApp (mkConst ``Verify.lcb) (lcbExpr p))
+    verifyOne evaluator backend (fun () => Refusal.lcb p) `Concrete.Native.VerifyCommand.verifiedLCB
+      (mkApp (mkConst ``Verify.lcb) (lcbExpr p)) (fun () => Verify.lcb p)
   else
     let p ← readLLVM ctx snapshot
-    verifyOne env backend (fun () => Refusal.llvm p) `Concrete.Native.VerifyCommand.verifiedLLVM
-      (mkApp (mkConst ``Verify.llvm) (llvmExpr p))
+    verifyOne evaluator backend (fun () => Refusal.llvm p) `Concrete.Native.VerifyCommand.verifiedLLVM
+      (mkApp (mkConst ``Verify.llvm) (llvmExpr p)) (fun () => Verify.llvm p)
 
 /-- The published LCB image as the kernel's term reads it (`Verify.LCBImageRead`): the selection's route,
 path, source and manifest with the published inventory, certificate and image. -/
@@ -278,15 +318,25 @@ def kernelImage (env : Environment) (name : String) (p : LCBImageRead) :
     return .error s!"{name}: the kernel refused {piece} = true: {LcbImageCommand.reason p}"
   | .undecided reason => throw (.toolFailure s!"verify {name}: {reason}")
 
-/-- **The kernel's check of the published LCB image** (`kernelImage`), when the publication
+/-- Evaluate the same term, `Verify.lcbImage p`, in compiled code: no hints, no budget and no kernel. -/
+def compiledImage (name : String) (p : LCBImageRead) : Except String String :=
+  if lcbImage p then .ok s!"Concrete.Native.Verify.lcbImage evaluates to true of {name}"
+  else .error s!"{name}: compiled code refused Concrete.Native.Verify.lcbImage = true: {LcbImageCommand.reason p}"
+
+/-- **The check of the published LCB image** (`kernelImage`, `compiledImage`), when the publication
 holds an image-validated receipt: `Verify.lcbImage` of the published files. It gives the clause of the
 verdict line about the image. A publication with the note in the receipt's place claims nothing of its
 image, and the clause says so. -/
-def kernelVerifyImage (env : Environment) (ctx : Context) (route : Interfaces.Route)
+def verifyPublishedImage (evaluator : Evaluator) (ctx : Context) (route : Interfaces.Route)
     (snapshot : Reproduce.Snapshot) : ExceptT Refusal IO (Except String String) := do
   if (lookupPath (imageReceiptName true) snapshot).isNone then
-    return .ok "lcb.exe has no image-validated receipt, so the kernel checked no claim of the image"
-  kernelImage env "lcb.exe" (← readLCBImage ctx route snapshot)
+    return .ok ("lcb.exe has no image-validated receipt, so " ++ match evaluator with
+      | .kernel _ => "the kernel checked no claim of the image"
+      | .compiled => "no claim of the image was checked")
+  let p ← readLCBImage ctx route snapshot
+  match evaluator with
+  | .kernel env => kernelImage env "lcb.exe" p
+  | .compiled => return compiledImage "lcb.exe" p
 
 /-- Run `act` on a copy of the compiler's library (`Library.snapshot`), removed at the end. -/
 def withLibrary {α : Type} (act : Library.Snapshot → ExceptT Refusal IO α) : ExceptT Refusal IO α := do
@@ -312,17 +362,20 @@ cheap, and then, for an image whose code shows the LCB backend, the kernel's che
 `Verify.lcbImage p = true` for the files read (`imageRead`), in a copy of this CLI's library, so that the
 acceptance of an LCB image is the kernel's. The term asks more than the compiled verifier: the
 certificate is the one the image's bytes determine, and the image passes the checks against the
-registered run. An LLVM image is verified in compiled code alone, and the line says so. -/
-def imageVerdict : ImageVerdict := fun files => do
+registered run. An LLVM image is verified in compiled code alone, and the line says so.
+With `--compiled` compiled code evaluates the same term, and the line says that no kernel did. -/
+def imageVerdict (mode : Mode) : ImageVerdict := fun files => do
   match ← compiledVerdict files with
   | .error refused => return .error refused
   | .ok line =>
     let p := imageRead files
     unless NativeImage.ImageBackend.imageBackend p.image = some .lcb do
-      return .ok s!"{line} in compiled code; the kernel checks LCB images only"
-    withLibrary fun library => do
+      return .ok s!"{line}; the kernel checks LCB images only"
+    match mode with
+    | .compiled => return (compiledImage "the image" p).map (s!"{line}; " ++ ·)
+    | .kernel => withLibrary fun library => do
       let env ← toolIO "import the compiler's library" (Library.importSnapshot library)
-      return (← kernelImage env "the image" p).map (s!"{line}; " ++ ·)
+      return (← kernelImage env "the image" p).map ("verified; " ++ ·)
 
 /-- The reproduction of one backend's publication on the snapshot (`Reproduce`). -/
 def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
@@ -337,31 +390,28 @@ def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
           ⟨backend, plan, trace, (Reproduce.check_sound passed).2.1⟩
     return checked.mapError (s!"{backend}: " ++ ·)
 
-/-- The checks of `verify` after the publication is read, with the executable's bytes `exe` and the
-copy `library` of its library. -/
+/-- The checks of `verify` after the publication is read, by `evaluator`, with the replay environment
+`env` of the verifier's executable and library. -/
 def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans : List (String × Plan))
-    (snapshot : Reproduce.Snapshot) (target : Backend.LCB.Target) (exe : ByteArray)
-    (library : Library.Snapshot) : ExceptT Refusal IO (Option String) := do
-  let env ← Library.identity exe library.manifest
-  let imported ← toolIO "import the compiler's library" (Library.importSnapshot library)
+    (snapshot : Reproduce.Snapshot) (target : Backend.LCB.Target) (env : Evidence.Replay.Environment)
+    (evaluator : Evaluator) : ExceptT Refusal IO (Option String) := do
   let ctx : Context := ⟨target, selection.input.path, Blob.of selection.input.source.data.toList,
     selection.manifestBytes.map (Blob.of ·.data.toList),
     Blob.of env.compiler.bytes.data.toList, Blob.of env.spec.bytes.data.toList, policy⟩
   let mut lines := #[]
   for (backend, plan) in plans do
-    match ← kernelVerify imported ctx snapshot backend with
+    match ← verifyBackend evaluator ctx snapshot backend with
     | .error refused => return some refused
-    | .ok cost =>
+    | .ok checked =>
       match ← reproduce policy dir snapshot env selection backend plan with
       | .error refused => return some refused
       | .ok () =>
-        let image ← if backend == "lcb" then kernelVerifyImage imported ctx selection.route snapshot else pure (.ok "")
+        let image ← if backend == "lcb" then verifyPublishedImage evaluator ctx selection.route snapshot else pure (.ok "")
         match image with
         | .error refused => return some refused
         | .ok clause =>
-          lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
-            s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
-            s!"the publication is the verifier's reproduction" ++ (if clause.isEmpty then "" else s!"; {clause}") ++ "\n")
+          lines := lines.push (evaluator.verdict backend ++ checked ++
+            "; the publication is the verifier's reproduction" ++ (if clause.isEmpty then "" else s!"; {clause}") ++ "\n")
   for line in lines do
     writeOutput "stdout" IO.getStdout line
   return none
@@ -375,10 +425,11 @@ def expectedNames (plans : List (String × Plan)) (entries : List String) : List
     imageNames backend (entries.contains (certificateName backend true))
       (entries.contains (imageReceiptName true))
 
-/-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
+/-- `concrete verify DIR SOURCE` (`--compiled` in the mode `.compiled`) at `target` under `policy`: the
+refusal, if any. It writes the
 verdict lines only when every backend is accepted. `onManifest` is told the manifest's bytes and
 `onLoad` the loaded input, as `Driver.selectBuild` states, so the CLI renders a refusal against them. -/
-def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy)
+def verify (mode : Mode) (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy)
     (onManifest : ByteArray → IO Unit) (onLoad : Stages.Input → IO Unit) :
     ExceptT Refusal IO (Option String) := do
   let entries ← toolIO s!"list {dir}" do
@@ -398,7 +449,13 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
   let snapshot ← match ← readSnapshot dir expected with
     | .error refused => return some refused
     | .ok snapshot => pure snapshot
-  let exe ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
-  withLibrary (checkWith policy dir selection plans snapshot target exe)
+  let checks := checkWith policy dir selection plans snapshot target
+  match mode with
+  | .compiled => checks (← Library.environment) .compiled
+  | .kernel =>
+    let exe ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
+    withLibrary fun library => do
+      let env ← Library.identity exe library.manifest
+      checks env (.kernel (← toolIO "import the compiler's library" (Library.importSnapshot library)))
 
 end Concrete.Native.VerifyCommand

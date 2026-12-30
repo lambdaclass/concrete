@@ -168,11 +168,13 @@ jobs:
         run: nix develop -c env LEAN_NUM_THREADS=2 lake lean docs/grammar/Check.lean -- --run docs/grammar/Check.lean
 
   # PROOF INTEGRITY (scripts/proofs). Each gate has its own negative controls:
-  # the per-theorem axiom inventory against its golden list, the transitive sorry/native_decide ban,
-  # the fresh kernel replay (leanchecker) and the two external re-checks (con-leche, nanoda). Each
-  # restores the Lean build job's build of this run (./.github/actions/proof-build) and refuses a
-  # missing, altered or mismatched one before its check runs; if the Lean build fails, they do not
-  # run and Landing gates fails.
+  # the per-theorem axiom inventory against its golden list, the transitive sorry/native_decide ban
+  # and the fresh kernel replay of the proofs (leanchecker). Each restores the Lean build job's build
+  # of this run (./.github/actions/proof-build) and refuses a missing, altered or mismatched one
+  # before its check runs; if the Lean build fails, they do not run and Landing gates fails.
+  # The external re-checks (con-leche, nanoda) and the kernel's replay of builds and images run
+  # nightly and for every release, not here: kernel-audit.yml (owner, 2026-12-30,
+  # docs/decisions.md#decided-2026-12-30-kernel-replay-release-audit).
   proof-axioms:
     name: Proof axioms
     needs: lean-build
@@ -321,98 +323,6 @@ jobs:
       - name: Kernel replay (leanchecker) (scripts/proofs/kernel_replay.sh)
         run: bash scripts/proofs/kernel_replay.sh
 
-  # All tool trees key the pinned revision and complete build recipe. Lake trees also key their
-  # toolchain and elan path/version; nanoda keys cargo/rustc realpaths and build-directory rustc -vV.
-  # They live in ~/.cache/concrete-ext; nanoda needs cargo from the extcheck shell.
-  # Also caches source-nanoda-<rev> and registry-<identity>; completed nanoda hits are offline.
-  # Cargo uses env -i, private CARGO_HOME and --locked, refusing ancestor configs outside HOME.
-  # See scripts/proofs/external.sh's isolation contract (caller wrappers/overrides are ignored).
-  external-recheck-spec:
-    name: External re-check (spec and evidence)
-    needs: lean-build
-    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - &external_checkout
-        uses: actions/checkout@v4
-
-      - &external_install_nix
-        name: Install Nix (GitHub-hosted only)
-        if: runner.environment != 'self-hosted'
-        uses: ./.github/actions/install-nix
-
-      - &external_cache
-        name: Cache pinned external tools (lean4export, con-leche, nanoda)
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/concrete-ext
-          key: ${{ runner.os }}-concrete-ext-${{ hashFiles('scripts/proofs/external.pins', 'scripts/proofs/lake_tool.sh', 'lean-toolchain', 'flake.nix', 'flake.lock') }}
-
-      - &external_packages
-        name: Restore and verify pinned Lake dependency sources
-        uses: ./.github/actions/lake-packages
-
-      - &external_install_lean
-        name: Install Lean (via lean-action)
-        id: lean_install
-        continue-on-error: true
-        uses: leanprover/lean-action@v1
-        with: *lean_install
-
-      - &external_wait
-        name: Wait before retrying the Lean install
-        if: steps.lean_install.outcome == 'failure'
-        run: sleep 60
-
-      - &external_retry
-        name: Install Lean (via lean-action) (retry)
-        if: steps.lean_install.outcome == 'failure'
-        uses: leanprover/lean-action@v1
-        with: *lean_install
-
-      - &external_restore
-        name: Restore this run's Lean build
-        uses: ./.github/actions/proof-build
-        with:
-          artifact-name: ${{ needs.lean-build.outputs.artifact-name }}
-          artifact-key: ${{ needs.lean-build.outputs.artifact-key }}
-          artifact-sha256: ${{ needs.lean-build.outputs.artifact-sha256 }}
-
-      - name: Report runner
-        run: |
-          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-
-      - name: Re-check spec and evidence (con-leche, nanoda)
-        env:
-          LEAN_NUM_THREADS: '4'
-        shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
-        run: bash scripts/proofs/external.sh spec
-
-  external-recheck-compiler:
-    name: External re-check (compiler)
-    if: ${{ github.event_name != 'pull_request' }}
-    needs: lean-build
-    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    steps:
-      - *external_checkout
-      - *external_install_nix
-      - *external_cache
-      - *external_packages
-      - *external_install_lean
-      - *external_wait
-      - *external_retry
-      - *external_restore
-      - name: Report runner
-        run: |
-          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-
-      - name: Re-check compiler proofs (con-leche, nanoda)
-        env:
-          LEAN_NUM_THREADS: '4'
-        shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
-        run: bash scripts/proofs/external.sh compiler
-
   # The oracle check on a GitHub-hosted runner (ISS-0005, P13; R-0564): proves that a runner other than
   # concrete-ci-2 gets a verified oracle from the release alone. A missing, corrupt or unverifiable
   # artifact makes ci_check.sh exit 3 (INCOMPLETE) and the job fail: it is never reported as passed.
@@ -446,16 +356,13 @@ jobs:
   # tests.sh runs in four shards, which partition its checks so that each job fits its limit
   # (timeout-minutes below): `gates` (builds and standalone controls) and `rows` (manifest controls
   # and rows, CLI publication and emitter-equality controls, the dual-route harness) on x86-64 and
-  # aarch64-macos; `verify` (the `concrete verify` controls, the full set, and then the image census's
-  # kernel controls, `native_image_census.lean --kernel`) on x86-64 and aarch64-linux; `workspace` (import fidelity and the stage-interface controls, which build every
+  # aarch64-macos; `verify` (the `concrete verify --compiled` controls and, on aarch64-linux, the stack
+  # fact's bound measured on hardware) on x86-64 and aarch64-linux; `workspace` (import fidelity and the stage-interface controls, which build every
   # module of the workspace and run no native code) on x86-64 only.
-  # `verify` does not run on aarch64-macos (coordinator ruling, 2026-12-15): one kernel verification
-  # peaks at about 8.4-9.1 GB (measured on x86-64) and the macos-15 runner has 7 GB. In run
-  # 49480257653 the x86-64 job passed in 23 min, while the macOS job ended INCOMPLETE after 72 min,
-  # its controls having timed out at 60 min. ubuntu-24.04-arm has 16 GB. This follows the owner's
-  # target decision (docs/decisions.md#decided-2026-12-10-libc-target): slice 0 closes on
-  # aarch64-linux, and aarch64-macos follows alongside slice 1 under R-0505, whose ROADMAP.md row
-  # tracks the macOS verify job.
+  # The fifth shard, `audit`, has the Lean kernel check the same publications and images. It runs in
+  # kernel-audit.yml, nightly and for every release, and never here: no job of this workflow says that
+  # a kernel checked a build. `verify` keeps the two platforms the audit has (coordinator ruling,
+  # 2026-12-15; the ROADMAP.md row R-0505 tracks aarch64-macos).
   # The two `workspace` gates check Lean sources and their imports, which are the same on every platform,
   # so running them once, on Linux, loses no platform coverage (coordinator ruling, 2026-12-10).
   # Each shard builds only what its checks load: the shared setup builds the LCB executable and
@@ -500,20 +407,12 @@ jobs:
             runner: ubuntu-24.04-arm
             shard: verify
     runs-on: ${{ matrix.runner }}
-    # `verify` has its own limit. Measured when the controls ran in the gates job: on ubuntu-latest
-    # they took 36 min (run 49467842578) and 16 min (run 49328202624), and everything up to the first
-    # check after the driver build took 9 min in the second run. The whole job took 39 min on
-    # ubuntu-latest and 31 min on ubuntu-24.04-arm (run 50006127554), before the image census's kernel
-    # controls moved here from `gates`, which had reached its 60 min in that run. Those add 340 s of kernel
-    # time on the development host (2026-12-17); not yet measured in this job. They run after the
-    # controls above, and their process peaks at 5.6 GB, below one kernel verification's 8.4-9.1 GB. 90 min
-    # holds the setup, the 60 min tests.sh gives the controls' first try and the kernel controls.
-    # `gates` also has 90 min, on both of its platforms (x86-64 and aarch64-macos). On ubuntu-latest the
+    # `gates` has 90 min, on both of its platforms (x86-64 and aarch64-macos). On ubuntu-latest the
     # x86-64 `gates` job took 34 min (run 50482877786), 58 min (50507419557) and 57 min (merge group
     # 50594221783), and reached its 60 min limit in run 50605023577 (main at a42ae717f) and in run
     # 50546942922, where it also ran the generated corpus step that has since moved to `rows`; so 60 min
     # left no margin for the runner's variance. ISS-0212 tracks rebalancing the shards so that each fits well inside its limit.
-    timeout-minutes: ${{ (matrix.shard == 'verify' || matrix.shard == 'gates') && 90 || 60 }}
+    timeout-minutes: ${{ matrix.shard == 'gates' && 90 || 60 }}
     permissions:
       contents: read
     steps:
@@ -730,9 +629,7 @@ jobs:
   nix-package:
     name: Nix package (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
-    # The aarch64-linux row also builds the development CLI and runs the kernel on the installed
-    # compiler's publication; it took 13 min without them (run 49918359778).
-    timeout-minutes: ${{ matrix.system == 'aarch64-linux' && 70 || 35 }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -757,20 +654,21 @@ jobs:
         run: |
           nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
             ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
-      # R-0754 clause (3): the kernel checks an image the installed compiler published, with the
-      # development CLI of this checkout (verify_controls.lean, installedControls). Only
-      # aarch64-linux images have a certificate.
-      - name: Kernel check of an image the installed compiler published
+      # The installed compiler issues an image-validated receipt and accepts its own image, in compiled
+      # code, and says that no kernel checked it. The kernel's check of such an image is
+      # kernel-audit.yml's `installed-image-replay`. Only aarch64-linux images have a certificate.
+      - name: Compiled check of an image the installed compiler published
         if: matrix.system == 'aarch64-linux'
         run: |
           installed=$(nix build --no-link --print-out-paths ".#packages.aarch64-linux.concrete^out")
-          project=$(mktemp -d)
-          printf 'language-rules-version = "0.1"\n' >"$project/Concrete.toml"
-          printf 'fn main() -> u8 { return 42; }\n' >"$project/answer.con"
-          controls=scripts/checks/compiler/verify_controls.lean
-          nix develop --command timeout 2400 bash -ec 'lake build concrete; exec lake lean "$1" -- --run "$1" "${@:2}"' _ \
-            "$controls" --installed "$installed/bin/concrete" "$PWD/.lake/build/bin/concrete" \
-            "$project" answer.con "$project/work"
+          cd "$(mktemp -d)"
+          printf 'language-rules-version = "0.1"\n' >Concrete.toml
+          printf 'fn main() -> u8 { return 42; }\n' >answer.con
+          "$installed/bin/concrete" build answer.con -o out --backend lcb
+          test -f out/lcb.image-receipt
+          verdict=$("$installed/bin/concrete" verify-image answer.con out/lcb.exe out/lcb.cert out/lcb.link.sha256)
+          echo "$verdict"
+          test "$verdict" = "checked in compiled code, not by the Lean kernel: the image's certificate"
 
   # R-0746 slice-0 hardware increment (premise P_isa_aarch64): the vendored DeepMind AArch64 model
   # against this runner's processor. scripts/checks/compiler/isa_conformance.lean `hardware` runs
@@ -884,8 +782,6 @@ jobs:
       - proof-axioms
       - proof-trust-ban
       - kernel-replay
-      - external-recheck-spec
-      - external-recheck-compiler
       - oracle-hosted
       - tests
       - mutation-controls

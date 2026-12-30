@@ -35,8 +35,23 @@ canonical project-relative `.con` path. Omit `--backend` to build both backends.
 
 ```sh
 .lake/build/bin/concrete build tests/slice0/answer.con -o build/answer-both
+.lake/build/bin/concrete verify --compiled build/answer-both tests/slice0/answer.con
 .lake/build/bin/concrete verify build/answer-both tests/slice0/answer.con
 ```
+
+**What a build carries, and what the two commands add**
+([owner, 2026-12-30](../decisions.md#decided-2026-12-30-kernel-replay-release-audit)):
+
+| | who evaluates the checks | also rests on | cost for this program | verdict starts |
+|---|---|---|---|---|
+| `concrete build`: every published build | compiled code, when it writes the receipts | the Lean compiler | part of the build | (none: the receipts record it) |
+| `concrete verify --compiled`: the routine check | compiled code, again, on the published files | the Lean compiler | seconds | `checked … in compiled code, not by the Lean kernel` |
+| `concrete verify`: the audit every release needs | the Lean kernel | the Lean kernel | minutes, about 10 GB | `verified …: the kernel checked` |
+
+The two commands evaluate the same terms on the same bytes, and the theorems about those terms do not depend on
+who does. A build is kernel-checked only once the audit accepts that exact publication; until then it is
+compiler-checked, and no published file says otherwise. Even in the audit, compiled code reads and hashes
+files and reproduces the publication ([what it rests on](#verify-a-build), below).
 
 The output path is a new one: `concrete build` never replaces a published directory, and refuses an
 existing path with exit status 2.
@@ -59,11 +74,11 @@ other targets it always writes the note. `concrete verify-image SOURCE.con IMAGE
 CERTIFICATE INVENTORY` checks one image against its certificate, without the receipt;
 `INVENTORY` is the build's `<backend>.link.sha256`. It runs the compiled verifier, and
 the development CLI then has the Lean kernel check an LCB image, by the theorem
-`concrete verify` checks (below). It does not depend on which executable published the
+`concrete verify` checks (below), or with `--compiled` evaluates the same term in compiled code. It does not depend on which executable published the
 image, so it is how the kernel checks an image the installed compiler published, which
 `concrete verify` refuses because its receipt records another executable. Run it from
 the project root, in a development checkout. The installed CLI's `verify-image` and
-every LLVM image get the compiled verdict only.
+every LLVM image get the compiled verdict only, which says that no kernel checked the image.
 
 For the LCB image, `concrete build` also writes `lcb.image-receipt`, the image-validated
 receipt that rests on `lcb.cert`, or `lcb.image-receipt-refused`, a note of the reason
@@ -73,7 +88,11 @@ image-validated receipt is a separate file because every build has `lcb.receipt`
 LLVM image has no image-validated receipt: every claim about it is conditional on its named
 premises, and it is not independently checked.
 
-`concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline.
+`concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline. The description that follows is
+of the audit. With `--compiled` the command makes the same reads and the same reproduction, hashes its library
+in place, and evaluates the terms of layers 1 and 3 in compiled code; a refusal then says `compiled code refused`
+where the audit's says `the kernel refused`, and no budget applies.
+
 Run it from the project root, in the development shell, with the `concrete`
 executable that built the directory. The receipt records that executable's
 digest and the digest of the compiler library it imports. The target and tool
@@ -252,10 +271,12 @@ x86_64 server, image check alone):
 * 32 additions, each bound by its own `let`: not decided. The check stopped at its budget.
 
 For a program of about that size or larger, expect `concrete verify` to be incomplete (exit 2) or to run
-out of memory. An undecided check never counts as a pass (ISS-0201).
+out of memory. An undecided check never counts as a pass (ISS-0201): such a build stays compiler-checked.
+`concrete verify --compiled` accepts the last program, for AArch64 Linux, in 33 s on an x86_64 Linux server
+(2026-12-30), 23 s being the time its `concrete build` took.
 
-CI runs `concrete verify` on both Linux targets and not on macOS, whose runner has less memory than
-the command needs.
+CI runs `concrete verify --compiled` on every landing, and `concrete verify` every night and for every release,
+on both Linux targets and not on macOS, whose runner has less memory than the audit needs.
 
 The budget is 1,200,000,000 heartbeats for each declaration, about four times the
 larger cost measured for the two declarations of a build. `concrete verify` supports checked-route
@@ -565,8 +586,8 @@ proved image step: `Concrete.NativeImage.Receipt.issue_bytes_image` goes from th
 `concrete build` reads to the traced image, without the LCB premises below. The launch conditions are
 inside its conclusion, and the receipt lists the premises that stay open, the image's stack budget
 among them. Compiled code makes the receipt's checks when `concrete build` writes it, so the receipt
-alone relies on the Lean compiler. For a published image, `concrete verify` and the development CLI's
-`concrete verify-image` have the Lean kernel check that the exact `lcb.exe` passes the same checks
+alone relies on the Lean compiler. For a published image, the release audit, `concrete verify` and the development CLI's
+`concrete verify-image`, has the Lean kernel check that the exact `lcb.exe` passes the same checks
 (`Concrete.Native.Verify.lcbImage_sound`); the kernel does not read the receipt file. That the
 trace records what the operating system ran is a premise of its own.
 
@@ -828,4 +849,5 @@ will give:
 - the version, commit and date of the release;
 - the Nix command that installs that release, instead of the current checkout;
 - the commands that check its signature and its build provenance;
-- the result of the [exhaustive run](#proof-boundary) repeated on the release candidate.
+- the result of the [exhaustive run](#proof-boundary) repeated on the release candidate;
+- the [kernel audit](../LANDING.md#release-audit) run that accepted the release's exact commit.

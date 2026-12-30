@@ -1145,6 +1145,11 @@ within its budget, after 15 minutes and at 52.8 GB (1000 MiB each); the same pro
 programs, 24 additions each bound by a `let` are checked and 32 are not decided
 ([measurements](../../Concrete/Native/LcbImageCommand.lean)).
 
+**A release audit (2026-12-30).** The kernel's check runs nightly and for every release, not on every landing
+([owner](../decisions.md#decided-2026-12-30-kernel-replay-release-audit)). `concrete verify --compiled` and
+`concrete verify-image --compiled` evaluate the same term in compiled code; they accept the 32-`let` program the
+kernel does not decide.
+
 **The backend, and an image the installed compiler published (round 4, 2026-12-17).** Two gaps of the
 round 3 review:
 
@@ -1159,8 +1164,8 @@ round 3 review:
   the same command with the same arguments; it takes about 45 s for `answer`, where it took none, and
   refuses an image that passes the compiled verifier and fails the term. `concrete verify`'s identity
   check is unchanged, and the installed CLI's command stays compiled only. `verify_controls.lean` runs its
-  controls on the aarch64-linux publication, and the aarch64 `nix-package` CI job runs them on one the
-  installed CLI made (`--installed`).
+  controls on the aarch64-linux publication, and an aarch64 CI job (`nix-package`; since 2026-12-30
+  `installed-image-replay` of the kernel audit) runs them on one the installed CLI made (`--installed`).
 
 **Nothing assumes a check accepted.** `issue` runs `CertificateFile.verify` on the exact text of
 `lcb.cert`, compares its certificate with the one the image determines, and runs the image checks on

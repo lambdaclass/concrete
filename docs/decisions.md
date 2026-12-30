@@ -14,6 +14,67 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-30-kernel-replay-release-audit"></a>
+## Decided 2026-12-30 — Kernel replay is a release audit
+
+Status: decided (the ruling below); how it is implemented is this change's proposal, open to owner review,
+as are the questions under "Open". Amends item 4 of the [bar decision](#decided-2026-12-09-top-bar)
+Source: owner (Federico), 2026-12-30, relayed to the agent in a task brief, not typed in its session. The
+brief states the decision as: "kernel image replay should be a release audit, not part of every build."
+
+Context. For a release, the owner's 2026-12-09 ruling wants every compiler output replayed in the Lean kernel.
+That replay is slow and has no bound: about 41 s and 3.7 GB for the image of `return 20 + 22`, and at 32
+additions, each bound by its own `let`, no answer at all ([ISS-0201](../ISSUES.tsv)). `concrete build` never ran
+it; the pull-request and merge-queue CI did, on every landing.
+
+What changes:
+
+1. **A normal build is compiler-checked.** `concrete build` makes and checks its receipts in compiled code, as
+   before. That those checks accept rests on the catalog's Lean-compiler and Lean-runtime premises, which the
+   trust report and `concrete facts` now state for every published build.
+2. **The kernel's replay is an audit, asked for by name.** `concrete verify`, and the development CLI's
+   `concrete verify-image` for an LCB image, keep their meaning: the Lean kernel evaluates the checks. The new
+   `--compiled` option of both evaluates the same terms on the same bytes in compiled code. The weaker check is
+   the one that must be spelled out, so no existing use of `concrete verify` became weaker.
+3. **Every release needs the audit.** A commit is released only when the
+   [kernel audit](../.github/workflows/kernel-audit.yml) succeeded at that exact commit
+   ([rule](LANDING.md#release-audit)). It holds the kernel's replay of builds and images, the kernel's check
+   of an image the installed compiler published, and the con-leche and nanoda re-checks. It runs every night
+   on main, on every `v*` tag and on demand. An undecided, timed-out or skipped check is not a pass.
+4. **A landing does not need it.** Pull requests and the merge queue run the same controls through
+   `--compiled`. The con-leche and nanoda re-checks leave the merge queue too, which is the cadence the
+   [2026-11-22 reordering](#decided-2026-11-22-roadmap-reordering) set for them
+   ([R-0702](../ROADMAP.md#r-0702)).
+5. **No compiler-checked build is presented as kernel-checked.** A compiled verdict starts `checked … in
+   compiled code, not by the Lean kernel`; only the kernel's starts `verified`. The installed CLI's
+   `verify-image`, which has no kernel to run, printed a bare `verified` before. No published file claims a
+   kernel's check.
+
+Amendment to the bar's item 4, "`concrete verify` replays each build in the Lean kernel, so that no compiler
+output depends on `P_lean_compiler`": it now holds of the outputs the audit accepts and not of every build.
+Item 4 stays a closure condition of slice 0, met by the audit on the closure candidate.
+
+What does not change:
+
+- every theorem, and what the terms' truth establishes (`Concrete.Native.Verify.lcb_check`, `llvm_check`,
+  `lcbImage_sound`): the evaluator changes, not the statement;
+- the receipt formats and the published files;
+- Lean's kernel on the project's own proofs: the build and the `leanchecker` replay stay on every landing;
+- [R-0697](../ROADMAP.md#r-0697), which is about reused proofs, not images: a reused proof is still checked
+  by the kernel on every use, and nothing here admits a proof without it.
+
+What it costs: a landing can now carry a compiler that compiled code and the kernel judge differently, found by
+the next nightly audit instead of the merge queue.
+
+Open, for the owner:
+
+- whether slice 0's closure needs the audit on programs beyond the fixtures, given that it does not decide every
+  accepted program (ISS-0201);
+- whether a failed nightly audit should stop landings until it is repaired. Today it blocks releases only;
+- whether the eight-checker run on the final roots
+  ([final-roots.yml](../.github/workflows/final-roots.yml), three hours on two runners for each push to main
+  and each pull request that touches its inputs) moves to the audit's cadence. It is unchanged.
+
 <a id="decided-2026-12-17-current-messages"></a>
 ## Decided 2026-12-17 — Slice 0 closes with its current error messages
 
@@ -654,7 +715,8 @@ Amended by the owner on 2026-12-14: [item 8](#decided-2026-12-14-toolchain-after
 [item 6's fuzzing](#decided-2026-12-14-parser-fuzzing-after-slice0) and
 [item 7's x86 run](#decided-2026-12-14-x86-hardware-after-slice0) move to after slice 0, and
 [item 9](#decided-2026-12-14-more-lean-checkers) gains checkers. On 2026-12-16 the owner fixed
-[item 1's size bound](#decided-2026-12-16-exhaustive-bound).
+[item 1's size bound](#decided-2026-12-16-exhaustive-bound). On 2026-12-30 the owner made
+[item 4's kernel replay](#decided-2026-12-30-kernel-replay-release-audit) a release audit instead of a part of every build.
 
 1. Exhaustive differential testing: every slice-0 program up to a size bound, built by both
    backends, with the native runs compared with the specification
@@ -979,6 +1041,8 @@ claim about a replayed output does not depend on `P_lean_compiler`. The owner's 
 compiler output depends on `P_lean_compiler`; the coordinator's reading, open to owner review, is
 that the premise stays for the `concrete` executable itself, which the Lean compiler builds, and
 for any output that has not been replayed.
+Amended 2026-12-30 by the [owner's ruling](#decided-2026-12-30-kernel-replay-release-audit): the replay is an audit every release
+needs, not a part of every build, so an ordinary build's output does depend on that premise.
 
 <a id="decided-2026-12-06-before-slice1"></a>
 ## Decided 2026-12-06 — Gates before slice 1 compiler work
@@ -3792,7 +3856,7 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
 - <a id="decided-slice0-surface-2026-11-06"></a>**The slice-0 surface** (owner, 2026-11-06, relayed by the orchestrator from the owner session:
   presented as four questions with option (a) recommended, the owner answered "for the decisions a
   is okay").
-  The commands are `concrete build` and `concrete facts` (the [facts query](#decided-project-facts-report)). Revised 2026-11-08: see the [CLI addition](#decided-2026-11-08-help). Revised 2026-12-12: `concrete verify` is added for the [kernel-checked builds](#decided-2026-12-09-top-bar) of item 4 (step 7d.4; [Slice 0 README](slice0/README.md#verify-a-build)).
+  The commands are `concrete build` and `concrete facts` (the [facts query](#decided-project-facts-report)). Revised 2026-11-08: see the [CLI addition](#decided-2026-11-08-help). Revised 2026-12-12: `concrete verify` is added for the [kernel-checked builds](#decided-2026-12-09-top-bar) of item 4 (step 7d.4; [Slice 0 README](slice0/README.md#verify-a-build)). Revised 2026-12-30: `concrete verify` is the [release audit](#decided-2026-12-30-kernel-replay-release-audit), and its `--compiled` option the routine check.
   A form the language decides but the current slice does not yet support gets its own refusal,
   "not supported in this slice", distinct from a refusal of an invalid program, so the two are never
   confused. An integer literal with a leading zero (such as `007`) is refused, so no literal reads as

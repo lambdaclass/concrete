@@ -2216,7 +2216,12 @@ What exists:
 
 What is missing, with estimates (Lean lines unless stated):
 
-1. **`concrete verify`: built in rounds 3 to 5.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
+1. **`concrete verify`: built in rounds 3 to 5.** It is an audit every release needs, not a part of a
+   build ([owner, 2026-12-30](../decisions.md#decided-2026-12-30-kernel-replay-release-audit)). With
+   `--compiled`, compiled code evaluates the kernel's terms below on the same bytes
+   (`VerifyCommand.Evaluator`), under the Lean-compiler premise, and the verdict says that no kernel did; the
+   reads, the reproduction and the refusals are common to the two. The rest of this item describes the
+   kernel's verdict. `concrete verify OUTPUT-DIRECTORY SOURCE.con`
    (`Concrete/Native/DevCli.lean`, `Concrete/Native/VerifyCommand.lean`) selects the source's build itself
    (`Driver.selectBuild`) and requires the published inventory to be exactly that build's files. It
    reads every file once into a snapshot, each within a bound: a receipt or certificate beyond the
@@ -2302,14 +2307,15 @@ What is missing, with estimates (Lean lines unless stated):
    `aarch64-macos` gates job; the `macos-15` runner has 7 GB of memory. In run
    49480257653 the `x86-64` job of the `verify` shard passed in 23 min, and the `aarch64-macos` job
    ended incomplete after 72 min. Since round 8 CI runs the controls in full on `x86-64` and
-   `aarch64-linux`, and not on `aarch64-macos` (R-0505 tracks that job). A run by hand on
+   `aarch64-linux` (since 2026-12-30 with the kernel in the nightly and release audit, and with
+   `--compiled` on every landing), and not on `aarch64-macos` (R-0505 tracks that job). A run by hand on
    `aarch64-macos` takes the subset whose outcome depends on
    the target: the LCB publication accepted and the substituted `lcb_body.s` refused by the
    kernel's assembly comparison (two kernel runs), with the inventory and library-snapshot
    controls, which do not run the kernel.
 
    **Controls.** The controls (`scripts/checks/compiler/verify_controls.lean`, run by `tests.sh`
-   in the `verify` shard) publish the answer program with `concrete build` and change one thing
+   in the `audit` shard, and with `--compiled` in the `verify` shard) publish the answer program with `concrete build` and change one thing
    each. Every refusal must match one exact diagnostic, with the per-target expectation where the
    kernel's body check differs.
    * Kernel-layer controls:

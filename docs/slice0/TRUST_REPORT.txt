@@ -24,12 +24,24 @@ Proved (25, appendix A): run_refines, registeredSlice0Parsed_refines, registered
   decodeManifest_refused, defaultBudgetIsDecided, decode_agrees, run_agree, fragment_agrees; given
   the printer: registered_refines_llvm, run_refines_llvm, bytes_refines_llvm, registered_llvm_image.
 
+WHO CHECKS A BUILD (the kernel's replay is a release audit, not part of a build)
+- compiler-checked: every published build; compiled code makes its checks (concrete build; again
+  concrete verify --compiled, verify-image --compiled and the installed verify-image) and no kernel
+  does, on P_lean_compiler, P_lean_runtime.
+- kernel-checked: only what the release audit accepts (concrete verify; for an LCB image, the
+  development CLI's verify-image); the Lean kernel evaluates Concrete.Native.Verify.lcb, llvm and
+  lcbImage, on P_lean_kernel, P_replay_identity; file reads, native digests and the reproduction
+  stay in compiled code, on P_lean_compiler, P_lean_runtime.
+- no published file says that a kernel checked it; only the audit's output does, for the files it
+  read.
+
 TRUSTED BASE (appendix B to D)
 - The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
-  (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence (every landing);
-  con-leche and nanoda: Concrete (merge queue and main, not PRs); x86-64 and aarch64: leanchecker,
-  lean4lean, con-leche, nanoda, comparator, kefir, nano-lean, Tenet: `Concrete.FinalRoots` (main
-  pushes, matching PRs; gates no landing); nothing re-checks ConcreteChecks.
+  (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence (nightly, every
+  release); con-leche and nanoda: Concrete (nightly, every release); x86-64 and aarch64:
+  leanchecker, lean4lean, con-leche, nanoda, comparator, kefir, nano-lean, Tenet:
+  `Concrete.FinalRoots` (main pushes, matching PRs; gates no landing); nothing re-checks
+  ConcreteChecks.
 - 29 catalog premises (9 implementation, 8 toolchain, 12 environment); 23 open from the end theorem
   to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
   P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,
@@ -50,7 +62,8 @@ TESTED ONLY (tests, never proofs; appendix E)
 NEITHER PROVED NOR TESTED (appendix F)
 LLVM images: conditional, not independently checked (ISS-0159, R-0754); what emitted LLVM modules
 mean (R-0755); run-time exhaustion (R-0754); refusals outside the production run (R-0759); some
-primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4).
+primary spans (R-0759); kernel re-derivation of every build output (ISS-0160, R-0743 7d.4); an audit
+of every accepted program (ISS-0201).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B2 confirmed; B3, B4, B6, B8 confirmed within a documented scope.

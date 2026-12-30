@@ -14,8 +14,9 @@ route.
 
 Both CLIs run the compiled verifier (`ImageFiles.verify`). The development CLI then has the Lean kernel
 check an LCB image (`VerifyCommand.imageVerdict`: the theorem `Verify.lcbImage p = true` that
-`concrete verify` checks). The installed CLI has no library to import, so it does not, and says so by
-printing only `verified`. Neither reads a receipt, so the command does not depend on which executable
+`concrete verify` checks), and its `verify-image --compiled` evaluates the same term in compiled code.
+The installed CLI has no library to import, so no kernel checks an image there, and its line says so
+(`compiledLine`). Neither reads a receipt, so the command does not depend on which executable
 published the image: an image the installed compiler published is checked by the kernel with the
 development CLI of a checkout. That the receipt is this compiler's is another command's check:
 `concrete verify` (`Native.VerifyCommand`, docs/decisions.md, 2026-12-09 bar item 4).
@@ -67,10 +68,14 @@ CLI's is `compiledVerdict`; the development CLI's also has the kernel check an L
 (`VerifyCommand.imageVerdict`). -/
 abbrev ImageVerdict := ImageFiles → ExceptT Refusal IO (Except String String)
 
+/-- The line of an acceptance by compiled code alone. It says that no kernel checked the image, so it
+cannot be read as the kernel's verdict, whose line starts `verified; the kernel checked`. -/
+def compiledLine : String := "checked in compiled code, not by the Lean kernel: the image's certificate"
+
 /-- The compiled verifier's verdict. -/
 def compiledVerdict : ImageVerdict := fun files =>
   return match files.verify with
-    | .ok () => .ok "verified"
+    | .ok () => .ok compiledLine
     | .error refusal => .error s!"certificate refused: {refusal.render}"
 
 /-- The `verify-image` command an argument list names, if it names one, with the CLI's `verdict`.
