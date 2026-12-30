@@ -1559,8 +1559,9 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
   "$TMP/m.out" 2>&1; rc=$?`.
 - con-leche and nanoda (independent kernels): replays ConcreteSpec, ConcreteSpecEvidence, not
   Concrete, ConcreteChecks; CI job "External re-check (spec and evidence)" (`external-recheck-spec`,
-  job [4da851955593]), every landing (pull requests, merge queue), main pushes and manual dispatch,
-  x86-64 Linux. Its step:
+  job [bcb13b66ab1e]) of `.github/workflows/kernel-audit.yml`, every night on main, every release
+  tag (`v*`) and manual dispatch; on no pull request, merge group or push to main: a release needs
+  its success, and it gates no landing, x86-64 Linux. Its step:
         - name: Re-check spec and evidence (con-leche, nanoda)
           env:
             LEAN_NUM_THREADS: '4'
@@ -1571,8 +1572,9 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
   s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence fi`.
 - con-leche and nanoda (independent kernels): replays Concrete, not ConcreteSpec,
   ConcreteSpecEvidence, ConcreteChecks; CI job "External re-check (compiler)"
-  (`external-recheck-compiler`, job [5064e9d385c9]), merge queue, main pushes and manual dispatch;
-  skipped on pull requests, x86-64 Linux. Its step:
+  (`external-recheck-compiler`, job [efb3ae27bb2f]) of `.github/workflows/kernel-audit.yml`, every
+  night on main, every release tag (`v*`) and manual dispatch; on no pull request, merge group or
+  push to main: a release needs its success, and it gates no landing, x86-64 Linux. Its step:
         - name: Re-check compiler proofs (con-leche, nanoda)
           env:
             LEAN_NUM_THREADS: '4'
@@ -1709,14 +1711,17 @@ F. NEITHER PROVED NOR TESTED above
   `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the theorems state the reported span,
   and no decision fixes it (R-0759).
 - `concrete build` publishes a receipt and a pre-link certificate per backend
-  (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay
-  (`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive
+  (`Native.receiptRecords`) and `concrete verify`, the release audit, has the kernel check their
+  replay (`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive
   `lcb_rt.s` or, on Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler
   built) and takes the native object, link-input and executable digests from compiled hashing;
   `lcb.image-receipt` is made by compiled code, records the image as compiler-checked, and is
   compared by it in `concrete verify` (`Native.Reproduce.checkImageRecords`), where the kernel
   checks the acceptance of the published `lcb.exe` and `lcb.cert` (`Native.Verify.lcbImage`,
   `lcbImage_sound`) and does not read the receipt (ISS-0160, R-0743 7d.4).
+- that the audit decides every program `concrete build` accepts: the kernel's cost grows faster than
+  the image, and at 32 additions, each bound by its own `let`, it stops at its budget. Such a build
+  stays compiler-checked; an audit that does not decide is incomplete, never a pass (ISS-0201).
 
 G. KNOWN OPEN ISSUES: the 2026-12-11 red-team audit (agy), confirmed independently; recorded, not
 fixed

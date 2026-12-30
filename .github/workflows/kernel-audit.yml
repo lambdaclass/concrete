@@ -1,0 +1,267 @@
+# KERNEL AUDIT: the release gate for builds and compiler proofs
+# (docs/decisions.md#decided-2026-12-30-kernel-replay-release-audit; ROADMAP R-0743 step 7d.4, R-0754, R-0702).
+#
+# `concrete build` checks its receipts and images in compiled code, under the Lean-compiler premise.
+# Pull requests and the merge queue check the same terms in compiled code too
+# (`concrete verify --compiled`, `tests.sh verify`, in lean_action_ci.yml). This workflow has a kernel
+# do it, which costs minutes and gigabytes for each image and is unbounded in the program's size
+# (ISS-0201):
+#
+# - `image-replay`: the Lean kernel checks real publications of both backends (`concrete verify`) and
+#   LCB images (`concrete verify-image`, the image census's `--kernel` controls), with every
+#   one-change control refused (`tests.sh audit`), on x86-64 and aarch64 Linux;
+# - `installed-image-replay`: the Lean kernel checks an image the installed compiler published;
+# - `external-recheck-spec`, `external-recheck-compiler`: con-leche and nanoda re-check the proofs.
+#
+# Cadence: nightly on main, on every release tag (`v*`), and on demand for a candidate's ref. It never
+# runs on a pull request, a push to main or a merge group, so it gates no landing. It gates every release:
+# a commit is released only when `Kernel audit` succeeded at that exact commit
+# (docs/LANDING.md#release-audit). A timed-out, skipped, cancelled or undecided check is not a pass.
+#
+# scripts/checks/lib/workflow_checks.py (`check_audit`) fixes the triggers, the jobs and their
+# commands, and refuses a condition or a soft failure on any of them.
+name: kernel-audit
+
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LAKE_NO_CACHE: 'true'
+  LAKE_ARTIFACT_CACHE: 'false'
+
+concurrency:
+  group: kernel-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: "nix develop .#gates --command bash --noprofile --norc -eo pipefail {0}"
+
+jobs:
+  # The build the two re-checks restore, as in lean_action_ci.yml.
+  lean-build:
+    name: Lean build (audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      artifact-name: ${{ steps.build.outputs.name }}
+      artifact-key: ${{ steps.build.outputs.key }}
+      artifact-sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - name: Install Lean (via lean-action)
+        id: lean_install
+        continue-on-error: true
+        uses: leanprover/lean-action@v1
+        with: &lean_install
+          auto-config: 'false'
+          use-github-cache: 'false'
+          use-mathlib-cache: 'false'
+
+      - name: Wait before retrying the Lean install
+        if: steps.lean_install.outcome == 'failure'
+        run: sleep 60
+
+      - name: Install Lean (via lean-action) (retry)
+        if: steps.lean_install.outcome == 'failure'
+        uses: leanprover/lean-action@v1
+        with: *lean_install
+
+      - name: Build every library once, warnings refused, and pack it (scripts/proofs/shared_build.sh build)
+        id: build
+        run: bash scripts/proofs/shared_build.sh build "$RUNNER_TEMP/lake-build.tar.zst"
+
+      - name: Publish the build for this run's jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ runner.temp }}/lake-build.tar.zst
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  # All tool trees key the pinned revision and complete build recipe. Lake trees also key their
+  # toolchain and elan path/version; nanoda keys cargo/rustc realpaths and build-directory rustc -vV.
+  # They live in ~/.cache/concrete-ext; nanoda needs cargo from the extcheck shell.
+  # Also caches source-nanoda-<rev> and registry-<identity>; completed nanoda hits are offline.
+  # Cargo uses env -i, private CARGO_HOME and --locked, refusing ancestor configs outside HOME.
+  # See scripts/proofs/external.sh's isolation contract (caller wrappers/overrides are ignored).
+  external-recheck-spec:
+    name: External re-check (spec and evidence)
+    needs: lean-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - &external_checkout
+        uses: actions/checkout@v4
+
+      - &external_install_nix
+        name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - &external_cache
+        name: Cache pinned external tools (lean4export, con-leche, nanoda)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/concrete-ext
+          key: ${{ runner.os }}-concrete-ext-${{ hashFiles('scripts/proofs/external.pins', 'scripts/proofs/lake_tool.sh', 'lean-toolchain', 'flake.nix', 'flake.lock') }}
+
+      - &external_packages
+        name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - &external_install_lean
+        name: Install Lean (via lean-action)
+        id: lean_install
+        continue-on-error: true
+        uses: leanprover/lean-action@v1
+        with: *lean_install
+
+      - &external_wait
+        name: Wait before retrying the Lean install
+        if: steps.lean_install.outcome == 'failure'
+        run: sleep 60
+
+      - &external_retry
+        name: Install Lean (via lean-action) (retry)
+        if: steps.lean_install.outcome == 'failure'
+        uses: leanprover/lean-action@v1
+        with: *lean_install
+
+      - &external_restore
+        name: Restore this run's Lean build
+        uses: ./.github/actions/proof-build
+        with:
+          artifact-name: ${{ needs.lean-build.outputs.artifact-name }}
+          artifact-key: ${{ needs.lean-build.outputs.artifact-key }}
+          artifact-sha256: ${{ needs.lean-build.outputs.artifact-sha256 }}
+
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
+      - name: Re-check spec and evidence (con-leche, nanoda)
+        env:
+          LEAN_NUM_THREADS: '4'
+        shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
+        run: bash scripts/proofs/external.sh spec
+
+  external-recheck-compiler:
+    name: External re-check (compiler)
+    needs: lean-build
+    runs-on: ubuntu-latest
+    # It took 81 min on ubuntu-latest (CI run 51975852225), when its limit was 90 min.
+    timeout-minutes: 150
+    steps:
+      - *external_checkout
+      - *external_install_nix
+      - *external_cache
+      - *external_packages
+      - *external_install_lean
+      - *external_wait
+      - *external_retry
+      - *external_restore
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
+      - name: Re-check compiler proofs (con-leche, nanoda)
+        env:
+          LEAN_NUM_THREADS: '4'
+        shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
+        run: bash scripts/proofs/external.sh compiler
+
+  # The kernel's checks of real publications and images, each with its refusals (`tests.sh audit`:
+  # verify_controls.lean, then native_image_census.lean --kernel). Not on aarch64-macos: one kernel
+  # verification peaks at 8.4-9.1 GB and the macos-15 runner has 7 GB (R-0505 tracks that leg).
+  # Measured in the landing CI's `verify` shard, which ran these until 2026-12-30: 39 min on
+  # ubuntu-latest and 31 min on ubuntu-24.04-arm (run 50006127554), before the census's kernel controls
+  # (340 s of kernel time on the development host) moved there.
+  image-replay:
+    name: Kernel replay of builds and images (${{ matrix.arch }})
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Kernel replay of builds and images, with controls (tests.sh audit)
+        run: nix develop --command bash scripts/checks/compiler/tests.sh audit
+
+  # R-0754 clause (3): the kernel checks an image the installed compiler published, with the
+  # development CLI of this checkout (verify_controls.lean, installedControls). Only aarch64-linux
+  # images have a certificate.
+  installed-image-replay:
+    name: Kernel replay of an installed compiler's image (aarch64-linux)
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Kernel check of an image the installed compiler published
+        run: |
+          installed=$(nix build --no-link --print-out-paths --max-jobs 1 --cores 4 ".#packages.aarch64-linux.concrete^out")
+          project=$(mktemp -d)
+          printf 'language-rules-version = "0.1"\n' >"$project/Concrete.toml"
+          printf 'fn main() -> u8 { return 42; }\n' >"$project/answer.con"
+          controls=scripts/checks/compiler/verify_controls.lean
+          nix develop --command timeout 2400 bash -ec 'lake build concrete; exec lake lean "$1" -- --run "$1" "${@:2}"' _ \
+            "$controls" --installed "$installed/bin/concrete" "$PWD/.lake/build/bin/concrete" \
+            "$project" answer.con "$project/work"
+
+  # The one result a release reads. `needs` gives a matrix job `success` only when every leg
+  # succeeded, and a skipped or cancelled job another result, which fails here.
+  kernel-audit:
+    name: Kernel audit
+    if: ${{ always() }}
+    needs:
+      - lean-build
+      - external-recheck-spec
+      - external-recheck-compiler
+      - image-replay
+      - installed-image-replay
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require success from every audit job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: printf '%s' "$NEEDS" | python3 -I scripts/checks/lib/workflow_checks.py audit-verdict

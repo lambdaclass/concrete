@@ -1120,6 +1120,13 @@ private def lineFailures (name rendered : String) (expected : List String) : Lis
     if lines[n]? == expected[n]? then none else
       some s!"{name} line {n + 1}: rendered {repr (lines[n]?.getD "<none>")}, expected {repr (expected[n]?.getD "<none>")}"
 
+/-- What `concrete facts` says of who checks a build, and on which premises (`buildCheckFacts`). The text
+is this gate's: a compiler-checked build worded as kernel-checked fails it. -/
+private def expectedBuildChecks : List String :=
+  ["build check: compiler-checked: every published build; compiled code makes its checks (concrete build; again concrete verify --compiled, verify-image --compiled and the installed verify-image) and no kernel does, on P_lean_compiler, P_lean_runtime",
+    "build check: kernel-checked: only what the release audit accepts (concrete verify; for an LCB image, the development CLI's verify-image); the Lean kernel evaluates Concrete.Native.Verify.lcb, llvm and lcbImage, on P_lean_kernel, P_replay_identity; file reads, native digests and the reproduction stay in compiled code, on P_lean_compiler, P_lean_runtime",
+    "build check: no published file says that a kernel checked it; only the audit's output does, for the files it read"]
+
 /-- The stack-bound lines `concrete facts` prints, one per target and backend: conditional on these
 premises on the one target with a final-image checker, `notEstablished` on the others. -/
 private def expectedStackFacts : List String :=
@@ -1417,7 +1424,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         s!"image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
         expectedPremises entry.id) ++
       Driver.chains.map expectedChainLine ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render] ++
-      expectedStackFacts
+      expectedStackFacts ++ expectedBuildChecks
   let factsExpected := factsExpectedOf all composed
   let tableExpected := all.map fun p => expectedRow p (statusOf p)
   let facts := "\n".intercalate trustedBaseLines
@@ -1594,7 +1601,10 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         composedLine.replace "at the image's stack demand without"
           "at the image's stack demand, which discharges the decoded-process image premises, without", factsExpected),
       ("a rendered line only: a chain line naming a premise in a proved link", "concrete facts", facts, chainLine,
-        chainLine.replace " from run conclusion" " from run conclusion, P_live", factsExpected)] do
+        chainLine.replace " from run conclusion" " from run conclusion, P_live", factsExpected),
+      ("a rendered line only: compiled checks worded as the kernel's", "concrete facts", facts, expectedBuildChecks.headD "",
+        (expectedBuildChecks.headD "").replace "and no kernel does, on P_lean_compiler"
+          "and the Lean kernel does, on P_lean_kernel", factsExpected)] do
     let changed := text.replace old new
     if old == new || changed == text then throwError "status control {control} ({name}) changed nothing"
     let failures := lineFailures name changed expected

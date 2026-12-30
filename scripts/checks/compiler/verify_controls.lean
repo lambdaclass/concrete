@@ -1,11 +1,20 @@
 import Concrete.Native.Receipt
 import Concrete.Native.Build
+import Concrete.Native.VerifyImage
 import Concrete.Native.Library
 import Concrete.NativeImage.CertificateFile
 import Concrete.CheckAnswer
 
 /-!
 # Controls of `concrete verify` (R-0743 step 7d.4)
+
+**Two modes, one set of controls** (owner, 2026-12-30, `docs/decisions.md`, "Kernel replay is a release
+audit"). As written below the Lean kernel evaluates every term: `tests.sh audit`, nightly and for every
+release. `verify_controls.lean --compiled …` runs the same publications, the same changes and the same
+expected reasons through `concrete verify --compiled` and `concrete verify-image --compiled`, where
+compiled code evaluates the terms: `tests.sh verify`, on every landing. In that mode each refusal names
+compiled code where the text below says the kernel, and each accepted line must say that no kernel
+checked it and must not start with `verified` or say that a kernel did (`accepted`, `imageControls`).
 
 `verify_controls.lean CONCRETE PROJECT-ROOT SOURCE WORK` copies the source `SOURCE` (a canonical
 project-relative path) and the root manifest, if any, from `PROJECT-ROOT` into a fresh project
@@ -174,29 +183,49 @@ structure Setup where
   project : FilePath
   source : String
   env : Array (String × Option String) := #[]
+  /-- Compiled code evaluates the terms (`--compiled`), not the kernel. -/
+  compiled : Bool := false
+
+/-- The mode's option of `concrete verify` and `concrete verify-image`. -/
+def Setup.option (s : Setup) : Array String := if s.compiled then #["--compiled"] else #[]
+
+/-- Who a refusal says evaluated the term. -/
+def Setup.evaluator (s : Setup) : String := if s.compiled then "compiled code" else "the kernel"
+
+/-- `out` claims a kernel's check: a line starts `verified`, or says that the kernel checked something. -/
+def claimsKernel (out : String) : Bool :=
+  (out.splitOn "the kernel checked").length > 1 || (out.splitOn "\n").any (·.startsWith "verified")
 
 /-- `concrete verify dir source`, run in `cwd` with the `concrete` executable `exe`. -/
 def verify (s : Setup) (dir : FilePath) (source : String := s.source) (cwd : FilePath := s.project)
     (exe : String := s.concrete) : IO (UInt32 × String × String) :=
-  run exe #["verify", dir.toString, source] cwd s.env
+  run exe (#["verify"] ++ s.option ++ #[dir.toString, source]) cwd s.env
 
-/-- What the `lcb` line of an accepted publication says of its image: the kernel checked it, when the
-publication holds `lcb.image-receipt`, and otherwise that it makes no claim of it. -/
-def imageClause (dir : FilePath) : IO String := do
+/-- What the `lcb` line of an accepted publication says of its image: that it was checked, and by whom, when
+the publication holds `lcb.image-receipt`, and otherwise that it makes no claim of it. -/
+def imageClause (s : Setup) (dir : FilePath) : IO String := do
+  if s.compiled then
+    return if ← (dir / Native.imageReceiptName true).pathExists then
+      "; Concrete.Native.Verify.lcbImage evaluates to true of lcb.exe"
+    else "; lcb.exe has no image-validated receipt, so no claim of the image was checked"
   if ← (dir / Native.imageReceiptName true).pathExists then
     return "; the kernel checked Concrete.Native.Verify.lcbImage = true of lcb.exe in "
   return "; lcb.exe has no image-validated receipt, so the kernel checked no claim of the image"
 
-/-- `concrete verify` accepts, with one line for each backend, and the `lcb` line names the kernel's
-check of the image exactly when the publication claims one (`imageClause`). -/
+/-- `concrete verify` accepts, with one line for each backend that says who evaluated its term, and the
+`lcb` line names the check of the image exactly when the publication claims one (`imageClause`). In
+compiled mode no line claims a kernel's check (`claimsKernel`). -/
 def accepted (s : Setup) (what : String) (backends : List String) (dir : FilePath)
     (exe : String := s.concrete) : Check Unit := do
   let (code, out, err) ← verify s dir (exe := exe)
   let lines := out.splitOn "\n" |>.filter (· ≠ "")
-  let image ← imageClause dir
-  require (code == 0 && err.isEmpty && lines.length == backends.length &&
+  let image ← imageClause s dir
+  let head (backend : String) := if s.compiled then
+      s!"checked {backend} in compiled code, not by the Lean kernel: Concrete.Native.Verify.{backend} evaluates to true; "
+    else s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in "
+  require (code == 0 && err.isEmpty && lines.length == backends.length && claimsKernel out != s.compiled &&
       (lines.zip backends).all fun (line, backend) =>
-        line.startsWith s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " &&
+        line.startsWith (head backend) &&
           (line.splitOn image).length == (if backend == "lcb" then 2 else 1))
     s!"{what}: expected acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
   say s!"ok   {what}: accepted ({out.trimAscii})"
@@ -222,10 +251,10 @@ def citedRefusal (s : Setup) (what : String) (dir : FilePath) (manifest text dia
     s!"{what}: expected exit 1 with '{diagnostic}', got exit {code}\nstdout: {out}\nstderr: {err}"
   say s!"ok   {what}: refused ({err.trimAscii})"
 
-/-- Refused by the kernel's term of `backend`, naming `reason`. -/
+/-- Refused at the term of `backend`, by the mode's evaluator, naming `reason`. -/
 def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source : String := s.source)
     (cwd : FilePath := s.project) (exe : String := s.concrete) : Check Unit :=
-  refusedWith s what s!"{backend}: the kernel refused Concrete.Native.Verify.{backend} = true: {reason}"
+  refusedWith s what s!"{backend}: {s.evaluator} refused Concrete.Native.Verify.{backend} = true: {reason}"
     dir source cwd exe
 
 /-- The LCB publication `dir` with its certificate's bound one larger: still a certificate the compiled
@@ -241,10 +270,12 @@ def widened (dir dst : FilePath) : Check FilePath := do
 /-- **The controls of `concrete verify-image`** on the aarch64-linux LCB publication `dir`, whichever
 executable made it: the kernel checks its image, and each of the same publication with its image, its
 certificate or the source changed is refused. The compiled verifier names the changed image and source
-first; it accepts the changed certificate (`widened`), which the kernel alone refuses. -/
+first; it accepts the changed certificate (`widened`), which only the evaluation of `Verify.lcbImage`
+refuses, by the kernel or, in compiled mode, by compiled code. -/
 def imageControls (s : Setup) (what : String) (dir work : FilePath) : Check Unit := do
-  let verifyImage (dir cwd : FilePath) := run s.concrete #["verify-image", s.source, (dir / "lcb.exe").toString,
-    (dir / Native.certificateName "lcb" true).toString, (dir / "lcb.link.sha256").toString] cwd
+  let verifyImage (dir cwd : FilePath) := run s.concrete (#["verify-image"] ++ s.option ++
+    #[s.source, (dir / "lcb.exe").toString, (dir / Native.certificateName "lcb" true).toString,
+      (dir / "lcb.link.sha256").toString]) cwd
   let refused (change reason : String) (dir : FilePath) (cwd : FilePath := s.project) : Check Unit := do
     let (code, out, err) ← verifyImage dir cwd
     require (code == 1 && out.isEmpty && err == s!"concrete: {reason}\n")
@@ -252,13 +283,16 @@ def imageControls (s : Setup) (what : String) (dir work : FilePath) : Check Unit
     say s!"ok   verify-image of {what}, {change}: refused ({err.trimAscii})"
   let certificate (reason : NativeImage.CertificateFile.Refusal) := s!"certificate refused: {reason.render}"
   let (code, out, err) ← verifyImage dir s.project
-  require (code == 0 && err.isEmpty &&
-      out.startsWith "verified; the kernel checked Concrete.Native.Verify.lcbImage = true of the image in ")
-    s!"verify-image of {what}: expected the kernel's acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
+  let expected := if s.compiled then
+      s!"{Native.compiledLine}; Concrete.Native.Verify.lcbImage evaluates to true of the image\n"
+    else "verified; the kernel checked Concrete.Native.Verify.lcbImage = true of the image in "
+  require (code == 0 && err.isEmpty && out.startsWith expected && claimsKernel out != s.compiled)
+    s!"verify-image of {what}: expected acceptance by {s.evaluator}, got exit {code}\nstdout: {out}\nstderr: {err}"
   say s!"ok   verify-image of {what}: accepted ({out.trimAscii})"
   refused "its image changed" (certificate .inventory) (← changed dir (work / "image-exe") "lcb.exe" flipLast)
   refused "its certificate changed"
-    s!"the image: the kernel refused Concrete.Native.Verify.imageDerived = true: {NativeImage.Receipt.Refusal.undetermined.render}"
+    (s!"the image: {s.evaluator} refused Concrete.Native.Verify.{if s.compiled then "lcbImage" else "imageDerived"} = " ++
+      s!"true: {NativeImage.Receipt.Refusal.undetermined.render}")
     (← widened dir (work / "image-cert"))
   let other := work / "image-source"
   IO.FS.createDirAll ((other / s.source).parent.getD other)
@@ -354,18 +388,21 @@ def installedControls (s : Setup) (installed : String) (work : FilePath) : Check
   imageControls s "the installed compiler's LCB publication" dir work
 
 def main (args : List String) : IO UInt32 := do
+  let (compiled, args) := match args with
+    | "--compiled" :: args => (true, args)
+    | args => (false, args)
   let (installed, args) := match args with
     | "--installed" :: installed :: args => (some installed, args)
     | args => (none, args)
   let [concrete, root, source, work] := args
-    | throw (IO.userError "expected [--installed INSTALLED] CONCRETE PROJECT-ROOT SOURCE WORK")
+    | throw (IO.userError "expected [--compiled] [--installed INSTALLED] CONCRETE PROJECT-ROOT SOURCE WORK")
   let work ← do IO.FS.createDir work; IO.FS.realPath work
   let project := work / "project"
   IO.FS.createDirAll ((project / source).parent.getD project)
   IO.FS.writeBinFile (project / source) (← IO.FS.readBinFile (FilePath.mk root / source))
   if ← (FilePath.mk root / "Concrete.toml").pathExists then
     IO.FS.writeBinFile (project / "Concrete.toml") (← IO.FS.readBinFile (FilePath.mk root / "Concrete.toml"))
-  let s : Setup := { concrete, project, source }
+  let s : Setup := { concrete, project, source, compiled }
   if let some installed := installed then
     return ← check (installedControls s installed work)
   check do
@@ -414,7 +451,7 @@ def main (args : List String) : IO UInt32 := do
     let full := target != "aarch64-darwin"
     accepted s "the LCB publication" ["lcb"] lcb
     -- The body: the kernel assembles it on aarch64-macos only (`Replay.kernelBody`).
-    let bodyReason := if target == "aarch64-darwin" then "the published lcb_body.s is not the kernel's assembly of the run"
+    let bodyReason := if target == "aarch64-darwin" then "the published lcb_body.s is not the assembly of the run"
       else "the published lcb_body.s does not have the receipt's body-assembly digest"
     refused s "a substituted lcb_body.s" "lcb" bodyReason
       (← changed lcb (work / "lcb-body") "lcb_body.s" appendNewline)
@@ -435,7 +472,7 @@ def main (args : List String) : IO UInt32 := do
     -- `concrete verify-image` in the same project: the same manifest refusal, located the same way,
     -- before it reads the image.
     let refusedImage ← IO.Process.output
-      { cmd := s.concrete, args := #["verify-image", source, "absent", "absent", "absent"],
+      { cmd := s.concrete, args := #["verify-image"] ++ s.option ++ #[source, "absent", "absent", "absent"],
         cwd := some (work / "refused-manifest") }
     require (refusedImage.exitCode == 1 && refusedImage.stdout.isEmpty && refusedImage.stderr ==
         "MANIFEST-KEY: Concrete.toml has unknown table '[nope]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml:2:2, bytes 32..36]\n")
@@ -485,7 +522,7 @@ def main (args : List String) : IO UInt32 := do
       let other ← relocated concreteExe repo (work / "library-other")
         (← changeFirst olean "The width of a chunk of bytes handed to the kernel")
       refused s "the receipt verified against another library" "llvm"
-        "the receipt was recorded with another library than the one the kernel imported" llvm (exe := other)
+        "the receipt was recorded with another library than the verifier's" llvm (exe := other)
       -- The reproduction.
       let rt ← IO.FS.readBinFile (lcb / "lcb_rt.s")
       refusedWith s "a wrong lowering whose digest the receipt records"

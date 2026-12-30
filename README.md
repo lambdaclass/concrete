@@ -53,9 +53,12 @@ Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof re
 `LCBInput` from the bytes `concrete build` reads and gives no guarantee about runtime resource exhaustion.
 For an aarch64-linux LCB build with an image-validated receipt (`lcb.image-receipt`),
 `Concrete.NativeImage.Receipt.issue_bytes_image` proves the step from the bytes `concrete build`
-reads to the traced image, without the LCB-path premises. Compiled code produces that receipt; for a
-published build, `concrete verify` has the Lean kernel check that the exact `lcb.exe` passes the same
-checks (`Concrete.Native.Verify.lcbImage_sound`). Every other image claim is conditional. For LCB,
+reads to the traced image, without the LCB-path premises. Compiled code produces and checks that receipt, so
+every build `concrete build` publishes is *compiler-checked*: its guarantee also rests on the Lean compiler.
+A build is *kernel-checked* only once `concrete verify`, the audit every release needs
+([decision](docs/decisions.md#decided-2026-12-30-kernel-replay-release-audit)), accepts it: the Lean kernel then
+checks that the exact `lcb.exe` passes the same checks (`Concrete.Native.Verify.lcbImage_sound`).
+`concrete verify --compiled` repeats the checks in compiled code and says so. Every other image claim is conditional. For LCB,
 `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the image of every build whose
 handoff consumes the registered output exactly (`Concrete.Premises.RegistryLCBHandoffs`)
 refines that output under named LCB-path premises. For LLVM,

@@ -97,9 +97,10 @@ namespace ConcreteChecks.TrustReport
 open Lean Elab Command Meta Concrete
 
 /-- The summary's budget: at most `pageLines` lines of at most `pageColumns` characters (the
-coordinator's ruling: about 60 lines of at most 100 columns). The appendix has no line budget; it
+coordinator's ruling: about 60 lines of at most 100 columns; 74 since the summary says who checks a build,
+which the owner's ruling of 2026-12-30 requires it to state). The appendix has no line budget; it
 is wrapped at `pageColumns`. -/
-def pageLines : Nat := 60
+def pageLines : Nat := 74
 def pageColumns : Nat := 100
 
 /-- The committed paths of the summary and the appendix. -/
@@ -158,6 +159,13 @@ def codeSuffixes : List String := [".sh", ".nix", ".yml"]
 /-- The workflow every CI claim of the report reads. -/
 def workflow : String := ".github/workflows/lean_action_ci.yml"
 
+/-- The kernel audit (owner, 2026-12-30), which runs the re-checks no landing does and gates every
+release: its workflow, its triggers and the job whose success is the audit's. -/
+def auditWorkflow : String := ".github/workflows/kernel-audit.yml"
+def auditTriggers : String :=
+  "schedule:\n  - cron: \"47 2 * * *\"\npush:\n  tags:\n    - 'v*'\nworkflow_dispatch:\n"
+def auditAggregate : String := "kernel-audit"
+
 /-- The workflow's triggers (its `on:` value, as YAML), which the checkers' `when` texts describe. -/
 def workflowTriggers : String :=
   "push:\n  branches: [main]\npull_request:\nmerge_group:\n  types: [checks_requested]\nworkflow_dispatch:\n"
@@ -178,7 +186,8 @@ library globbing `ConcreteChecks.+`). -/
 def libraries : List Name := [`ConcreteSpec, `ConcreteSpecEvidence, `Concrete, `ConcreteChecks]
 
 /-- An independent proof checker as CI runs it: the libraries it replays; the job's name (a line
-of `required-checks.txt`) and key in the workflow; the job's `if:` value (`none`: the job has none
+of `required-checks.txt`, or for a job of the kernel audit one its aggregate needs, `audit`) and key in
+the workflow; the job's `if:` value (`none`: the job has none
 and runs on every trigger); when that makes it run, in full and short; its `runs-on:` value; the
 exact step running it, as the workflow writes it (YAML, compared as read); and the script lines
 that step's command runs. -/
@@ -194,11 +203,19 @@ structure Checker where
   runner : String
   step : String
   anchors : List Anchor
+  audit : Bool
+
+/-- The workflow a checker's job is in. -/
+def Checker.workflow (c : Checker) : String := if c.audit then auditWorkflow else TrustReport.workflow
 
 /-- The text of a step written one line per element. -/
 def stepText (lines : List String) : String := "\n".intercalate lines
 
 def everyTrigger : String := "every landing (pull requests, merge queue), main pushes and manual dispatch"
+
+def auditWhen : String := "every night on main, every release tag (`v*`) and manual dispatch; on no pull " ++
+  "request, merge group or push to main: a release needs its success, and it gates no landing"
+def auditWhenShort : String := "nightly, every release"
 
 def externalStep (name target : String) : String := stepText
   [s!"      - name: {name}", "        env:", r#"          LEAN_NUM_THREADS: '4'"#,
@@ -211,23 +228,21 @@ def checkers : List Checker := [
     stepText ["      - name: Kernel replay (leanchecker) (scripts/proofs/kernel_replay.sh)",
       "        run: bash scripts/proofs/kernel_replay.sh"],
     [⟨"scripts/proofs/kernel_replay.sh", "leancheck \"$SPATH\" --fresh ConcreteSpecEvidence > \"$TMP/f.out\" 2>&1; rc=$?"⟩,
-     ⟨"scripts/proofs/kernel_replay.sh", "leancheck \"$SPATH\" --verbose ConcreteSpec ConcreteSpecEvidence > \"$TMP/m.out\" 2>&1; rc=$?"⟩]⟩,
+     ⟨"scripts/proofs/kernel_replay.sh", "leancheck \"$SPATH\" --verbose ConcreteSpec ConcreteSpecEvidence > \"$TMP/m.out\" 2>&1; rc=$?"⟩], false⟩,
   ⟨"con-leche and nanoda (independent kernels)", "con-leche and nanoda", [`ConcreteSpec, `ConcreteSpecEvidence],
-    "External re-check (spec and evidence)", "external-recheck-spec", none, everyTrigger, "every landing",
-    linuxRunner,
+    "External re-check (spec and evidence)", "external-recheck-spec", none, auditWhen, auditWhenShort,
+    "ubuntu-latest",
     externalStep "Re-check spec and evidence (con-leche, nanoda)" "spec",
     [⟨"scripts/proofs/external.sh", "target=${1:-both}"⟩,
      ⟨"scripts/proofs/external.sh", "if [ \"$target\" != compiler ]; then\n  PROOF_PKG=SpecAndEvidence PROOF_ROOT_ENV=1 " ++
-       "check_export ConcreteSpecEvidence spec s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence\nfi"⟩]⟩,
+       "check_export ConcreteSpecEvidence spec s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence\nfi"⟩], true⟩,
   ⟨"con-leche and nanoda (independent kernels)", "con-leche and nanoda", [`Concrete],
     "External re-check (compiler)", "external-recheck-compiler",
-    some r#"${{ github.event_name != 'pull_request' }}"#,
-    "merge queue, main pushes and manual dispatch; skipped on pull requests", "merge queue and main, not PRs",
-    linuxRunner,
+    none, auditWhen, auditWhenShort, "ubuntu-latest",
     externalStep "Re-check compiler proofs (con-leche, nanoda)" "compiler",
     [⟨"scripts/proofs/external.sh", "target=${1:-both}"⟩,
      ⟨"scripts/proofs/external.sh", "if [ \"$target\" != spec ]; then\n  PROOF_PKG=Concrete PROOF_ROOT_ENV=1 " ++
-       "check_export Concrete compiler s8:Concrete\nfi"⟩]⟩
+       "check_export Concrete compiler s8:Concrete\nfi"⟩], true⟩
 ]
 
 /-- The re-check of slice 0's final roots (R-0762) in a workflow of its own: the module it
@@ -468,13 +483,16 @@ def notCovered : List Gap := [
     "`FreshLocal@1`, `ExpectedTypeLiteral@1` or `LiteralTyped@1` should point: the " ++
     "theorems state the reported span, and no decision fixes it", "R-0759"⟩,
   ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
-    "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
+    "certificate per backend (`Native.receiptRecords`) and `concrete verify`, the release audit, has the kernel check their replay " ++
     "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++
     "Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler built) and takes the native " ++
     "object, link-input and executable digests from compiled hashing; `lcb.image-receipt` is made by compiled " ++
     "code, records the image as compiler-checked, and is compared by it in `concrete verify` " ++
     "(`Native.Reproduce.checkImageRecords`), where the kernel checks the acceptance of the published `lcb.exe` " ++
-    "and `lcb.cert` (`Native.Verify.lcbImage`, `lcbImage_sound`) and does not read the receipt", "ISS-0160, R-0743 7d.4"⟩
+    "and `lcb.cert` (`Native.Verify.lcbImage`, `lcbImage_sound`) and does not read the receipt", "ISS-0160, R-0743 7d.4"⟩,
+  ⟨"an audit of every accepted program", "that the audit decides every program `concrete build` accepts: the " ++
+    "kernel's cost grows faster than the image, and at 32 additions, each bound by its own `let`, it stops at its " ++
+    "budget. Such a build stays compiler-checked; an audit that does not decide is incomplete, never a pass", "ISS-0201"⟩
 ]
 
 /-- An audit finding's standing after the coordinator's confirmation. -/
@@ -922,6 +940,9 @@ structure Pages where
   summary : String
   appendix : String
 
+/-- The header of the summary's section on who checks a build. -/
+def buildChecksHeader : String := "WHO CHECKS A BUILD (the kernel's replay is a release audit, not part of a build)"
+
 /-- The summary page. -/
 def renderSummary (r : Report) (s : Snapshot) : String :=
   let axiomsOf (m : Measured) := if m.axioms.isEmpty then "none" else names m.axioms
@@ -961,6 +982,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
       | none => []) ++
     wrap "" "  " (s!"Proved ({s.claims.length}, appendix A): {short (others.filter (!underPrinter ·))}; " ++
       s!"given the printer: {short (others.filter underPrinter)}.") ++
+    ["", buildChecksHeader] ++ Premises.buildCheckLines.flatMap (fun l => wrap "- " "  " (sentence l)) ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
     wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
@@ -999,7 +1021,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
     let others := libraries.filter (!c.libraries.contains ·)
     let job := (s.inputs.jobs.lookup c.key).getD "missing"
     wrap "- " "  " (s!"{c.name}: replays {names c.libraries}, not {names others}; CI job \"{c.job}\" " ++
-      s!"(`{c.key}`, job [{job}]), {c.when}, {checkerArch} Linux. Its step:") ++ indented "  " c.step ++
+      s!"(`{c.key}`, job [{job}]){if c.audit then s!" of `{c.workflow}`" else ""}, {c.when}, {checkerArch} Linux. Its step:") ++ indented "  " c.step ++
       wrap "  " "  " s!"which runs, in {", ".intercalate (c.anchors.map (·.path)).eraseDups}: {"; ".intercalate (c.anchors.map fun a => s!"`{(a.text.splitOn "\n").map (·.trimAscii.toString) |> " ".intercalate}`")}."
   let rr := r.rootRecheck
   let rootJob := (s.inputs.jobs.lookup rr.key).getD "missing"
@@ -1203,12 +1225,22 @@ def liveGuards (path text : String) : TermElabM (Except String (List Expr)) := w
 /-- The fingerprint of a job as read: twelve hex digits of a hash of its canonical text. -/
 def jobFingerprint (job : Yaml.Node) : String := String.ofList ((hex (hash job.render)).toList.take 12)
 
-/-- Check 6 for the workflow's triggers: its `on:` value is `workflowTriggers`, as read. -/
-def triggersCheck (wf : Yaml.Node) : List String :=
-  match Yaml.parse workflowTriggers with
+/-- Check 6 for the triggers of the workflow at `path`: its `on:` value is `triggers`, as read. -/
+def triggersCheck (path triggers : String) (wf : Yaml.Node) : List String :=
+  match Yaml.parse triggers with
   | .error e => [s!"the report's workflow triggers do not read as YAML: {e}"]
   | .ok expected =>
-    if wf.get? "on" == some expected then [] else [s!"the triggers of {workflow} are not the ones the report states"]
+    if wf.get? "on" == some expected then [] else [s!"the triggers of {path} are not the ones the report states"]
+
+/-- Check 6 for a checker of the kernel audit: its job is no required check of a landing, and the
+audit's aggregate (`auditAggregate`) needs it, so a release cannot pass without it. -/
+def auditCheck (wf : Yaml.Node) (required : List String) (c : Checker) : List String :=
+  let at_ (msg : String) := s!"CI job {repr c.job}: {msg}"
+  let needs := ((wf.get? "jobs").bind (·.get? auditAggregate)).bind (·.get? "needs")
+  (if required.contains c.job then [at_ "it is a required check; the report states it gates no landing"] else []) ++
+    match needs with
+    | some (.seq jobs) => if jobs.contains (.scalar c.key) then [] else [at_ s!"{auditAggregate} does not need it"]
+    | _ => [at_ s!"{auditWorkflow} has no job {auditAggregate} needing the audit's jobs"]
 
 /-- A job runs `stated` (one step, YAML) exactly: one step equals it as a mapping and no other step
 has its name. -/
@@ -1230,7 +1262,7 @@ step as a mapping; no other step has that step's name. -/
 def checkerCheck (wf : Yaml.Node) (c : Checker) : List String :=
   let at_ (msg : String) := s!"CI job {repr c.job}: {msg}"
   match (wf.get? "jobs").bind (·.get? c.key) with
-  | none => [at_ s!"no job {c.key} in {workflow}"]
+  | none => [at_ s!"no job {c.key} in {c.workflow}"]
   | some job =>
     let keys : List String := match job with
       | .map entries => entries.map Prod.fst
@@ -1333,7 +1365,21 @@ def premiseItemAt (lines : List String) : Option Nat :=
     let section_ := ((lines.drop (h + 1)).takeWhile (· != "")).zipIdx
     ((section_.filter (·.1.startsWith "- ")).map (h + 1 + ·.2))[1]?
 
-/-- The status failures of the committed pages (check 2): the appendix's premise section equals,
+/-- The lines of the summary's section on who checks a build this gate expects
+(`Concrete.Premises.buildCheckLines`, whose text `scripts/checks/compiler/premise_catalog.lean` states
+again and compares). -/
+def expectedBuildChecks : List String :=
+  Premises.buildCheckLines.flatMap fun l => wrap "- " "  " (if l.endsWith "." then l else l ++ ".")
+
+/-- The first line after `buildChecksHeader` in `lines`, when the section there, up to the next empty line,
+is exactly `expectedBuildChecks` and the header occurs once. -/
+def buildChecksAt (lines : List String) : Option Nat :=
+  if (lines.filter (· == buildChecksHeader)).length != 1 then none else
+  (lines.findIdx? (· == buildChecksHeader)).bind fun h =>
+    if (lines.drop (h + 1)).takeWhile (· != "") == expectedBuildChecks then some (h + 1) else none
+
+/-- The status failures of the committed pages (check 2): the summary's section on who checks a build is
+`expectedBuildChecks` (`buildChecksAt`); the appendix's premise section equals,
 line for line, `expectedPremiseIntro` and each catalog premise's `expectedPremiseEntry` in catalog
 order, and the summary has `expectedPremiseItem`'s lines where the catalog item belongs
 (`premiseItemAt`). One failure per premise whose entry is
@@ -1350,6 +1396,8 @@ def statusFailures (r : Report) (s : Snapshot) (summary appendix : String) : Lis
   let itemFailures :=
     if (premiseItemAt sumLines).any (fun i => (sumLines.drop i).take item.length == item) then []
     else [s!"{summaryPath} does not state the catalog premises as the gate expects: {repr (" ".intercalate item)}"]
+  let itemFailures := itemFailures ++ if (buildChecksAt sumLines).isSome then [] else
+    [s!"{summaryPath} does not state who checks a build as the gate expects: {repr (" ".intercalate expectedBuildChecks)}"]
   match section_ with
   | none => [s!"{appendixPath} has no premise section ({premiseHeader})"] ++ itemFailures
   | some section_ =>
@@ -1435,10 +1483,13 @@ exact place it puts it, and nothing else:
 * on the appendix, its premise section (`premiseHeader` up to the next `C. ` header), which check 2
   compares line for line with the gate's texts;
 * on the summary, the catalog item (`expectedPremiseItem`) at the line where it belongs
-  (`premiseItemAt`), which check 2 compares there. A copy anywhere else, on either page, stays and
+  (`premiseItemAt`), and the section on who checks a build (`buildChecksAt`), which check 2 compares there. A copy anywhere else, on either page, stays and
   is scanned. -/
 def withoutComputed (r : Report) (s : Snapshot) (path : String) (lines : List String) : List String :=
   if path == summaryPath then
+    let lines := match buildChecksAt lines with
+      | some i => lines.take i ++ lines.drop (i + expectedBuildChecks.length)
+      | none => lines
     let item := expectedPremiseItem r
     match premiseItemAt lines with
     | some i => if (lines.drop i).take item.length == item then lines.take i ++ lines.drop (i + item.length) else lines
@@ -1497,9 +1548,10 @@ def proseFailures (declared : Name → Bool) (r : Report) (s : Snapshot) (pages 
 5. a claimed theorem is not a theorem of the environment, or a registered one does not conclude its
    registered statement; the end theorem is not a claim; a definition a test prints or a subject
    is not a definition;
-6. a CI job the report names is not a line of `required-checks.txt`; the workflow does not read as
-   YAML (`Yaml.parse`), its triggers are not `workflowTriggers` (`triggersCheck`) or a checker's job
-   does not run its step exactly as stated (`checkerCheck`); the final roots' workflow does not
+6. a CI job the report names is not a line of `required-checks.txt`, or is one although the kernel audit runs
+   it, or the audit's aggregate does not need it (`auditCheck`); the landing or the audit workflow does not read as
+   YAML (`Yaml.parse`), its triggers are not `workflowTriggers` or `auditTriggers` (`triggersCheck`) or a
+   checker's job does not run its step exactly as stated (`checkerCheck`); the final roots' workflow does not
    read as YAML or does not run, or runs as a required check, as the report states
    (`rootRecheckCheck`); a reported `#guard` is not live in its
    file (`liveGuards`); a path the report names does not exist; or an anchor's text does not occur
@@ -1527,6 +1579,9 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   let wf : Except String Yaml.Node := match ← g.checkout workflow with
     | none => .error "it does not exist"
     | some text => Yaml.parse text
+  let auditWf : Except String Yaml.Node := match ← g.checkout auditWorkflow with
+    | none => .error "it does not exist"
+    | some text => Yaml.parse text
   let rr := r.rootRecheck
   let rootWf : Except String Yaml.Node := match ← g.checkout rr.workflow with
     | none => .error "it does not exist"
@@ -1539,7 +1594,7 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | .error e => throwError "trust report: flake.lock: {e}"
     corpusFiles := ConcreteChecks.IndependentSpec.Compare.buildCorpus.length
     fragmentFiles := ConcreteChecks.IndependentSpec.Agreement.fragment.length
-    jobs := (r.checkers.map fun c => (c.key, match wf with
+    jobs := (r.checkers.map fun c => (c.key, match if c.audit then auditWf else wf with
       | .ok n => ((n.get? "jobs").bind (·.get? c.key)).map jobFingerprint |>.getD "missing"
       | .error _ => "unreadable")) ++ [(rr.key, match rootWf with
       | .ok n => ((n.get? "jobs").bind (·.get? rr.key)).map jobFingerprint |>.getD "missing"
@@ -1595,7 +1650,7 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       failures := failures.push s!"{d} is not a definition"
   -- Check 6.
   let required := ((← read "required-checks.txt").splitOn "\n").filter fun l => !l.isEmpty && !l.startsWith "#"
-  let jobs := r.checkers.map (·.job) ++ r.tests.flatMap fun t => match t.runs with
+  let jobs := (r.checkers.filter (!·.audit)).map (·.job) ++ r.tests.flatMap fun t => match t.runs with
     | .landing js => js
     | _ => []
   for j in jobs do
@@ -1603,8 +1658,14 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   match wf with
   | .error e => failures := failures.push s!"{workflow}: {e}"
   | .ok wf =>
-    failures := failures ++ (triggersCheck wf).toArray
-    for c in r.checkers do failures := failures ++ (checkerCheck wf c).toArray
+    failures := failures ++ (triggersCheck workflow workflowTriggers wf).toArray
+    for c in r.checkers.filter (!·.audit) do failures := failures ++ (checkerCheck wf c).toArray
+  match auditWf with
+  | .error e => failures := failures.push s!"{auditWorkflow}: {e}"
+  | .ok wf =>
+    failures := failures ++ (triggersCheck auditWorkflow auditTriggers wf).toArray
+    for c in r.checkers.filter (·.audit) do
+      failures := failures ++ (checkerCheck wf c ++ auditCheck wf required c).toArray
   match rootWf with
   | .error e => failures := failures.push s!"{rr.workflow}: {e}"
   | .ok rootWf => failures := failures ++ (rootRecheckCheck rootWf required rr).toArray
@@ -1820,6 +1881,18 @@ def controls : TermElabM (List (String × Bool)) := do
       goneFailures.length > 1 && (goneFailures.drop 1).all fun f =>
         f.startsWith s!"{summaryPath}, outside the lines the gate computes: " &&
           ((f.splitOn ": a literal premise id").length > 1 || (f.splitOn ": catalog id P_").length > 1))]
+  -- Check 2: a renderer calling a compiler-checked build kernel-checked, or leaving out who checks it.
+  -- The changed section is no line the gate computes, so the premise ids on it are refused too.
+  let checksChanged (change : String → String) : TermElabM Bool := do
+    let failures := (← gate (← regenerated { real with render := fun r s => let p := render r s
+      { p with summary := change p.summary } })).2
+    return failures.head?.any (·.startsWith s!"{summaryPath} does not state who checks a build") &&
+      (failures.drop 1).all (·.startsWith s!"{summaryPath}, outside the lines the gate computes: ")
+  out := out ++ [("a renderer change: the status check rejects a summary calling every published build kernel-checked",
+    ← checksChanged (·.replace "- compiler-checked: every" "- kernel-checked: every"))]
+  out := out ++ [("a renderer change: the status check rejects a summary without who checks a build",
+    ← checksChanged fun page =>
+      "\n".intercalate ((page.splitOn "\n").filter fun l => l != buildChecksHeader && !expectedBuildChecks.contains l))]
   -- Check 8 at the source, through the real renderers, the files committed: the `notCovered` row
   -- R-0754 owns gaining Claude's text (both rules), a premise id without a status word, a status
   -- word without a premise id, Codex's round-11 attribution `P_loader is proved by` the stack
@@ -2014,24 +2087,33 @@ def controls : TermElabM (List (String × Bool)) := do
     { real with checkout := withFile real.checkout "nix/native-policy.nix" none } "anchor file nix/native-policy.nix")]
   let compilerJob := "CI job \"External re-check (compiler)\""
   let compilerRun := "run: bash scripts/proofs/external.sh compiler"
-  let compilerCondition := r#"    if: ${{ github.event_name != 'pull_request' }}"#
+  let compilerName := "    name: External re-check (compiler)"
+  let onAudit (old new : String) : Gate := { real with checkout := edited real.checkout auditWorkflow old new }
   let onWorkflow (old new : String) : Gate := { real with checkout := edited real.checkout workflow old new }
   let workflowControls : List (String × String × String × String) := [
     ("the compiler re-check's command replaced by `true`", compilerRun, "run: true", "its step has more or other"),
-    ("a changed job condition", compilerCondition, r#"    if: ${{ false }}"#, "its condition"),
+    ("a job condition", compilerName, compilerName ++ "\n    if: ${{ false }}", "its condition"),
     ("a step that may fail without failing", compilerRun, s!"{compilerRun}\n        continue-on-error: true",
       "its step has more or other"),
     ("a step disabled after a blank line", compilerRun, compilerRun ++ "\n\n        if: ${{ false }}",
       "its step has more or other"),
     ("a step that may fail without failing, after a blank line", compilerRun,
       s!"{compilerRun}\n\n        continue-on-error: true", "its step has more or other"),
-    ("a job that may fail without failing, after a comment", compilerCondition,
-      s!"{compilerCondition}\n  # a comment\n    continue-on-error: true", "its key `continue-on-error`")]
+    ("a job the audit's verdict ignores", "      - external-recheck-compiler\n", "", s!"{auditAggregate} does not need it"),
+    ("a job that may fail without failing, after a comment", compilerName,
+      s!"{compilerName}\n  # a comment\n    continue-on-error: true", "its key `continue-on-error`")]
   for (what, old, new, pre) in workflowControls do
-    out := out ++ [(s!"the re-check binding rejects {what}", ← run (← regenerated (onWorkflow old new))
+    out := out ++ [(s!"the re-check binding rejects {what}", ← run (← regenerated (onAudit old new))
       s!"{compilerJob}: {pre}")]
   out := out ++ [("the workflow reader rejects a duplicate key in a job", ← run (← regenerated
-    (onWorkflow compilerCondition s!"{compilerCondition}\n{compilerCondition}")) s!"{workflow}: line")]
+    (onAudit compilerName s!"{compilerName}\n{compilerName}")) s!"{auditWorkflow}: line")]
+  out := out ++ [("the trigger check rejects an audit that no longer runs on release tags", ← run (← regenerated
+    (onAudit "  push:\n    tags:\n      - 'v*'\n" "")) s!"the triggers of {auditWorkflow}")]
+  out := out ++ [("the re-check binding rejects an audit job as a required check", ← run (← regenerated
+    { real with checkout := fun p => do
+        let text ← real.checkout p
+        return if p == "required-checks.txt" then text.map (· ++ "External re-check (compiler)\n") else text })
+    s!"{compilerJob}: it is a required check")]
   out := out ++ [("the trigger check rejects a dropped merge-queue trigger", ← run (← regenerated
     (onWorkflow "  merge_group:\n    types: [checks_requested]\n" "")) s!"the triggers of {workflow}")]
   -- The final roots' re-check (`rootRecheckCheck`): each property the report states of its
@@ -2057,7 +2139,7 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("staleness rejects a changed step of the final roots' job", ← stale
     (onRoots "      - name: Report runner\n" "      - name: Report the runner\n"))]
   out := out ++ [("staleness rejects a step added to the compiler re-check's job", ← stale
-    (onWorkflow "      - *external_restore\n      - name: Report runner"
+    (onAudit "      - *external_restore\n      - name: Report runner"
       "      - *external_restore\n      - run: true\n      - name: Report runner"))]
   let compare := "ConcreteChecks/IndependentSpec/Compare.lean"
   let guardLine := "#guard acceptedAgree buildCorpus"

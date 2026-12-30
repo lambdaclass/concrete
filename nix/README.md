@@ -128,7 +128,8 @@ Mach-O uses the host's `/usr/lib/dyld` and `/usr/lib/libSystem.B.dylib`.
 The typed link job records these inputs. The image theorems still take the named
 platform premises, including the loader and runtime premises. On aarch64
 Linux, `concrete verify` in a development checkout re-checks the LCB image and its image-validated
-receipt, and has the Lean kernel check the image.
+receipt, and has the Lean kernel check the image (the release audit); with `--compiled`, and in the installed
+`verify-image`, compiled code makes the check and the verdict says that no kernel did.
 
 The trace records the LLVM component and launcher, the LCB body and runtime SSA
 input, the in-process lowering of that runtime input to assembly, and their

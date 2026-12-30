@@ -396,7 +396,7 @@ def common (roles : List ImageTheorem.ToolRole) (env : Environment) (executable 
   require (decide (c.identity.compiler = env.compiler))
     "the receipt was recorded by another concrete executable"
   require (decide (c.identity.spec = env.spec))
-    "the receipt was recorded with another library than the one the kernel imported"
+    "the receipt was recorded with another library than the verifier's"
   require (decide (ProjectMatches manifest c.identity.manifest c.identity.languageRules
       c.profile.maxSSAWork c.profile.maxImageStackBytes))
     "the receipt's project (manifest, language rules or budgets) is not the source's"
@@ -422,7 +422,7 @@ def lcb (p : LCBRead) : Except String Unit := do
       (i.input.stageSourceFor i.slice)
     | .error "the registered compiler does not build the source at the receipt's profile"
   require (kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile)
-    "the published lcb_body.s is not the kernel's assembly of the run"
+    "the published lcb_body.s is not the assembly of the run"
   common lcbRoles i.env i.native.executable i.input i.manifest i.target r
   require (decide (r.certificate.loweringPath = lcbPath r.certificate.profile.target))
     "the receipt's lowering path is not its target's"

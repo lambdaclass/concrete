@@ -26,28 +26,31 @@
 # and the standalone controls (rule registry through the lexer controls, CLI input and native
 # split builds); `tests.sh rows` runs the manifest controls, every manifest row, the replay controls, the
 # emitter-equality controls and the dual-route harness; `tests.sh verify` runs the
-# `concrete verify` controls and the image census's kernel controls (`--kernel`), whose kernel runs take
-# most of a job (CI runs it on x86-64 and aarch64-linux, not on macOS: memory, below); `tests.sh workspace` runs the
+# `concrete verify --compiled` controls, where compiled code evaluates the terms, and, on aarch64-linux,
+# the stack fact's bound against hardware; `tests.sh audit` runs the same controls with the Lean kernel as
+# the evaluator (`concrete verify`) and the image census's kernel controls (`--kernel`): the release audit
+# (owner, 2026-12-30), which CI runs nightly and for every release (.github/workflows/kernel-audit.yml) and
+# never on a landing, on x86-64 and aarch64-linux, not on macOS (memory, below); `tests.sh workspace` runs the
 # whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
 # module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
-# comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows` and
-# `verify` build the driver; `workspace` does not. With no argument (`all`) it runs all four in one
-# process. The four shards partition the gate: every check runs in exactly one of them.
+# comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates`, `rows`,
+# `verify` and `audit` build the driver; `workspace` does not. With no argument (`all`) it runs all five in one
+# process. The five shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
 shard=${1:-all}
 case "$shard" in
-  all|gates|rows|verify|workspace) ;;
-  *) echo "usage: tests.sh [all|gates|rows|verify|workspace]" >&2; exit 2 ;;
+  all|gates|rows|verify|audit|workspace) ;;
+  *) echo "usage: tests.sh [all|gates|rows|verify|audit|workspace]" >&2; exit 2 ;;
 esac
-# The workspace and verify shards emit nothing, so an emit-only run of either would check nothing:
+# The workspace, verify and audit shards emit nothing, so an emit-only run of either would check nothing:
 # refused.
-if [[ ( $shard == workspace || $shard == verify ) && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
+if [[ ( $shard == workspace || $shard == verify || $shard == audit ) && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
   echo "tests.sh: the $shard shard has no emit-only mode" >&2
   exit 2
 fi
 # They run neither the emitter, LCB's command line nor a built executable: the shared setup builds
 # nothing for them.
-[[ $shard != workspace && $shard != verify ]] || slice0_lean_only=1
+[[ $shard != workspace && $shard != verify && $shard != audit ]] || slice0_lean_only=1
 # The workspace shard's import fidelity step builds every module under the gate's address-space cap
 # (it is not a `bounded` command). Lean reserves a 1 GiB stack for each thread it starts, and elaborating
 # ConcreteChecks.StageInterfaces.Frontend.PrecedenceControls starts about 60 whatever
@@ -147,7 +150,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
 # R-0754 image census (native_image_census.lean), compiled in its own workspace: interpreted, it takes
-# minutes. `gates` runs its census of the images and `verify` its kernel controls; a run of both builds it once.
+# minutes. `gates` runs its census of the images and `audit` its kernel controls; a run of both builds it once.
 census_exe() {
   census_dir="$work/native-image-census"
   [[ ! -e $census_dir ]] || return 0
@@ -159,37 +162,43 @@ census_exe() {
   build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
     bounded 1800 lake -d "$census_dir" build
 }
-# The `concrete verify` controls (verify shard) on the answer program of a project whose manifest is
-# the language pin alone: each publication as built is accepted by every layer (the kernel's term, the
-# compiled reproduction and, for an image with an image-validated receipt, the kernel's check of the
-# image), and each copy changed in exactly one place is refused by the check
-# it targets (the kernel's term, the reproduction or the inventory), naming it
-# (verify_controls.lean, which makes the publications itself). Each verification runs the kernel:
-# about 40 s and 8.4-9.1 GB per backend on x86-64, more than CI's 7 GB macOS runner has, so CI runs
-# this shard on x86-64 and aarch64-linux; a run on aarch64-macos takes the controls' stated subset.
+# The `concrete verify` controls on the answer program of a project whose manifest is the language pin
+# alone: each publication as built is accepted by every layer (the term, the compiled reproduction and,
+# for an image with an image-validated receipt, the check of the image), and each copy changed in
+# exactly one place is refused by the check it targets (the term, the reproduction or the inventory),
+# naming it (verify_controls.lean, which makes the publications itself). In `verify` compiled code
+# evaluates the terms (`--compiled`); in `audit` the kernel does: about 40 s and 8.4-9.1 GB per backend
+# on x86-64, more than CI's 7 GB macOS runner has, so CI runs both shards on x86-64 and aarch64-linux; a
+# run on aarch64-macos takes the controls' stated subset.
 # The controls write straight to the log, which is printed however they end: bounded_run discards
 # the output of a try that times out, and bounded_tool exits 3 on a tool failure or a timeout, here
 # only from the subshell. After a first try that timed out, the second stops at once on the first's
 # scratch directory (the controls refuse an existing WORK), with no answer: INCOMPLETE.
-if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
-  verify_project="$work/verify-project"
+verify_lean=scripts/checks/compiler/verify_controls.lean
+verify_project="$work/verify-project"
+verify_project_files() {
   mkdir -p "$verify_project"
   printf 'language-rules-version = "0.1"\n' >"$verify_project/Concrete.toml"
   printf 'fn main() -> u8 { return 42; }\n' >"$verify_project/answer.con"
-  verify_lean=scripts/checks/compiler/verify_controls.lean
-  verify_log="$work/verify-controls.log"
-  verify_rc=0
-  # shellcheck disable=SC2016
-  (bounded_tool -c bounded_answer_class tests:verify-controls \
-    bounded 3600 bash -c 'exec "$@" >>"$0" 2>&1' "$verify_log" \
-    lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \
-    "$verify_project" answer.con "$work/verify") >>"$verify_log" 2>&1 || verify_rc=$?
-  cat "$verify_log"
-  case "$verify_rc" in
+}
+verify_controls_result() { # NAME LOG STATUS
+  cat "$2"
+  case "$3" in
     0) ;;
-    1) echo "FAIL concrete verify controls"; check_failed "concrete verify controls" ;;
-    *) exit "$verify_rc" ;;
+    1) echo "FAIL $1"; check_failed "$1" ;;
+    *) exit "$3" ;;
   esac
+}
+if [[ $shard == audit || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
+  verify_project_files
+  audit_log="$work/audit-controls.log"
+  audit_rc=0
+  # shellcheck disable=SC2016
+  (bounded_tool -c bounded_answer_class tests:audit-controls \
+    bounded 3600 bash -c 'exec "$@" >>"$0" 2>&1' "$audit_log" \
+    lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \
+    "$verify_project" answer.con "$work/audit") >>"$audit_log" 2>&1 || audit_rc=$?
+  verify_controls_result "concrete verify controls (kernel)" "$audit_log" "$audit_rc"
   # The kernel's check of the production images (`concrete verify`'s, native_image_census.lean,
   # kernelControls), after the controls above have ended, so that no two kernel runs share the runner's
   # memory: three accepted images and nine refusals, 340 s of kernel time and 5.6 GB on the x86-64
@@ -198,6 +207,17 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
   build tests:native-image-kernel -c bounded_helper_class native-image-kernel "$work/native-image-kernel.log" bounded 1200 \
     "$census_dir/.lake/build/bin/native-image-census" --kernel
   cat "$work/native-image-kernel.log"
+fi
+if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
+  verify_project_files
+  verify_log="$work/verify-controls.log"
+  verify_rc=0
+  # shellcheck disable=SC2016
+  (bounded_tool -c bounded_answer_class tests:verify-controls \
+    bounded 1800 bash -c 'exec "$@" >>"$0" 2>&1' "$verify_log" \
+    lake lean "$verify_lean" -- --run "$verify_lean" --compiled "$root/.lake/build/bin/concrete" \
+    "$verify_project" answer.con "$work/verify") >>"$verify_log" 2>&1 || verify_rc=$?
+  verify_controls_result "concrete verify controls (compiled code)" "$verify_log" "$verify_rc"
   # The bound of the stack fact `concrete build` publishes, against a run on aarch64-linux hardware (the
   # one target with a final-image checker): stepped from the process's first instruction to its exit
   # under gdb (lib/stack_measure.py, a whole run), the stack pointer and every byte addressed must
@@ -245,8 +265,8 @@ if [[ $shard == verify || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 
     done
   fi
 fi
-if [[ $shard == verify ]]; then
-  echo "tests: verify shard"
+if [[ $shard == verify || $shard == audit ]]; then
+  echo "tests: $shard shard"
   exit "$fail"
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
@@ -297,7 +317,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   build tests:stage-end-to-end-audit -c lake_class stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   # R-0754 M1 opcode census of the images the tree builds, against the committed images and
-  # llvm-objdump, with controls. Its kernel controls run in the verify shard.
+  # llvm-objdump, with controls. Its kernel controls run in the audit shard.
   census_exe
   build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 600 \
     "$census_dir/.lake/build/bin/native-image-census"

@@ -2,7 +2,6 @@
 
 import copy
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -10,6 +9,7 @@ import sys
 
 INVENTORY = Path("required-checks.txt")
 WORKFLOW = Path(".github/workflows/lean_action_ci.yml")
+AUDIT_WORKFLOW = Path(".github/workflows/kernel-audit.yml")
 ACTIONS_DIR = Path(".github/actions")
 LAKE_PACKAGES_ACTION_DIR = ".github/actions/lake-packages"
 LAKE_PACKAGES_ACTION_USE = f"./{LAKE_PACKAGES_ACTION_DIR}"
@@ -29,13 +29,9 @@ BUILD_OUTPUTS = ("artifact-name", "artifact-key", "artifact-sha256")
 PROOF_BUILD_ACTION_DIR = ".github/actions/proof-build"
 PROOF_BUILD_ACTION_USE = f"./{PROOF_BUILD_ACTION_DIR}"
 # Jobs that check the Lean build of this run instead of building their own.
+BUILD_READERS = frozenset({"spec", "proof-axioms", "proof-trust-ban", "kernel-replay"})
 COMPILER_RECHECK = "external-recheck-compiler"
-COMPILER_RECHECK_NAME = "External re-check (compiler)"
-COMPILER_RECHECK_IF = "${{ github.event_name != 'pull_request' }}"
-BUILD_READERS = frozenset({
-    "spec", "proof-axioms", "proof-trust-ban", "kernel-replay",
-    "external-recheck-spec", COMPILER_RECHECK,
-})
+AUDIT_BUILD_READERS = frozenset({"external-recheck-spec", COMPILER_RECHECK})
 # An empty artifact name downloads every artifact of the run; the fallback makes a missing name fail.
 ARCHIVE_NAME_GUARD = "${{ inputs.artifact-name || 'missing-lake-build' }}"
 
@@ -97,10 +93,6 @@ def check_inventory(workflow, names):
     expanded = []
     for job_id in sorted(gate_ids):
         job = jobs[job_id]
-        if job_id == COMPILER_RECHECK and (
-            job["name"] != COMPILER_RECHECK_NAME or job.get("if") != COMPILER_RECHECK_IF
-        ):
-            raise ValueError(f"{job_id}: must skip only on pull requests")
         matrix = job.get("strategy", {}).get("matrix")
         if matrix is not None and (set(matrix) != {"include"} or not matrix["include"]):
             raise ValueError(f"{job_id}: use a nonempty include-only matrix")
@@ -151,9 +143,11 @@ TESTS_JOB = "tests"
 TESTS_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}"
 TESTS_RUNNERS = {"x86-64": "ubuntu-latest", "aarch64-linux": "ubuntu-24.04-arm",
                  "aarch64-macos": "macos-15"}
-# The platforms of each tests.sh shard. One kernel verification of `verify` needs more memory than
-# the macOS runner has, so its second platform is aarch64-linux; the whole-workspace Lean gates
-# build every module and run no native code, so `workspace` runs once, on Linux.
+# The platforms of each tests.sh shard that gates a landing. `verify` checks publications in compiled
+# code on the two platforms where the audit has the kernel check them (`AUDIT_REPLAY_ROWS`; one kernel
+# verification needs more memory than the macOS runner has); the whole-workspace Lean gates
+# build every module and run no native code, so `workspace` runs once, on Linux. The fifth shard,
+# `audit`, runs in the audit workflow only (`check_audit`).
 TESTS_SHARD_ARCHES = {
     "gates": ("x86-64", "aarch64-macos"),
     "rows": ("x86-64", "aarch64-macos"),
@@ -164,8 +158,8 @@ TESTS_SHARD_ARCHES = {
 
 def check_test_shards(workflow):
     """The Tests job's matrix rows run each tests.sh shard exactly once on each of its platforms
-    (`TESTS_SHARD_ARCHES`, on the runners of `TESTS_RUNNERS`) and nowhere else (the four shards partition
-    the gate), each row through the one step that passes its shard to tests.sh, so a split drops no
+    (`TESTS_SHARD_ARCHES`, on the runners of `TESTS_RUNNERS`) and nowhere else (these four shards and the
+    audit workflow's `audit` partition the gate), each row through the one step that passes its shard to tests.sh, so a split drops no
     check. Every row runs that step: neither the job nor the step has an `if` or a
     `continue-on-error`, the step runs in bash (the job's default shell, no override), and no
     environment of the workflow, the job or the step sets a CONCRETE_TEST_ variable (CONCRETE_TEST_EMIT_ONLY skips the native checks),
@@ -194,7 +188,7 @@ def check_test_shards(workflow):
     return len(rows)
 
 
-def require_success(names, pages, event=None):
+def require_success(names, pages):
     conclusions = {}
     for page in pages:
         for job in page["jobs"]:
@@ -207,28 +201,25 @@ def require_success(names, pages, event=None):
 
     problems = [
         f"{name}: {conclusions.get(name, 'missing')}"
-        for name in names if conclusions.get(name) != "success" and not (
-            event == "pull_request" and name == COMPILER_RECHECK_NAME
-            and conclusions.get(name) == "skipped"
-        )
+        for name in names if conclusions.get(name) != "success"
     ]
     problems.extend(f"{name}: unlisted" for name in sorted(set(conclusions) - set(names)))
     if problems:
         raise ValueError("\n".join(problems))
 
 
-def check_build_wiring(workflow, proof_build_action):
+def check_build_wiring(workflow, proof_build_action, scope=WORKFLOW, expected_readers=BUILD_READERS):
     """Every job that reads this run's Lean build waits for it and restores it with no way to skip."""
     problems = []
     jobs = workflow.get("jobs", {})
     build = jobs.get(BUILD_JOB)
     if not isinstance(build, dict):
-        problems.append(f"{WORKFLOW}: missing the {BUILD_JOB} job")
+        problems.append(f"{scope}: missing the {BUILD_JOB} job")
     else:
         outputs = build.get("outputs", {})
         missing = [name for name in BUILD_OUTPUTS if name not in outputs]
         if missing:
-            problems.append(f"{WORKFLOW}: {BUILD_JOB} must output {', '.join(missing)}")
+            problems.append(f"{scope}: {BUILD_JOB} must output {', '.join(missing)}")
     readers = set()
     for job_id, job in jobs.items():
         restores = [step for step in job.get("steps", [])
@@ -239,23 +230,22 @@ def check_build_wiring(workflow, proof_build_action):
         needs = job.get("needs", [])
         needs = [needs] if isinstance(needs, str) else needs
         if BUILD_JOB not in needs:
-            problems.append(f"{WORKFLOW}: {job_id} restores the Lean build but does not need {BUILD_JOB}")
+            problems.append(f"{scope}: {job_id} restores the Lean build but does not need {BUILD_JOB}")
         elif needs != [BUILD_JOB]:
             # Each reader reports on its own: a failure in another job must not skip it.
-            problems.append(f"{WORKFLOW}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
-        expected_if = COMPILER_RECHECK_IF if job_id == COMPILER_RECHECK else None
-        if "continue-on-error" in job or job.get("if") != expected_if:
-            problems.append(f"{WORKFLOW}: {job_id} reads the Lean build and must not be skippable or soft-fail")
+            problems.append(f"{scope}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
+        if "continue-on-error" in job or "if" in job:
+            problems.append(f"{scope}: {job_id} reads the Lean build and must not be skippable or soft-fail")
         for step in restores:
             if "continue-on-error" in step or "if" in step:
-                problems.append(f"{WORKFLOW}: {job_id} must restore the Lean build unconditionally, without a soft-fail")
+                problems.append(f"{scope}: {job_id} must restore the Lean build unconditionally, without a soft-fail")
             expected = {name: f"${{{{ needs.{BUILD_JOB}.outputs.{name} }}}}" for name in BUILD_OUTPUTS}
             if step.get("with") != expected:
-                problems.append(f"{WORKFLOW}: {job_id} must pass exactly the {BUILD_JOB} outputs to {PROOF_BUILD_ACTION_USE}")
-    for job_id in sorted(BUILD_READERS - readers):
-        problems.append(f"{WORKFLOW}: {job_id} must restore the Lean build with {PROOF_BUILD_ACTION_USE}")
-    for job_id in sorted(readers - BUILD_READERS):
-        problems.append(f"{WORKFLOW}: {job_id} restores the Lean build but is not listed in BUILD_READERS")
+                problems.append(f"{scope}: {job_id} must pass exactly the {BUILD_JOB} outputs to {PROOF_BUILD_ACTION_USE}")
+    for job_id in sorted(expected_readers - readers):
+        problems.append(f"{scope}: {job_id} must restore the Lean build with {PROOF_BUILD_ACTION_USE}")
+    for job_id in sorted(readers - expected_readers):
+        problems.append(f"{scope}: {job_id} restores the Lean build but is not an expected reader")
     steps = proof_build_action.get("runs", {}).get("steps", [])
     if any(isinstance(step, dict) and ("continue-on-error" in step or "if" in step) for step in steps):
         problems.append(f"{PROOF_BUILD_ACTION_DIR}: every step must run unconditionally, without a soft-fail")
@@ -283,8 +273,89 @@ def check_external_rechecks(workflow):
                     and "if" not in step and "continue-on-error" not in step):
                 break
         else:
-            raise ValueError(f"{WORKFLOW}: {job_id} must run {command} unconditionally "
+            raise ValueError(f"{AUDIT_WORKFLOW}: {job_id} must run {command} unconditionally "
                              "in the extcheck shell after restoring the Lean build")
+
+
+AUDIT_AGGREGATE = "kernel-audit"
+AUDIT_AGGREGATE_NAME = "Kernel audit"
+AUDIT_VERDICT_RUN = "printf '%s' \"$NEEDS\" | python3 -I scripts/checks/lib/workflow_checks.py audit-verdict"
+AUDIT_REPLAY = "image-replay"
+AUDIT_REPLAY_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh audit"
+AUDIT_REPLAY_ROWS = [("aarch64-linux", "ubuntu-24.04-arm"), ("x86-64", "ubuntu-latest")]
+AUDIT_INSTALLED = "installed-image-replay"
+AUDIT_INSTALLED_COMMANDS = ("verify_controls.lean", "--installed")
+AUDIT_JOBS = frozenset({BUILD_JOB, AUDIT_REPLAY, AUDIT_INSTALLED}) | AUDIT_BUILD_READERS
+
+
+def check_audit(workflow, landing):
+    """The kernel audit, the gate of every release (owner, 2026-12-30): it runs nightly, on every
+    release tag and on demand, and on no other event; it has exactly the jobs `AUDIT_JOBS` and the
+    aggregate that needs them all and always reports; no job has an `if` or a `continue-on-error`, nor
+    has the step that makes its check; the kernel replay runs `tests.sh audit` once on each of its
+    platforms, with no CONCRETE_TEST_ variable that could skip checks; the external re-checks run
+    their targets (`check_external_rechecks`); and the installed compiler's image is checked. The
+    landing workflow runs none of them, so nothing there reads as a kernel's verdict on a build."""
+    def bad(message):
+        raise ValueError(f"{AUDIT_WORKFLOW}: {message}")
+
+    triggers = workflow["on"]
+    if (set(triggers) != {"schedule", "push", "workflow_dispatch"} or len(triggers["schedule"]) != 1
+            or not re.fullmatch(r"\d+ \d+ \* \* \*", triggers["schedule"][0].get("cron", ""))
+            or triggers["push"] != {"tags": ["v*"]} or triggers["workflow_dispatch"]):
+        bad("must run every night, on every v* tag and on demand, and on no other event")
+    jobs = workflow["jobs"]
+    if set(jobs) != AUDIT_JOBS | {AUDIT_AGGREGATE}:
+        bad(f"must have exactly the jobs {sorted(AUDIT_JOBS | {AUDIT_AGGREGATE})}")
+    aggregate = jobs[AUDIT_AGGREGATE]
+    if sorted(aggregate["needs"]) != sorted(AUDIT_JOBS):
+        bad(f"{AUDIT_AGGREGATE} must need every audit job")
+    verdict = [step for step in aggregate["steps"] if step.get("run") == AUDIT_VERDICT_RUN]
+    if (aggregate["name"] != AUDIT_AGGREGATE_NAME or aggregate.get("if") != "${{ always() }}"
+            or "continue-on-error" in aggregate or len(verdict) != 1
+            or verdict[0].get("env") != {"NEEDS": "${{ toJSON(needs) }}"}
+            or any(key in step for step in aggregate["steps"] for key in ("if", "continue-on-error"))):
+        bad(f"{AUDIT_AGGREGATE} must always report the verdict of every audit job")
+    for job_id in sorted(AUDIT_JOBS):
+        if any(key in jobs[job_id] for key in ("if", "continue-on-error")):
+            bad(f"{job_id} must not be skippable or soft-fail")
+
+    def one_step(job_id, runs, what):
+        steps = [step for step in jobs[job_id]["steps"] if runs(step.get("run", ""))]
+        if (len(steps) != 1 or any(key in steps[0] for key in ("if", "continue-on-error", "shell"))
+                or jobs[job_id].get("defaults") != {"run": {"shell": "bash"}}):
+            bad(f"{job_id} must run {what} once, unconditionally, in bash")
+        return steps[0]
+
+    replay = jobs[AUDIT_REPLAY]
+    step = one_step(AUDIT_REPLAY, lambda run: run == AUDIT_REPLAY_RUN, AUDIT_REPLAY_RUN)
+    for env in (workflow.get("env") or {}, replay.get("env") or {}, step.get("env") or {}):
+        if any(str(name).startswith("CONCRETE_TEST_") for name in env):
+            bad(f"{AUDIT_REPLAY} must have no CONCRETE_TEST_ variable in its environment")
+    matrix = replay["strategy"]["matrix"]
+    rows = sorted((row.get("arch"), row.get("runner")) for row in matrix.get("include", []))
+    if set(matrix) != {"include"} or rows != AUDIT_REPLAY_ROWS:
+        bad(f"{AUDIT_REPLAY} must run on exactly {AUDIT_REPLAY_ROWS}, found {rows}")
+    one_step(AUDIT_INSTALLED, lambda run: all(text in run for text in AUDIT_INSTALLED_COMMANDS),
+             "the controls of an installed compiler's image")
+    check_external_rechecks(workflow)
+    for job_id, job in landing["jobs"].items():
+        for step in job.get("steps", []):
+            run = step.get("run", "")
+            if "external.sh" in run or "tests.sh audit" in run or AUDIT_INSTALLED_COMMANDS[1] in run:
+                raise ValueError(f"{WORKFLOW}: {job_id} runs a check of the kernel audit; "
+                                 f"it belongs in {AUDIT_WORKFLOW}")
+
+
+def require_audit_success(needs):
+    """Every audit job's result, as GitHub's `needs` context gives it, is `success`; a skipped,
+    cancelled, missing or unknown job is not."""
+    results = {name: job.get("result") for name, job in needs.items()}
+    problems = [f"{name}: {results.get(name, 'missing')}" for name in sorted(AUDIT_JOBS)
+                if results.get(name) != "success"]
+    problems.extend(f"{name}: unlisted" for name in sorted(set(results) - AUDIT_JOBS))
+    if problems:
+        raise ValueError("\n".join(problems))
 
 
 def expect_failure(check, diagnostic, *args, label=None, **kwargs):
@@ -1545,9 +1616,6 @@ def check_workflows(names):
 
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     check_inventory(workflow, names)
-    skip_compiler = copy.deepcopy(workflow)
-    skip_compiler["jobs"][COMPILER_RECHECK]["if"] = "${{ github.event_name != 'merge_group' }}"
-    expect_failure(check_inventory, "must skip only on pull requests", skip_compiler, names)
     excluded_row = copy.deepcopy(workflow)
     excluded_row["jobs"][TESTS_JOB]["strategy"]["matrix"]["exclude"] = [{"shard": "workspace"}]
     expect_failure(check_inventory, f"{TESTS_JOB}: use a nonempty include-only matrix", excluded_row, names,
@@ -1624,7 +1692,74 @@ def check_workflows(names):
     check_build_wiring(workflow, proof_build_action)
     print(f"  ok   {BUILD_JOB} wiring ({len(BUILD_READERS)} readers)")
 
-    check_external_rechecks(workflow)
+    audit = yaml.load(AUDIT_WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    check_build_wiring(audit, proof_build_action, AUDIT_WORKFLOW, AUDIT_BUILD_READERS)
+    check_audit(audit, workflow)
+    print(f"  ok   {AUDIT_AGGREGATE_NAME} runs {len(AUDIT_JOBS)} jobs nightly, on v* tags and on demand")
+
+    def audit_control(label, diagnostic, edit):
+        changed = copy.deepcopy(audit)
+        edit(changed)
+        expect_failure(check_audit, diagnostic, changed, workflow, label=f"an audit with {label}")
+
+    def audit_step(changed, job_id, text):
+        return next(step for step in changed["jobs"][job_id]["steps"] if text in step.get("run", ""))
+
+    for label, edit in (
+        ("no nightly run", lambda w: w["on"].pop("schedule")),
+        ("a weekly run instead of a nightly one", lambda w: w["on"].update(schedule=[{"cron": "47 2 * * 1"}])),
+        ("no run on release tags", lambda w: w["on"].pop("push")),
+        ("runs on pushes to main", lambda w: w["on"].update(push={"branches": ["main"]})),
+        ("runs on pull requests", lambda w: w["on"].update(pull_request="")),
+    ):
+        audit_control(label, "must run every night", edit)
+    for job_id in sorted(AUDIT_JOBS):
+        audit_control(f"no {job_id} job", "must have exactly the jobs", lambda w: w["jobs"].pop(job_id))
+        audit_control(f"a verdict that ignores {job_id}", "must need every audit job",
+                      lambda w: w["jobs"][AUDIT_AGGREGATE]["needs"].remove(job_id))
+        audit_control(f"a skippable {job_id}", "must not be skippable or soft-fail",
+                      lambda w: w["jobs"][job_id].update({"if": "github.event_name == 'schedule'"}))
+        audit_control(f"a soft-failing {job_id}", "must not be skippable or soft-fail",
+                      lambda w: w["jobs"][job_id].update({"continue-on-error": "true"}))
+    for label, edit in (
+        ("a skippable verdict", lambda w: w["jobs"][AUDIT_AGGREGATE].pop("if")),
+        ("a verdict of a constant", lambda w: audit_step(w, AUDIT_AGGREGATE, "audit-verdict").update(run="true")),
+        ("a verdict of other results",
+         lambda w: audit_step(w, AUDIT_AGGREGATE, "audit-verdict").update(env={"NEEDS": "{}"})),
+    ):
+        audit_control(label, "must always report the verdict", edit)
+    for label, edit in (
+        ("the compiled controls in the kernel's place", lambda w: audit_step(w, AUDIT_REPLAY, "tests.sh").update(
+            run="nix develop --command bash scripts/checks/compiler/tests.sh verify")),
+        ("a soft-failing replay step", lambda w: audit_step(w, AUDIT_REPLAY, "tests.sh").update(
+            {"continue-on-error": "true"})),
+        ("a replay step in another shell", lambda w: audit_step(w, AUDIT_REPLAY, "tests.sh").update(shell="true {0}")),
+        ("a conditional installed-image step",
+         lambda w: audit_step(w, AUDIT_INSTALLED, "--installed").update({"if": "always()"})),
+        ("no installed-image check", lambda w: audit_step(w, AUDIT_INSTALLED, "--installed").update(run="true")),
+    ):
+        audit_control(label, "once, unconditionally, in bash", edit)
+    audit_control("a skipped native check", "no CONCRETE_TEST_ variable",
+                  lambda w: w["env"].update(CONCRETE_TEST_EMIT_ONLY="1"))
+    audit_control("no aarch64 replay", "must run on exactly",
+                  lambda w: w["jobs"][AUDIT_REPLAY]["strategy"]["matrix"]["include"].pop())
+    audit_control("an excluded replay row", "must run on exactly",
+                  lambda w: w["jobs"][AUDIT_REPLAY]["strategy"]["matrix"].update(exclude=[{"arch": "x86-64"}]))
+    for command in ("bash scripts/proofs/external.sh spec",
+                    "nix develop --command bash scripts/checks/compiler/tests.sh audit",
+                    "lake lean verify_controls.lean -- --installed concrete"):
+        landing_audit = copy.deepcopy(workflow)
+        landing_audit["jobs"]["proof-axioms"]["steps"].append({"run": command})
+        expect_failure(check_audit, "runs a check of the kernel audit", audit, landing_audit,
+                       label=f"a landing job running `{command}`")
+    needs = {name: {"result": "success"} for name in AUDIT_JOBS}
+    require_audit_success(needs)
+    for result in ("failure", "cancelled", "skipped"):
+        expect_failure(require_audit_success, f"{AUDIT_REPLAY}: {result}", needs | {AUDIT_REPLAY: {"result": result}})
+    expect_failure(require_audit_success, f"{AUDIT_REPLAY}: missing",
+                   {name: job for name, job in needs.items() if name != AUDIT_REPLAY})
+    expect_failure(require_audit_success, "other: unlisted", needs | {"other": {"result": "success"}})
+
     for job_id, target in EXTERNAL_RECHECK_TARGETS.items():
         command = f"bash scripts/proofs/external.sh {target}"
         other_target = "compiler" if target == "spec" else "spec"
@@ -1635,7 +1770,7 @@ def check_workflows(names):
             ("conditional", {"if": "always()"}),
             ("soft-failing", {"continue-on-error": "true"}),
         ):
-            changed = copy.deepcopy(workflow)
+            changed = copy.deepcopy(audit)
             steps = changed["jobs"][job_id]["steps"]
             step = next(step for step in steps if step.get("run", "").strip() == command)
             if replacement is None:
@@ -1644,7 +1779,7 @@ def check_workflows(names):
                 step.update(replacement)
             expect_failure(check_external_rechecks, f"must run {command} unconditionally",
                            changed, label=f"{job_id} with {label} invocation")
-        changed = copy.deepcopy(workflow)
+        changed = copy.deepcopy(audit)
         steps = changed["jobs"][job_id]["steps"]
         step = next(step for step in steps if step.get("run", "").strip() == command)
         steps.remove(step)
@@ -1668,9 +1803,9 @@ def check_workflows(names):
     reader_control("a soft-failing restore step", "without a soft-fail",
                    lambda job, step: step.update({"continue-on-error": "true"}))
     reader_control("a conditional restore step", "without a soft-fail",
-                   lambda job, step: step.update({"if": "always()"}), job="external-recheck-spec")
-    reader_control("a conditional spec re-check job", "must not be skippable or soft-fail",
-                   lambda job, step: job.update({"if": "success()"}), job="external-recheck-spec")
+                   lambda job, step: step.update({"if": "always()"}), job="kernel-replay")
+    reader_control("a conditional kernel replay job", "must not be skippable or soft-fail",
+                   lambda job, step: job.update({"if": "success()"}), job="kernel-replay")
     reader_control("a soft-failing reader job", "must not be skippable or soft-fail",
                    lambda job, step: job.update({"continue-on-error": "true"}), job="kernel-replay")
     reader_control("a restore fed another key", "must pass exactly",
@@ -1697,7 +1832,7 @@ def check_workflows(names):
         expect_failure(check_build_wiring, PROOF_BUILD_ACTION_DIR, workflow, changed_action, label=label)
 
     # Controls on lean-action, checkout cleanliness, repository build paths, and restore-keys.
-    timed = copy.deepcopy(workflow)
+    timed = copy.deepcopy(audit)
     steps = timed["jobs"][COMPILER_RECHECK]["steps"]
     index = next(i for i, step in enumerate(steps) if "external.sh compiler" in step.get("run", ""))
     steps[index]["run"] = (
@@ -1845,7 +1980,7 @@ def check_workflows(names):
         expect_failure(check_lake_packages_action, diag, mutated, label=label)
 
     # Control: exclusion pattern in external tool cache key is also rejected.
-    excluded_ext = copy.deepcopy(workflow)
+    excluded_ext = copy.deepcopy(audit)
     ext_cache = next(step for step in excluded_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["key"] = (
@@ -1878,7 +2013,7 @@ def check_workflows(names):
         label="lookup-only input on .lake/packages cache restore",
     )
 
-    restore_keys_ext = copy.deepcopy(workflow)
+    restore_keys_ext = copy.deepcopy(audit)
     ext_cache = next(step for step in restore_keys_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["restore-keys"] = "${{ runner.os }}-concrete-ext-"
@@ -2577,27 +2712,20 @@ def check_workflows(names):
         changed = [dict(job, conclusion=conclusion) if job["name"] == name else job for job in jobs]
         expect_failure(require_success, f"{name}: {conclusion}", names, [{"jobs": changed}])
     expect_failure(require_success, f"{names[-1]}: missing", names, [{"jobs": jobs[:-1]}])
-    skipped_compiler = [{"jobs": [
-        dict(job, conclusion="skipped") if job["name"] == COMPILER_RECHECK_NAME else job
-        for job in jobs
-    ]}]
-    require_success(names, skipped_compiler, "pull_request")
-    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: skipped",
-                   names, skipped_compiler, "merge_group")
-    missing_compiler = [{"jobs": [job for job in jobs if job["name"] != COMPILER_RECHECK_NAME]}]
-    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: missing",
-                   names, missing_compiler, "pull_request")
 
 
 def main():
     names = gate_names()
     if sys.argv[1:] == ["verdict"]:
-        require_success(names, json.load(sys.stdin), os.environ.get("GITHUB_EVENT_NAME"))
+        require_success(names, json.load(sys.stdin))
         print("All applicable landing gate jobs succeeded.")
+    elif sys.argv[1:] == ["audit-verdict"]:
+        require_audit_success(json.load(sys.stdin))
+        print("All kernel audit jobs succeeded.")
     elif not sys.argv[1:]:
         check_workflows(names)
     else:
-        raise ValueError("usage: workflow_checks.py [verdict]")
+        raise ValueError("usage: workflow_checks.py [verdict | audit-verdict]")
 
 
 if __name__ == "__main__":
