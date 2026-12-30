@@ -58,7 +58,8 @@ anything.
   ([UG summary table](https://docs.adacore.com/spark2014-docs/html/ug/en/source/how_to_view_gnatprove_output.html#the-analysis-results-summary-file)).
 
 **Concrete today.**
-- Function values carry exact capability sets: OD93 and authority rule 4.
+- Function values carry exact capability sets: OD93 and authority rule 4. An explicit widening is
+  [proposed](../decisions.md#proposed-2026-12-30-capability-widening), not decided.
 - Traits are coherent (OD6), with no dynamic dispatch.
 - R-0588 preserves capability, termination and evidence *facts* across indirect calls and
   specialization.

@@ -233,6 +233,8 @@ Concrete's architecture provides DST by construction:
 
 **Roadmap home.** [R-0719](../../ROADMAP.md#r-0719) (Phase C, Slice 7 borrows/arrays, coordinated with `R-0611`).
 
+**Status, 2026-12-30.** The field-disjoint part is [proposal B](../decisions.md#proposed-2026-12-30-field-disjoint-borrows), awaiting the owner's sign-off. It narrows the motivation above: `add(&mut r, r.step)` stays refused, because `r` and `r.step` overlap. The slice split is not part of it.
+
 **Owner questions required.**
 1. Revising whole-root `Own.Compatible` to permit sibling distinct-field projections while keeping `.index` whole-array exclusive.
 2. Exact syntax and out-of-bounds / empty-half contract for `borrow mut xs split at mid`.
@@ -250,6 +252,8 @@ Concrete's architecture provides DST by construction:
 **Philosophy alignment.** Delivers Hylo's mutable-value-semantics ergonomics while strictly preserving Concrete's no-lifetimes, second-class-reference rule ([What Concrete refuses](../PHILOSOPHY.md#what-concrete-refuses), rule 10, AT 4).
 
 **Roadmap home.** [R-0720](../../ROADMAP.md#r-0720) (Phase C, Slice 7 borrows/arrays, feeding Slice 15 maps and zero-copy codecs).
+
+**Status, 2026-12-30.** Undecided. [Proposal B](../decisions.md#proposed-2026-12-30-field-disjoint-borrows) recommends deciding it in the same sitting.
 
 **Owner questions required.**
 1. Signature and call-site syntax for designated single-source projection functions.

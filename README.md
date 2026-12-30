@@ -67,9 +67,9 @@ every build whose handoff consumes those modules (`Concrete.Premises.RegistryLLV
 the printer premise and the named LLVM-path premises. No
 production native reference instantiates the premises of either theorem. The conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
-under the named backend, toolchain and execution premises. In Slice 0 it stays conditional for LLVM
-images, which are not independently checked until
-[Slice 1](docs/decisions.md#decided-2026-12-16-llvm-images-slice1). Real machine code and OS execution
+under the named backend, toolchain and execution premises. It stays conditional for LLVM
+images: only the LCB backend is to be proved, and LLVM images are not independently checked
+([decision](docs/decisions.md#decided-2026-12-30-real-programs-first)). Real machine code and OS execution
 remain outside the proved endpoints. The language specification remains provisional until the
 Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#proof-boundary).
 
@@ -83,6 +83,7 @@ Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#
   premises, and theorems; [the pipeline decision](docs/decisions.md#decided-project-pipeline-2026-11-06)
   summarizes it) and [docs/compiler/STAGE_INTERFACES.md](docs/compiler/STAGE_INTERFACES.md) (the
   frozen slice-indexed stage-interface contracts).
+- **The rules in force, on one page:** [docs/project/CURRENT_RULES.md](docs/project/CURRENT_RULES.md).
 - **Decisions, and what waits for the owner:** [docs/decisions.md](docs/decisions.md).
 - **Next work:** [ROADMAP.md](ROADMAP.md).
 - **Proposals & compiler-architecture research:** [docs/proposals/](docs/proposals/), including
