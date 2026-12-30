@@ -25,6 +25,9 @@ rule changes in one place.
 
 ## Rules
 
+The rules in force, for the project as a whole, are on one page:
+[CURRENT_RULES.md](docs/project/CURRENT_RULES.md). This section covers workflow.
+
 **Design questions** are decided by [PHILOSOPHY.md](docs/PHILOSOPHY.md). Any important design decision is
 put to the owner by Claude or Codex, with a recommendation reasoned from docs/PHILOSOPHY.md. Agents may settle mechanical and representation defaults and
 record them in the [owner veto list](docs/decisions.md#mechanical-defaults-and-owner-veto-list).

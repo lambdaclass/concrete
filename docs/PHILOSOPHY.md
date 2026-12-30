@@ -29,6 +29,11 @@ correctness proved by Lean theorems about it. This states the project's goal: ea
 only as its evidence lands, and native claims remain conditional on their named assumptions
 ([decision](decisions.md#decided-project-core-statement)).
 
+The language may run ahead of its proofs. A feature may land unproved if it is labelled so and tested
+against the Lean evaluator, and its proof gates only the *verified* label. Unproved code is never
+presented as proved (rule 12). Only the LCB backend is to be proved; LLVM stays a named assumption
+([decision](decisions.md#decided-2026-12-30-real-programs-first), 2026-12-30).
+
 Concrete is a small systems language for code that must be reviewed, audited, bounded and proved:
 no garbage collector and no hidden runtime, linear ownership, second-class references, and
 authority that is visible in every signature. Its aim is that a reader can answer "what does this

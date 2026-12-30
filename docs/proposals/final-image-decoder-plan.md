@@ -589,8 +589,9 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 Part A is the first item below, for LCB images. Part B is the second, for LLVM images. Part B, the
 LLVM discharge of [O-IW](#obligation-o-iw-the-invalid-word-arm-is-unreachable) and the LLVM fields
 and controls of the certificate format moved to slice 1
-([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)). Until they land,
-claims about LLVM images are conditional on their named premises.
+([owner, 2026-12-16](../decisions.md#decided-2026-12-16-llvm-images-slice1)) and were cancelled on
+[2026-12-30](../decisions.md#decided-2026-12-30-real-programs-first). Part B below is kept as history.
+Claims about LLVM images stay conditional on their named premises.
 
 - **Part A: per-program O-IW at the image**: prove, for every image a registered build links from a
   registered output (`Premises.RegistryLCBHandoffs`), that the image has a call site

@@ -14,6 +14,244 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+The rules in force are summarized on one page, [CURRENT_RULES.md](project/CURRENT_RULES.md). Records with
+nothing left in force are in the [rulings archive](#archived-rulings).
+
+<a id="decided-2026-12-30-real-programs-first"></a>
+## Decided 2026-12-30 — Real programs first: two lanes, one proved backend, blocking size budgets
+
+Status: decided by the owner on the seven points under "Decided"; "How this draft applies them" and
+"Questions this raises" are not the owner's words
+Source: owner, 2026-12-30, relayed in the coordinator's brief for this change. The points below keep
+the brief's wording. The owner's own message was not available to the writer, so the owner's approval
+of this record is what confirms it under the [recording rule](#decided-project-recording)
+
+Why: slice 0 proves `u8` addition from source bytes to the linked image, and nothing larger runs yet.
+In the slice-budget unit, main gained about 121 thousand lines after slice 0's step 0, closure work
+included ([R-0743](../ROADMAP.md#r-0743)), where 10–25 thousand were estimated for steps 1–7. The design is still untested by
+a real program, which is what [rule 17](PHILOSOPHY.md#the-rules) asks for.
+
+Not changed: the Lean already in the repository (`Concrete/Memory`, `Concrete/Native`,
+`Concrete/NativeImage`, the validators and the test harnesses) is the foundation later slices build on.
+This decision proposes no deletion, rewrite or reduction of it.
+
+### Decided
+
+1. **Two lanes.** Language features may land unproved, clearly labelled as unproved and tested against
+   the Lean evaluator. Proofs follow, and gate only the *verified* label. Unproved code is never
+   presented as proved.
+2. **Only the LCB backend is proved.** LLVM is never proven. It stays as the fast backend and for
+   differential testing. LLVM image checking is dropped from slice 1.
+3. **Size budgets block, for new code from here on.** General machinery is not built ahead of the
+   slice that needs it.
+4. **Real programs set the order.** Integers, control flow, loops, functions, structs, enums, arrays,
+   borrows, simple modules and flat error handling come first; the milestone is a DEFLATE decoder and a
+   bytecode loop that run correctly. C export moves earlier. Traits, floats, function values,
+   concurrency and general C imports are deferred. The flagship is a verified EVM interpreter that a
+   Rust client (ethrex) embeds, with account state reached by request and resume, not callbacks.
+5. **The one-run image checker is replaced** before programs take input or loops land.
+6. **Governance.** One short file holds the current rules, and historical rulings move to an archive.
+   They are moved, not deleted.
+7. **Kernel replay is a release audit,** not part of every build. That decision has its own record and
+   implementation, on the branch `t3/split-kernel-replay-audit`; nothing about it is restated here.
+
+### What this amends
+
+| Earlier ruling | Change |
+|---|---|
+| Each slice is fully proven end to end before it closes ([2026-11-06](#decided-project-vertical-slices-2026-11-06), [2026-11-25](#decided-2026-11-25-freeze-and-grammar) item 3) | From slice 2, that is the condition for the *verified* label, not for landing a feature or starting the next one. |
+| Every implemented lowering lands with its proofs ([2026-11-05](#decided-project-proof-infrastructure)); no unproved pass on main ([2026-12-02](#decided-2026-12-02-slice0-landing-and-size) item 5) | An unproved lowering may land in the language lane under its label. |
+| A size overrun is a non-blocking finding ([2026-12-02](#decided-2026-12-02-slice0-landing-and-size) item 3) | It blocks, for new code. |
+| Checking LLVM images is slice 1 work ([2026-12-16](#decided-2026-12-16-llvm-images-slice1)); the checker covers LLVM's images, and an equivalence proof carries the LCB image's proof to them ([2026-12-09](#decided-2026-12-09-final-image-checker) items 2 and 4) | Cancelled. Claims about LLVM images stay conditional and unchecked for good. The defined LLVM IR semantics (R-0755) is cancelled with them. |
+| The slice order of [2026-11-22](#decided-2026-11-22-roadmap-reordering) and the [float order](#decided-2026-11-22-llm-inference-showcase-and-float-order) of the same day | Replaced by the [milestones](../ROADMAP.md#milestones). Slice numbers stay as names, so existing references keep their meaning. |
+
+These stand: [spec-first per slice](#decided-2026-11-22-llm-inference-showcase-and-float-order) (the
+unproved lane needs it, because the Lean evaluator is what its programs are tested against),
+owner approval of each slice's grammar, [no hidden traps](#decided-project-no-hidden-traps), the
+trust ban, [checker-first](#decided-2026-12-02-checker-first), and every open closure condition of
+slice 0.
+
+### How this draft applies them (not the owner's words)
+
+- *The milestones:* the brief names M1's contents and test, the deferred list and the flagship. Their
+  split into [M1–M4](../ROADMAP.md#milestones), and each one's done-when, are drafted here.
+- *Where the lanes start:* at slice 2. Slices 0 and 1 keep full proof at closure, because their work was
+  planned and is under way on those terms.
+- *What a feature needs to land unproved:* its Lean spec and evaluator rules; accepted, refused and
+  trapping examples whose native runs match the evaluator; its missing proofs listed on its slice's
+  row. `sorry`, new axioms and `native_decide` stay banned. Unproved means that a theorem is absent,
+  never that a theorem has a hole.
+- *The label:* `concrete build`, `concrete facts`, receipts and documentation call a program unproved
+  if it uses any unproved construct, pass or checker. The label is computed and fails closed: an
+  unknown status reads as unproved ([rule 12](PHILOSOPHY.md#the-rules)).
+  [R-0764](../ROADMAP.md#r-0764) builds this before the first unproved feature lands.
+- *Safety checks:* an unproved feature still goes through the refusals. Until the checker's soundness
+  proof covers the feature, "no hidden traps" is a tested property for it, not a proved one, and the
+  label says so.
+- *Existing LLVM theorems stay,* scoped to slice 0's subset. They are not extended to new constructs.
+- *What blocks on size:* a landing that would take its slice past the upper end of its
+  [budget](../ROADMAP.md#slice-size-budgets) waits until the owner raises the budget. The count starts
+  at `9f651dd30`, where the unit measures 253,802 lines. Everything already there is outside every
+  budget.
+- *Point 5 and point 1 together:* read strictly, point 5 would hold loops back until the new checker
+  exists, which point 1 is meant to avoid. The draft lets loops land unproved, while no program with a
+  loop or an input gets a checked-image claim before [R-0765](../ROADMAP.md#r-0765). Question 1 asks
+  the owner to confirm.
+
+### Questions this raises
+
+1. Does the one-run checker's replacement hold back loops and input altogether, or only their verified
+   label? Recommended: only the label.
+2. The standing cap is "never do more than two stages in parallel"
+   ([2026-11-25](#decided-2026-11-25-freeze-and-grammar) item 4). How does it count two lanes?
+   Recommended: one slice in progress per lane. Until answered, at most two slices are in progress in
+   total.
+3. The [gates before slice 1 compiler work](#decided-2026-12-06-before-slice1) include the combined
+   reseal and the Core → MIR comparison. Do they also hold back the language lane? Recommended: they
+   hold back only the proof lane once slice 0 closes. Until answered, they hold back both.
+4. What does 0.1 require? Today it needs `file-copy`, `grep` and the Core freeze with all of C1–C10.
+   With traits deferred, slice 9 no longer precedes it. Recommended: keep the two programs and freeze
+   only the parts of Core they exercise. Until answered, 0.1's acceptance is unchanged.
+5. Slice 9 also holds generics and `defer`, which the owner's list does not name. Recommended:
+   generics come with the first container that needs them (M4), and `defer` is decided with
+   [proposal A](#proposed-2026-12-30-flat-error-form), since both concern cleanup on failure.
+6. The flagship's host is likely to run on x86-64, while the checked target is aarch64-linux and LCB's
+   x86-64 path is its unverified compatibility backend. With LLVM never proven, a verified x86-64
+   component depends wholly on [R-0505](../ROADMAP.md#r-0505). Is x86-64 required at M3, or is an
+   aarch64 component enough to start? And do the x86-64 and macOS checkers, planned
+   [alongside slice 1](#decided-2026-12-10-libc-target), wait for the new design in
+   [R-0765](../ROADMAP.md#r-0765)? Recommended: aarch64 first, x86-64 before M4 closes, and wait, so the
+   one-run checker is not ported twice only to be replaced.
+7. New checking tools are [stopped by default](#decided-2026-12-02-slice0-landing-and-size) (item 6).
+   May one small CI check enforce the size budgets? Recommended: yes. Until answered, reviewers enforce
+   them.
+8. Some proof work about LLVM images is still open inside slice 0: the receipt's stack status and the
+   LLVM half of the witnesses (the [findings of 2026-12-16](#decided-2026-12-16-llvm-images-slice1)).
+   Does "LLVM is never proven" drop it too? Recommended: yes for proofs, while every test on LLVM
+   images stays. Until answered, slice 0's closure conditions are unchanged.
+
+<a id="proposed-2026-12-30-language"></a>
+## Proposed 2026-12-30 — Three language changes awaiting the owner's sign-off
+
+Status: proposed; **nothing in this section is decided**
+Source: the coordinator's brief of 2026-12-30, adjusted the same day to stay within
+[PHILOSOPHY.md](PHILOSOPHY.md)
+
+Until the owner signs one off, the rule it would revise stands, and nobody specifies, implements or
+ships any side of it ([AGENTS.md](../AGENTS.md#rules)). Spellings are illustrative. A signed-off
+proposal is recorded as a dated ruling, and the texts it names are edited then.
+
+No change is proposed to contracts. [OD117](#od117) stands: no `old`, quantifiers or implication.
+Entry/exit and frame properties are stated as Lean theorems (row P18,
+[record](#decided-project-contracts)), and [R-0524](../ROADMAP.md#r-0524) plans the work that makes
+those theorems practical to write for something like `Vec` `push`.
+
+<a id="proposed-2026-12-30-flat-error-form"></a>
+### A. A flat form for "bind the `Ok` value, or leave through a written error arm"
+
+```text
+let x = f() else e { cleanup; return Err(e); }
+```
+
+*Problem.* A `Result` can be handled only by `match`. Each fallible step nests the rest of the function
+one level deeper, and every error arm must also dispose of the linear values live at that point.
+
+*Proposed rule.*
+
+1. The scrutinee is a `Result<T, E>`. On `Ok`, `x: T` is bound for the rest of the block. On `Err`,
+   `e: E` is bound in the arm.
+2. The arm is written out and must leave: every path through it ends in `return`, `break`, `continue`
+   or `abort()`. The compiler inserts no return, conversion or cleanup.
+3. Every linear value live at that point is consumed or returned in the arm, `e` included, as in a
+   `match` arm.
+4. It elaborates to a Core `match` whose `Ok` arm holds the rest of the block. Core gains nothing, so
+   the semantics and proofs of `match` cover it.
+
+*Why this is not postfix `?`.* The [permanent refusal](PHILOSOPHY.md#what-concrete-refuses) is of an
+exit, a cleanup boundary and a conversion hidden behind one character. Here all three are written, and
+the refusal stands unchanged.
+
+*Conflict: one form per situation* ([rule 2](PHILOSOPHY.md#the-rules)). This is the point the owner has
+to settle. Everything the form expresses, `match` already expresses, and
+[OD52](#od52) and [OD85](#od85) removed `let … else` for that reason, leaving `match` as the only
+refutable form. The proposal passes the [admission test](PHILOSOPHY.md#admission-test) only if the two
+never overlap:
+
+- **A1 (recommended).** Split by situation. The flat form is the only way to bind the `Ok` value or
+  leave. A `match` on a `Result` whose `Err` arm always leaves and whose `Ok` arm only binds and
+  continues is refused, with the flat form as the suggested fix. `match` remains for every case where
+  both arms continue or produce a value.
+- **A2.** Allow both. This breaks rule 2 and is not recommended.
+- **A3.** Keep `match` only.
+
+*Would revise:* OD52 and OD85 for `Result` only; the "Exceptions and unwinding" entry of PHILOSOPHY.md,
+which names an exhaustive `match` as the way a `Result` is handled.
+
+*Also to decide:* the spelling, whether `Option` gets the same form (it has no error value to bind),
+and how A1's refusal is defined precisely enough to be one Lean judgment. Home:
+[R-0767](../ROADMAP.md#r-0767).
+
+<a id="proposed-2026-12-30-field-disjoint-borrows"></a>
+### B. Borrows of different fields do not conflict
+
+*Problem.* `h(&mut a.f, &mut a.g)` is refused, although the two borrows cannot overlap. Ordinary struct
+code then has to split structs or copy fields: an interpreter that passes its stack and its memory to
+one function is the everyday case.
+
+*Proposed rule.* This revises [OD1](#od1) and [OD15](#od15) (a), which key loans by the root variable.
+Two loans of one root are compatible when their projection paths diverge at two distinct named fields of
+one struct. Everything else stays: a path and its prefix conflict (`&mut a` with `&mut a.f`), any two
+array elements conflict, a live borrow of a field still stops the whole owner from being moved or
+reassigned, and references stay second-class, never returned or stored.
+
+*Effect on other rulings.* [OD2](#od2) part 2 and [OD23](#od23) refer to OD15 (a). Under this proposal
+`h(&mut a, &mut a.f)` and `h(r, r)` stay refused, `h(&mut a.f, &mut a.g)` is accepted, and
+`add(&mut r, r.step)` stays refused.
+
+*Background.* The [2026-11-22 direction](#decided-2026-11-22-direction) already listed field-disjoint
+borrows among the options to bring once slice 0 compiles.
+
+*Plan if signed off:* `Compatible` in [`Own.lean`](../ConcreteSpec/Spec/Own.lean) compares roots today,
+although every loan already records its path. The change to it, its preservation proofs and the refusal
+controls land before slice 7 ([R-0719](../ROADMAP.md#r-0719), [R-0611](../ROADMAP.md#r-0611)). ISS-0116
+is closed first, because it concerns the same first-borrow path.
+
+*Also to decide:* whether, while `&a.f` is live, the owner may read or write `a.g` directly, or whether
+the relaxation covers only two borrows. Recommended: the same path rule for both, so there is one rule.
+
+*Decide alongside:* scoped projection functions ([R-0720](../ROADMAP.md#r-0720)), which let a function
+lend a view into one designated argument for the length of a block. They change the same loan rules, and
+without them there is no direct way to look at a value inside a map. This entry recommends deciding them
+in the same sitting and proposes no answer. The slice split (`borrow mut … split at`) in R-0719 is
+separate and also undecided.
+
+<a id="proposed-2026-12-30-capability-widening"></a>
+### D. Widening a function value's capability set, written at the use site
+
+*Problem.* [OD93](#od93) keeps capability sets on function types exact, so a function that needs no
+capability cannot be passed where a `with(Alloc)` function is expected, although calling it there is
+safe.
+
+*Proposed resolution of [OPEN-93](#OPEN-93):* its option (c), an explicit conversion.
+
+1. A function value converts to a function type whose capability set contains its own, only where the
+   source writes the conversion. The target type, with its full `with(...)` set, is visible there.
+2. It never narrows, never happens implicitly, and does not affect capability arguments, which are
+   still written at every capability-polymorphic call ([OD45](#od45), [OD87](#od87)).
+3. The converted value has the wider type everywhere. A caller declares the wider set, and reports say
+   that the target was widened and from what.
+4. It changes only the type. No code runs, and the target's identity is kept
+   ([rule 13](PHILOSOPHY.md#the-rules)).
+
+*Would revise:* OD93 ("exact types") and [authority rule 4](#decided-2026-11-02-authority) ("no
+conversion changes it").
+
+*Also to decide:* the spelling, and whether a function type nested in another type can be widened.
+Recommended: only the outermost set of a function value. Contracts on function types stay with
+[R-0601](../ROADMAP.md#r-0601), and widening waives none of their obligations.
+
+*Timing.* Function values are deferred, so this blocks no milestone. It is due before slice 19.
+
 <a id="decided-2026-12-17-current-messages"></a>
 ## Decided 2026-12-17 — Slice 0 closes with its current error messages
 
@@ -45,7 +283,8 @@ How the coordinator applies it (not rulings):
 <a id="decided-2026-12-16-llvm-images-slice1"></a>
 ## Decided 2026-12-16 — Checking LLVM images moves to slice 1
 
-Status: decided; amends points 1, 2 and 4 of the
+Status: decided for slice 0; the move to slice 1 is replaced. On [2026-12-30](#decided-2026-12-30-real-programs-first)
+the owner dropped the checking of LLVM images altogether. Amends points 1, 2 and 4 of the
 [final-image checker decision](#decided-2026-12-09-final-image-checker)
 Source: owner
 
@@ -751,7 +990,8 @@ Open, not decided:
 
 Status: decided (the owner's answers); the questions under "Open" are not decided. Amended by the
 owner on 2026-12-16: [checking LLVM images moves to slice 1](#decided-2026-12-16-llvm-images-slice1),
-so points 1, 2 and 4 bind slice 0 for LCB images only
+so points 1, 2 and 4 bind slice 0 for LCB images only. Amended again on
+[2026-12-30](#decided-2026-12-30-real-programs-first): LLVM is never proven, so point 2's coverage of LLVM images and point 4 are cancelled
 Source: owner
 
 Context: the [2026-12-08 bar audit](project/RESEARCH_LOG.md#2026-12-09-final-image-checker), by
@@ -1866,7 +2106,8 @@ Decided:
 <a id="decided-2026-12-02-slice0-landing-and-size"></a>
 ## Decided 2026-12-02 — Slice 0 landing order, size budgets and small landings
 
-Status: decided
+Status: decided; amended [2026-12-30](#decided-2026-12-30-real-programs-first): size budgets block for new code (items 3 and 4), and an unproved pass
+may land in the language lane under its label (item 5)
 Source: owner
 
 Context: the IR1 renaming proof for slice 0 lives only on `wip/fz-ir1`, about 116k Lean lines
@@ -1950,106 +2191,6 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
 
 The checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) was a proposal when this entry
 was recorded. The owner adopted it later the same day ([record](#decided-2026-12-02-checker-first)).
-
-<a id="decided-2026-12-02-step0-contents"></a>
-## Decided 2026-12-02 — Contents of slice 0's landing step 0 (delegated ruling)
-
-Status: decided (delegated Slice 0/1 decision). This is not the owner's own decision.
-Source: delegated under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar)
-(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). All three models (Claude, agy
-and Codex) agree on the final ruling (v4 with the v6 delta), so the delegation condition is met.
-Reported to the owner on 2026-12-02.
-
-Rulers A and B were two independent Claude (Opus) agents. Each read the facts on its own, and they
-agreed on the first version (v1) after three reconcile rounds. Codex and agy then reviewed the
-ruling over six rounds (five revisions). They found implementation errors, and the coordinator
-revised the ruling each time (v2 to v6). Durable copies of the final ruling text and the verdict
-summaries are in the PR #286 discussion ([final ruling and agy/Codex
-verdicts](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338423823), [independent
-Claude verdict and clarifications](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338626065)).
-
-Verdicts, all dated 2026-12-02, each bound to the revision it covered:
-
-| reviewer | model | ruling | verdict |
-|---|---|---|---|
-| ruler A | Claude (Opus) | v1 | agreed jointly with ruler B after reconcile |
-| ruler B | Claude (Opus) | v1 | agreed jointly with ruler A after reconcile |
-| coordinator | Claude (Opus) | v2–v6 | authored the revisions, folding in the Codex and agy findings |
-| agy | Gemini (gemini-4-neon-xhigh) | v4 with the v6 delta | AGREE: no new blocking problem; both v5 reviews' blockers resolved |
-| Codex | gpt-6.2-sol (Codex CLI 0.166.0) | v4 with the v6 delta | AGREE-WITH-FOLLOWUPS: no new blocker; one wording follow-up in the ruling, that the probe's earlier checks apply before its reseal branch |
-| independent Claude reviewer | Claude (Opus) | v4 with the v6 delta | AGREE-WITH-FOLLOWUPS: 8 clarifications and no blockers; among them, G6 moves `finite_next` unchanged and does not land `steps_append` or `finite_steps` |
-
-The owner decided only that step 0 lands alone, first, as an interim seal
-([owner record](#decided-2026-12-02-slice0-landing-and-size)). The ruling settles its contents:
-
-1. **The seal is not split.** A pin covers a whole file byte for byte. The interim SSA-lowering
-   tail of `Concrete/Interfaces/Contracts.lean` is coupled to content that survives. Its review
-   covers soundness (no false, vacuous or weakened producer obligation), and it is marked interim.
-2. **Commit order.** Each commit must build.
-   1. The rebuilt prefix: 69 commits on `wip/slice0-freeze`, reproducing the tree of spike commit
-      `9ae2db677` apart from the manifest.
-   2. G1, the trust ban.
-   3. G2, the External re-check, without the hunk that imports a module which never exists on
-      step 0.
-   4. The mutation-harness core: the final `scripts/checks/lib/mutant_build.py` and
-      `module_graph.lean`.
-   5. G6, the generic refinement lemmas, moved to `Concrete/Memory/RunLemmas.lean`. `finite_next`
-      moves unchanged; `steps_append` and `finite_steps` do not land.
-   6. G5a, the Lean module split (`Concrete/Memory/StepOutcome.lean`,
-      `Concrete/Memory/TransferRollbackControl.lean` and the matching hunks). It lands here so that
-      G3 sees the final set of Lean modules.
-   7. G3, the equation owners, derived bottom-up on that final tree (item 3).
-   8. G4, the trust-ban follow-ups.
-   9. G7, the emit comparison and the Stages import.
-   10. G5b, the rest of the mutation harness: its scripts and controls, the job split, the
-       required checks, and peaks re-measured on step-0 CI.
-   11. G8 onward if needed, one named group per further CI failure. Work stops if a fix needs proof
-       content not already reviewed on `wip/fz-ir1`.
-   12. Last, the re-pin of `scripts/checks/lib/stage_interfaces.sha256` and the doc changes in
-       `docs/compiler/STAGE_INTERFACES.md`, keeping both the interim-seal paragraph and the
-       mixed-lifetime explanation.
-3. **Owner lines, derived bottom-up.** The derivation starts from empty owner bodies, an empty
-   reseal ledger and an empty exceptions file. Each round runs the probe's census and owners modes
-   separately, classifies every observation (definer, exporter, name), adds the owner lines and
-   pins, and rebuilds. It uses the
-   predicates of the reviewed probe `scripts/checks/compiler/import_fidelity.sh` at `6580b6917`.
-   The probe is the authority for classification; the list below summarizes it. Each observation
-   is one of:
-   - a reseal pin;
-   - an owner line, in the unsealed definer, in `<Root>.SealedEquations.<rest>` for a public
-     name of a sealed definer, or in `ConcreteSpec/CoreEquations.lean` for a Lean-core collision between project
-     modules;
-   - an exceptions row;
-   - unexplained, which stops the work.
-
-   The rounds repeat until one adds nothing.
-4. **Excluded.** `CheckpointSimulation.*` until its consumer lands, every `SSARenaming*` and other
-   spike file, and the spike's landing-inventory rows. The emit-comparison commits are now included
-   as G7.
-5. **Gates on the exact tip.**
-   1. Prefix and closed scope. The diff from `9ae2db677` to the prefix touches only the manifest,
-      which equals its `wip/slice0-freeze` blob. The diff from `9ae2db677` to the tip touches only
-      the named groups, the manifest, `docs/compiler/STAGE_INTERFACES.md` (and `docs/decisions.md`
-      if touched), the regenerated goldens, and the files listed in the gate-8 evidence table,
-      which carry step 0's own equation-owner wiring (clarification 5 of the independent Claude
-      review).
-   2. An inventory in the PR body sorts every path of that diff into exactly one class, including
-      each file admitted through the gate-8 evidence table.
-   3. A spike scan finds no spike name.
-   4. The 22 sealed files are byte-identical to `9ae2db677`, and the seal check passes 22 of 22.
-   5. The old→new SHA map has regrouped-from entries for each group.
-   6. Full CI passes on the exact tip. That includes the three mutation checks, "Mutation controls
-      (Lean)" and "LLVM mutation controls (${{ matrix.arch }})" for x86-64 and aarch64-macos, with
-      zero re-measure warnings, measurements from step-0 CI, hook evidence and the landing gates.
-   7. Review: a delta review of each group against its sources, a review of the complete PR diff
-      against origin/main, and full CI on the merge-queue candidate.
-   8. Owner lines. The landed owner lines equal the canonical realization lines that cover the
-      cumulative owner-line demands across all rounds. The landed pins and exceptions equal the sets
-      observed at the fixpoint round. No observation is unexplained. The per-round classified table
-      is the evidence. The shipped `import_fidelity.sh` passes unmodified on the tip with the real
-      ledgers.
-
-   Step 0 is not split: `wip/slice0-freeze` was never green on its own (CI run 46609255840).
 
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
@@ -2166,7 +2307,8 @@ Claude, Codex and agy each agreed to all thirteen decisions after two rounds. Th
 <a id="decided-2026-11-25-freeze-and-grammar"></a>
 ## Decided 2026-11-25: Phase T freeze, grammar approval, slice scheduling and executable evidence
 
-Status: decided
+Status: decided; amended [2026-12-30](#decided-2026-12-30-real-programs-first): from slice 2, full proof is the condition for the verified label, not
+for closing a slice (item 3)
 Source: owner
 
 ~~~text
@@ -2588,7 +2730,8 @@ Exact TOML field spellings remain subject to `R-0589`/`R-0576` schema review.
 <a id="decided-2026-11-22-llm-inference-showcase-and-float-order"></a>
 ## Decided 2026-11-22: local LLM inference showcase, Slice 18/19 float swap, and spec-first per slice
 
-Status: decided
+Status: decided; amended [2026-12-30](#decided-2026-12-30-real-programs-first): the slice order is replaced by the milestones, and floats and
+`concrete-llm` are deferred; spec-first per slice stands
 Source: owner
 
 Provenance: owner session `c3e1f8a9-7be6-4542-83c1-3bc288de18e3` (2026-11-22). After discussing
@@ -2651,7 +2794,8 @@ explicitly owner-gated before entering `ConcreteSpec`.
 <a id="decided-2026-11-22-roadmap-reordering"></a>
 ## Decided 2026-11-22: roadmap reordering and just-in-time foundation
 
-Status: decided
+Status: decided; amended [2026-12-30](#decided-2026-12-30-real-programs-first): the slice order is replaced by the milestones; the Core freeze at 0.1
+stands
 Source: owner
 
 Provenance: owner session `3ae15b85-7ff7-4f07-b363-ab6fedc3326a` (2026-11-22). After reviewing
@@ -2764,44 +2908,6 @@ and kept backups outside the repository. The older `wip/spec-f26-leak` branch co
 release of secret information (declassification) with an accounting implementation. The separately landed F26a accounting
 and its evidence carry the active accounting scope on main.
 
-<a id="decided-2026-11-21-review-sandbox-removal"></a>
-## Decided 2026-11-21: review sandbox branch removal
-
-Status: decided
-Source: owner
-
-The question was whether to park or continue `wip/review-sandbox`, the reviewer-run
-sandboxing branch, after 15 rounds with four findings open. Owner reply, verbatim:
-
-~~~text
-regarding it tooling park it or remove it fi it's good to clean as you prefer
-~~~
-
-The coordinator chose removal, with a backup outside the repository. Current review
-tooling on main remains in service.
-
-Two round-15 findings also apply to main at `88acab3d0`: delta reviews lack a bound
-predecessor and verdict and findings notes can be published independently. Both are
-recorded in the [issue ledger](../ISSUES.tsv) as ISS-0098 and ISS-0099, respectively.
-The other two findings concern patch-digest verification and review-driver locks
-introduced on the abandoned branch.
-
-<a id="decided-2026-11-21-extra-review-rounds"></a>
-## Decided 2026-11-21: extra review rounds
-
-Status: decided
-Source: owner
-
-Owner reply, verbatim:
-
-~~~text
-yes move secret to after 1.0, 2 3 more rounds, arithmethci ok 4 more rounds,
-~~~
-
-The owner granted three more focused review rounds to the ownership spec piece
-(`wip/spec-f16-own-o3`) and four more to the arithmetic switch-over
-(`wip/spec-f31-scalar-migration`).
-
 <a id="decided-2026-11-13-lifecycle-refusal"></a>
 ## Decided 2026-11-13: lifecycle refusal
 
@@ -2883,6 +2989,9 @@ Links only; each item's text lives where it is linked.
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
 8. Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): the final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up (R-0754).
 9. [Who the outside reviewers are, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
+10. The [eight questions](#decided-2026-12-30-real-programs-first) raised by the 2026-12-30 decision.
+11. Sign-off on the [three language proposals](#proposed-2026-12-30-language) of 2026-12-30: the flat
+    error form (A), field-disjoint borrows with scoped projections (B), and capability widening (D).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -2890,113 +2999,6 @@ Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 - [Full surface grammar or per-slice grammar for the Slice 0 parser](#pending-slice-0-parser-prerequisite).
 
 A decided proposal moves to `docs/archive/<topic>-<date>/`.
-
-<a id="recent-decisions"></a>
-## Recent decisions
-
-Each row records a decision and its reason. A language rule itself is its Lean definition in
-[ConcreteSpec/](../ConcreteSpec/), which governs once it lands. Older slice numbers, pre-Slice-0
-Core-freeze timing, `B0`/`LP0` staging and upfront JSON schema-freeze notes in the pre-2026-11-22
-bullets below are historical; current scheduling is governed by the
-[2026-11-22 reordering](#decided-2026-11-22-roadmap-reordering) and
-[LLM inference / float-order](#decided-2026-11-22-llm-inference-showcase-and-float-order) records.
-
-- The core statement ([row](#decided-project-core-statement)).
-- Proof infrastructure from the first commit ([row](#decided-project-proof-infrastructure)).
-- No hidden traps, and termination evidence or a report of the permitted unresolved obligations ([row](#decided-project-no-hidden-traps)).
-- The `checked_*`, `#[proof]` and `#[may_not_terminate]` spellings ([row](#decided-project-no-hidden-traps)).
-- The per-function facts report and query ([row](#decided-project-facts-report)).
-- The predictable policy ([row](#decided-project-predictable-policy)).
-- Reproducible builds from slice 0 ([row](#decided-project-reproducible-builds)).
-- The spec layout: one library in modules ([row](#decided-project-long-term-2026-11-06)).
-- A minimal root ([row](#decided-project-lean-root)).
-- The LCB joins slice 0 ([row](#decided-project-proof-infrastructure)).
-- Policies and declared assumptions in `Concrete.toml` ([row](#decided-project-concrete-toml)).
-- `legacy/` kept until the new compiler implements a full real program such as RocksDB or ethrex ([row](#decided-project-restart)).
-- OS-level sandboxing is outside the compiler's scope ([row](#decided-project-os-sandboxing)).
-- Diagnostics are checker outputs ([row](#decided-project-diagnostics-2026-11-06)).
-- Heap facts and memory policies ([row](#decided-project-memory-2026-11-06)).
-- Secrets, noninterference and constant time ([row](#decided-project-infoflow-2026-11-06)).
-- The new compiler pipeline ([row](#decided-project-pipeline-2026-11-06)).
-- Thin vertical slices and their order ([row](#decided-project-vertical-slices-2026-11-06)).
-- What Concrete takes from SPARK ([row](#decided-project-spark-2026-11-06)).
-- Trap line, default layout and spec version ([row](#decided-project-runtime-2026-11-06)).
-- The slice-0 surface: `concrete build`, `concrete facts`, unsupported-form refusals, leading zeros ([row](#decided-slice0-surface-2026-11-06)).
-- The outside readers' model-first ordering ([row](#decided-project-outside-readers)).
-- Step bounds: the model at slices 4–5 and proofs at slice 8 ([row](#decided-2026-11-07-step-bounds)).
-- All seven showcases and their slices ([row](#decided-2026-11-07-showcases)).
-- Concurrency at final slice 28, then ethlambda and the encrypted tunnel ([row](#decided-2026-11-07-final-slices)).
-- Struct invariants in source at slice 17 ([revision](#decided-project-spark-2026-11-06)).
-- Test runner at slice 8, formatter at 17, LSP later ([row](#decided-2026-11-07-tools)).
-- Flagship and compiler speed tracking ([row](#decided-2026-11-07-performance)).
-- Stack bounds from slice 0 and randomness from slice 6 ([row](#decided-2026-11-07-stack-randomness)).
-- Where the decisions and their work are tracked, with a home and a gate per item ([row](#decided-2026-11-07-tracking)).
-- The trusted-base statement, differential fuzzer, sanitizers, binary-size tracking and frozen JSON schema ([row](#decided-2026-11-07-early-evidence)).
-- The documentation and tooling cleanup is approved, not performed by that record ([row](#decided-2026-11-07-cleanup)).
-- The shared foundation is written and frozen in Lean first, then each slice adds its rules ([row](#decided-2026-11-07-foundation-first)).
-- The Lean foundation, contracts C1–C10, and the answers to its sixteen questions ([row](#decided-2026-11-08-foundation)).
-- A std-per-slice table in the roadmap; no user-guide chapter per slice for now; the written grammar before the parser; a speed target against C at slice 16 ([row](#decided-2026-11-08-std-table)).
-- Capabilities stay as decided, `with(...)` permission sets plus grant values; confirmed, no revision ([row](#decided-2026-11-08-capabilities-kept)).
-- Every branch gets an agy review too ([row](#decided-project-review)).
-- The November 12 `char` decision ([row](#decided-2026-11-12-char)).
-- The source-backed language answers and limits of the surviving evidence ([row](#decided-2026-11-08-language)).
-- Eleven plan and process decisions: UBSan dropped, a complete adapter theorem, smaller landing scripts, Claude's quota on the critical path, the front end now, one decisions writer, risk-capped reviews, one clones folder, a later no-libc runtime, a compile-speed budget and the termination wording ([row](#decided-2026-11-08-eleven)).
-- Secrets, wiping and F26b deferred after 1.0 ([row](#decided-2026-11-21-secrets-after-1-0)).
-- Compiler stage scaling gate (`R-0550`) and checker-validated fix suggestions (`R-0479`) ([row](#decided-2026-11-22-scaling-and-diagnostic-fixes)).
-- Roadmap reordering (`B0a`/`B0b` split, `LP0` after Slice 5, incremental `A2i` with `A2c` Core freeze and `R-0178` JSON schema freeze at 0.1 / Slice 11, reordered Phases C & D, nightly heavy meta-gates, paused new Phase T meta-tooling) ([row](#decided-2026-11-22-roadmap-reordering)).
-- Local LLM inference showcase (`concrete-llm`), Slice 18/19 float swap, hard spec-first-per-slice rule, and `Concrete.toml` per-function step/complexity budgets ([row](#decided-2026-11-22-llm-inference-showcase-and-float-order)).
-- Explicit composable `[policy]` clauses in `Concrete.toml` with no opaque `"strict"` mode word (`concrete init --strict` emits explicit lines as a template) ([row](#decided-2026-11-22-explicit-policy-clauses)).
-
-<a id="rules-a-decision-changed"></a>
-## Rules a decision has changed
-
-The chapters were brought into line on 2026-11-03 under the owner's explicit prose-cleanup
-revision of the Lean-only source decision. The table records the audit and its disposition; an
-undecided dependency remains explicitly linked to the target Core proposal rather than designed here.
-
-| Rules | What the audit found | Governing decision | Disposition |
-|---|---|---|---|
-| TRUST-9 | `main` receives a root resource, splits it, and resources descend from it. | authority rule 12; revised OD8/38 | Fixed in prose 2026-11-03. |
-| TRUST-8/9/10 | Tokens model resources, effects appear as token parameters, and there is no separate effect system. | Authority introduction and rules 1–2, 8, 11 | Fixed in prose 2026-11-03. |
-| TRUST-D1/4 | Capabilities include `File`, `Console`, and `Random`. | authority rule 13 | Fixed in prose 2026-11-03. |
-| TRUST-4, TYPE-D1 rationale | `Std` expands to all operational capabilities. | authority rule 6 and introduction | Fixed in prose 2026-11-03. |
-| Syntax introduction | Capability names are contextual; `ghost` is contextual. | authority rule 13; OD73/81/90; OD50 | Fixed in prose 2026-11-03. |
-| MEM-5, OWN-15 tables | `alloc(v)` directly returns an owned heap value. | Allocation decision | Fixed in prose 2026-11-03. Allocator identities, dependency discipline and complete failure contracts remain [undecided: see the target Core proposal](#core-allocator-identities). |
-| MEM-5 and resource descriptions | Heap/container types have no allocator identity: `Heap<T>`, `Vec<T>`, `String`. | Allocation decision | Fixed in prose 2026-11-03. Allocator identities, dependency discipline and complete failure contracts remain [undecided: see the target Core proposal](#core-allocator-identities). |
-| STMT-2 | OOM is terminal; recovery is a workload-gated backlog item. | Allocation decision | Fixed in prose 2026-11-03. |
-| MEM-5/7, TYPE-10, OWN-15 | `free(h)` releases storage and returns its payload; a Copy result can disappear as part of consumption. | OD59; clarified OD140 | Fixed in prose 2026-11-03. Allocator identities, dependency discipline and complete failure contracts remain [undecided: see the target Core proposal](#core-allocator-identities). |
-| STMT-7 | `main` takes no parameters until an implementation task lands. | authority rule 12; revised OD38 | Fixed in prose 2026-11-03. |
-| STMT-7 | `main` returns `u8` or `Unit`, with `Unit` mapped to zero. | 2026-11-02 main decision | Fixed in prose 2026-11-03. |
-| STMT-10 | Tests return `i32`. | Revised OD146 | Fixed in prose 2026-11-03. |
-| SCOPE-2 | Types, traits, and modules are categorically “another namespace” and therefore not collisions. | Completed OD43; OD67 | Fixed in prose 2026-11-03. |
-| TRAIT-D1 rationale | Impl target lookup includes a sibling submodule’s declarations as an implicit fallback. | Explicit-child decision, completed OD43 | Fixed in prose 2026-11-03. |
-| Modules introduction and MOD-7 rationale; accepted examples throughout modules/types/FFI | Inline `mod m { … }` is an available module form. | OD33/61 | Fixed in prose 2026-11-03. |
-| MOD-4 | Loads `X.con` or `X/mod.con`. | OD142 | Fixed in prose 2026-11-03. |
-| TRUST-6 | Trusted functions, externs, and raw operations require `trusted mod`. | OD61 | Fixed in prose 2026-11-03. |
-| PAT-1/6, SYN-4, scope introduction | `if let` and `while let` are supported forms with specified semantics. | OD52 | Fixed in prose 2026-11-03. |
-| PAT-5/10/11, OWN-5/15 | Refutable destructuring uses `let … else`; rules explain its fallback and mutability. | OD52/85 | Fixed in prose 2026-11-03. |
-| PAT-2/3/4/7/9, TYPE-5, OWN-15 | Guards affect matching, coverage, commitment, and moves. | OD55 | Fixed in prose 2026-11-03. |
-| PAT-3/7, OWN-15, REF-9 rationale | Range patterns match integer intervals. | OD56/41 | Fixed in prose 2026-11-03. |
-| TYPE-7/11, STMT-4/5, OWN-15;  | Struct update `..base` supplies fields, has evaluation order, and copies fields. | OD53 | Fixed in prose 2026-11-03. |
-| TYPE-11/21/24, OWN-D1/15, REF-3/5, MOD-9;  | Newtypes exist, have representation rules, constructors, `.0`, casts, and imports. | OD54/123/155 | Fixed in prose 2026-11-03. |
-| REF-D3, SCOPE-D1;  | Borrow blocks bind a region via `in R`. | OD57 | Fixed in prose 2026-11-03. |
-| OWN-8 rationale; REF-5/12 rationale | Auto-borrowed receivers are ordinary supported places; elaboration builds implicit receiver borrows. | OD32 | Fixed in prose 2026-11-03. |
-| MEM-4 accepted example; OWN-15 heap-field row | `h.f` works directly through `&Heap<S>`/`&mut Heap<S>`. | OD30/36 | Fixed in prose 2026-11-03. Exact heap-array view remains [undecided: see the target Core proposal](#core-heap-array-view). |
-| TRUST-13, TRUST-4 exception; accepted example  | Reference-to-pointer conversion is safe and needs neither trust nor `Unsafe`. | OD98 | Fixed in prose 2026-11-03. |
-| MEM-9, ARITH-13 | Proven runtime violations are refused only outside trusted/`Unsafe` functions. | OD118 | Fixed in prose 2026-11-03. |
-| CON-3 | Contracts read parameters and `result`. | OD143 | Fixed in prose 2026-11-03. |
-| STMT-11 and execution prose; OWN-13 rationale | Remaining locals “are destroyed”; storage teardown versus `Destroy` remains open. | OD69 | Fixed in prose 2026-11-03. |
-| OWN-17 | Deferred Copy results are implicitly dropped. | OD140; authority rule 9 | Fixed in prose 2026-11-03. |
-| OWN-5; catalog | `discard` accepts any Copy value. | OD62 | Fixed in prose 2026-11-03. |
-| REF-10 | An exclusive-reference binding may go unused. | OD62 | Fixed in prose 2026-11-03. |
-| SYN-1 and introduction | The external EBNF governs acceptance exactly. | OD150/77 | Fixed in prose 2026-11-03. |
-| SYN-6 | A char literal is any one character; non-ASCII behavior is left open. | OD137 | Fixed in prose 2026-11-03. Revised 2026-11-12: the earlier char-literal description is superseded ([decision](#decided-2026-11-12-char)). |
-| TYPE-6 | Comparisons take numbers only; bool/char support is unresolved. | OD42 | Fixed in prose 2026-11-03. Revised 2026-11-12: OD42’s mixed char/byte example is superseded ([decision](#decided-2026-11-12-char)). |
-| TRAIT-6 and introduction; rationale  | Ambiguous bound-method calls are refused and qualification does not exist. | OD6, completed 2026-11-02 by the qualified call `Trait::method(&x, ...)` | Fixed in prose 2026-11-03. |
-| PAT-8 and accepted examples; PASS-6; CON-4 | Rules/examples still accept or regulate C-style `for` headers. | OD47/61 | Fixed in prose 2026-11-03. |
-| Conformance examples across all 15 rule chapters; e.g. | Unqualified accepted fixtures use removed aliases/forms, wrong `main` results, or unused named bindings. | Alias/main decisions; OD33/52–57/62 and others above | Fixed in prose 2026-11-03. |
-| README and overview authority description | Markdown sentences are normative except where semantics later lands; the written directory is the language source. | the Lean-only source decision (ROADMAP) | Fixed in prose 2026-11-03. |
-
 
 <a id="target-core-proposal"></a>
 ## Target Core proposal: dependencies (provisionally decided 2026-11-05)
@@ -3337,7 +3339,8 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     before the Core freeze (A2c), but it makes no authoritative or normative claim before the freeze.
     Slice 0 is an engineering milestone: it does not replace slice 1's ownership, component/launcher,
     accepted-trap or legacy-retirement obligations, and it does not trigger legacy deletion.
-  - *Proofs as each piece lands.* Every used IR has total executable Lean semantics and
+  - *Proofs as each piece lands* (revised [2026-12-30](#decided-2026-12-30-real-programs-first): from slice 2 a
+    lowering may land unproved under its label). Every used IR has total executable Lean semantics and
     well-formedness conditions. Every implemented lowering lands with kernel-checked preservation and
     output-invariant proofs, directly or through a proved validator; unused future passes are not
     required to exist. Frontend correspondence is stated independently; every undischarged frontend
@@ -3823,6 +3826,8 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   keeps httpget, tcpserve and the sequential web server. The [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
   authorizes Slice 1 to start alongside Slice 0. The sequential start requirement continues
   to govern later starts, and the end-to-end proof requirement applies at closure.
+  Revised [2026-12-30](#decided-2026-12-30-real-programs-first): from slice 2, both requirements are
+  replaced by the two lanes, and the order by the milestones.
 - <a id="decided-2026-11-07-step-bounds"></a>**Step and time bounds** (owner, 2026-11-07: "ok go
   ahead all yes then as you said right", approving the recorded recommendation). This answers when
   quantitative bounds arrive and what they mean. The step-counting cost model is built with loops at
@@ -7375,7 +7380,7 @@ against Austral and the no-duplication rule):
 - <a id="OPEN-89"></a>**OPEN-89** (OD89, Capability parameters on a trait impl): See [OD89](#od89).
 - <a id="OPEN-91"></a>**OPEN-91** (OD91, A cast followed by `<`): See [OD91](#od91).
 - <a id="OPEN-92"></a>**OPEN-92** (OD92, A capability set inferred from callbacks): See [OD92](#od92).
-- <a id="OPEN-93"></a>**OPEN-93** (OD93, Widening a function value's capability set): See [OD93](#od93).
+- <a id="OPEN-93"></a>**OPEN-93** (OD93, Widening a function value's capability set): See [OD93](#od93). A new resolution is [proposed](#proposed-2026-12-30-capability-widening), not decided.
 - <a id="OPEN-95"></a>**OPEN-95** (OD95, What `Time`, `Env`, `Process` and `Alloc` mean): See [OD95](#od95).
 - <a id="OPEN-96"></a>**OPEN-96** (OD96, Two foreign bindings of one C symbol): See [OD96](#od96).
 - <a id="OPEN-97"></a>**OPEN-97** (OD97, A build profile that omits or demands an overflow check): See [OD97](#od97).
@@ -7469,3 +7474,16 @@ against Austral and the no-duplication rule):
   311's fix).
 - **OPEN-22** (OD22, trust on an `impl` block): decided 2026-10-29, per method only. Now TRUST-5@2 of
   [trusted.md](../legacy/docs/spec/trusted.md#TRUST-5).
+
+<a id="archived-rulings"></a>
+## Archived rulings
+
+These records were moved, unchanged, to the
+[rulings archive](archive/rulings-2026-12-30/README.md) because nothing in them is in force. Their
+anchors stay here so that existing links resolve.
+
+- <a id="decided-2026-12-02-step0-contents"></a>[Decided 2026-12-02 — Contents of slice 0's landing step 0 (step 0 has landed)](archive/rulings-2026-12-30/RULINGS.md#decided-2026-12-02-step0-contents)
+- <a id="decided-2026-11-21-review-sandbox-removal"></a>[Decided 2026-11-21 — Review sandbox branch removal (done)](archive/rulings-2026-12-30/RULINGS.md#decided-2026-11-21-review-sandbox-removal)
+- <a id="decided-2026-11-21-extra-review-rounds"></a>[Decided 2026-11-21 — Extra review rounds (superseded on 2026-11-22)](archive/rulings-2026-12-30/RULINGS.md#decided-2026-11-21-extra-review-rounds)
+- <a id="recent-decisions"></a>[Recent decisions, an index kept until 2026-11-22 (replaced by [CURRENT_RULES.md](project/CURRENT_RULES.md))](archive/rulings-2026-12-30/RULINGS.md#recent-decisions)
+- <a id="rules-a-decision-changed"></a>[Rules a decision has changed, the prose audit of 2026-11-03 (every row fixed)](archive/rulings-2026-12-30/RULINGS.md#rules-a-decision-changed)
